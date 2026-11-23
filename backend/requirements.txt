@@ -1,0 +1,12 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.32,<1
+SQLAlchemy[asyncio]>=2.0,<2.1
+asyncpg>=0.30,<1
+alembic>=1.14,<2
+pydantic-settings>=2.6,<3
+httpx>=0.28,<1
+celery[redis]>=5.4,<6
+websockets>=14,<17
+pytest
+pytest-asyncio
+ruff

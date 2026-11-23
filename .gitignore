@@ -1,0 +1,22 @@
+# Environment
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Node
+node_modules/
+dist/
+
+# Testing / Linting
+.pytest_cache/
+.ruff_cache/
+
+# Data files (large/generated)
+btc-options-1m/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.csv

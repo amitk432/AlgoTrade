@@ -1,0 +1,222 @@
+import re
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+KIND = "btc_atm_straddle"
+SPOT_SYMBOL = ".DEXBTUSD"
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+ENTRY = time(10)
+EXPIRY = time(17, 30)
+BTC_PER_LOT = Decimal("0.001")
+DEFAULT_MAX_EXIT_USD = Decimal(25)
+
+
+class PremiumThreshold(BaseModel):
+    unit: Literal["percent", "points"] = "percent"
+    value: Decimal = Field(default=Decimal(50), gt=0, max_digits=12, decimal_places=4)
+
+    def premium_change(self, credit):
+        return credit * self.value / 100 if self.unit == "percent" else self.value
+
+
+class StraddleHours(BaseModel):
+    entry_time: time = ENTRY
+    exit_time: time | None = None
+
+    @property
+    def effective_exit(self):
+        return self.exit_time or EXPIRY
+
+    def exit_on(self, day):
+        next_day = self.effective_exit <= self.entry_time
+        return datetime.combine(
+            day + timedelta(days=next_day), self.effective_exit, IST
+        )
+
+    @model_validator(mode="after")
+    def validate_rules(self):
+        for clock in (self.entry_time, self.effective_exit):
+            if clock.tzinfo is not None or clock.second or clock.microsecond:
+                raise ValueError("Enter times in IST using hours and minutes")
+        if self.entry_time < EXPIRY:
+            valid = self.entry_time < self.effective_exit <= EXPIRY
+        else:
+            valid = (
+                self.effective_exit > self.entry_time or self.effective_exit <= EXPIRY
+            )
+        if not valid:
+            raise ValueError(
+                "Exit time must be after entry and at or before contract expiry at 17:30 IST"
+            )
+        return self
+
+
+class StraddleRules(StraddleHours):
+    max_exit_points: Decimal | None = Field(default=None, gt=0)
+    stop_loss: PremiumThreshold = Field(default_factory=PremiumThreshold)
+    take_profit: PremiumThreshold = Field(default_factory=PremiumThreshold)
+
+    @model_validator(mode="after")
+    def validate_thresholds(self):
+        if self.take_profit.unit == "percent" and self.take_profit.value > 100:
+            raise ValueError("Take profit cannot exceed 100% of the entry premium")
+        return self
+
+
+DEFAULT_RULES = StraddleRules()
+
+
+@dataclass(frozen=True)
+class PremiumTrade:
+    call_entry: Decimal
+    put_entry: Decimal
+    call_exit: Decimal
+    put_exit: Decimal
+    exit_at: int
+    reason: str
+    peak_pnl_points: Decimal
+    trough_pnl_points: Decimal
+    max_drawdown_points: Decimal
+    call_exit_mark: Decimal | None = None
+    put_exit_mark: Decimal | None = None
+
+    @property
+    def entry_premium(self):
+        return self.call_entry + self.put_entry
+
+    @property
+    def exit_premium(self):
+        return self.call_exit + self.put_exit
+
+    @property
+    def pnl_points(self):
+        return self.entry_premium - self.exit_premium
+
+    @property
+    def return_fraction(self):
+        return float(self.pnl_points / self.entry_premium)
+
+
+def parse_entry_time(value):
+    meridiem = re.fullmatch(
+        r"(\d{1,2})(?::(\d{2})?)?\s*([ap]m)", value.strip(), re.IGNORECASE
+    )
+    try:
+        if meridiem:
+            hour, minute, period = meridiem.groups()
+            if not 1 <= int(hour) <= 12:
+                raise ValueError
+            return time(
+                int(hour) % 12 + 12 * (period.lower() == "pm"), int(minute or 0)
+            )
+        return datetime.strptime(value.strip(), "%H:%M").time()
+    except ValueError:
+        raise ValueError(
+            "Use an IST entry time such as 10:am, 10:pm or 22:00"
+        ) from None
+
+
+def atm_strike(strikes, spot):
+    listed = sorted(strikes)
+    if not listed:
+        return None
+    if len(listed) == 1:
+        return listed[0] if spot == listed[0] else None
+    if spot < listed[0] - (listed[1] - listed[0]) / 2:
+        return None
+    if spot > listed[-1] + (listed[-1] - listed[-2]) / 2:
+        return None
+    return min(listed, key=lambda strike: (abs(strike - spot), strike))
+
+
+def exit_limit_points(lot_size, max_exit_usd):
+    return None if max_exit_usd is None else max_exit_usd / (lot_size * BTC_PER_LOT)
+
+
+def exit_thresholds(credit, stop_loss, take_profit, limit):
+    if limit is not None:
+        stop_loss, take_profit = min(stop_loss, limit), min(take_profit, limit)
+    return credit + stop_loss, credit - take_profit
+
+
+def sessions(start, end, rules=DEFAULT_RULES):
+    first = datetime.fromtimestamp(start, IST).date()
+    last = datetime.fromtimestamp(end, IST).date()
+    for offset in range((last - first).days + 1):
+        day = first + timedelta(days=offset)
+        entry = int(datetime.combine(day, rules.entry_time, IST).timestamp())
+        exit_at = int(rules.exit_on(day).timestamp())
+        if start <= entry and exit_at <= end:
+            expiry_day = day + timedelta(days=rules.entry_time >= EXPIRY)
+            yield expiry_day, entry, exit_at
+
+
+def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
+    if entry not in calls or entry not in puts:
+        return None
+    call_entry, put_entry = calls[entry][0], puts[entry][0]
+    credit = call_entry + put_entry
+    if credit <= 0:
+        return None
+
+    stop, target = exit_thresholds(
+        credit,
+        rules.stop_loss.premium_change(credit),
+        rules.take_profit.premium_change(credit),
+        rules.max_exit_points,
+    )
+    peak = trough = max_drawdown = Decimal(0)
+    for minute in range(entry, exit_at, 60):
+        if minute not in calls or minute not in puts:
+            return None
+        call_exit, put_exit = calls[minute][1], puts[minute][1]
+        premium = call_exit + put_exit
+        reason = None
+        fill = premium
+        if premium >= stop:
+            reason = "stop_loss"
+            if rules.max_exit_points is not None:
+                fill = stop
+        elif premium <= target:
+            reason = "take_profit"
+            if rules.max_exit_points is not None:
+                fill = target
+        elif minute + 60 == exit_at:
+            reason = "scheduled_exit"
+
+        pnl = credit - fill
+        peak = max(peak, pnl)
+        trough = min(trough, pnl)
+        max_drawdown = max(max_drawdown, peak - pnl)
+        if reason is None:
+            continue
+
+        call_mark, put_mark = call_exit, put_exit
+        if fill != premium:
+            call_exit = (
+                fill * call_mark / premium if premium else fill * call_entry / credit
+            )
+            put_exit = fill - call_exit
+        return PremiumTrade(
+            call_entry,
+            put_entry,
+            call_exit,
+            put_exit,
+            minute + 60,
+            reason,
+            peak,
+            trough,
+            max_drawdown,
+            call_mark if fill != premium else None,
+            put_mark if fill != premium else None,
+        )
+
+
+def short_return(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
+    """Return the completed trade's P&L as a fraction of its entry credit."""
+    trade = short_trade(entry, exit_at, calls, puts, rules)
+    return None if trade is None else trade.return_fraction

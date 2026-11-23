@@ -1,0 +1,13 @@
+services:
+  backend:
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health',timeout=2)"]
+  worker:
+    restart: unless-stopped
+  frontend:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped
+  postgres:
+    restart: unless-stopped

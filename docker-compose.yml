@@ -1,0 +1,55 @@
+x-api: &api
+  build: ./backend
+  environment:
+    DATABASE_URL: postgresql+asyncpg://algo:${POSTGRES_PASSWORD:?}@postgres/algo
+    API_TOKEN: ${API_TOKEN:?}
+    DELTA_URL: ${DELTA_URL:-https://api.india.delta.exchange}
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: algo
+      POSTGRES_USER: algo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pg:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD","pg_isready","-U","algo"]
+      interval: 5s
+      retries: 12
+  redis:
+    image: redis:7-alpine
+    volumes: [cache:/data]
+  migrate:
+    <<: *api
+    command: alembic upgrade head
+    depends_on:
+      postgres: {condition: service_healthy}
+  archive:
+    profiles: ["archive"]
+    build: ./backend
+    volumes:
+      - ./scripts/download_option_marks.py:/srv/download_option_marks.py:ro
+      - ./btc-options-1m:/srv/btc-options-1m
+    command: python -u download_option_marks.py
+  backend:
+    <<: *api
+    volumes:
+      - ./btc-options-1m:/srv/btc-options-1m:ro
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  worker:
+    <<: *api
+    volumes:
+      - ./btc-options-1m:/srv/btc-options-1m:ro
+    command: celery -A app.workers.worker:worker worker --concurrency=2
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+  frontend:
+    build: ./frontend
+    ports: ["127.0.0.1:8080:80"]
+    depends_on: [backend]
+volumes:
+  pg:
+  cache:
