@@ -45,7 +45,13 @@
       }
     },
     {
-      "source": "/(?:assets|fonts)/(.*)",
+      "source": "/assets/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    },
+    {
+      "source": "/fonts/(.*)",
       "destination": {
         "service": "frontend"
       }
