@@ -1,7 +1,7 @@
 import asyncio
 
 from alembic import context
-from app.db.database import sessions
+from app.db.database import create_direct_engine
 
 
 def migrate(conn):
@@ -11,8 +11,12 @@ def migrate(conn):
 
 
 async def main():
-    async with sessions.kw["bind"].connect() as conn:
-        await conn.run_sync(migrate)
+    engine = create_direct_engine()
+    try:
+        async with engine.connect() as conn:
+            await conn.run_sync(migrate)
+    finally:
+        await engine.dispose()
 
 
 asyncio.run(main())

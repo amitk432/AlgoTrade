@@ -1,9 +1,10 @@
 import { api } from "./axios";
+import type { DayCoverageStatus } from "../components/forms/Calendar";
 import type { Job } from "../types/trading";
 
 export type PremiumUnit = "percent" | "points";
 
-interface PremiumThreshold {
+export interface PremiumThreshold {
   unit: PremiumUnit;
   value: string;
 }
@@ -13,24 +14,26 @@ interface StraddleOptions {
   end_date: string;
   entry_time: string;
   exit_time: string | null;
+  initial_capital_usd: string;
+  weekdays: number[];
   stop_loss: PremiumThreshold;
   take_profit: PremiumThreshold;
 }
 
-interface StraddleSummaryOptions {
-  max_exit_usd: string | null;
-  exit_time?: string | null;
-  start_date: string;
-  end_date: string;
-  entry_time: string;
+export interface StraddleSummaryOptions extends StraddleOptions {
   lot_size: number;
-  stop_loss_points: string;
-  take_profit_points: string;
+  rebalance_on_imbalance?: boolean;
+  fee_bps?: string;
+  slippage_points?: string;
 }
 
 interface SessionCounts {
   traded_sessions: number;
   requested_sessions: number;
+  initial_capital_usd?: number | string;
+  ending_equity_usd?: number | string;
+  coverage_skipped_dates?: string[];
+  coverage_note?: string;
 }
 
 interface StraddleReport extends SessionCounts {
@@ -52,15 +55,19 @@ export interface StraddleLegFill {
 
 export interface StraddleTradeRow {
   spot_at_entry?: string;
-  exit_reason?: "scheduled_exit" | "take_profit" | "stop_loss";
+  exit_reason?: "scheduled_exit" | "take_profit" | "stop_loss" | "premium_imbalance";
   strike?: string;
   cumulative_pnl_inr?: string;
+  cumulative_net_pnl_inr?: string;
   holding_minutes?: number;
   date: string;
   ce: StraddleLegFill;
   pe: StraddleLegFill;
   combined_entry_price_usd?: string;
   gross_pnl_inr: string;
+  costs_inr?: string;
+  net_pnl_inr?: string;
+  data_source?: "ticks" | "hybrid" | "candles_1m" | "deribit_ticks";
   return_pct?: string | null;
 }
 
@@ -72,98 +79,239 @@ export interface StraddleEntryTotals {
 }
 
 export interface StraddleSummary extends SessionCounts {
+  backtest_id?: string;
   inr_per_usd?: string;
   gross_pnl_inr: string;
+  net_pnl_inr?: string;
+  total_costs_inr?: string;
+  net_drawdown_inr?: string;
+  fee_bps?: string;
+  slippage_points?: string;
   return_pct?: string | null;
   gross_profit_inr: string;
   gross_loss_inr: string;
   max_drawdown_inr: string;
+  capital_return_pct?: string;
+  average_strike?: string;
+  average_spot_at_entry_usd?: string;
+  average_holding_minutes?: string;
+  stop_loss_exits?: number;
+  take_profit_exits?: number;
+  scheduled_exits?: number;
+  premium_imbalance_exits?: number;
+  reentries?: number;
+  sharpe_ratio?: number;
+  max_consecutive_wins?: number;
+  max_consecutive_losses?: number;
+  data_sources?: { ticks: number; hybrid: number; candles_1m: number; deribit_ticks?: number };
   entry_price_totals?: StraddleEntryTotals;
   trades?: StraddleTradeRow[];
 }
 
+export interface SubmitBacktestResponse<T = unknown> extends Job {
+  backtest_id?: string;
+  cached?: boolean;
+  status?: string;
+  result?: T;
+}
+
+export interface SavedBacktestItem {
+  backtest_id: string;
+  mode: "manual" | "automation";
+  title: string | null;
+  symbol: string;
+  net_pnl_usd: number | null;
+  return_pct: number;
+  drawdown_pct: number;
+  trades_count: number;
+  created_at: string;
+  params: Record<string, unknown>;
+}
+
+export interface SavedBacktestDetail<T = unknown> {
+  backtest_id: string;
+  mode: "manual" | "automation";
+  title: string | null;
+  created_at: string;
+  params: Record<string, unknown>;
+  result: T;
+}
+
 interface StraddleJob {
   status: string;
+  backtest_id?: string;
+  progress?: string;
   error?: string;
   result?: StraddleReport | StraddleSummary;
 }
 
-export async function submitStraddle(options: StraddleOptions) {
-  return (await api.post<Job>("/backtests/btc-atm-straddle", options)).data;
+export interface CompletenessReport {
+  start_date: string | null;
+  end_date: string | null;
+  first_utc: string | null;
+  last_utc: string | null;
+  delta_ticks: number;
+  delta_index_1m_bars: number;
+  delta_option_1m_bars: number;
+  deribit_daily_ticks?: number;
+  deribit_index_1m_bars?: number;
+  days_deribit_ticks?: number;
+  days_full_ticks: number;
+  days_hybrid: number;
+  days_candles_1m: number;
+  total_covered_days: number;
+  total_real_option_ticks?: number;
+  total_1m_bars?: number;
+  deribit_ticks?: number;
+  deribit_span?: [string | null, string | null];
+  date_status: Record<string, DayCoverageStatus>;
 }
 
-export async function submitStraddleSummary(options: StraddleSummaryOptions) {
-  return (await api.post<Job>("/backtests/btc-atm-straddle/summary", options))
-    .data;
+export async function archiveCompleteness() {
+  return (await api.get<CompletenessReport>("/backtests/completeness")).data;
+}
+
+export async function straddleDates() {
+  return (await api.get<{ start_date: string | null; end_date: string | null }>(
+    "/backtests/btc-atm-straddle/dates",
+  )).data;
+}
+
+export async function straddleEntryReference(
+  selection: Pick<StraddleOptions, "start_date" | "end_date" | "entry_time" | "weekdays">,
+  signal?: AbortSignal,
+) {
+  return (await api.post<{ entry_ist: string; premium_points: string } | null>(
+    "/backtests/btc-atm-straddle/entry-reference",
+    selection,
+    { signal },
+  )).data;
+}
+
+export async function submitStraddleSummary(options: StraddleSummaryOptions, forceRerun = false) {
+  return (await api.post<SubmitBacktestResponse<StraddleSummary>>(
+    "/backtests/btc-atm-straddle/summary",
+    options,
+    { params: forceRerun ? { force_rerun: true } : undefined },
+  )).data;
 }
 
 export async function straddleJob(jobId: string) {
   return (await api.get<StraddleJob>(`/backtests/jobs/${jobId}`)).data;
 }
 
-export async function submit(
-  strategy_id: number,
-  symbol: string,
-  start: number,
-  end: number,
-) {
-  return (
-    await api.post<Job>("/backtests", null, {
-      params: { strategy_id, symbol, start, end },
-    })
-  ).data;
-}
-
-export interface SweepResult {
-  max_exit_usd?: string | null;
-  lot_size: number;
-  stop_loss_points: string;
-  take_profit_points: string;
-  step: number;
+export interface DatePeriodPayload {
+  label?: string;
   start_date: string;
   end_date: string;
-  first_traded_date: string;
-  last_traded_date: string;
-  traded_dates: number;
-  combinations: number;
-  combinations_with_trades: number;
-  top: {
-    entry_ist: string;
-    scheduled_exit_ist: string;
-    trades: number;
-    wins: number;
-    gross_usd: string;
-    gross_inr: string;
-    average_usd: string;
-  }[];
 }
 
-export async function submitStraddleSweep(
-  options: Record<string, FormDataEntryValue>,
+export interface AutomationRow {
+  run_id: number;
+  period_label?: string;
+  start_date?: string;
+  end_date?: string;
+  entry_ist: string;
+  exit_ist?: string;
+  exit_next_day?: boolean;
+  weekday_group?: string;
+  stop_usd?: number;
+  take_usd?: number;
+  stop_value?: number;
+  take_value?: number;
+  stop_unit?: PremiumUnit;
+  take_unit?: PremiumUnit;
+  lot_size?: number;
+  requested?: number;
+  trades?: number;
+  win_rate?: number;
+  gross_usd?: number;
+  fees_usd?: number;
+  net_usd?: number;
+  net_inr?: number;
+  ending_equity_usd?: number;
+  capital_return?: number;
+  drawdown_usd?: number;
+  profit_factor?: number;
+}
+
+export type AutomationSort =
+  | "run_id" | "period_label" | "time" | "weekday_group" | "thresholds" | "trades"
+  | "win_rate" | "gross_usd" | "net_usd" | "ending_equity_usd" | "capital_return" | "drawdown_usd" | "profit_factor";
+
+interface AutomationJob {
+  status: string;
+  backtest_id?: string;
+  error?: string;
+  progress?: {
+    phase: string;
+    completed?: number;
+    total?: number;
+    prepared?: number;
+    prepare_total?: number;
+    current?: AutomationRow;
+  };
+  result?: {
+    backtest_id?: string;
+    combinations: number;
+    combinations_with_trades: number;
+    top: AutomationRow[];
+  };
+}
+
+export async function automationDates() {
+  return (await api.get<{ start_date: string; end_date: string; data_end_utc: string }>(
+    "/backtests/automation/dates",
+  )).data;
+}
+
+export async function submitAutomation(options: Record<string, unknown>, forceRerun = false) {
+  return (await api.post<SubmitBacktestResponse<AutomationJob["result"]>>(
+    "/backtests/automation",
+    options,
+    { params: forceRerun ? { force_rerun: true } : undefined },
+  )).data;
+}
+
+export async function listSavedBacktests(mode?: "manual" | "automation") {
+  return (await api.get<SavedBacktestItem[]>(
+    "/backtests/saved",
+    { params: mode ? { mode } : undefined },
+  )).data;
+}
+
+export async function getSavedBacktest<T = unknown>(backtestId: string) {
+  return (await api.get<SavedBacktestDetail<T>>(`/backtests/saved/${encodeURIComponent(backtestId)}`)).data;
+}
+
+export async function automationJob(id: string) {
+  return (await api.get<AutomationJob>(`/backtests/jobs/${id}`)).data;
+}
+
+export async function requestAutomationExport(
+  batch: string,
+  kind: "zip" | "xlsx",
+  runId?: number,
 ) {
-  return (
-    await api.post<Job>("/backtests/btc-atm-straddle/sweep", {
-      ...options,
-      max_exit_usd: options.max_exit_usd || null,
-    })
-  ).data;
+  return (await api.post<{ job_id?: string; url?: string }>(
+    `/backtests/automation/${batch}/export`,
+    null,
+    { params: { kind, run_id: runId } },
+  )).data;
 }
 
-export async function straddleSweepJob(id: string) {
-  return (
-    await api.get<{
-      status: string;
-      progress?: string;
-      error?: string;
-      result?: SweepResult;
-    }>(`/backtests/jobs/${id}`)
-  ).data;
+export async function previewAutomation(grid: Record<string, unknown>) {
+  return (await api.post<{ entry_slots: number; exit_slots: number; time_pairs: number; periods?: number; configurations: number }>(
+    "/backtests/automation/preview",
+    grid,
+  )).data;
 }
 
-export async function exportStraddleSweep(id: string) {
-  return (
-    await api.get<Blob>(`/backtests/jobs/${id}/sweep-export`, {
-      responseType: "blob",
-    })
-  ).data;
+export async function automationRuns(
+  id: string, offset: number, limit: number, sort: AutomationSort, direction: "asc" | "desc",
+) {
+  return (await api.get<{ total: number; rows: AutomationRow[] }>(
+    `/backtests/automation/${id}/runs`,
+    { params: { offset, limit, sort, direction } },
+  )).data;
 }

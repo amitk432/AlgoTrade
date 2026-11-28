@@ -1,48 +1,55 @@
 x-api: &api
   build: ./backend
-  environment:
-    DATABASE_URL: postgresql+asyncpg://algo:${POSTGRES_PASSWORD:?}@postgres/algo
+  environment: &api_env
+    DATABASE_URL: ${DATABASE_URL:?}
+    DIRECT_URL: ${DIRECT_URL:-}
     API_TOKEN: ${API_TOKEN:?}
-    DELTA_URL: ${DELTA_URL:-https://api.india.delta.exchange}
+    AUTH_SECRET: ${AUTH_SECRET:-}
+    BACKTEST_DATA_SOURCE: ${BACKTEST_DATA_SOURCE:-auto}
+    DELTA_API_KEY: ${DELTA_API_KEY:-}
+    DELTA_API_SECRET: ${DELTA_API_SECRET:-}
+    DELTA_URL: ${NEXT_PUBLIC_DELTA_BASE_URL:-https://api.india.delta.exchange}
+    DELTA_WS_URL: ${NEXT_PUBLIC_DELTA_WS_URL:-wss://socket.india.delta.exchange}
+    DELTA_CREDENTIALS_PATH: /srv/delta-settings/credentials
+    OPTIONS_CACHE_DIR: /srv/tick-cache
+    NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+    SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+    GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/auth/google/callback}
+    SMTP_HOST: ${SMTP_HOST:-}
+    SMTP_PORT: ${SMTP_PORT:-587}
+    SMTP_USER: ${SMTP_USER:-}
+    SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    SMTP_FROM: ${SMTP_FROM:-}
+    SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
 services:
-  postgres:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: algo
-      POSTGRES_USER: algo
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
-    volumes: [pg:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD","pg_isready","-U","algo"]
-      interval: 5s
-      retries: 12
   redis:
     image: redis:7-alpine
     volumes: [cache:/data]
   migrate:
     <<: *api
     command: alembic upgrade head
-    depends_on:
-      postgres: {condition: service_healthy}
-  archive:
-    profiles: ["archive"]
-    build: ./backend
-    volumes:
-      - ./scripts/download_option_marks.py:/srv/download_option_marks.py:ro
-      - ./btc-options-1m:/srv/btc-options-1m
-    command: python -u download_option_marks.py
   backend:
     <<: *api
     volumes:
-      - ./btc-options-1m:/srv/btc-options-1m:ro
+      - ./options-data:/srv/options-data:ro
+      - tick_cache:/srv/tick-cache:ro
+      - delta_settings:/srv/delta-settings
+      - backtest_exports:/srv/backtest-exports
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
   worker:
     <<: *api
     volumes:
-      - ./btc-options-1m:/srv/btc-options-1m:ro
-    command: celery -A app.workers.worker:worker worker --concurrency=2
+      - ./options-data:/srv/options-data:ro
+      - tick_cache:/srv/tick-cache
+      - delta_settings:/srv/delta-settings:ro
+      - backtest_exports:/srv/backtest-exports
+    command: celery -A app.workers.worker:worker worker -B --concurrency=2 -s /tmp/celerybeat-schedule
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
@@ -51,5 +58,7 @@ services:
     ports: ["127.0.0.1:8080:80"]
     depends_on: [backend]
 volumes:
-  pg:
   cache:
+  backtest_exports:
+  tick_cache:
+  delta_settings:

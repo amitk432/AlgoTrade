@@ -1,0 +1,57 @@
+import { api } from "./axios";
+import type { PremiumThreshold } from "./backtestApi";
+import type { UserProfile } from "./authApi";
+
+export async function getProfile(): Promise<UserProfile> {
+  return (await api.get<UserProfile>("/profile")).data;
+}
+
+export async function updateProfile(payload: {
+  name?: string;
+  phone?: string | null;
+  avatar_url?: string | null;
+  timezone?: string;
+  preferred_currency?: "INR" | "USD";
+  default_lot_size?: number;
+  default_capital_usd?: string;
+  default_stop_loss?: PremiumThreshold;
+  default_take_profit?: PremiumThreshold;
+}): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile", payload)).data;
+}
+
+export async function changePassword(payload: { current_password?: string; new_password: string }) {
+  return (await api.put<{ status: string }>("/profile/password", payload)).data;
+}
+
+export async function saveProfileDeltaKey(payload: { api_key: string; api_secret: string }): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile/delta-key", payload)).data;
+}
+
+export async function removeProfileDeltaKey(): Promise<UserProfile> {
+  return (await api.delete<UserProfile>("/profile/delta-key")).data;
+}
+
+export async function saveProfileOperatorToken(token: string): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile/operator-token", { token })).data;
+}
+
+export async function removeProfileOperatorToken(): Promise<UserProfile> {
+  return (await api.delete<UserProfile>("/profile/operator-token")).data;
+}
+
+export async function linkGoogleAccount(payload: {
+  code: string;
+  state: string;
+  redirect_uri?: string;
+}): Promise<UserProfile> {
+  return (await api.post<UserProfile>("/profile/google/link", payload)).data;
+}
+
+export async function linkSupabaseGoogle(access_token: string): Promise<UserProfile> {
+  return (await api.post<UserProfile>("/profile/supabase/link", { access_token })).data;
+}
+
+export async function unlinkGoogleAccount(): Promise<UserProfile> {
+  return (await api.delete<UserProfile>("/profile/google/link")).data;
+}

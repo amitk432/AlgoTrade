@@ -1,0 +1,335 @@
+import asyncio
+import hashlib
+import hmac
+import logging
+import smtplib
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from secrets import compare_digest, randbelow, token_bytes, token_urlsafe
+from time import monotonic
+from urllib.parse import urlencode
+
+import httpx
+from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
+
+from app.core.config import settings
+from app.repositories import user_repository
+from app.services.delta_credentials import decrypt_secret
+
+logger = logging.getLogger(__name__)
+
+OTP_TTL = timedelta(minutes=10)
+MAX_OTP_ATTEMPTS = 5
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def hash_password(password: str) -> str:
+    salt = token_bytes(16)
+    n, r, p = 16384, 8, 1
+    derived = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32)
+    return f"scrypt${n}${r}${p}${salt.hex()}${derived.hex()}"
+
+
+def verify_password(password: str, stored_hash: str | None) -> bool:
+    if not stored_hash:
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    _, n, r, p, salt_hex, hash_hex = parts
+    try:
+        derived = hashlib.scrypt(
+            password.encode(),
+            salt=bytes.fromhex(salt_hex),
+            n=int(n),
+            r=int(r),
+            p=int(p),
+            dklen=32,
+        )
+    except ValueError:
+        return False
+    return compare_digest(derived, bytes.fromhex(hash_hex))
+
+
+def _state_secret() -> bytes:
+    return (settings.auth_secret or settings.api_token).get_secret_value().encode()
+
+
+def sign_oauth_state(mode: str = "login") -> str:
+    nonce = token_urlsafe(16)
+    exp = int((datetime.now(UTC) + timedelta(minutes=15)).timestamp())
+    payload = f"{mode}:{exp}:{nonce}"
+    sig = hmac.new(_state_secret(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def verify_oauth_state(state: str) -> str:
+    parts = state.split(":")
+    if len(parts) != 4:
+        raise HTTPException(400, "Invalid Google OAuth state.")
+    mode, exp_str, nonce, sig = parts
+    payload = f"{mode}:{exp_str}:{nonce}"
+    expected = hmac.new(_state_secret(), payload.encode(), hashlib.sha256).hexdigest()
+    if not compare_digest(sig, expected):
+        raise HTTPException(400, "Invalid Google OAuth signature.")
+    try:
+        exp = int(exp_str)
+    except ValueError as error:
+        raise HTTPException(400, "Malformed Google OAuth state.") from error
+    if datetime.now(UTC).timestamp() > exp:
+        raise HTTPException(400, "Google sign-in session expired. Please try again.")
+    return mode
+
+
+def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = settings.smtp_from or settings.smtp_user
+    msg["To"] = to_email
+    msg.set_content(body)
+    if settings.smtp_port == 465:
+        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10) as client:
+            if settings.smtp_user and settings.smtp_password:
+                client.login(settings.smtp_user, settings.smtp_password.get_secret_value())
+            client.send_message(msg)
+    else:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as client:
+            if settings.smtp_use_tls:
+                client.starttls()
+            if settings.smtp_user and settings.smtp_password:
+                client.login(settings.smtp_user, settings.smtp_password.get_secret_value())
+            client.send_message(msg)
+
+
+async def send_email_otp(email: str, code: str, purpose: str) -> dict:
+    label = "verify your account" if purpose == "signup_verify" else "complete your request"
+    subject = f"Delta Research Verification Code: {code}"
+    body = (
+        f"Your 6-digit verification code to {label} is: {code}\n\n"
+        "This code expires in 10 minutes. If you did not request this, ignore this email."
+    )
+    if settings.smtp_host:
+        try:
+            await asyncio.to_thread(_send_smtp_sync, email, subject, body)
+            return {"delivery": "email"}
+        except Exception as error:
+            logger.exception("SMTP delivery failed for %s", email)
+            raise HTTPException(502, "Could not send verification email via configured SMTP.") from error
+    logger.info("DEV_EMAIL_OTP email=%s purpose=%s code=%s", email, purpose, code)
+    return {"delivery": "dev", "dev_otp": code}
+
+
+async def issue_otp(session, email: str, purpose: str) -> dict:
+    normalized = email.lower().strip()
+    await user_repository.invalidate_open_otps(session, normalized, purpose)
+    code = f"{randbelow(1_000_000):06d}"
+    await user_repository.create_otp(
+        session,
+        email=normalized,
+        purpose=purpose,
+        code_digest=digest(f"{normalized}:{purpose}:{code}"),
+        expires_at=datetime.now(UTC) + OTP_TTL,
+    )
+    return await send_email_otp(normalized, code, purpose)
+
+
+async def consume_otp(session, email: str, purpose: str, code: str) -> None:
+    normalized = email.lower().strip()
+    otp = await user_repository.latest_open_otp(session, normalized, purpose)
+    if otp is None:
+        raise HTTPException(400, "No active OTP found. Request a new verification code.")
+    now = datetime.now(UTC)
+    exp = otp.expires_at if otp.expires_at.tzinfo else otp.expires_at.replace(tzinfo=UTC)
+    if now > exp:
+        otp.consumed_at = now
+        raise HTTPException(400, "Verification code has expired. Request a new code.")
+    if otp.attempts >= MAX_OTP_ATTEMPTS:
+        otp.consumed_at = now
+        raise HTTPException(429, "Too many invalid attempts. Request a new verification code.")
+    expected = digest(f"{normalized}:{purpose}:{code.strip()}")
+    if not compare_digest(otp.code_digest, expected):
+        otp.attempts += 1
+        raise HTTPException(400, "Invalid verification code.")
+    otp.consumed_at = now
+
+
+async def issue_session_token(session, user, label: str | None = None) -> str:
+    raw = f"usr_{token_urlsafe(36)}"
+    await user_repository.create_session(
+        session,
+        user_id=user.id,
+        token_digest=digest(raw),
+        expires_at=datetime.now(UTC) + timedelta(days=settings.session_ttl_days),
+        label=label,
+    )
+    return raw
+
+
+def user_has_valid_operator_token(user) -> bool:
+    if user is None or not user.operator_token_encrypted:
+        return False
+    try:
+        saved = decrypt_secret(user.operator_token_encrypted)
+    except InvalidToken:
+        return False
+    if not saved:
+        return False
+    return compare_digest(saved.encode(), settings.api_token.get_secret_value().encode())
+
+
+def user_summary(user) -> dict | None:
+    if user is None:
+        return None
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+        "email_verified": user.email_verified,
+        "google_linked": bool(user.google_sub or user.supabase_uid),
+        "avatar_url": user.avatar_url,
+        "phone": user.phone,
+        "timezone": user.timezone,
+        "preferred_currency": user.preferred_currency,
+        "default_lot_size": user.default_lot_size,
+        "default_capital_usd": user.default_capital_usd,
+        "default_stop_loss_usd": user.default_stop_loss_usd,
+        "default_take_profit_usd": user.default_take_profit_usd,
+        "default_stop_loss": user.default_stop_loss,
+        "default_take_profit": user.default_take_profit,
+        "delta_configured": bool(user.delta_key_encrypted),
+        "delta_key_hint": user.delta_key_hint,
+        "operator_configured": bool(user.operator_token_encrypted),
+        "operator_valid": user_has_valid_operator_token(user),
+        "role": user.role,
+    }
+
+
+_SUPA_SETTINGS_CACHE: tuple[float, bool] | None = None
+
+
+async def supabase_google_enabled() -> bool:
+    global _SUPA_SETTINGS_CACHE
+    if not settings.next_public_supabase_url or not settings.next_public_supabase_publishable_key:
+        return False
+    now = monotonic()
+    if _SUPA_SETTINGS_CACHE and now - _SUPA_SETTINGS_CACHE[0] < 30.0:
+        return _SUPA_SETTINGS_CACHE[1]
+    enabled = False
+    try:
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(
+                f"{settings.next_public_supabase_url.rstrip('/')}/auth/v1/settings",
+                headers={"apikey": settings.next_public_supabase_publishable_key},
+            )
+            if resp.status_code == 200:
+                enabled = bool((resp.json().get("external") or {}).get("google"))
+    except httpx.HTTPError:
+        enabled = False
+    _SUPA_SETTINGS_CACHE = (now, enabled)
+    return enabled
+
+
+async def google_config() -> dict:
+    direct_enabled = bool(settings.google_client_id and settings.google_client_secret)
+    supa_google = await supabase_google_enabled()
+    supa_configured = bool(settings.next_public_supabase_url and settings.next_public_supabase_publishable_key)
+    return {
+        "enabled": direct_enabled or supa_google,
+        "direct_google": direct_enabled,
+        "supabase_google": supa_google,
+        "supabase_configured": supa_configured,
+        "client_id": settings.google_client_id if direct_enabled else None,
+        "redirect_uri": settings.google_redirect_uri,
+        "smtp_configured": bool(settings.smtp_host),
+    }
+
+
+async def build_google_authorize_url(redirect_uri: str | None = None, mode: str = "login") -> str:
+    target_redirect = redirect_uri or settings.google_redirect_uri
+    if await supabase_google_enabled():
+        base = settings.next_public_supabase_url.rstrip("/")
+        next_redirect = f"{target_redirect}?supa_mode={mode}" if "?" not in target_redirect else f"{target_redirect}&supa_mode={mode}"
+        return f"{base}/auth/v1/authorize?{urlencode({'provider': 'google', 'redirect_to': next_redirect})}"
+    if settings.google_client_id and settings.google_client_secret:
+        params = {
+            "client_id": settings.google_client_id,
+            "redirect_uri": target_redirect,
+            "response_type": "code",
+            "scope": "openid email profile",
+            "access_type": "offline",
+            "prompt": "select_account",
+            "state": sign_oauth_state(mode),
+        }
+        return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
+    raise HTTPException(
+        503,
+        "Enable Google provider in Supabase Dashboard (Authentication → Providers → Google) or add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env.",
+    )
+
+
+async def verify_supabase_access_token(access_token: str) -> dict:
+    if not settings.next_public_supabase_url or not settings.next_public_supabase_publishable_key:
+        raise HTTPException(503, "Supabase Auth is not configured in .env.")
+    async with httpx.AsyncClient(timeout=10) as client:
+        resp = await client.get(
+            f"{settings.next_public_supabase_url.rstrip('/')}/auth/v1/user",
+            headers={
+                "apikey": settings.next_public_supabase_publishable_key,
+                "Authorization": f"Bearer {access_token}",
+            },
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(401, "Invalid or expired Supabase session token.")
+    data = resp.json()
+    if not data.get("id") or not data.get("email"):
+        raise HTTPException(400, "Supabase user did not include an email address.")
+    meta = data.get("user_metadata") or {}
+    return {
+        "sub": str(data["id"]),
+        "email": str(data["email"]).lower().strip(),
+        "email_verified": bool(data.get("email_confirmed_at") or meta.get("email_verified", True)),
+        "name": str(meta.get("full_name") or meta.get("name") or str(data["email"]).split("@", 1)[0])[:120],
+        "picture": meta.get("avatar_url") or meta.get("picture"),
+    }
+
+
+async def exchange_google_code(code: str, redirect_uri: str | None = None) -> dict:
+    if not settings.google_client_id or not settings.google_client_secret:
+        raise HTTPException(
+            503,
+            "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to .env.",
+        )
+    target_redirect = redirect_uri or settings.google_redirect_uri
+    async with httpx.AsyncClient(timeout=15) as client:
+        token_resp = await client.post(
+            GOOGLE_TOKEN_URL,
+            data={
+                "code": code,
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret.get_secret_value(),
+                "redirect_uri": target_redirect,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_resp.status_code >= 400:
+            raise HTTPException(400, "Could not verify Google authorization code.")
+        access_token = token_resp.json().get("access_token")
+        if not access_token:
+            raise HTTPException(400, "Google did not return an access token.")
+        info_resp = await client.get(
+            GOOGLE_USERINFO_URL,
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if info_resp.status_code >= 400:
+            raise HTTPException(400, "Could not fetch Google user profile.")
+        profile = info_resp.json()
+    if not profile.get("sub") or not profile.get("email"):
+        raise HTTPException(400, "Google account did not share an email address.")
+    return profile

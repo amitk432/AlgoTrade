@@ -1,6 +1,6 @@
-# Delta Research Terminal & Algorithmic Trading Platform
+# BTC Options Straddle Backtesting & Automation Platform
 
-A high-performance algorithmic trading research terminal and paper-trading platform engineered for **Delta Exchange India**. The platform combines real-time market data streaming, options mark-price historical analytics, algorithmic backtesting (including BTC ATM short straddles), and atomic paper execution with a modern React trading workspace.
+A production-ready offline research, hybrid backtesting, and multi-range parameter automation platform for **Delta Exchange India** BTC options. The platform fuses millisecond Delta option trade ticks with 1-minute `.DEXBTUSD` index and option trade/mark candles in DuckDB, and serves two focused workspace modules: **Manual Backtest** and **Automation**.
 
 ---
 
@@ -26,15 +26,15 @@ A high-performance algorithmic trading research terminal and paper-trading platf
          │            │                        │
          ▼            ▼                        ▼
   ┌────────────┐┌───────────┐       ┌────────────────────────┐
-  │ PostgreSQL ││   Redis   │       │     Delta Exchange     │
-  │ (Database) ││  (Broker) │       │ (REST API & WebSocket) │
+  │ PostgreSQL ││   Redis   │       │    Offline DuckDB +    │
+  │ (Runs/Jobs)││  (Broker) │       │  Delta India REST API  │
   └────────────┘└─────┬─────┘       └────────────────────────┘
                       │
                       ▼
          ┌─────────────────────────┐
          │      Celery Worker      │
-         │   (Async Backtests &    │
-         │      Data Sweeps)       │
+         │   (Manual Replay &      │
+         │  Multi-Range Sweeps)    │
          └─────────────────────────┘
 ```
 
@@ -42,27 +42,35 @@ A high-performance algorithmic trading research terminal and paper-trading platf
 
 ## Core Capabilities
 
-### 1. Market Data & Options Archive
-- **Real-Time Streaming**: Real-time market tick ingestion via WebSocket (`wss://socket.india.delta.exchange`).
-- **3-Year BTC Options Archive**: High-resolution 1-minute historical mark prices for all listed and expired BTC calls and puts.
-- **Atomic Partitioning**: Gzipped CSVs stored in date/symbol partitions (`btc-options-1m/year/date/SYMBOL.csv.gz`) indexed via SQLite (`coverage.sqlite`).
-- **Interactive Archive Viewer**: Filter by UTC year, date, option type (CE/PE), and expiry (0DTE, 1DTE, 2DTE, weekly, monthly).
+### 1. Unified Offline BTC Options Archives (`options-data/`)
+- **`options-data/trades.duckdb`** (`1,007.26 MB`): Delta Exchange India BTC option trade ticks (`64,818,827` ticks across `86,319` contracts, `2024-04-01` to `2026-11-28`, `0` invalid rows) with materialized `archive_buckets`.
+- **`options-data/delta_candles_1m.duckdb`** (`780.51 MB`): Delta `.DEXBTUSD` 1-minute spot index (`1,549,379` bars, `2023-12-18` to `2026-11-28`) plus 1-minute option trade OHLCV (`13,728,307` bars) and `MARK` candles (`18,386,406` bars; `32,114,713` option bars total across `13,431` symbols and `289` pre-archive/gap expiries from `2023-12-29` to `2026-11-28`).
+- **`options-data/deribit.duckdb`** (`614.01 MB`): Deribit inverse BTC option trade ticks (`25,172,584` unique ticks across `96,849` contracts, `2016-11-29` to `2026-11-28`, `0` duplicate `trade_id`s).
+- **Combined Totals**: `89,991,411` real option trade ticks (`89,526,788` regular ticks in `combined_ticks`) and `33,664,092` 1-minute bars audited in `options-data/completeness_report.json`.
 
-### 2. Strategy Engine & Backtesting
-- **BTC ATM Short Straddle**:
-  - Replays historical intraday options sessions.
-  - Dynamically identifies ATM call/put strike pairs at entry IST time (default 10:00 AM IST).
-  - Configurable exit rules: stop loss (% or points), profit targets, max USD exit cap, and scheduled exit (up to 17:30 IST contract expiry).
-  - Multi-session parameter sweeps and grid evaluations.
-  - Generates comprehensive trade ledgers, leg fill details, P&L in USD/INR, and drawdown analysis.
-- **Technical Indicators & Signal Strategies**:
-  - Moving Average Crossover (SMA) and Relative Strength Index (RSI).
-  - 20-bar lookback simulation engine with customizable round-trip fee deductions (default 0.1%).
+### 2. Hybrid BTC ATM Short Straddle Engine
+- **True Spot Strike Selection & Gap Bridging** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
+  - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb`.
+  - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) when available to pick the nearest traded ATM strike, falling back cleanly to put-call parity median when index history is absent.
+  - Combines real trade ticks first and bridges pre-archive expiries, missing 15-minute buckets, or silent legs (`>= 2m` tick lull) using strictly causal 1-minute option candles (`open` at minute boundary or closed bar `<= t`, preferring `trade` bars over `mark`), tagging every trade with `ticks`, `hybrid`, or `candles_1m`.
+- **Execution Costs & Risk Analytics** (`backend/app/strategies/btc_atm_straddle.py`, `btc_straddle.py`):
+  - Models maker/taker fee assumptions (`fee_bps` of spot notional capped at 10% of leg premium) and round-trip `slippage_points` alongside gross P&L.
+  - Reports Gross & Net P&L (INR / USD), ROI %, Sharpe ratio, win rate, profit factor, max drawdown, win/loss streaks, monthly breakdowns, equity curve, and leg fill ledgers.
+  - Supports customizable stop loss (% or points), take profit (% or points), max USD exit cap, scheduled exits (`17:30 IST` expiry), weekday filters, and 3× premium imbalance rebalancing.
 
-### 3. Trading & Execution Simulator
-- **Paper Broker**: Atomic paper execution engine filling orders at the current REST mark price.
-- **Portfolio & Position Ledger**: Signed underlying units, real-time exposure calculation, and trade journal tracking.
-- **Risk Management**: Order quantity and price validation filters prior to execution.
+### 3. Multi-Range Automation Module
+- Dedicated **Automation** workspace (`frontend/src/pages/BacktestAutomations.tsx`, `/automation`) with seamless handoff from **Manual Backtest** (`Automate Across Time Ranges →`) and row replay (`Replay →` back to `/`).
+- Sweeps combinations of entry times, exit times, stop losses, and take profits across **multiple distinct date periods** (`date_ranges`, with one-click `Split yearly`, `Last 4 quarters`, and custom range rows), ranking all runs by Net Return %, Net P&L, Sharpe, or Drawdown with async CSV export.
+
+---
+
+## Frontend UI & Custom Controls
+
+- Focused dual-module navigation: **Manual Backtest** (`/`) and **Automation** (`/automation`), plus header **Data Completeness** and **Operator Access & Delta API** modals and Theme toggle (System / Light / Dark).
+- Custom accessible controls replacing all native browser `<select>`, `<input type="date">`, and `<input type="time">` controls:
+  - `CustomSelect` (`frontend/src/components/ui/CustomSelect.tsx`)
+  - `TimePicker` (`frontend/src/components/ui/TimePicker.tsx`) — 24h IST selector with quick presets
+  - `Calendar` (`frontend/src/components/forms/Calendar.tsx`) — range picker with live per-day archive coverage dots (`ticks`, `hybrid`, `candles_1m`, `partial`)
 
 ---
 
@@ -71,156 +79,99 @@ A high-performance algorithmic trading research terminal and paper-trading platf
 ```
 ├── backend/
 │   ├── app/
-│   │   ├── backtesting/          # Simulation engine, portfolio tracking, metrics, straddle runner
+│   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, portfolio, reports
 │   │   ├── core/                 # Config, security (bearer auth), logging, exceptions
 │   │   ├── db/                   # Async SQLAlchemy engine, session management, base model
-│   │   ├── integrations/         # Delta Exchange REST (HMAC-SHA256) & WebSocket clients
-│   │   ├── models/               # Database ORM models (User, Market, Order, Position, Trade, etc.)
+│   │   ├── integrations/         # Delta Exchange HMAC-SHA256 authentication
+│   │   ├── models/               # SQLAlchemy ORM models
 │   │   ├── repositories/         # Database persistence layers
-│   │   ├── routes/               # FastAPI route controllers
+│   │   ├── routes/               # FastAPI routers (auth, backtests, settings)
 │   │   ├── schemas/              # Pydantic request/response schemas
-│   │   ├── services/             # Core business logic
-│   │   ├── strategies/           # Strategy implementations (BTC Straddle, MA, RSI)
-│   │   ├── trading/              # Paper broker, execution engine, risk manager
-│   │   └── workers/              # Celery task definitions (backtesting & sweep workers)
-│   ├── alembic/                  # Database migration scripts
-│   ├── scripts/                  # CLI utilities (parameter sweep, straddle backtester)
-│   ├── tests/                    # Unit and integration test suites
+│   │   ├── services/             # Tick/candle DuckDB store, preflight, refresh, exports, results
+│   │   ├── strategies/           # BTC ATM Straddle strategy rules and cost helpers
+│   │   └── workers/              # Celery worker configuration and async backtest tasks
+│   ├── alembic/                  # Database migrations
+│   ├── scripts/                  # CLI backtest & sweep utilities
+│   ├── tests/                    # Unit and integration tests
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── api/                  # Axios HTTP client and typed endpoint handlers
-│   │   ├── components/           # Charts (Recharts), calendar pickers, data tables, forms
-│   │   ├── pages/                # Dashboard, Markets, BTC Options, Strategies, Backtesting, Orders, etc.
-│   │   ├── services/             # WebSocket streaming service
-│   │   └── types/                # TypeScript interfaces
+│   │   ├── api/                  # Axios client and typed backtesting API handlers
+│   │   ├── components/
+│   │   │   ├── forms/            # StraddleBacktest, Calendar, RunAnalytics, currency/date helpers
+│   │   │   └── ui/               # CustomSelect, TimePicker, Icon, Workspace shell
+│   │   ├── pages/                # Backtesting (/), BacktestAutomations (/automation)
+│   │   ├── utils/                # CSV utilities
+│   │   ├── App.tsx
+│   │   ├── navigation.ts
+│   │   └── style.css
 │   ├── Dockerfile
 │   ├── nginx.conf
 │   ├── package.json
 │   └── vite.config.ts
-├── docker/                       # PostgreSQL initialization SQL
 ├── scripts/
-│   ├── setup.sh                  # Bootstrap development environment & start Docker
-│   ├── migrate.sh                # Run database migrations
-│   └── download_option_marks.py  # BTC options mark-price backfill script
-├── docker-compose.yml            # Local development orchestration
-├── docker-compose.prod.yml       # Production Docker Compose overrides
-└── vercel.json                   # Vercel multi-service deployment configuration
+│   ├── setup.sh                  # Bootstrap .env & start Docker services
+│   ├── migrate.sh                # Run Alembic migrations
+│   ├── import_option_ticks.py    # Import Delta BTC option CSVs into DuckDB
+│   ├── build_clean_archives.py   # Build/fill Delta, Deribit, and 1m candle DuckDB archives
+│   ├── combined_options.py       # Query unified cross-venue DuckDB views
+│   ├── candle_straddle_backtest.py # Hybrid tick + 1m candle CLI backtester
+│   ├── audit_options_data.py     # Generate completeness_report.json across all archives
+│   └── test_delta_api.py         # Verify Delta India API connectivity
+├── docker-compose.yml
+├── docker-compose.prod.yml
+└── vercel.json
 ```
 
 ---
 
 ## API Reference
 
-All protected endpoints require a Bearer token in the `Authorization` header: `Authorization: Bearer <API_TOKEN>`.
+Protected endpoints require `Authorization: Bearer <API_TOKEN>` (read-only routes are open when unauthenticated; mutation/execution routes require operator auth):
 
-### Authentication & Users
-- `GET /api/session` — Validate operator or user session.
-- `GET /api/users` — List workspace users.
-- `POST /api/users` — Provision a new user account with personal access token.
-- `GET /api/users/me` — Retrieve current authenticated profile.
-
-### Markets & Options Data
-- `GET /api/markets` — Retrieve snapshot history.
-- `POST /api/markets/{symbol}` — Fetch and record current mark price from Delta Exchange.
-- `GET /api/markets/btc-options` — Paginated query across the 1-minute BTC options archive.
-- `GET /api/ws/{symbol}` — WebSocket stream for live ticker prices.
-
-### Strategies & Backtesting
-- `GET /api/strategies` — List registered strategies.
-- `POST /api/strategies` — Register a strategy configuration.
-- `GET /api/backtests` — View backtest history.
-- `POST /api/backtests` — Enqueue hourly signal simulation job.
-- `POST /api/backtests/btc-atm-straddle` — Enqueue BTC ATM short straddle backtest job.
-- `POST /api/backtests/btc-atm-straddle/summary` — Enqueue aggregate summary calculation.
-- `POST /api/backtests/btc-atm-straddle/sweep` — Run parameter sweep across date ranges.
-- `GET /api/backtests/jobs/{job_id}` — Query status and results of a Celery background task.
-- `GET /api/backtests/jobs/{job_id}/sweep-export` — Download compressed CSV sweep report.
-
-### Orders, Positions & Trades
-- `GET /api/orders` — Order history.
-- `POST /api/orders` — Place atomic paper order at current market price.
-- `GET /api/positions` — Active position ledger with net signed quantities.
-- `GET /api/trades` — Historical fill ledger.
+- `GET /health` — Service health probe.
+- `GET /api/auth/session` — Validate operator or read-only session.
+- `GET|PUT|DELETE /api/settings/delta` — Manage encrypted Delta Exchange India credentials.
+- `GET /api/backtests/completeness` — Archive totals and per-day coverage status (`ticks`, `hybrid`, `candles_1m`, `partial`).
+- `GET /api/backtests/btc-atm-straddle/dates` — Available Manual Backtest date bounds.
+- `POST /api/backtests/btc-atm-straddle` — Enqueue single/session straddle job.
+- `POST /api/backtests/btc-atm-straddle/summary` — Enqueue full Manual Backtest summary & ledger job (supports `fee_bps`, `slippage_points`, `rebalance_on_imbalance`).
+- `POST /api/backtests/btc-atm-straddle/sweep` — Enqueue SL/TP sweep with CSV export.
+- `GET /api/backtests/automation/dates` — Available Automation date bounds and `data_end_utc`.
+- `POST /api/backtests/automation/preview` — Preview slot/configuration count across date periods.
+- `POST /api/backtests/automation` — Enqueue multi-range Automation sweep (`date_ranges`, `fee_bps`, `slippage_points`).
+- `GET /api/backtests/automation/{batch_id}/runs` — Query ranked Automation run results.
+- `POST /api/backtests/automation/{batch_id}/export` — Enqueue CSV export for Automation results.
+- `GET /api/backtests/jobs/{job_id}` — Poll Celery task progress & result.
+- `GET /api/backtests/jobs/{job_id}/sweep-export` — Download compressed `.csv.gz` export.
 
 ---
 
-## Deployment Options
-
-### Option 1: Vercel Multi-Service Deployment
-
-This repository is configured for [Vercel Services](https://vercel.com/docs/services) using `vercel.json` at the root:
-
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "services": {
-    "backend": {
-      "root": "backend",
-      "framework": "fastapi",
-      "entrypoint": "app/main.py"
-    },
-    "frontend": {
-      "root": "frontend",
-      "framework": "vite",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "backend",
-          "format": "url",
-          "env": "BACKEND_URL"
-        }
-      ]
-    }
-  },
-  "rewrites": [
-    { "source": "/docs", "destination": { "service": "backend" } },
-    { "source": "/openapi.json", "destination": { "service": "backend" } },
-    { "source": "/health", "destination": { "service": "backend" } },
-    { "source": "/api/(.*)", "destination": { "service": "backend" } },
-    { "source": "/(.*)", "destination": { "service": "frontend" } }
-  ]
-}
-```
-
-#### Deploying to Vercel:
-1. Connect this repository to your Vercel project.
-2. Configure environment variables in the Vercel dashboard:
-   - `DATABASE_URL`: Serverless PostgreSQL connection string (e.g. Neon, Supabase, AWS RDS).
-   - `API_TOKEN`: Secret workspace operator token.
-   - `REDIS_URL`: Managed Redis instance (e.g. Upstash).
-3. Test locally using the Vercel CLI:
-   ```bash
-   vercel dev
-   ```
-
----
-
-### Option 2: Docker Compose (Self-Hosted)
-
-For full local development with bundled PostgreSQL, Redis, and Celery workers:
+## Running with Docker Compose
 
 1. **Bootstrap & Start**:
    ```bash
    ./scripts/setup.sh
    ```
-   *Creates `.env` with secure random secrets and starts all containers.*
-
-2. **Access the Terminal**:
-   - Web UI: [http://localhost:8080](http://localhost:8080)
+   Or rebuild services cleanly:
+   ```bash
+   docker compose up -d --build --remove-orphans
+   ```
+2. **Access the Application**:
+   - Web UI: [http://localhost:8080](http://localhost:8080) (**Manual Backtest** at `/`, **Automation** at `/automation`)
    - Interactive OpenAPI Docs: [http://localhost:8080/docs](http://localhost:8080/docs)
-   - Paste the `API_TOKEN` from `.env` in **Settings** to authorize requests.
-
+   - Click **Sign In** in the header and paste `API_TOKEN` from `.env` to run backtests, manage Delta Exchange credentials, or trigger sweeps.
 3. **Database Migrations**:
    ```bash
    ./scripts/migrate.sh
    ```
-
-4. **Historical Options Data Backfill (Optional)**:
+4. **Offline Data Audits & CLI Backtesting**:
    ```bash
-   docker compose up -d archive
-   docker compose logs -f archive
+   backend/.venv/bin/python scripts/audit_options_data.py
+   backend/.venv/bin/python scripts/combined_options.py
+   backend/.venv/bin/python scripts/build_clean_archives.py --fill-candle-gaps
+   backend/.venv/bin/python scripts/candle_straddle_backtest.py --start 2024-01-01 --end 2026-11-28
    ```
 
 ---
@@ -238,11 +189,8 @@ export DATABASE_URL="postgresql+asyncpg://algo:password@localhost:5432/algo"
 export API_TOKEN="your-dev-secret-token"
 export REDIS_URL="redis://localhost:6379/0"
 
-# Run tests & lint
 pytest
 ruff check .
-
-# Start development server
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -250,6 +198,7 @@ uvicorn app.main:app --reload --port 8000
 ```bash
 cd frontend
 npm install
+npm run build
 npm run dev
 ```
-The Vite development server runs on `http://localhost:5173` and automatically proxies `/api` requests to `BACKEND_URL` (defaults to `http://localhost:8000`).
+The Vite dev server runs on `http://localhost:5173` and proxies `/api` to `BACKEND_URL` (default `http://127.0.0.1:8000`).

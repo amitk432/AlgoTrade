@@ -1,34 +1,32 @@
-"""Rank every valid one-minute BTC straddle entry/exit pair on the available archive."""
+"""Rank minute-grid entry and exit times using the imported option ticks."""
 
 import argparse
 import asyncio
 import csv
 import gzip
 import heapq
-import os
-import sqlite3
 import sys
 from array import array
+from bisect import bisect_right
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from operator import itemgetter
 from pathlib import Path
-
-import httpx
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.backtesting.btc_straddle import BTC_PER_LOT, INR_PER_USD
 from app.core.exceptions import InsufficientHistory
-from app.services.option_archive_services import option_marks
+from app.services import option_ticks
+from app.services.tick_preflight import grid_windows, require_tick_coverage
 from app.strategies.btc_atm_straddle import (
     DEFAULT_MAX_EXIT_USD,
     EXPIRY,
     IST,
-    SPOT_SYMBOL,
-    atm_strike,
+    PremiumThreshold,
     exit_limit_points,
     exit_thresholds,
 )
@@ -46,81 +44,36 @@ def label(offset):
     return f"{hour:02d}:{minute:02d}"
 
 
-def index_archive(archive):
-    by_expiry = defaultdict(lambda: defaultdict(lambda: {"C": [], "P": []}))
-    with closing(
-        sqlite3.connect(f"{(archive / 'coverage.sqlite').as_uri()}?mode=ro", uri=True)
-    ) as db:
-        for symbol, start, stop, file in db.execute(
-            "select symbol, start, stop, file from windows where rows > 0 order by start"
-        ):
-            side, asset, strike, code = symbol.split("-")
-            if asset == "BTC":
-                by_expiry[code][Decimal(strike)][side].append((start, stop, file))
-    return by_expiry
-
-
-async def spot_opens(client, start, end, semaphore):
-    async with semaphore:
-        for attempt in range(5):
-            try:
-                response = await client.get(
-                    "history/candles",
-                    params={
-                        "symbol": SPOT_SYMBOL,
-                        "resolution": "1m",
-                        "start": start,
-                        "end": end - 1,
-                    },
-                )
-                response.raise_for_status()
-                return {
-                    int(bar["time"]): Decimal(str(bar["open"]))
-                    for bar in response.json()["result"]
-                }
-            except (httpx.HTTPError, ValueError, KeyError):
-                if attempt == 4:
-                    raise
-                await asyncio.sleep(2**attempt)
-
-
-def completed_exits(
-    credit,
-    closes,
-    first,
-    stop_loss=STOP_LOSS,
-    take_profit=TAKE_PROFIT,
-    max_exit_points=None,
-):
-    """Emit the P&L for each scheduled exit, carrying forward any SL/TP fill."""
-    stop, target = exit_thresholds(credit, stop_loss, take_profit, max_exit_points)
-    for offset in range(first, MINUTES):
-        mark = closes[offset]
-        if mark is None:
-            return
-        triggered = mark >= stop or mark <= target
-        fill = (
-            (stop if mark >= stop else target)
-            if triggered and max_exit_points is not None
-            else mark
-        )
-        pnl = float(credit - fill)
-        yield offset + 1, pnl
-        if triggered:
-            for exit_offset in range(offset + 2, MINUTES + 1):
-                yield exit_offset, pnl
-            return
-
-
 def expiry_timestamp(day):
     return int(datetime.combine(day, EXPIRY, IST).timestamp())
 
 
+def tick_exits(
+    opening, ticks, scheduled, stop_loss, take_profit, cap, observed_through
+):
+    credit = opening[0][1] + opening[1][1]
+    if credit <= 0:
+        return
+    stop_change = stop_loss.premium_change(credit) if isinstance(stop_loss, PremiumThreshold) else stop_loss
+    take_change = take_profit.premium_change(credit) if isinstance(take_profit, PremiumThreshold) else take_profit
+    stop, target = exit_thresholds(credit, stop_change, take_change, cap)
+    timed_quotes = (clock for clock in scheduled if clock <= observed_through)
+    for stamp, call, put in option_ticks.paired_quotes(opening, ticks, timed_quotes):
+        quote = call + put
+        if quote >= stop or quote <= target:
+            fill = (stop if quote >= stop else target) if cap is not None else quote
+            for clock, offset in scheduled.items():
+                if clock >= stamp:
+                    yield offset, float(credit - fill)
+            return
+        if stamp in scheduled:
+            yield scheduled[stamp], float(credit - quote)
+
+
 def replay_expiry(
+    store,
     expiry_day,
-    strikes,
-    spots,
-    archive,
+    last_trade,
     start_date,
     end_date,
     totals,
@@ -133,62 +86,55 @@ def replay_expiry(
     take_profit,
     max_exit_points,
 ):
-    end = expiry_timestamp(expiry_day)
-    start = end - MINUTES * 60
-    available = {}
-    for strike, sides in sorted(strikes.items()):
-        calls, puts = (
-            [(a, b, name) for a, b, name in sides[side] if a < end and b > start]
-            for side in ("C", "P")
-        )
-        if calls and puts:
-            available[strike] = calls, puts
-    loaded = {}
+    end = option_ticks.utc_time(expiry_timestamp(expiry_day))
+    start = end - timedelta(days=1)
+    if start >= last_trade:
+        return
+    scheduled = {
+        start + timedelta(minutes=offset): offset for offset in sorted(exit_offsets)
+    }
+    last_exit = max(scheduled)
+    tick_rows = option_ticks.events(
+        store,
+        expiry_day,
+        start - option_ticks.FRESHNESS - timedelta(microseconds=1),
+        min(last_exit, last_trade),
+    )
+    by_symbol = defaultdict(list)
+    for event in tick_rows:
+        by_symbol[event[1]].append(event)
+    latest = {}
+    cursor = 0
+    timestamp = itemgetter(0)
     for entry_offset in entry_offsets:
-        stamp = start + entry_offset * 60
+        stamp = start + timedelta(minutes=entry_offset)
         entry_day = expiry_day - timedelta(days=EXPIRY_MINUTE + entry_offset < MINUTES)
-        spot = spots.get(stamp)
-        if (
-            not start_date <= entry_day <= end_date
-            or spot is None
-            or not spot.is_finite()
-            or spot <= 0
+        if not start_date <= entry_day <= end_date or stamp >= min(
+            last_exit, last_trade
         ):
             continue
-
-        strike = atm_strike(
-            (
-                strike
-                for strike, sides in available.items()
-                if all(any(a <= stamp < b for a, b, _ in windows) for windows in sides)
+        while cursor < len(tick_rows) and tick_rows[cursor][0] <= stamp:
+            clock, symbol, price = tick_rows[cursor]
+            latest[symbol] = (clock, price)
+            cursor += 1
+        chosen = option_ticks.select_pair(latest, stamp)
+        if chosen is None:
+            continue
+        _, _, opening = chosen
+        histories = (by_symbol[symbol] for symbol, _, _ in opening)
+        ticks = heapq.merge(
+            *(
+                history[bisect_right(history, stamp, key=timestamp) :]
+                for history in histories
             ),
-            spot,
+            key=timestamp,
         )
-        if strike is None:
-            continue
-        if strike not in loaded:
-            call, put = (
-                option_marks([name for _, _, name in windows], start, end, root=archive)
-                for windows in available[strike]
-            )
-            closes = [None] * MINUTES
-            for ts in call.keys() & put.keys():
-                closes[(ts - start) // 60] = call[ts][1] + put[ts][1]
-            loaded[strike] = call, put, closes
-        call, put, closes = loaded[strike]
-        if stamp not in call or stamp not in put:
-            continue
-        credit = call[stamp][0] + put[stamp][0]
-        if credit <= 0:
-            continue
-        if closes[entry_offset] is not None:
-            traded_dates.add(entry_day)
+        exits = {clock: offset for clock, offset in scheduled.items() if clock > stamp}
         row = entry_offset * (MINUTES + 1)
-        for exit_offset, pnl in completed_exits(
-            credit, closes, entry_offset, stop_loss, take_profit, max_exit_points
+        for exit_offset, pnl in tick_exits(
+            opening, ticks, exits, stop_loss, take_profit, max_exit_points, last_trade
         ):
-            if exit_offset not in exit_offsets:
-                continue
+            traded_dates.add(entry_day)
             key = row + exit_offset
             totals[key] += pnl
             counts[key] += 1
@@ -207,6 +153,12 @@ def clock_grid(first, last, step):
     }
 
 
+def threshold_summary(name, threshold):
+    if isinstance(threshold, PremiumThreshold):
+        return {name: threshold.model_dump(mode="json")}
+    return {f"{name}_points": str(threshold)}
+
+
 async def run(
     archive,
     start,
@@ -222,7 +174,6 @@ async def run(
     entry_to="23:59",
     exit_from="00:00",
     exit_to="23:59",
-    base_url=None,
     progress=print,
 ):
     entry_offsets = sorted(clock_grid(entry_from, entry_to, step))
@@ -236,26 +187,11 @@ async def run(
         raise InsufficientHistory(
             "No valid time pairs. Choose an exit after entry and no later than expiry."
         )
-    index = index_archive(archive)
-    now = datetime.now(IST)
-    days = []
-    for offset in range((end - start).days + 2):
-        day = start + timedelta(days=offset)
-        close = expiry_timestamp(day)
-        open_at = close - MINUTES * 60
-        strikes = index.get(day.strftime("%d%m%y"), {})
-        if open_at < now.timestamp() and any(
-            first < close and last > open_at
-            for sides in strikes.values()
-            for windows in sides.values()
-            for first, last, _ in windows
-        ):
-            days.append(day)
-    if not days:
-        raise InsufficientHistory(
-            "No indexed expiries overlap the requested entry dates."
-        )
-    progress(f"Indexed {len(days)} expiry windows")
+    require_tick_coverage(
+        grid_windows(start, end, entry_offsets, exit_offsets),
+        root=archive,
+        progress=progress,
+    )
     size = MINUTES * (MINUTES + 1)
     totals, counts, wins = (
         array("d", [0]) * size,
@@ -264,24 +200,24 @@ async def run(
     )
     traded_dates = set()
     max_exit_points = exit_limit_points(lot_size, max_exit_usd)
-    semaphore = asyncio.Semaphore(6)
-    base = base_url or os.environ.get("DELTA_URL", "https://api.india.delta.exchange")
-    async with httpx.AsyncClient(
-        base_url=base.rstrip("/") + "/v2/", timeout=20
-    ) as client:
-        pending = []
-        for day in days:
-            close = expiry_timestamp(day)
-            pending.append(
-                asyncio.create_task(spot_opens(client, close - 86400, close, semaphore))
+    with closing(option_ticks.connect(archive)) as store:
+        last_trade = option_ticks.replay_end(store)
+        days = [
+            row[0]
+            for row in store.execute(
+                "SELECT DISTINCT expiry FROM contracts WHERE expiry BETWEEN ? AND ? ORDER BY expiry",
+                [start, end + timedelta(days=1)],
+            ).fetchall()
+        ]
+        if not days:
+            raise InsufficientHistory(
+                "No imported BTC option expiries overlap these dates."
             )
-        for number, (day, task) in enumerate(zip(days, pending), 1):
-            spots = await task
+        for number, day in enumerate(days, 1):
             replay_expiry(
+                store,
                 day,
-                index[day.strftime("%d%m%y")],
-                spots,
-                archive,
+                last_trade,
                 start,
                 end,
                 totals,
@@ -345,8 +281,8 @@ async def run(
     return {
         "lot_size": lot_size,
         "max_exit_usd": str(max_exit_usd) if max_exit_usd is not None else None,
-        "stop_loss_points": str(stop_loss),
-        "take_profit_points": str(take_profit),
+        **threshold_summary("stop_loss", stop_loss),
+        **threshold_summary("take_profit", take_profit),
         "step": step,
         "start_date": start.isoformat(),
         "end_date": end.isoformat(),
@@ -364,7 +300,7 @@ def main():
     parser.add_argument(
         "--archive",
         type=Path,
-        default=Path(__file__).resolve().parents[2] / "btc-options-1m",
+        default=Path(__file__).resolve().parents[2] / "options-data",
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--start", type=date.fromisoformat, default=START_DATE)

@@ -1,7 +1,21 @@
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        const theme = localStorage.getItem("delta-theme");
+        document.documentElement.dataset.theme = theme === "dark" || theme === "light" || theme === "system" ? theme : "dark";
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+      const choice = document.documentElement.dataset.theme;
+      document.documentElement.dataset.color = choice === "system"
+        ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+        : choice;
+    </script>
     <title>Delta Research Terminal</title>
   </head>
   <body>

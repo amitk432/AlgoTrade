@@ -1,25 +1,39 @@
 {
   "version": 1,
   "project": {
-    "name": "frontend",
-    "productType": null,
-    "stack": []
+    "name": "Delta Research Terminal",
+    "productType": "Options research and paper trading terminal",
+    "stack": [
+      "React",
+      "TypeScript",
+      "Vite"
+    ]
   },
   "sources": {
-    "tokens": [],
+    "tokens": [
+      "src/style.css"
+    ],
     "components": [],
     "assets": [],
     "instructions": []
   },
   "design": {
-    "colorMode": "unknown",
-    "colors": {},
-    "typography": {},
+    "colorMode": "System, Light, Dark",
+    "colors": {
+      "accent": "#2a55d0",
+      "lightCanvas": "#f5f6f8",
+      "darkCanvas": "#0d1015",
+      "darkAccent": "#82a5ff"
+    },
+    "typography": {
+      "interface": "Inter",
+      "numeric": "System monospace / tabular numerals"
+    },
     "spacing": {},
     "radius": {},
     "shadows": {},
     "motion": {},
-    "density": "unknown"
+    "density": "Compact research workspace"
   },
   "components": {
     "installed": [],
@@ -30,7 +44,16 @@
     "must": [],
     "avoid": []
   },
-  "decisions": [],
+  "decisions": [
+    {
+      "name": "Research workstation",
+      "reason": "Keep replay controls and real data tables prominent. Use a compact navigation rail with a mobile drawer and keyboard page search. Chart-led and editorial directions gave the main workflows less space."
+    },
+    {
+      "name": "Full-width straddle replay",
+      "reason": "Put replay settings above results to give capital and trade outcomes room. Display one currency at a time, with INR selected by default."
+    }
+  ],
   "evidence": [],
   "generatedAt": "2026-11-18T06:49:09.021Z"
 }

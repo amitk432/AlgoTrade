@@ -1,11 +1,8 @@
-import { displayDate } from "./backtestDate";
+import { displayDate, displayMonthYear } from "./backtestDate";
 import {
   Area,
   AreaChart,
-  Bar,
-  BarChart,
   CartesianGrid,
-  Cell,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -13,13 +10,8 @@ import {
   YAxis,
 } from "recharts";
 import type { StraddleSummary } from "../../api/backtestApi";
-
 import { useBacktestCurrency } from "./BacktestCurrency";
-const compact = new Intl.NumberFormat("en-IN", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-const percent = (v: number) => v.toFixed(1) + "%";
+import { scheduledExitTotals } from "./scheduledExitTotals";
 
 export function RunAnalytics({
   result,
@@ -28,202 +20,218 @@ export function RunAnalytics({
   result: StraddleSummary;
   inputs?: FormData;
 }) {
-  const { both, usd, inrFromUsd } = useBacktestCurrency();
+  const { currency, fromInr, fromUsd, compactInr } = useBacktestCurrency();
   const trades = result.trades ?? [];
   if (!trades.length) return null;
-  let cumulative = 0;
-  const data = trades.map((t) => {
-    const daily = Number(t.gross_pnl_inr);
-    cumulative =
-      t.cumulative_pnl_inr != null
-        ? Number(t.cumulative_pnl_inr)
-        : cumulative + daily;
-    return {
-      date: displayDate(t.date),
-      daily,
-      cumulative: Math.round(cumulative * 100) / 100,
+
+  const hasCosts = result.net_pnl_inr != null;
+  const scheduled = scheduledExitTotals(trades);
+  const exitClock = String(inputs?.get("exit_time") ?? "");
+  const scheduledLabel = !exitClock || exitClock === "17:30" ? "Expiry" : "Scheduled";
+
+  let cumulativeGross = 0;
+  let cumulativeNet = 0;
+  const dailyTotals = new Map<string, { date: string; daily: number; cumulative: number; cumulativeNet: number }>();
+  const monthlyTotals = new Map<string, { month: string; label: string; gross: number; net: number; trades: number; wins: number }>();
+
+  for (const trade of trades) {
+    const gross = Number(trade.gross_pnl_inr);
+    const net = Number(trade.net_pnl_inr ?? trade.gross_pnl_inr);
+    cumulativeGross = trade.cumulative_pnl_inr != null ? Number(trade.cumulative_pnl_inr) : cumulativeGross + gross;
+    cumulativeNet = trade.cumulative_net_pnl_inr != null ? Number(trade.cumulative_net_pnl_inr) : cumulativeNet + net;
+    dailyTotals.set(trade.date, {
+      date: displayDate(trade.date),
+      daily: (dailyTotals.get(trade.date)?.daily ?? 0) + (hasCosts ? net : gross),
+      cumulative: Math.round(cumulativeGross * 100) / 100,
+      cumulativeNet: Math.round(cumulativeNet * 100) / 100,
+    });
+
+    const ym = trade.date.slice(0, 7);
+    const prev = monthlyTotals.get(ym) ?? {
+      month: ym,
+      label: displayMonthYear(ym),
+      gross: 0,
+      net: 0,
+      trades: 0,
+      wins: 0,
     };
-  });
+    prev.gross += gross;
+    prev.net += net;
+    prev.trades += 1;
+    if ((hasCosts ? net : gross) > 0) prev.wins += 1;
+    monthlyTotals.set(ym, prev);
+  }
+
+  const data = Array.from(dailyTotals.values());
+  const months = Array.from(monthlyTotals.values());
   const premiumTotals = trades.reduce(
     (total, trade) => ({
-      entry:
-        total.entry +
-        Number(trade.ce.entry_price) +
-        Number(trade.pe.entry_price),
-      exit:
-        total.exit + Number(trade.ce.exit_price) + Number(trade.pe.exit_price),
+      entry: total.entry + Number(trade.ce.entry_price) + Number(trade.pe.entry_price),
+      exit: total.exit + Number(trade.ce.exit_price) + Number(trade.pe.exit_price),
     }),
     { entry: 0, exit: 0 },
   );
-  const wins = data.filter((t) => t.daily > 0).length;
-  const losses = data.filter((t) => t.daily < 0).length;
+
+  const wins = trades.filter((t) => Number(t.net_pnl_inr ?? t.gross_pnl_inr) > 0).length;
+  const losses = trades.filter((t) => Number(t.net_pnl_inr ?? t.gross_pnl_inr) < 0).length;
   const best = data.reduce((a, b) => (a.daily >= b.daily ? a : b));
   const worst = data.reduce((a, b) => (a.daily <= b.daily ? a : b));
-  const grossProfit = Number(result.gross_profit_inr),
-    grossLoss = Number(result.gross_loss_inr);
+  const grossProfit = Number(result.gross_profit_inr);
+  const grossLoss = Number(result.gross_loss_inr);
   const minutes = trades.reduce(
-    (sum, t) =>
-      sum +
-      (t.holding_minutes ??
-        (Date.parse(t.ce.exit_ist) - Date.parse(t.ce.entry_ist)) / 60000),
+    (sum, t) => sum + (t.holding_minutes ?? (Date.parse(t.ce.exit_ist) - Date.parse(t.ce.entry_ist)) / 60000),
     0,
   );
-  const metrics = [
-    [
-      "Completed straddles",
-      String(trades.length),
-      String(trades.length * 2) + " option legs",
-    ],
-    [
-      "Winning / losing",
-      wins + " / " + losses,
-      trades.length - wins - losses + " breakeven",
-    ],
-    [
-      "Win rate",
-      percent((100 * wins) / trades.length),
-      "Of completed straddles",
-    ],
+  const netOrGross = Number(result.net_pnl_inr ?? result.gross_pnl_inr);
+
+  const metrics: [string, string, string, string?][] = [
     [
       "Lots per leg",
       String(inputs?.get("lot_size") ?? "—"),
-      "Fixed position size",
+      inputs?.get("lot_size") ? `${(Number(inputs.get("lot_size")) / 1000).toFixed(3)} BTC per leg` : "Position size",
     ],
     [
-      "Test duration",
-      result.requested_sessions + " days",
-      String(result.requested_sessions - trades.length) + " skipped",
+      "Selected sessions",
+      `${result.requested_sessions} days`,
+      `${result.requested_sessions - result.traded_sessions} skipped`,
     ],
     [
       "Average holding time",
-      Math.round(minutes / trades.length) + " min",
+      `${Math.round(Number(result.average_holding_minutes ?? minutes / trades.length))} min`,
       "Entry to exit",
     ],
     [
-      "Average trade",
-      both(Number(result.gross_pnl_inr) / trades.length),
-      "Gross P&L per straddle",
+      "Expectancy per trade",
+      fromInr(netOrGross / trades.length, true),
+      hasCosts ? "Net P&L per straddle" : "Gross P&L per straddle",
     ],
     [
       "Profit factor",
       grossLoss ? (grossProfit / grossLoss).toFixed(2) : "—",
       grossLoss ? "Gross profit ÷ gross loss" : "No losing trades",
     ],
-    ["Best day", both(best.daily), best.date],
-    ["Worst day", both(worst.daily), worst.date],
-    ["Gross profit", both(grossProfit), "Winning straddles"],
-    ["Gross loss", both(grossLoss), "Losing straddles"],
+    [
+      "Sharpe ratio (ann.)",
+      result.sharpe_ratio != null ? result.sharpe_ratio.toFixed(2) : "—",
+      "Daily return over capital",
+    ],
+    [
+      "Win / loss streaks",
+      `${result.max_consecutive_wins ?? 0}W / ${result.max_consecutive_losses ?? 0}L`,
+      "Max consecutive runs",
+    ],
+    ["Best day", fromInr(best.daily, true), best.date],
+    ["Worst day", fromInr(worst.daily, true), worst.date],
+    ["Gross profit", fromInr(grossProfit), "Winning straddles"],
+    ["Gross loss", fromInr(grossLoss), "Losing straddles"],
   ];
-  const axes = (
-    <>
-      <CartesianGrid stroke="var(--border)" vertical={false} />
-      <XAxis
-        dataKey="date"
-        minTickGap={32}
-        tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-      />
-      <YAxis
-        tickFormatter={(v) => compact.format(v)}
-        width={52}
-        tick={{ fill: "var(--text-muted)", fontSize: 11 }}
-      />
-      <Tooltip
-        formatter={(v) => both(Number(v))}
-        contentStyle={{
-          background: "var(--surface)",
-          borderColor: "var(--border)",
-        }}
-      />
-      <ReferenceLine y={0} stroke="var(--text-muted)" />
-    </>
+
+  if (hasCosts && result.total_costs_inr != null) {
+    metrics.push([
+      "Fees & slippage",
+      fromInr(Number(result.total_costs_inr)),
+      `${result.fee_bps ?? 0} bps · ${result.slippage_points ?? 0} pts`,
+    ]);
+  }
+  if (result.average_strike != null && result.average_spot_at_entry_usd != null) {
+    metrics.push(
+      ["Average strike", fromUsd(Number(result.average_strike)), "ATM option strike"],
+      ["Average BTC spot", fromUsd(Number(result.average_spot_at_entry_usd)), "Index & parity spot"],
+    );
+  }
+  metrics.push(
+    ["Avg combined entry premium", fromUsd(premiumTotals.entry / trades.length), "Per BTC"],
+    ["Avg combined exit premium", fromUsd(premiumTotals.exit / trades.length), "Per BTC"],
   );
+
+  const outcomes: [string, string | number, string?, string?][] = [
+    ["Winning trades", wins, `${((100 * wins) / trades.length).toFixed(1)}% hit rate`, "gain"],
+    ["Losing trades", losses, fromInr(-grossLoss), "loss"],
+    ["Stop loss hits", result.stop_loss_exits ?? trades.filter((t) => t.exit_reason === "stop_loss").length],
+    ["Take profit hits", result.take_profit_exits ?? trades.filter((t) => t.exit_reason === "take_profit").length],
+    [`${scheduledLabel} exits · profit`, fromInr(scheduled.profit.cents / 100, true),
+      `${scheduled.profit.count} winning`, scheduled.profit.count ? "gain" : undefined],
+    [`${scheduledLabel} exits · loss`, fromInr(scheduled.loss.cents / 100, true),
+      `${scheduled.loss.count} losing`, scheduled.loss.count ? "loss" : undefined],
+    [`${scheduledLabel} exits · total`, scheduled.profit.count + scheduled.loss.count + scheduled.breakeven,
+      `${scheduled.breakeven} breakeven`],
+    ["Breakeven trades", trades.length - wins - losses],
+  ];
+
   return (
     <>
-      <p className="run-dates">
-        {displayDate(String(inputs?.get("start_date") ?? trades[0].date))} –{" "}
-        {displayDate(
-          String(inputs?.get("end_date") ?? trades[trades.length - 1].date),
-        )}{" "}
-        ·{" "}
-        {String(
-          inputs?.get("entry_time") ?? trades[0].ce.entry_ist.slice(11, 16),
-        )}{" "}
-        IST entry
-      </p>
-      <dl className="analysis-stats">
-        {metrics.map(([label, value, note]) => (
-          <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
-            <small>{note}</small>
-          </div>
-        ))}
-      </dl>
-      <dl
-        className="premium-summary"
-        aria-label="Average combined premiums per BTC"
-      >
-        {(
-          [
-            ["Average combined entry premium", premiumTotals.entry],
-            ["Average combined exit premium", premiumTotals.exit],
-          ] as const
-        ).map(([label, total]) => {
-          const average = total / trades.length;
-          return (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>
-                {usd(average)}{" "}
-                <span className="secondary-amount">
-                  {inrFromUsd(average)} per BTC
-                </span>
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-      <div className="replay-charts">
+      <div className="replay-analysis">
         <figure>
-          <figcaption>Cumulative gross P&amp;L (₹)</figcaption>
-          <ResponsiveContainer width="100%" height={220}>
+          <figcaption>Cumulative {hasCosts ? "net & gross" : "gross"} P&amp;L ({currency})</figcaption>
+          <ResponsiveContainer width="100%" height={240}>
             <AreaChart data={data} accessibilityLayer>
-              {axes}
-              <Area
-                name="Cumulative P&L"
-                type="linear"
-                dataKey="cumulative"
-                stroke="var(--accent)"
-                fill="var(--accent)"
-                fillOpacity={0.12}
-                dot={data.length < 20}
-                isAnimationActive={false}
+              <CartesianGrid stroke="var(--border)" vertical={false} />
+              <XAxis dataKey="date" minTickGap={32} tick={{ fill: "var(--muted)", fontSize: 11 }} />
+              <YAxis tickFormatter={compactInr} width={68} tick={{ fill: "var(--muted)", fontSize: 11 }} />
+              <Tooltip
+                formatter={(v, label) => [fromInr(Number(v), true), label]}
+                contentStyle={{ background: "var(--surface)", color: "var(--text)", borderColor: "var(--border)", borderRadius: "6px" }}
               />
+              <ReferenceLine y={0} stroke="var(--muted)" strokeDasharray="3 3" />
+              <Area name="Gross P&L" type="linear" dataKey="cumulative" stroke="var(--accent)"
+                fill="var(--accent)" fillOpacity={hasCosts ? 0.04 : 0.12} dot={data.length < 20} isAnimationActive={false} />
+              {hasCosts && (
+                <Area name="Net P&L" type="linear" dataKey="cumulativeNet" stroke="var(--gain)"
+                  fill="var(--gain)" fillOpacity={0.14} dot={data.length < 20} isAnimationActive={false} />
+              )}
             </AreaChart>
           </ResponsiveContainer>
         </figure>
-        <figure>
-          <figcaption>Daily gross P&amp;L (₹)</figcaption>
-          <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={data} accessibilityLayer>
-              {axes}
-              <Bar
-                name="Daily P&L"
-                dataKey="daily"
-                maxBarSize={48}
-                isAnimationActive={false}
-              >
-                {data.map((t) => (
-                  <Cell
-                    key={t.date}
-                    fill={t.daily < 0 ? "var(--loss)" : "var(--accent)"}
-                  />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </figure>
+        <section aria-labelledby="replay-outcomes-heading">
+          <h3 id="replay-outcomes-heading">Trade outcomes</h3>
+          <dl className="stats replay-outcomes">
+            {outcomes.map(([label, value, note, tone]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd className={tone}>{value}{note && <small>{note}</small>}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
       </div>
+
+      {months.length > 1 && (
+        <section aria-labelledby="monthly-heading">
+          <div className="monthly-head">
+            <h3 id="monthly-heading">Monthly performance ({months.length} months)</h3>
+            <span className="hint">{hasCosts ? "Net P&L shown" : "Gross P&L shown"}</span>
+          </div>
+          <div className="monthly-grid">
+            {months.map((m) => {
+              const pnl = hasCosts ? m.net : m.gross;
+              return (
+                <div key={m.month} className="month-card">
+                  <div className="month-top">
+                    <span>{m.label}</span>
+                    <small>{m.trades} trades · {Math.round((100 * m.wins) / m.trades)}%</small>
+                  </div>
+                  <strong className={pnl > 0 ? "gain" : pnl < 0 ? "loss" : ""}>{fromInr(pnl, true)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <details className="disclosure">
+        <summary>All statistics
+          <span className="hint"> · {displayDate(String(inputs?.get("start_date") ?? trades[0].date))} – {displayDate(
+            String(inputs?.get("end_date") ?? trades[trades.length - 1].date))}, {String(
+            inputs?.get("entry_time") ?? trades[0].ce.entry_ist.slice(11, 16))} IST entry</span></summary>
+        <dl className="stats">
+          {metrics.map(([label, value, note, tone]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className={tone}>{value}<small>{note}</small></dd>
+            </div>
+          ))}
+        </dl>
+      </details>
     </>
   );
 }

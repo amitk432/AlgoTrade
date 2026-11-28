@@ -1,0 +1,403 @@
+import { type FormEvent, useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getAuthProviders, getGoogleAuthorizeUrl } from "../api/authApi";
+import {
+  changePassword,
+  getProfile,
+  removeProfileDeltaKey,
+  removeProfileOperatorToken,
+  saveProfileDeltaKey,
+  saveProfileOperatorToken,
+  unlinkGoogleAccount,
+  updateProfile,
+} from "../api/profileApi";
+import { PremiumField } from "../components/forms/PremiumField";
+import { profileThresholds } from "../components/forms/premiumThresholds";
+import { CustomSelect } from "../components/ui/CustomSelect";
+import { Icon } from "../components/ui/Icon";
+import { DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+
+const TIMEZONES = [
+  { value: "Asia/Kolkata", label: "Asia/Kolkata (IST, UTC+5:30)" },
+  { value: "UTC", label: "UTC" },
+  { value: "America/New_York", label: "America/New_York (EST/EDT)" },
+  { value: "Europe/London", label: "Europe/London (GMT/BST)" },
+  { value: "Asia/Singapore", label: "Asia/Singapore (SGT, UTC+8)" },
+];
+
+const CURRENCY_OPTS = [
+  { value: "USD", label: "USD ($)" },
+  { value: "INR", label: "INR (₹)" },
+];
+
+export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
+  const qc = useQueryClient();
+  const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
+  const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
+
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState("");
+  const [timezone, setTimezone] = useState("Asia/Kolkata");
+  const [currency, setCurrency] = useState<"INR" | "USD">("USD");
+  const [lotSize, setLotSize] = useState("100");
+  const [capitalUsd, setCapitalUsd] = useState("100");
+  const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
+  const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
+
+  const [apiKey, setApiKey] = useState("");
+  const [apiSecret, setApiSecret] = useState("");
+  const [opToken, setOpToken] = useState("");
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+
+  const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!profile.data) return;
+    setName(profile.data.name || "");
+    setPhone(profile.data.phone || "");
+    setAvatarUrl(profile.data.avatar_url || "");
+    setTimezone(profile.data.timezone || "Asia/Kolkata");
+    setCurrency(profile.data.preferred_currency || "USD");
+    setLotSize(String(profile.data.default_lot_size ?? 100));
+    setCapitalUsd(profile.data.default_capital_usd || "100");
+    const defaults = profileThresholds(profile.data);
+    setStopLoss(defaults.stop_loss);
+    setTakeProfit(defaults.take_profit);
+  }, [profile.data]);
+
+  function refreshAll() {
+    void qc.invalidateQueries({ queryKey: ["user-profile"] });
+    void qc.invalidateQueries({ queryKey: ["session-status"] });
+    onProfileUpdated?.();
+  }
+
+  const saveDetails = useMutation({
+    mutationFn: () =>
+      updateProfile({
+        name,
+        phone: phone.trim() || null,
+        avatar_url: avatarUrl.trim() || null,
+        timezone,
+        preferred_currency: currency,
+        default_lot_size: Number(lotSize) || 100,
+        default_capital_usd: capitalUsd,
+        default_stop_loss: stopLoss,
+        default_take_profit: takeProfit,
+      }),
+    onSuccess: () => {
+      setMsg({ kind: "success", text: "Profile & default strategy settings saved." });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not update profile.") }),
+  });
+
+  const saveDelta = useMutation({
+    mutationFn: () => saveProfileDeltaKey({ api_key: apiKey, api_secret: apiSecret }),
+    onSuccess: () => {
+      setApiKey("");
+      setApiSecret("");
+      setMsg({ kind: "success", text: "Delta Exchange India key verified and saved securely." });
+      void qc.invalidateQueries({ queryKey: ["portfolio-overview"] });
+      void qc.invalidateQueries({ queryKey: ["portfolio-active"] });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Delta rejected the API key.") }),
+  });
+
+  const removeDelta = useMutation({
+    mutationFn: removeProfileDeltaKey,
+    onSuccess: () => {
+      setMsg({ kind: "success", text: "Delta Exchange India key removed from your profile." });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not remove Delta key.") }),
+  });
+
+  const saveOp = useMutation({
+    mutationFn: () => saveProfileOperatorToken(opToken),
+    onSuccess: () => {
+      setOpToken("");
+      setMsg({ kind: "success", text: "Workspace operator token verified and attached to your profile." });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Invalid workspace operator token.") }),
+  });
+
+  const removeOp = useMutation({
+    mutationFn: removeProfileOperatorToken,
+    onSuccess: () => {
+      setMsg({ kind: "success", text: "Operator token detached from your profile." });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not detach operator token.") }),
+  });
+
+  const savePw = useMutation({
+    mutationFn: () => changePassword({ current_password: curPw || undefined, new_password: newPw }),
+    onSuccess: () => {
+      setCurPw("");
+      setNewPw("");
+      setMsg({ kind: "success", text: "Password updated successfully." });
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not update password.") }),
+  });
+
+  async function handleLinkGoogle() {
+    try {
+      const { url } = await getGoogleAuthorizeUrl(`${window.location.origin}/auth/google/callback`, "link");
+      window.location.assign(url);
+    } catch (err) {
+      setMsg({ kind: "error", text: requestError(err, "Google OAuth is not configured in .env yet.") });
+    }
+  }
+
+  async function handleUnlinkGoogle() {
+    try {
+      await unlinkGoogleAccount();
+      setMsg({ kind: "success", text: "Google account unlinked." });
+      refreshAll();
+    } catch (err) {
+      setMsg({ kind: "error", text: requestError(err, "Could not unlink Google account.") });
+    }
+  }
+
+  if (profile.isPending) {
+    return <DataState kind="loading" title="Loading profile & API vault…" />;
+  }
+  const p = profile.data;
+  const isVirtualOperator = p?.id === 0;
+
+  return (
+    <div className="stack">
+      <div className="mode-bar">
+        <div>
+          <h1>Profile &amp; Exchange Credentials</h1>
+          <p className="hint">
+            Manage personal trading defaults, encrypted Delta Exchange India API credentials, Google linking, and optional operator access.
+          </p>
+        </div>
+        <div className="summary-meta">
+          <span className={p?.delta_configured ? "pill pill-gain" : "pill"}>
+            {p?.delta_configured ? `Delta Connected · ${p.delta_key_hint}` : "Delta Key Missing"}
+          </span>
+          <span className={p?.operator_valid ? "pill pill-gain" : "pill"}>
+            {p?.operator_valid ? "Operator Active" : "Standard User"}
+          </span>
+        </div>
+      </div>
+
+      {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+
+      <div className="profile-grid">
+        <section className="panel">
+          <SectionHeading
+            title="Account &amp; Trading Defaults"
+            description={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Pre-fills backtesting currency, position size, and contact info."}
+          />
+          <form
+            className="form"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              saveDetails.mutate();
+            }}
+          >
+            <div className="fields">
+              <label>
+                Full Name
+                <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
+              </label>
+              <label>
+                Email Address
+                <input type="email" value={p?.email ?? "Headless Operator"} disabled />
+              </label>
+              <label>
+                Contact Phone (Profile)
+                <input type="text" value={phone} disabled={isVirtualOperator} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98..." />
+              </label>
+              <label>
+                Avatar URL
+                <input type="url" value={avatarUrl} disabled={isVirtualOperator} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://..." />
+              </label>
+            </div>
+
+            <div className="fields">
+              <label>
+                Timezone
+                <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
+              </label>
+              <label>
+                Preferred Display Currency
+                <CustomSelect ariaLabel="Preferred Currency" value={currency} options={CURRENCY_OPTS} onChange={(v) => setCurrency(v as "INR" | "USD")} />
+              </label>
+              <label>
+                Default Lot Size
+                <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
+              </label>
+              <label>
+                Default Capital (USD)
+                <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
+              </label>
+            </div>
+            <div className="premium-fields">
+              <PremiumField label="Default Stop Loss" threshold={stopLoss} onChange={setStopLoss} disabled={isVirtualOperator} />
+              <PremiumField label="Default Take Profit" threshold={takeProfit} onChange={setTakeProfit} disabled={isVirtualOperator} takeProfit />
+            </div>
+
+            {!isVirtualOperator && (
+              <div className="actions end">
+                <button type="submit" disabled={saveDetails.isPending}>
+                  {saveDetails.isPending ? "Saving…" : "Save Profile & Defaults"}
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+
+        <section className="panel">
+          <SectionHeading
+            title="Delta Exchange India API Key"
+            description="Encrypted per user in PostgreSQL. Powers Portfolio Overview, Active Trades, History & Live Orders (api.india.delta.exchange)."
+          />
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveDelta.mutate();
+            }}
+          >
+            <label>
+              API Key
+              <input
+                type="password"
+                required
+                autoComplete="off"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={p?.delta_key_hint ? `Current: ${p.delta_key_hint} (paste new key to replace)` : "Paste Delta India API key"}
+              />
+            </label>
+            <label>
+              API Secret
+              <input
+                type="password"
+                required
+                autoComplete="off"
+                value={apiSecret}
+                onChange={(e) => setApiSecret(e.target.value)}
+                placeholder="Paste Delta India API secret"
+              />
+            </label>
+            <div className="actions">
+              <button type="submit" disabled={saveDelta.isPending}>
+                <Icon name="key" width="15" height="15" /> {saveDelta.isPending ? "Verifying with Delta…" : p?.delta_configured ? "Verify & Replace Key" : "Verify & Save Key"}
+              </button>
+              {p?.delta_configured && (
+                <button type="button" className="danger" disabled={removeDelta.isPending} onClick={() => removeDelta.mutate()}>
+                  Remove Key
+                </button>
+              )}
+            </div>
+          </form>
+        </section>
+
+        <section className="panel">
+          <SectionHeading
+            title="Workspace Operator Token"
+            description="Optional admin token (API_TOKEN in .env) stored encrypted in your profile for elevated operator access."
+          />
+          {isVirtualOperator ? (
+            <Notice kind="info">You are currently authenticated directly via the headless Workspace Operator Token.</Notice>
+          ) : (
+            <form
+              className="form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveOp.mutate();
+              }}
+            >
+              <label>
+                Operator Token
+                <input
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={opToken}
+                  onChange={(e) => setOpToken(e.target.value)}
+                  placeholder={p?.operator_valid ? "Operator token attached (enter to update)" : "Paste API_TOKEN"}
+                />
+              </label>
+              <div className="actions">
+                <button type="submit" disabled={saveOp.isPending}>
+                  {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Add Operator Token"}
+                </button>
+                {p?.operator_configured && (
+                  <button type="button" className="danger" disabled={removeOp.isPending} onClick={() => removeOp.mutate()}>
+                    Remove Operator Token
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </section>
+
+        {!isVirtualOperator && (
+          <section className="panel">
+            <SectionHeading
+              title="Sign-In Methods &amp; Password"
+              description="Manage your email password and Google OAuth account connection."
+            />
+            <div className="stack">
+              <div className="actions spread">
+                <div>
+                  <strong>Google Account</strong>
+                  <p className="hint">
+                    {p?.google_linked
+                      ? "Linked for one-click sign-in."
+                      : providers.data?.enabled
+                        ? "Not linked yet."
+                        : "Ready once GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET are added in .env."}
+                  </p>
+                </div>
+                {p?.google_linked ? (
+                  <button type="button" className="secondary" onClick={() => void handleUnlinkGoogle()}>
+                    Unlink Google
+                  </button>
+                ) : (
+                  <button type="button" className="secondary" onClick={() => void handleLinkGoogle()}>
+                    Link Google
+                  </button>
+                )}
+              </div>
+
+              <form
+                className="form modal-sep"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  savePw.mutate();
+                }}
+              >
+                <div className="fields">
+                  <label>
+                    Current Password (if set)
+                    <input type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} placeholder="Leave blank if Google-only" />
+                  </label>
+                  <label>
+                    New Password (min 8 chars)
+                    <input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+                  </label>
+                </div>
+                <div className="actions end">
+                  <button type="submit" className="secondary" disabled={savePw.isPending}>
+                    {savePw.isPending ? "Updating…" : "Update Password"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}

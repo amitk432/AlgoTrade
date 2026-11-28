@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 
-from app.backtesting.metrics import drawdown
-
 
 @dataclass
 class Portfolio:
@@ -12,4 +10,5 @@ class Portfolio:
     def apply(self, change):
         self.equity *= 1 + change
         self.peak = max(self.peak, self.equity)
-        self.worst = max(self.worst, drawdown(self.peak, self.equity))
+        drawdown = (self.peak - self.equity) / self.peak if self.peak > 0 else 0.0
+        self.worst = max(self.worst, drawdown)

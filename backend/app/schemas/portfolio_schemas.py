@@ -1,0 +1,60 @@
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class PlaceOrderRequest(BaseModel):
+    product_id: int = Field(gt=0)
+    side: Literal["buy", "sell"]
+    size: int = Field(gt=0, le=1_000_000)
+    order_type: Literal["market_order", "limit_order"] = "limit_order"
+    limit_price: Decimal | None = Field(default=None, gt=0)
+    reduce_only: bool = False
+
+    @model_validator(mode="after")
+    def validate_limit_price(self):
+        if self.order_type == "limit_order" and self.limit_price is None:
+            raise ValueError("limit_price is required for limit orders.")
+        return self
+
+
+class EditOrderRequest(BaseModel):
+    product_id: int = Field(gt=0)
+    limit_price: Decimal | None = Field(default=None, gt=0)
+    size: int | None = Field(default=None, gt=0, le=1_000_000)
+
+
+class ClosePositionRequest(BaseModel):
+    product_id: int = Field(gt=0)
+    current_size: int
+    close_size: int | None = Field(default=None, gt=0)
+    order_type: Literal["market_order", "limit_order"] = "market_order"
+    limit_price: Decimal | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_close(self):
+        if self.current_size == 0:
+            raise ValueError("Position size is already zero.")
+        if self.order_type == "limit_order" and self.limit_price is None:
+            raise ValueError("limit_price is required for limit close orders.")
+        return self
+
+
+class LiveStraddleOrderRequest(BaseModel):
+    call_product_id: int = Field(gt=0)
+    put_product_id: int = Field(gt=0)
+    side: Literal["sell", "buy"] = "sell"
+    size: int = Field(gt=0, le=1_000_000)
+    order_type: Literal["market_order", "limit_order"] = "limit_order"
+    call_limit_price: Decimal | None = Field(default=None, gt=0)
+    put_limit_price: Decimal | None = Field(default=None, gt=0)
+    reduce_only: bool = False
+
+    @model_validator(mode="after")
+    def validate_straddle(self):
+        if self.order_type == "limit_order" and (
+            self.call_limit_price is None or self.put_limit_price is None
+        ):
+            raise ValueError("Provide both call_limit_price and put_limit_price for limit straddle orders.")
+        return self

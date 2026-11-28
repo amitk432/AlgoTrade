@@ -1,13 +1,15 @@
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.strategies.btc_atm_straddle import (
     DEFAULT_MAX_EXIT_USD,
+    PremiumThreshold,
     StraddleHours,
     StraddleRules,
+    exit_limit_points,
     parse_entry_time,
 )
 
@@ -26,11 +28,15 @@ class BacktestView(BaseModel):
 class StraddleDateRange(BaseModel):
     start_date: date
     end_date: date
+    weekdays: set[Annotated[int, Field(strict=True, ge=0, le=6)]] = Field(
+        default_factory=lambda: set(range(7)), min_length=1
+    )
+    initial_capital_usd: PremiumPoints = Decimal(100)
 
     @model_validator(mode="after")
     def validate_dates(self):
-        if not 0 <= (self.end_date - self.start_date).days < 366:
-            raise ValueError("Choose an inclusive date range of up to 366 days")
+        if self.end_date < self.start_date:
+            raise ValueError("End date must be on or after the start date")
         return self
 
 
@@ -38,11 +44,57 @@ class StraddleBacktestRequest(StraddleRules, StraddleDateRange):
     pass
 
 
-class StraddleSummaryRequest(StraddleHours, StraddleDateRange):
+class StraddleEntryPreviewRequest(StraddleHours, StraddleDateRange):
+    pass
+
+
+class CombinedExitThreshold(BaseModel):
+    unit: Literal["points", "percent", "usd"]
+    value: PremiumPoints
+
+    def to_premium_threshold(self, lot_size):
+        if self.unit == "usd":
+            # Converting the position's USD change can produce fractional points.
+            return PremiumThreshold(unit="points", value=self.value).model_copy(
+                update={"value": exit_limit_points(lot_size, self.value)}
+            )
+        return PremiumThreshold(unit=self.unit, value=self.value)
+
+
+class DatePeriod(BaseModel):
+    label: str | None = Field(default=None, max_length=64)
+    start_date: date
+    end_date: date
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("End date must be on or after start date.")
+        return self
+
+
+class CombinedExitSettings(BaseModel):
     lot_size: int = Field(default=100, gt=0, le=9_007_199_254_740_991)
     max_exit_usd: PremiumPoints | None = DEFAULT_MAX_EXIT_USD
     stop_loss_points: PremiumPoints = Decimal(500)
     take_profit_points: PremiumPoints = Decimal(500)
+    stop_loss: CombinedExitThreshold | None = None
+    take_profit: CombinedExitThreshold | None = None
+
+    @model_validator(mode="after")
+    def validate_combined_exits(self):
+        if (self.stop_loss is None) != (self.take_profit is None):
+            raise ValueError("Enter both combined exits")
+        target = self.take_profit
+        if target and target.unit == "percent" and target.value > 100:
+            raise ValueError("Take profit cannot exceed 100% of the entry premium")
+        return self
+
+
+class StraddleSummaryRequest(StraddleHours, StraddleDateRange, CombinedExitSettings):
+    rebalance_on_imbalance: bool = False
+    fee_bps: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=8, decimal_places=4)
+    slippage_points: Decimal = Field(default=Decimal(0), ge=0, le=10000, max_digits=10, decimal_places=4)
 
     @field_validator("entry_time", mode="before")
     @classmethod
@@ -53,15 +105,14 @@ class StraddleSummaryRequest(StraddleHours, StraddleDateRange):
 
 
 ClockText = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
+WeekdayGroup = Annotated[
+    set[Annotated[int, Field(strict=True, ge=0, le=6)]], Field(min_length=1)
+]
 
 
-class StraddleSweepRequest(BaseModel):
+class StraddleSweepRequest(CombinedExitSettings):
     start_date: date
     end_date: date
-    lot_size: int = Field(default=100, ge=1, le=9_007_199_254_740_991)
-    max_exit_usd: PremiumPoints | None = DEFAULT_MAX_EXIT_USD
-    stop_loss_points: PremiumPoints = Decimal(500)
-    take_profit_points: PremiumPoints = Decimal(500)
     step: int = Field(default=1, ge=1, le=1440)
     entry_from: ClockText = "00:00"
     entry_to: ClockText = "23:59"
@@ -72,4 +123,93 @@ class StraddleSweepRequest(BaseModel):
     def validate_dates(self):
         if self.start_date > self.end_date:
             raise ValueError("End date must be on or after start date.")
+        return self
+
+
+class StraddleAutomationGrid(BaseModel):
+    stop_losses: Annotated[list[PremiumPoints], Field(min_length=1)] | None = None
+    take_profits: Annotated[list[PremiumPoints], Field(min_length=1)] | None = None
+    stop_loss_unit: Literal["points", "percent"] = "points"
+    take_profit_unit: Literal["points", "percent"] = "points"
+    stop_losses_usd: Annotated[list[PremiumPoints], Field(min_length=1)] = Field(
+        default_factory=lambda: [Decimal(30)]
+    )
+    take_profits_usd: Annotated[list[PremiumPoints], Field(min_length=1)] = Field(
+        default_factory=lambda: [Decimal(30)]
+    )
+    weekday_groups: Annotated[list[WeekdayGroup], Field(min_length=1)] = Field(
+        default_factory=lambda: [set(range(7))]
+    )
+    step: int = Field(default=5, ge=1, le=1440)
+    exit_step: int = Field(default=5, ge=1, le=1440)
+    entry_from: ClockText = "17:30"
+    entry_to: ClockText = "17:30"
+    exit_from: ClockText = "17:30"
+    exit_to: ClockText = "17:30"
+    entry_single_time: bool = False
+    exit_single_time: bool = False
+    periods_count: int = Field(default=1, ge=1, le=50)
+
+    @property
+    def stop_values(self):
+        return self.stop_losses if self.stop_losses is not None else self.stop_losses_usd
+
+    @property
+    def take_values(self):
+        return self.take_profits if self.take_profits is not None else self.take_profits_usd
+
+    @property
+    def stop_unit(self):
+        return self.stop_loss_unit if self.stop_losses is not None else "usd"
+
+    @property
+    def take_unit(self):
+        return self.take_profit_unit if self.take_profits is not None else "usd"
+
+    @model_validator(mode="after")
+    def validate_configurations(self):
+        if self.stop_losses is not None:
+            self.stop_losses = list(dict.fromkeys(self.stop_losses))
+        if self.take_profits is not None:
+            self.take_profits = list(dict.fromkeys(self.take_profits))
+            if self.take_profit_unit == "percent" and max(self.take_profits) > 100:
+                raise ValueError("Take profit cannot exceed 100% of the entry premium")
+        self.stop_losses_usd = list(dict.fromkeys(self.stop_losses_usd))
+        self.take_profits_usd = list(dict.fromkeys(self.take_profits_usd))
+        self.weekday_groups = [
+            set(group)
+            for group in dict.fromkeys(
+                tuple(sorted(group)) for group in self.weekday_groups
+            )
+        ]
+        return self
+
+
+class StraddleAutomationRequest(StraddleAutomationGrid):
+    start_date: date
+    end_date: date
+    date_ranges: list[DatePeriod] | None = Field(default=None, max_length=50)
+    lot_size: int = Field(default=100, ge=1, le=9_007_199_254_740_991)
+    initial_capital_usd: PremiumPoints = Decimal(100)
+    fee_bps: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=8, decimal_places=4)
+    slippage_points: Decimal = Field(default=Decimal(0), ge=0, le=10000, max_digits=10, decimal_places=4)
+
+    @property
+    def resolved_periods(self) -> list[DatePeriod]:
+        if self.date_ranges:
+            return self.date_ranges
+        return [
+            DatePeriod(
+                label=f"{self.start_date.isoformat()} → {self.end_date.isoformat()}",
+                start_date=self.start_date,
+                end_date=self.end_date,
+            )
+        ]
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.end_date < self.start_date:
+            raise ValueError("End date must be on or after start date.")
+        if self.date_ranges:
+            self.periods_count = len(self.date_ranges)
         return self

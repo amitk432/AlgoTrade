@@ -16,6 +16,10 @@ dist/
 
 # Data files (large/generated)
 btc-options-1m/
+btc_options_trades_csv/
+Options/
+options-data/
+backtest-exports/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

@@ -13,19 +13,26 @@ const months = [
   "Dec",
 ];
 
-export function displayDate(iso: string) {
-  const [year, month, day] = iso.split("-");
-  return day && months[Number(month) - 1]
-    ? [day, months[Number(month) - 1], year].join("-")
+export function displayDate(iso?: string | null) {
+  if (!iso) return "";
+  const datePart = iso.slice(0, 10);
+  const [year, month, day] = datePart.split("-");
+  const monthName = months[Number(month) - 1];
+  return day && year && monthName
+    ? `${day.padStart(2, "0")}-${monthName}-${year}`
     : iso;
 }
 
-export function isoFromDisplay(value: string) {
-  const match = /^(\d{2})-([a-z]{3})-(\d{4})$/i.exec(value);
-  if (!match) return "";
-  const month =
-    months.findIndex((m) => m.toLowerCase() === match[2].toLowerCase()) + 1;
-  return month
-    ? [match[3], String(month).padStart(2, "0"), match[1]].join("-")
-    : "";
+export function displayMonthYear(ym?: string | null) {
+  if (!ym) return "";
+  const [year, month] = ym.split("-");
+  const monthName = months[Number(month) - 1];
+  return year && monthName ? `${monthName}-${year}` : ym;
+}
+
+export function displayDateTime(stamp?: string | null) {
+  if (!stamp) return "—";
+  const d = displayDate(stamp);
+  const timePart = stamp.length >= 19 ? stamp.slice(11, 19) : stamp.length >= 16 ? stamp.slice(11, 16) : "";
+  return timePart ? `${d} ${timePart}` : d;
 }

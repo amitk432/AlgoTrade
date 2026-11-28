@@ -1,0 +1,40 @@
+import type { SVGProps } from "react";
+
+const paths = {
+  search: "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1.5 4.5 5 5",
+  close: "m6 6 12 12M18 6 6 18",
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  moon: "M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z",
+  screen: "M3 4h18v13H3zM8 21h8m-4-4v4",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9-1v5m0-8h.01",
+  check: "m4 12 5 5L20 6",
+  warning: "M12 3 2 20h20L12 3Zm0 6v5m0 3h.01",
+  download: "M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4",
+  refresh: "M4 11a8 8 0 0 1 14-5l2 2m0-5v5h-5M20 13a8 8 0 0 1-14 5l-2-2m0 5v-5h5",
+  brand: "m3 18 9-14 9 14h-6l-3-5-3 5z",
+  chevronDown: "m6 9 6 6 6-6",
+  chevronLeft: "m15 18-6-6 6-6",
+  chevronRight: "m9 18 6-6-6-6",
+  calendar: "M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z",
+  clock: "M12 6v6l4 2m6-2a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+  layers: "M12 2 2 7l10 5 10-5-10-5Zm0 9-10-5m10 5 10-5M2 17l10 5 10-5M2 12l10 5 10-5",
+  lock: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z",
+  database: "M12 3c4.97 0 9 1.34 9 3s-4.03 3-9 3-9-1.34-9-3 4.03-3 9-3Zm9 5v4c0 1.66-4.03 3-9 3s-9-1.34-9-3V8m18 6v4c0 1.66-4.03 3-9 3s-9-1.34-9-3v-4",
+  arrowRight: "M5 12h14m-6-6 6 6-6 6",
+  plus: "M12 5v14m-7-7h14",
+  user: "M20 21a8 8 0 0 0-16 0M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  portfolio: "M3 13h4v8H3v-8Zm7-5h4v13h-4V8Zm7-5h4v18h-4V3Z",
+  activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+  history: "M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-1v5l3 2",
+  key: "M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777Zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4m7 14 5-5-5-5m5 5H9",
+};
+
+export type IconName = keyof typeof paths;
+
+export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {
+  return <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+    strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...props}>
+    <path d={paths[name]} />
+  </svg>;
+}

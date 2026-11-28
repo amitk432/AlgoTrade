@@ -1,13 +1,66 @@
+from pathlib import Path
+from urllib.parse import quote
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings
 
 
+def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
+    """Encode credentials safely (handling '@' in passwords) and configure asyncpg for Supabase."""
+    cleaned = raw_url.strip().strip('"').strip("'")
+    if "://" not in cleaned:
+        return cleaned, {}
+    scheme, rest = cleaned.split("://", 1)
+    query = ""
+    if "?" in rest:
+        rest_no_q, query = rest.split("?", 1)
+    else:
+        rest_no_q = rest
+    if "@" in rest_no_q:
+        userinfo, hostpart = rest_no_q.rsplit("@", 1)
+        if ":" in userinfo:
+            user, password = userinfo.split(":", 1)
+            encoded = f"{quote(user, safe='')}:{quote(password, safe='')}@{hostpart}"
+        else:
+            encoded = f"{quote(userinfo, safe='')}@{hostpart}"
+    else:
+        encoded = rest_no_q
+    target_scheme = "postgresql+asyncpg" if scheme in ("postgres", "postgresql", "postgresql+asyncpg") else scheme
+    connect_args: dict = {}
+    is_supabase = "supabase.com" in hostpart or "supabase.co" in hostpart or "sslmode=require" in query
+    if is_supabase:
+        connect_args = {"ssl": "require", "statement_cache_size": 0}
+    return f"{target_scheme}://{encoded}", connect_args
+
+
 class Settings(BaseSettings):
     database_url: str
+    direct_url: str = ""
     api_token: SecretStr
+    auth_secret: SecretStr | None = None
+    session_ttl_days: int = 30
     redis_url: str = "redis://redis:6379/0"
+    backtest_data_source: str = "auto"
+
+    delta_api_key: SecretStr | None = None
+    delta_api_secret: SecretStr | None = None
     delta_ws_url: str = "wss://socket.india.delta.exchange"
     delta_url: str = "https://api.india.delta.exchange"
+    delta_credentials_path: Path = Path("options-data/delta-settings/credentials")
+
+    next_public_supabase_url: str = ""
+    next_public_supabase_publishable_key: str = ""
+    supabase_secret_key: SecretStr | None = None
+
+    google_client_id: str = ""
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str = "http://localhost:8080/auth/google/callback"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from: str = ""
+    smtp_use_tls: bool = True
 
 
 settings = Settings()

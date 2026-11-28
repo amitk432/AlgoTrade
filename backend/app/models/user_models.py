@@ -1,10 +1,64 @@
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
 
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 class User(Base):
     __tablename__ = "users"
+
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str]
-    token_digest: Mapped[str | None] = mapped_column(unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_digest: Mapped[str | None] = mapped_column(String(128), unique=True, nullable=True)
+    email: Mapped[str | None] = mapped_column(String(320), unique=True, nullable=True)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    password_hash: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    google_sub: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
+    supabase_uid: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
+    preferred_currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
+    default_lot_size: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    default_capital_usd: Mapped[str] = mapped_column(String(32), default="100", nullable=False)
+    default_stop_loss_usd: Mapped[str] = mapped_column(String(32), default="30", nullable=False)
+    default_take_profit_usd: Mapped[str] = mapped_column(String(32), default="30", nullable=False)
+    default_stop_loss: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    default_take_profit: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    delta_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delta_key_hint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    operator_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role: Mapped[str] = mapped_column(String(32), default="user", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_digest: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class EmailOtp(Base):
+    __tablename__ = "email_otps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    purpose: Mapped[str] = mapped_column(String(32), nullable=False)
+    code_digest: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

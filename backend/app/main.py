@@ -1,38 +1,31 @@
 from fastapi import Depends, FastAPI
 
 from app.core.logging import configure_logging
-from app.core.security import authorize
+from app.core.security import authorize, authorize_workspace
 from app.routes import (
     auth_route,
     backtest_route,
-    market_route,
-    order_route,
-    position_route,
-    strategy_route,
-    trade_route,
-    user_route,
-    websocket_route,
+    portfolio_route,
+    profile_route,
+    settings_route,
 )
 
 configure_logging()
-app = FastAPI(title="Delta Research Terminal")
-app.include_router(user_route.router, prefix="/api")
+app = FastAPI(title="Delta Research Terminal — BTC Options Platform")
 app.include_router(
-    market_route.router, prefix="/api", dependencies=[Depends(authorize)]
+    backtest_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
 app.include_router(
-    strategy_route.router, prefix="/api", dependencies=[Depends(authorize)]
+    portfolio_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
-app.include_router(order_route.router, prefix="/api", dependencies=[Depends(authorize)])
 app.include_router(
-    position_route.router, prefix="/api", dependencies=[Depends(authorize)]
+    profile_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
-app.include_router(trade_route.router, prefix="/api", dependencies=[Depends(authorize)])
 app.include_router(
-    backtest_route.router, prefix="/api", dependencies=[Depends(authorize)]
+    settings_route.router, prefix="/api", dependencies=[Depends(authorize)]
 )
+app.include_router(backtest_route.download_router, prefix="/api")
 app.include_router(auth_route.router, prefix="/api")
-app.include_router(websocket_route.router, prefix="/api")
 
 
 @app.get("/health")

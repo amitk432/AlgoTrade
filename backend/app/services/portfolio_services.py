@@ -1,0 +1,1038 @@
+import asyncio
+from collections import defaultdict
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from json import dumps, loads
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.integrations.delta_exchange.client import (
+    DeltaClient,
+    public_btc_option_tickers,
+    public_btc_spot,
+    public_xaut_spot,
+)
+from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
+from app.services.delta_credentials import resolve_user_delta_credentials
+
+IST = timezone(timedelta(hours=5, minutes=30), "IST")
+INR_PER_USD = 85.0
+
+
+def _num(val, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_iso_dt(value) -> datetime | None:
+    if not value:
+        return None
+    if isinstance(value, (int, float)):
+        secs = value / 1_000_000 if value > 1e14 else value / 1_000 if value > 1e11 else value
+        return datetime.fromtimestamp(secs, UTC)
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _parse_symbol_expiry(symbol: str | None) -> date | None:
+    if not symbol:
+        return None
+    parts = symbol.split("-")
+    if len(parts) < 4 or len(parts[3]) != 6 or not parts[3].isdigit():
+        return None
+    try:
+        return datetime.strptime(parts[3], "%d%m%y").date()
+    except ValueError:
+        return None
+
+
+def owner_key_for(account) -> str:
+    return f"user:{account.id}" if account is not None else "operator"
+
+
+def _to_usd(amount: float, asset_symbol: str) -> float:
+    sym = (asset_symbol or "USD").upper()
+    if sym == "INR":
+        return amount / INR_PER_USD
+    return amount
+
+
+def require_delta_client(account) -> DeltaClient:
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        raise HTTPException(
+            400,
+            "Connect your Delta Exchange India API key & secret in API Keys to view and manage live portfolio data.",
+        )
+    return DeltaClient(*creds)
+
+
+def _is_option(contract_type, symbol):
+    return contract_type in {"options", "call_options", "put_options"} or symbol.startswith(("C-", "P-"))
+
+
+def _mark_pnl(entry, mark, signed_size, contract_value):
+    return round((mark - entry) * signed_size * contract_value, 4)
+
+
+def _snapshot_position_pnl(position):
+    stored = _num(position.get("unrealized_pnl_usd"))
+    symbol = position.get("symbol") or ""
+    if position.get("side") != "short" or not _is_option(position.get("contract_type"), symbol):
+        return stored
+
+    # Older snapshots stored absolute size and omitted the product multiplier.
+    contract_value = _num(position.get("contract_value"), 0.001 if symbol.startswith(("C-BTC-", "P-BTC-")) else 0)
+    entry = position.get("entry_price")
+    mark = position.get("mark_price")
+    size = abs(_num(position.get("size")))
+    if entry in (None, "") or mark in (None, "") or not contract_value or not size:
+        return stored
+    return _to_usd(
+        _mark_pnl(_num(entry), _num(mark), -size, contract_value),
+        position.get("settlement_asset") or "USD",
+    )
+
+
+def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) -> list[dict]:
+    now_utc = datetime.now(UTC)
+    enriched = []
+    for pos in positions:
+        size = _num(pos.get("size"))
+        if size == 0:
+            continue
+        product = pos.get("product") or {}
+        symbol = pos.get("product_symbol") or product.get("symbol") or ""
+        ticker = ticker_by_symbol.get(symbol, {})
+        greeks = ticker.get("greeks") or pos.get("greeks") or {}
+        entry_px = _num(pos.get("entry_price"))
+        mark_px = _num(pos.get("mark_price") or ticker.get("mark_price") or entry_px)
+        contract_type = product.get("contract_type") or ticker.get("contract_type") or "options"
+        contract_val = _num(product.get("contract_value") or pos.get("contract_value") or ticker.get("contract_value"), 0.001)
+        asset = (product.get("settling_asset") or {}).get("symbol") or "USD"
+        raw_upnl = pos.get("unrealized_pnl")
+        if raw_upnl in (None, "") or (size < 0 and _is_option(contract_type, symbol)):
+            unrealized = _to_usd(_mark_pnl(entry_px, mark_px, size, contract_val), asset)
+        else:
+            unrealized = _to_usd(_num(raw_upnl), asset)
+        exp_date = _parse_symbol_expiry(symbol)
+        expiry_utc = datetime.combine(exp_date, time(12, 0), UTC) if exp_date else None
+        mins_left = int((expiry_utc - now_utc).total_seconds() // 60) if expiry_utc else None
+        enriched.append(
+            {
+                "product_id": pos.get("product_id") or product.get("id") or ticker.get("product_id"),
+                "symbol": symbol,
+                "contract_type": contract_type,
+                "side": "long" if size > 0 else "short",
+                "size": int(size) if float(size).is_integer() else size,
+                "abs_size": abs(int(size)) if float(size).is_integer() else abs(size),
+                "entry_price": round(entry_px, 4),
+                "mark_price": round(mark_px, 4),
+                "spot_price": _num(ticker.get("spot_price")) or None,
+                "unrealized_pnl_usd": round(unrealized, 4),
+                "realized_pnl_usd": round(_num(pos.get("realized_pnl")), 4),
+                "margin_usd": round(_num(pos.get("margin")), 4),
+                "liquidation_price": _num(pos.get("liquidation_price")) or None,
+                "contract_value": contract_val,
+                "settlement_asset": asset,
+                "expiry_date": exp_date.isoformat() if exp_date else None,
+                "minutes_to_expiry": mins_left,
+                "greeks": {
+                    "delta": round(_num(greeks.get("delta")) * size * contract_val, 6),
+                    "gamma": round(_num(greeks.get("gamma")) * size * contract_val, 6),
+                    "theta": round(_num(greeks.get("theta")) * size * contract_val, 4),
+                    "vega": round(_num(greeks.get("vega")) * size * contract_val, 4),
+                }
+                if greeks
+                else None,
+            }
+        )
+    return enriched
+
+
+def _order_to_trade_row(order: dict) -> dict | None:
+    md = order.get("meta_data") or {}
+    product = order.get("product") or {}
+    avg_px = order.get("average_fill_price")
+    has_cashflow = "cashflow" in md and md["cashflow"] is not None
+    has_pnl = ("pnl" in md and md["pnl"] is not None) or ("net_pnl" in md and md["net_pnl"] is not None)
+    state = str(order.get("state") or "").lower()
+    if state in ("cancelled", "rejected") and avg_px is None and not has_cashflow and not has_pnl:
+        return None
+    dt = _parse_iso_dt(order.get("created_at"))
+    gross = _num(md.get("pnl"))
+    net = _num(md.get("net_pnl"), gross)
+    fees = round(gross - net, 4) if ("net_pnl" in md and "pnl" in md) else round(_num(order.get("paid_commission") or order.get("commission")), 4)
+    return {
+        "id": order.get("id"),
+        "time_ist": dt.astimezone(IST).isoformat() if dt else str(order.get("created_at") or ""),
+        "date_ist": dt.astimezone(IST).date().isoformat() if dt else None,
+        "symbol": str(order.get("product_symbol") or product.get("symbol") or ""),
+        "contract_type": str(product.get("contract_type") or order.get("contract_type") or "options"),
+        "side": str(order.get("side") or "").lower(),
+        "order_type": str(md.get("order_type") or order.get("order_type") or ""),
+        "size": order.get("size"),
+        "fill_price": round(_num(avg_px or order.get("limit_price")), 4),
+        "cashflow_usd": round(_num(md.get("cashflow")), 4),
+        "gross_pnl_usd": round(gross, 4),
+        "fees_usd": round(abs(fees) if fees >= 0 else fees, 4),
+        "net_pnl_usd": round(net, 4),
+        "source": str(md.get("source") or "manual"),
+    }
+
+
+def _reconcile_daily_ledger(txs: list[dict], orders: list[dict], fills: list[dict]) -> tuple[list[dict], dict]:
+    """Build day-wise balance & realized trade ledger from Delta wallet transactions + order history."""
+    tx_by_day: dict[str, dict] = defaultdict(
+        lambda: {
+            "opening_balance_usd": 0.0,
+            "closing_balance_usd": None,
+            "deposits_usd": 0.0,
+            "withdrawals_usd": 0.0,
+            "trading_cashflow_usd": 0.0,
+            "settlements_usd": 0.0,
+            "commissions_usd": 0.0,
+            "other_fees_usd": 0.0,
+            "referral_bonus_usd": 0.0,
+        }
+    )
+    total_deposits = total_withdrawals = total_cashflow = total_settlements = total_commissions = total_other_fees = total_referral = 0.0
+    sorted_txs = sorted(txs, key=lambda x: str(x.get("created_at") or ""))
+    for tx in sorted_txs:
+        if str(tx.get("asset_symbol") or "USD").upper() != "USD":
+            continue
+        dt = _parse_iso_dt(tx.get("created_at"))
+        if not dt:
+            continue
+        dkey = dt.astimezone(IST).date().isoformat()
+        tt = str(tx.get("transaction_type") or "")
+        amt = _num(tx.get("amount"))
+        bal = _num(tx.get("balance"), None)  # type: ignore[arg-type]
+        slot = tx_by_day[dkey]
+        if bal is not None:
+            slot["closing_balance_usd"] = round(bal, 4)
+        if tt in ("deposit", "withdrawal", "withdraw", "payout"):
+            if amt >= 0 and tt == "deposit":
+                slot["deposits_usd"] += amt
+                total_deposits += amt
+            else:
+                w = abs(amt)
+                slot["withdrawals_usd"] += w
+                total_withdrawals += w
+        elif tt == "cashflow":
+            slot["trading_cashflow_usd"] += amt
+            total_cashflow += amt
+        elif tt == "settlement":
+            slot["settlements_usd"] += amt
+            total_settlements += amt
+        elif tt == "commission":
+            slot["commissions_usd"] += abs(amt)
+            total_commissions += abs(amt)
+        elif tt in ("liquidation_fee", "funding"):
+            slot["other_fees_usd"] += abs(amt)
+            total_other_fees += abs(amt)
+        elif tt == "referral_bonus":
+            slot["referral_bonus_usd"] += amt
+            total_referral += amt
+
+    trades_by_day: dict[str, list[dict]] = defaultdict(list)
+    contract_map: dict[str, dict] = defaultdict(lambda: {"trades": 0, "gross_pnl_usd": 0.0, "fees_usd": 0.0, "net_pnl_usd": 0.0})
+    if orders:
+        for o in orders:
+            row = _order_to_trade_row(o)
+            if not row or not row["date_ist"]:
+                continue
+            trades_by_day[row["date_ist"]].append(row)
+            c = contract_map[row["contract_type"]]
+            c["trades"] += 1
+            c["gross_pnl_usd"] += row["gross_pnl_usd"]
+            c["fees_usd"] += row["fees_usd"]
+            c["net_pnl_usd"] += row["net_pnl_usd"]
+    else:
+        # Fallback for mocked unit tests without order_history
+        for f in fills:
+            dt = _parse_iso_dt(f.get("created_at"))
+            if not dt:
+                continue
+            dkey = dt.astimezone(IST).date().isoformat()
+            meta = f.get("meta_data") or {}
+            gross = _num(meta.get("pnl") or meta.get("realized_pnl") or f.get("realized_pnl"))
+            fee = _num(f.get("commission"))
+            net = gross - fee
+            prod = f.get("product") or {}
+            ctype = str(prod.get("contract_type") or f.get("contract_type") or "options")
+            row = {
+                "id": f.get("id"),
+                "time_ist": dt.astimezone(IST).isoformat(),
+                "date_ist": dkey,
+                "symbol": str(f.get("product_symbol") or prod.get("symbol") or ""),
+                "contract_type": ctype,
+                "side": str(f.get("side") or "").lower(),
+                "order_type": str(f.get("role") or "fill"),
+                "size": f.get("size"),
+                "fill_price": _num(f.get("price")),
+                "cashflow_usd": 0.0,
+                "gross_pnl_usd": round(gross, 4),
+                "fees_usd": round(fee, 4),
+                "net_pnl_usd": round(net, 4),
+                "source": "fill",
+            }
+            trades_by_day[dkey].append(row)
+            c = contract_map[ctype]
+            c["trades"] += 1
+            c["gross_pnl_usd"] += gross
+            c["fees_usd"] += fee
+            c["net_pnl_usd"] += net
+
+    all_days = sorted(set(tx_by_day) | set(trades_by_day))
+    daily_rows: list[dict] = []
+    running_bal = 0.0
+    cum_realized_net = 0.0
+    total_gross_orders = total_net_orders = 0.0
+    total_wins = total_losses = 0
+    gross_win = gross_loss = 0.0
+    best_trade = worst_trade = None
+    peak_cum = max_dd = 0.0
+
+    for dkey in all_days:
+        tx_slot = tx_by_day[dkey]
+        day_trades = sorted(trades_by_day.get(dkey, []), key=lambda t: t["time_ist"])
+        opening_bal = round(running_bal, 2)
+        closing_bal = (
+            round(tx_slot["closing_balance_usd"], 2)
+            if tx_slot["closing_balance_usd"] is not None
+            else opening_bal
+        )
+        running_bal = closing_bal
+
+        day_gross = sum(t["gross_pnl_usd"] for t in day_trades)
+        day_net = sum(t["net_pnl_usd"] for t in day_trades)
+        day_fees = tx_slot["commissions_usd"] + tx_slot["other_fees_usd"]
+        if not txs and day_trades:
+            day_fees = sum(t["fees_usd"] for t in day_trades)
+
+        day_wins = day_losses = 0
+        for t in day_trades:
+            if t["gross_pnl_usd"] != 0:
+                if t["net_pnl_usd"] > 0:
+                    day_wins += 1
+                    total_wins += 1
+                    gross_win += t["net_pnl_usd"]
+                elif t["net_pnl_usd"] < 0:
+                    day_losses += 1
+                    total_losses += 1
+                    gross_loss += abs(t["net_pnl_usd"])
+                best_trade = t["net_pnl_usd"] if best_trade is None else max(best_trade, t["net_pnl_usd"])
+                worst_trade = t["net_pnl_usd"] if worst_trade is None else min(worst_trade, t["net_pnl_usd"])
+
+        total_gross_orders += day_gross
+        total_net_orders += day_net
+        cum_realized_net += day_net
+        peak_cum = max(peak_cum, cum_realized_net)
+        dd = peak_cum - cum_realized_net
+        max_dd = max(max_dd, dd)
+
+        # Balance delta excluding external deposits/withdrawals
+        net_transfers = tx_slot["deposits_usd"] - tx_slot["withdrawals_usd"]
+        balance_change_ex_dep = round(closing_bal - opening_bal - net_transfers, 2)
+
+        daily_rows.append(
+            {
+                "date": dkey,
+                "opening_balance_usd": opening_bal,
+                "closing_balance_usd": closing_bal,
+                "deposits_usd": round(tx_slot["deposits_usd"], 2),
+                "withdrawals_usd": round(tx_slot["withdrawals_usd"], 2),
+                "trading_cashflow_usd": round(tx_slot["trading_cashflow_usd"], 2),
+                "settlements_usd": round(tx_slot["settlements_usd"], 2),
+                "gross_pnl_usd": round(day_gross, 2),
+                "fees_usd": round(day_fees, 2),
+                "net_pnl_usd": round(day_net, 2),
+                "balance_change_ex_deposits_usd": balance_change_ex_dep,
+                "cumulative_net_pnl_usd": round(cum_realized_net, 2),
+                "drawdown_usd": round(-dd, 2),
+                "trade_count": len(day_trades),
+                "wins": day_wins,
+                "losses": day_losses,
+                "trades": day_trades,
+            }
+        )
+
+    ledger_gross = total_cashflow + total_settlements if txs else total_gross_orders
+    all_fees = total_commissions + total_other_fees
+    summary_stats = {
+        "total_deposits_usd": round(total_deposits, 2),
+        "total_withdrawals_usd": round(total_withdrawals, 2),
+        "total_referral_usd": round(total_referral, 2),
+        "gross_realized_pnl_usd": round(ledger_gross if txs else total_gross_orders, 2),
+        "orders_realized_gross_usd": round(total_gross_orders, 2),
+        "total_commissions_usd": round(total_commissions or sum(r["fees_usd"] for r in daily_rows), 2),
+        "total_other_fees_usd": round(total_other_fees, 2),
+        "total_fees_usd": round(all_fees or sum(r["fees_usd"] for r in daily_rows), 2),
+        "net_realized_pnl_usd": round((ledger_gross - all_fees) if txs else total_net_orders, 2),
+        "max_drawdown_usd": round(max_dd, 2),
+        "wins": total_wins,
+        "losses": total_losses,
+        "win_rate_pct": round((total_wins / (total_wins + total_losses)) * 100, 1) if (total_wins + total_losses) else None,
+        "profit_factor": round(gross_win / gross_loss, 2) if gross_loss > 0 else None,
+        "best_trade_pnl_usd": round(best_trade, 2) if best_trade is not None else None,
+        "worst_trade_pnl_usd": round(worst_trade, 2) if worst_trade is not None else None,
+        "by_contract_type": [
+            {
+                "contract_type": k,
+                "trades": v["trades"],
+                "gross_pnl_usd": round(v["gross_pnl_usd"], 2),
+                "fees_usd": round(v["fees_usd"], 2),
+                "net_pnl_usd": round(v["net_pnl_usd"], 2),
+            }
+            for k, v in contract_map.items()
+        ],
+    }
+    return daily_rows, summary_stats
+
+
+async def _persist_daily_snapshots(db, owner_key: str, user_id: int | None, daily_rows: list[dict]) -> None:
+    if db is None or not daily_rows:
+        return
+    for row in daily_rows:
+        stmt = pg_insert(PortfolioDailySnapshot).values(
+            owner_key=owner_key,
+            user_id=user_id,
+            snapshot_date=date.fromisoformat(row["date"]),
+            opening_balance_usd=row["opening_balance_usd"],
+            closing_balance_usd=row["closing_balance_usd"],
+            deposits_usd=row["deposits_usd"],
+            trading_cashflow_usd=row["trading_cashflow_usd"],
+            settlements_usd=row["settlements_usd"],
+            gross_realized_pnl_usd=row["gross_pnl_usd"],
+            fees_usd=row["fees_usd"],
+            net_realized_pnl_usd=row["net_pnl_usd"],
+            trade_count=row["trade_count"],
+            wins=row["wins"],
+            losses=row["losses"],
+            trades_json=dumps(row["trades"]),
+        )
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_portfolio_daily_owner_date",
+            set_={
+                "opening_balance_usd": row["opening_balance_usd"],
+                "closing_balance_usd": row["closing_balance_usd"],
+                "deposits_usd": row["deposits_usd"],
+                "trading_cashflow_usd": row["trading_cashflow_usd"],
+                "settlements_usd": row["settlements_usd"],
+                "gross_realized_pnl_usd": row["gross_pnl_usd"],
+                "fees_usd": row["fees_usd"],
+                "net_realized_pnl_usd": row["net_pnl_usd"],
+                "trade_count": row["trade_count"],
+                "wins": row["wins"],
+                "losses": row["losses"],
+                "trades_json": dumps(row["trades"]),
+            },
+        )
+        await db.execute(stmt)
+
+
+async def capture_active_snapshot(db, account=None, *, force: bool = False) -> dict | None:
+    """Capture a 1-minute portfolio & active-position MTM snapshot for intraday tracking."""
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        return None
+    owner_key = owner_key_for(account)
+    user_id = account.id if account is not None else None
+    client = DeltaClient(*creds)
+
+    if not force:
+        last_snap = await db.scalar(
+            select(ActiveTradeSnapshot)
+            .where(ActiveTradeSnapshot.owner_key == owner_key)
+            .order_by(ActiveTradeSnapshot.sampled_at.desc())
+            .limit(1)
+        )
+        if last_snap is not None:
+            last_ts = last_snap.sampled_at if last_snap.sampled_at.tzinfo else last_snap.sampled_at.replace(tzinfo=UTC)
+            if (datetime.now(UTC) - last_ts).total_seconds() < 50:
+                return None
+
+    balances_raw, positions_raw, tickers = await asyncio.gather(
+        client.wallet_balances(),
+        client.margined_positions(),
+        public_btc_option_tickers(),
+    )
+    ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
+    positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    total_bal = sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in balances_raw)
+    total_upnl = sum(p["unrealized_pnl_usd"] for p in positions)
+    net_delta = sum(_num((p.get("greeks") or {}).get("delta")) for p in positions)
+    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    if spot is None:
+        spot = await public_btc_spot()
+
+    now_utc = datetime.now(UTC)
+    today_ist = now_utc.astimezone(IST).date()
+    compact_positions = [
+        {
+            "symbol": p["symbol"],
+            "side": p["side"],
+            "size": p["abs_size"],
+            "contract_type": p["contract_type"],
+            "contract_value": p["contract_value"],
+            "settlement_asset": p["settlement_asset"],
+            "entry_price": p["entry_price"],
+            "mark_price": p["mark_price"],
+            "unrealized_pnl_usd": p["unrealized_pnl_usd"],
+            "delta": (p.get("greeks") or {}).get("delta"),
+            "theta": (p.get("greeks") or {}).get("theta"),
+        }
+        for p in positions
+    ]
+    row = ActiveTradeSnapshot(
+        owner_key=owner_key,
+        user_id=user_id,
+        sampled_at=now_utc,
+        trade_date_ist=today_ist,
+        total_balance_usd=round(total_bal, 4),
+        total_unrealized_pnl_usd=round(total_upnl, 4),
+        realized_today_usd=0.0,
+        net_delta=round(net_delta, 6),
+        btc_spot_usd=round(spot, 2) if spot else None,
+        positions_count=len(positions),
+        positions_json=dumps(compact_positions),
+    )
+    db.add(row)
+    await db.flush()
+    return {
+        "sampled_at": now_utc.astimezone(IST).isoformat(),
+        "total_balance_usd": row.total_balance_usd,
+        "total_unrealized_pnl_usd": row.total_unrealized_pnl_usd,
+        "positions_count": row.positions_count,
+    }
+
+
+async def intraday_tracking(db, account, *, target_date: date | None = None, symbol: str | None = None) -> dict:
+    owner_key = owner_key_for(account)
+    day_ist = target_date or datetime.now(UTC).astimezone(IST).date()
+    stmt = (
+        select(ActiveTradeSnapshot)
+        .where(
+            ActiveTradeSnapshot.owner_key == owner_key,
+            ActiveTradeSnapshot.trade_date_ist == day_ist,
+        )
+        .order_by(ActiveTradeSnapshot.sampled_at.asc())
+    )
+    rows = (await db.scalars(stmt)).all()
+    if not rows and day_ist == datetime.now(UTC).astimezone(IST).date():
+        # Seed an immediate sample on first visit today
+        await capture_active_snapshot(db, account, force=True)
+        rows = (await db.scalars(stmt)).all()
+
+    minute_samples = {}
+    for row in rows:
+        sampled_at = row.sampled_at
+        dt_ist = (sampled_at if sampled_at.tzinfo else sampled_at.replace(tzinfo=UTC)).astimezone(IST)
+        minute_samples[dt_ist.replace(second=0, microsecond=0)] = (row, dt_ist)
+
+    portfolio_series = []
+    trade_series: dict[str, list[dict]] = defaultdict(list)
+    for r, dt_ist in minute_samples.values():
+        timestamp = {"time_ist": dt_ist.strftime("%H:%M"), "sampled_at": dt_ist.isoformat()}
+        try:
+            pos_list = loads(r.positions_json or "[]")
+        except ValueError:
+            pos_list = []
+        position_pnls = [_snapshot_position_pnl(p) for p in pos_list]
+        total_pnl = sum(position_pnls) if len(pos_list) == r.positions_count else r.total_unrealized_pnl_usd
+        portfolio_series.append(
+            {
+                **timestamp,
+                "total_balance_usd": round(r.total_balance_usd, 2),
+                "unrealized_pnl_usd": round(total_pnl, 2),
+                "equity_usd": round(r.total_balance_usd + total_pnl, 2),
+                "btc_spot_usd": r.btc_spot_usd,
+                "positions_count": r.positions_count,
+            }
+        )
+        for p, pnl in zip(pos_list, position_pnls, strict=True):
+            sym = p.get("symbol")
+            if not sym:
+                continue
+            trade_series[sym].append(
+                {
+                    **timestamp,
+                    "unrealized_pnl_usd": round(pnl, 4),
+                    "mark_price": _num(p.get("mark_price")),
+                    "entry_price": _num(p.get("entry_price")),
+                    "btc_spot_usd": r.btc_spot_usd,
+                    "side": p.get("side"),
+                    "size": p.get("size"),
+                }
+            )
+
+    def _stats_for(pts: list[dict], key: str) -> dict:
+        if not pts:
+            return {"peak_usd": None, "peak_time_ist": None, "trough_usd": None, "trough_time_ist": None, "minutes_in_profit": 0, "minutes_in_loss": 0, "time_in_profit_pct": None}
+        peak_pt = max(pts, key=lambda x: _num(x.get(key)))
+        trough_pt = min(pts, key=lambda x: _num(x.get(key)))
+        profit_mins = sum(1 for x in pts if _num(x.get(key)) > 0)
+        loss_mins = sum(1 for x in pts if _num(x.get(key)) < 0)
+        return {
+            "peak_usd": round(_num(peak_pt.get(key)), 2),
+            "peak_time_ist": peak_pt["time_ist"],
+            "trough_usd": round(_num(trough_pt.get(key)), 2),
+            "trough_time_ist": trough_pt["time_ist"],
+            "minutes_in_profit": profit_mins,
+            "minutes_in_loss": loss_mins,
+            "time_in_profit_pct": round(profit_mins / len(pts) * 100, 1),
+        }
+
+    tracked_symbols = sorted(trade_series)
+    chosen_symbol = symbol or next(iter(tracked_symbols), None)
+    chosen_pts = trade_series.get(chosen_symbol, []) if chosen_symbol else []
+
+    return {
+        "date": day_ist.isoformat(),
+        "samples_count": len(portfolio_series),
+        "portfolio_series": portfolio_series,
+        "portfolio_stats": _stats_for(portfolio_series, "unrealized_pnl_usd"),
+        "tracked_symbols": tracked_symbols,
+        "selected_symbol": chosen_symbol,
+        "trade_series": chosen_pts,
+        "trade_stats": _stats_for(chosen_pts, "unrealized_pnl_usd"),
+    }
+
+
+async def portfolio_overview(account, db=None) -> dict:
+    client = require_delta_client(account)
+    fetch_txs = getattr(client, "all_wallet_transactions", None)
+    fetch_orders = getattr(client, "all_order_history", None)
+
+    async def _empty():
+        return []
+
+    balances_raw, positions_raw, orders_raw, fills_raw, txs_raw, order_hist_raw, tickers = await asyncio.gather(
+        client.wallet_balances(),
+        client.margined_positions(),
+        client.open_orders(),
+        client.all_recent_fills(max_pages=10),
+        fetch_txs(max_pages=20) if callable(fetch_txs) else _empty(),
+        fetch_orders(max_pages=15) if callable(fetch_orders) else _empty(),
+        public_btc_option_tickers(),
+    )
+    ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
+    positions = _enrich_positions(positions_raw, ticker_by_symbol)
+
+    total_bal_usd = avail_usd = blocked_usd = 0.0
+    balances = []
+    for bal in balances_raw:
+        asset = str(bal.get("asset_symbol") or "USD")
+        balance = _num(bal.get("balance"))
+        available = _num(bal.get("available_balance"))
+        order_m = _num(bal.get("order_margin"))
+        pos_m = _num(bal.get("position_margin"))
+        upnl = _num(bal.get("unrealized_pnl"))
+        if balance == 0 and available == 0 and order_m == 0 and pos_m == 0:
+            continue
+        balances.append(
+            {
+                "asset_symbol": asset,
+                "balance": round(balance, 6),
+                "available_balance": round(available, 6),
+                "order_margin": round(order_m, 6),
+                "position_margin": round(pos_m, 6),
+                "unrealized_pnl": round(upnl, 6),
+                "balance_usd": round(_to_usd(balance, asset), 2),
+            }
+        )
+        total_bal_usd += _to_usd(balance, asset)
+        avail_usd += _to_usd(available, asset)
+        blocked_usd += _to_usd(order_m + pos_m, asset)
+
+    pos_upnl = sum(p["unrealized_pnl_usd"] for p in positions)
+
+    daily_rows, stats = _reconcile_daily_ledger(txs_raw, order_hist_raw, fills_raw)
+    if db is not None:
+        await _persist_daily_snapshots(db, owner_key_for(account), account.id if account else None, daily_rows)
+
+    net_greeks = {"delta": 0.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0}
+    for p in positions:
+        g = p.get("greeks") or {}
+        for k in net_greeks:
+            net_greeks[k] += _num(g.get(k))
+
+    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    if spot is None:
+        spot, xaut_spot = await asyncio.gather(public_btc_spot(), public_xaut_spot())
+    else:
+        xaut_spot = await public_xaut_spot()
+
+    return {
+        "inr_per_usd": INR_PER_USD,
+        "btc_spot_usd": round(spot, 2) if spot is not None else None,
+        "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
+        "summary": {
+            "total_balance_usd": round(total_bal_usd, 2),
+            "available_balance_usd": round(avail_usd, 2),
+            "blocked_margin_usd": round(blocked_usd, 2),
+            "margin_utilization_pct": round((blocked_usd / total_bal_usd) * 100, 2) if total_bal_usd > 0 else 0.0,
+            "unrealized_pnl_usd": round(pos_upnl, 2),
+            "total_deposits_usd": stats["total_deposits_usd"],
+            "total_withdrawals_usd": stats["total_withdrawals_usd"],
+            "total_referral_usd": stats["total_referral_usd"],
+            "realized_pnl_usd": stats["gross_realized_pnl_usd"],
+            "orders_realized_gross_usd": stats["orders_realized_gross_usd"],
+            "total_fees_usd": stats["total_fees_usd"],
+            "net_realized_pnl_usd": stats["net_realized_pnl_usd"],
+            "net_account_pnl_usd": round(total_bal_usd - (stats["total_deposits_usd"] - stats["total_withdrawals_usd"]), 2)
+            if (stats["total_deposits_usd"] or stats["total_withdrawals_usd"])
+            else stats["net_realized_pnl_usd"],
+            "max_drawdown_usd": stats["max_drawdown_usd"],
+            "open_positions_count": len(positions),
+            "open_orders_count": len(orders_raw),
+            "fills_sampled": len(fills_raw),
+            "orders_sampled": len(order_hist_raw),
+            "win_rate_pct": stats["win_rate_pct"],
+            "profit_factor": stats["profit_factor"],
+            "best_fill_pnl_usd": stats["best_trade_pnl_usd"],
+            "worst_fill_pnl_usd": stats["worst_trade_pnl_usd"],
+        },
+        "net_greeks": {k: round(v, 5) for k, v in net_greeks.items()},
+        "balances": balances,
+        "positions": positions,
+        "daily_ledger": list(reversed(daily_rows)),
+        "charts": {
+            "balance_curve": [
+                {
+                    "date": r["date"],
+                    "closing_balance_usd": r["closing_balance_usd"],
+                    "deposits_usd": r["deposits_usd"],
+                }
+                for r in daily_rows
+            ],
+            "equity_curve": [
+                {
+                    "date": r["date"],
+                    "daily_net_usd": r["net_pnl_usd"],
+                    "cumulative_net_usd": r["cumulative_net_pnl_usd"],
+                    "fees_usd": r["fees_usd"],
+                }
+                for r in daily_rows
+            ],
+            "drawdown_curve": [
+                {"date": r["date"], "drawdown_usd": r["drawdown_usd"]}
+                for r in daily_rows
+            ],
+            "daily_pnl": [
+                {
+                    "date": r["date"],
+                    "gross_pnl_usd": r["gross_pnl_usd"],
+                    "net_pnl_usd": r["net_pnl_usd"],
+                    "fees_usd": r["fees_usd"],
+                    "trade_count": r["trade_count"],
+                }
+                for r in daily_rows
+            ],
+            "by_contract_type": stats["by_contract_type"],
+        },
+    }
+
+
+async def portfolio_day_detail(account, day: date, db=None) -> dict:
+    """Return day-wise balance breakdown, trade list with P&L, and any 1m intraday snapshots."""
+    if db is not None:
+        snap = await db.scalar(
+            select(PortfolioDailySnapshot).where(
+                PortfolioDailySnapshot.owner_key == owner_key_for(account),
+                PortfolioDailySnapshot.snapshot_date == day,
+            )
+        )
+        intraday = await intraday_tracking(db, account, target_date=day)
+        if snap is not None:
+            return {
+                "date": snap.snapshot_date.isoformat(),
+                "opening_balance_usd": snap.opening_balance_usd,
+                "closing_balance_usd": snap.closing_balance_usd,
+                "deposits_usd": snap.deposits_usd,
+                "withdrawals_usd": round(getattr(snap, "withdrawals_usd", 0.0) or 0.0, 2),
+                "trading_cashflow_usd": snap.trading_cashflow_usd,
+                "settlements_usd": snap.settlements_usd,
+                "gross_pnl_usd": snap.gross_realized_pnl_usd,
+                "fees_usd": snap.fees_usd,
+                "net_pnl_usd": snap.net_realized_pnl_usd,
+                "trade_count": snap.trade_count,
+                "wins": snap.wins,
+                "losses": snap.losses,
+                "trades": loads(snap.trades_json or "[]"),
+                "intraday": intraday,
+            }
+    overview = await portfolio_overview(account, db=db)
+    match = next((r for r in overview["daily_ledger"] if r["date"] == day.isoformat()), None)
+    if match is None:
+        raise HTTPException(404, f"No portfolio ledger records found for {day.isoformat()}.")
+    intraday = await intraday_tracking(db, account, target_date=day) if db is not None else None
+    return {**match, "intraday": intraday}
+
+
+async def active_trades(account, db=None) -> dict:
+    client = require_delta_client(account)
+    positions_raw, orders_raw, tickers, xaut_spot = await asyncio.gather(
+        client.margined_positions(),
+        client.open_orders(),
+        public_btc_option_tickers(),
+        public_xaut_spot(),
+    )
+    ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
+    positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    if db is not None and positions:
+        await capture_active_snapshot(db, account)
+    orders = []
+    for o in orders_raw:
+        product = o.get("product") or {}
+        orders.append(
+            {
+                "id": o.get("id"),
+                "product_id": o.get("product_id") or product.get("id"),
+                "symbol": o.get("product_symbol") or product.get("symbol") or "",
+                "side": o.get("side"),
+                "order_type": o.get("order_type"),
+                "state": o.get("state"),
+                "size": o.get("size"),
+                "unfilled_size": o.get("unfilled_size"),
+                "limit_price": _num(o.get("limit_price")) if o.get("limit_price") is not None else None,
+                "stop_price": _num(o.get("stop_price")) if o.get("stop_price") is not None else None,
+                "reduce_only": bool(o.get("reduce_only", False)),
+                "created_at": o.get("created_at"),
+            }
+        )
+    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    if spot is None:
+        spot = await public_btc_spot()
+    return {
+        "inr_per_usd": INR_PER_USD,
+        "btc_spot_usd": round(spot, 2) if spot is not None else None,
+        "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
+        "positions": positions,
+        "open_orders": orders,
+    }
+
+
+async def trade_history(
+    account,
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    symbol: str | None = None,
+    side: str | None = None,
+    contract_type: str | None = None,
+) -> dict:
+    client = require_delta_client(account)
+    start_us = int(datetime.combine(start_date, time.min, IST).timestamp() * 1_000_000) if start_date else None
+    end_us = int(datetime.combine(end_date, time.max, IST).timestamp() * 1_000_000) if end_date else None
+    fills_raw, orders_raw = await asyncio.gather(
+        client.all_recent_fills(max_pages=10, start_time_us=start_us, end_time_us=end_us),
+        client.all_order_history(max_pages=15),
+    )
+    sym_filter = symbol.strip().upper() if symbol else None
+
+    orders = []
+    realized_gross = realized_net = fees_from_orders = 0.0
+    wins = losses = 0
+    for o in orders_raw:
+        row = _order_to_trade_row(o)
+        if not row:
+            continue
+        if sym_filter and sym_filter not in row["symbol"].upper():
+            continue
+        if side and row["side"] != side.lower():
+            continue
+        if contract_type and row["contract_type"] != contract_type:
+            continue
+        if start_date and row["date_ist"] and row["date_ist"] < start_date.isoformat():
+            continue
+        if end_date and row["date_ist"] and row["date_ist"] > end_date.isoformat():
+            continue
+        realized_gross += row["gross_pnl_usd"]
+        realized_net += row["net_pnl_usd"]
+        fees_from_orders += row["fees_usd"]
+        if row["gross_pnl_usd"] != 0:
+            if row["net_pnl_usd"] > 0:
+                wins += 1
+            elif row["net_pnl_usd"] < 0:
+                losses += 1
+        orders.append(
+            {
+                "id": o.get("id"),
+                "symbol": row["symbol"],
+                "contract_type": row["contract_type"],
+                "side": row["side"],
+                "order_type": row["order_type"],
+                "state": o.get("state"),
+                "size": row["size"],
+                "limit_price": _num(o.get("limit_price")) if o.get("limit_price") is not None else None,
+                "average_fill_price": row["fill_price"],
+                "cashflow_usd": row["cashflow_usd"],
+                "gross_pnl_usd": row["gross_pnl_usd"],
+                "fees_usd": row["fees_usd"],
+                "net_pnl_usd": row["net_pnl_usd"],
+                "source": row["source"],
+                "created_at": row["time_ist"],
+            }
+        )
+
+    fills = []
+    fill_fees_sum = 0.0
+    for f in fills_raw:
+        product = f.get("product") or {}
+        fsym = str(f.get("product_symbol") or product.get("symbol") or "")
+        fside = str(f.get("side") or "").lower()
+        fctype = str(product.get("contract_type") or f.get("contract_type") or "")
+        if sym_filter and sym_filter not in fsym.upper():
+            continue
+        if side and fside != side.lower():
+            continue
+        if contract_type and fctype != contract_type:
+            continue
+        dt = _parse_iso_dt(f.get("created_at"))
+        fee = _num(f.get("commission"))
+        fill_fees_sum += fee
+        fills.append(
+            {
+                "id": f.get("id"),
+                "order_id": f.get("order_id"),
+                "symbol": fsym,
+                "contract_type": fctype,
+                "side": fside,
+                "size": f.get("size"),
+                "price": _num(f.get("price")),
+                "role": f.get("role"),
+                "fee_usd": round(fee, 6),
+                "fill_type": f.get("fill_type"),
+                "created_at": dt.astimezone(IST).isoformat() if dt else f.get("created_at"),
+            }
+        )
+
+    return {
+        "inr_per_usd": INR_PER_USD,
+        "summary": {
+            "fills_count": len(fills),
+            "orders_count": len(orders),
+            "realized_pnl_usd": round(realized_gross, 2),
+            "total_fees_usd": round(fees_from_orders or fill_fees_sum, 2),
+            "net_pnl_usd": round(realized_net, 2),
+            "wins": wins,
+            "losses": losses,
+        },
+        "fills": fills,
+        "orders": orders,
+    }
+
+
+async def live_option_chain(expiry: date | None = None) -> dict:
+    tickers, xaut_spot = await asyncio.gather(public_btc_option_tickers(), public_xaut_spot())
+    by_expiry: dict[date, list[dict]] = defaultdict(list)
+    spot = None
+    for t in tickers:
+        if spot is None and t.get("spot_price"):
+            spot = _num(t.get("spot_price"))
+        exp = _parse_symbol_expiry(t.get("symbol"))
+        if exp is not None:
+            by_expiry[exp].append(t)
+    if spot is None:
+        spot = await public_btc_spot()
+    expiries = sorted(by_expiry)
+    if not expiries:
+        return {
+            "btc_spot_usd": round(spot, 2) if spot is not None else None,
+            "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
+            "expiries": [],
+            "selected_expiry": None,
+            "rows": [],
+            "atm_straddle": None,
+        }
+    today_ist = datetime.now(IST).date()
+    chosen_expiry = expiry if expiry in by_expiry else next((d for d in expiries if d >= today_ist), expiries[0])
+
+    strikes: dict[float, dict] = defaultdict(dict)
+    for t in by_expiry[chosen_expiry]:
+        strike = _num(t.get("strike_price"))
+        if strike <= 0:
+            continue
+        side = "call" if t.get("contract_type") == "call_options" else "put"
+        quotes = t.get("quotes") or {}
+        greeks = t.get("greeks") or {}
+        strikes[strike][side] = {
+            "product_id": t.get("product_id"),
+            "symbol": t.get("symbol"),
+            "mark_price": round(_num(t.get("mark_price")), 2),
+            "best_bid": _num(quotes.get("best_bid")) or None,
+            "best_ask": _num(quotes.get("best_ask")) or None,
+            "mark_iv": round(_num(quotes.get("mark_iv")) * 100, 2) if quotes.get("mark_iv") else None,
+            "oi_contracts": _num(t.get("oi_contracts")),
+            "volume_usd": round(_num(t.get("turnover_usd")), 2),
+            "delta": round(_num(greeks.get("delta")), 4) if greeks else None,
+            "gamma": round(_num(greeks.get("gamma")), 6) if greeks else None,
+            "theta": round(_num(greeks.get("theta")), 2) if greeks else None,
+            "vega": round(_num(greeks.get("vega")), 2) if greeks else None,
+        }
+
+    sorted_strikes = sorted(strikes)
+    atm_strike = (
+        min(sorted_strikes, key=lambda k: abs(k - spot))
+        if spot and sorted_strikes
+        else (sorted_strikes[len(sorted_strikes) // 2] if sorted_strikes else None)
+    )
+    if atm_strike is not None and len(sorted_strikes) > 25:
+        idx = sorted_strikes.index(atm_strike)
+        lo = max(0, idx - 10)
+        hi = min(len(sorted_strikes), lo + 21)
+        lo = max(0, hi - 21)
+        window = sorted_strikes[lo:hi]
+    else:
+        window = sorted_strikes
+
+    rows = [
+        {
+            "strike": k,
+            "is_atm": k == atm_strike,
+            "distance_pct": round((k - spot) / spot * 100, 2) if spot else None,
+            "call": strikes[k].get("call"),
+            "put": strikes[k].get("put"),
+        }
+        for k in window
+    ]
+
+    atm_straddle = None
+    if atm_strike is not None and "call" in strikes[atm_strike] and "put" in strikes[atm_strike]:
+        c = strikes[atm_strike]["call"]
+        p = strikes[atm_strike]["put"]
+        atm_straddle = {
+            "strike": atm_strike,
+            "combined_mark_usd": round(c["mark_price"] + p["mark_price"], 2),
+            "combined_bid_usd": round((c["best_bid"] or c["mark_price"]) + (p["best_bid"] or p["mark_price"]), 2),
+            "combined_ask_usd": round((c["best_ask"] or c["mark_price"]) + (p["best_ask"] or p["mark_price"]), 2),
+            "combined_theta": round((c["theta"] or 0) + (p["theta"] or 0), 2),
+            "combined_vega": round((c["vega"] or 0) + (p["vega"] or 0), 2),
+            "net_delta": round((c["delta"] or 0) + (p["delta"] or 0), 4),
+            "call": c,
+            "put": p,
+        }
+
+    return {
+        "inr_per_usd": INR_PER_USD,
+        "btc_spot_usd": round(spot, 2) if spot is not None else None,
+        "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
+        "expiries": [d.isoformat() for d in expiries],
+        "selected_expiry": chosen_expiry.isoformat(),
+        "atm_strike": atm_strike,
+        "atm_straddle": atm_straddle,
+        "rows": rows,
+    }

@@ -76,7 +76,7 @@ class PremiumTrade:
     put_entry: Decimal
     call_exit: Decimal
     put_exit: Decimal
-    exit_at: int
+    exit_at: int | float
     reason: str
     peak_pnl_points: Decimal
     trough_pnl_points: Decimal
@@ -137,17 +137,39 @@ def exit_limit_points(lot_size, max_exit_usd):
     return None if max_exit_usd is None else max_exit_usd / (lot_size * BTC_PER_LOT)
 
 
+def straddle_cost_points(
+    spot: Decimal,
+    call_entry: Decimal,
+    put_entry: Decimal,
+    call_exit: Decimal,
+    put_exit: Decimal,
+    fee_bps: Decimal = Decimal(0),
+    slippage_points: Decimal = Decimal(0),
+) -> Decimal:
+    """Estimate round-trip trading fees (bps of spot notional capped at 10% of leg premium) plus slippage points."""
+    fees = Decimal(0)
+    if fee_bps > 0 and spot > 0:
+        cap_rate = Decimal("0.10")
+        notional_fee = spot * fee_bps / Decimal(10_000)
+        for price in (call_entry, put_entry, call_exit, put_exit):
+            if price > 0:
+                fees += min(notional_fee, price * cap_rate)
+    return fees + max(slippage_points, Decimal(0))
+
+
 def exit_thresholds(credit, stop_loss, take_profit, limit):
     if limit is not None:
         stop_loss, take_profit = min(stop_loss, limit), min(take_profit, limit)
     return credit + stop_loss, credit - take_profit
 
 
-def sessions(start, end, rules=DEFAULT_RULES):
+def sessions(start, end, rules=DEFAULT_RULES, *, weekdays=range(7)):
     first = datetime.fromtimestamp(start, IST).date()
     last = datetime.fromtimestamp(end, IST).date()
     for offset in range((last - first).days + 1):
         day = first + timedelta(days=offset)
+        if day.weekday() not in weekdays:
+            continue
         entry = int(datetime.combine(day, rules.entry_time, IST).timestamp())
         exit_at = int(rules.exit_on(day).timestamp())
         if start <= entry and exit_at <= end:
@@ -159,6 +181,24 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
     if entry not in calls or entry not in puts:
         return None
     call_entry, put_entry = calls[entry][0], puts[entry][0]
+
+    def quotes():
+        for minute in range(entry, exit_at, 60):
+            if minute not in calls or minute not in puts:
+                return
+            yield minute + 60, calls[minute][1], puts[minute][1]
+
+    return short_trade_on_quotes(call_entry, put_entry, exit_at, quotes(), rules)
+
+
+def short_trade_on_quotes(call_entry, put_entry, exit_at, quotes, rules, *, roll_when=None):
+    return next(
+        trades_at_exits(call_entry, put_entry, {exit_at}, quotes, rules, roll_when=roll_when),
+        None,
+    )
+
+
+def trades_at_exits(call_entry, put_entry, exit_times, quotes, rules, *, roll_when=None):
     credit = call_entry + put_entry
     if credit <= 0:
         return None
@@ -170,10 +210,7 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
         rules.max_exit_points,
     )
     peak = trough = max_drawdown = Decimal(0)
-    for minute in range(entry, exit_at, 60):
-        if minute not in calls or minute not in puts:
-            return None
-        call_exit, put_exit = calls[minute][1], puts[minute][1]
+    for stamp, call_exit, put_exit in quotes:
         premium = call_exit + put_exit
         reason = None
         fill = premium
@@ -185,8 +222,10 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
             reason = "take_profit"
             if rules.max_exit_points is not None:
                 fill = target
-        elif minute + 60 == exit_at:
+        elif stamp in exit_times:
             reason = "scheduled_exit"
+        elif roll_when is not None and roll_when(call_exit, put_exit):
+            reason = "premium_imbalance"
 
         pnl = credit - fill
         peak = max(peak, pnl)
@@ -201,12 +240,12 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
                 fill * call_mark / premium if premium else fill * call_entry / credit
             )
             put_exit = fill - call_exit
-        return PremiumTrade(
+        yield PremiumTrade(
             call_entry,
             put_entry,
             call_exit,
             put_exit,
-            minute + 60,
+            stamp,
             reason,
             peak,
             trough,
@@ -214,6 +253,8 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
             call_mark if fill != premium else None,
             put_mark if fill != premium else None,
         )
+        if reason != "scheduled_exit":
+            return
 
 
 def short_return(entry, exit_at, calls, puts, rules=DEFAULT_RULES):

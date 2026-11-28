@@ -2,20 +2,17 @@
 
 import asyncio
 import json
-import os
 import sys
 from datetime import date, datetime
 from decimal import Decimal
-from functools import partial
 from pathlib import Path
-
-from fastapi import HTTPException
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.backtesting.btc_straddle import replay_sessions
-from app.integrations.delta_exchange.client import fetch
+from app.core.exceptions import InsufficientHistory
+from app.services.tick_preflight import require_tick_coverage, timed_windows
 from app.strategies.btc_atm_straddle import (
     BTC_PER_LOT,
     IST,
@@ -40,7 +37,7 @@ def trade_report(trade, entry, expiry):
         "entry_ist": entry.isoformat(timespec="minutes"),
         "expiry_ist": expiry.isoformat(timespec="minutes"),
         "exit_ist": datetime.fromtimestamp(premium.exit_at, IST).isoformat(
-            timespec="minutes"
+            timespec="auto"
         ),
         "exit_reason": premium.reason,
         "btc_spot": str(trade.spot),
@@ -57,14 +54,14 @@ def trade_report(trade, entry, expiry):
 
 
 async def replay(start, end, clock, archive, rules):
-    get_index = partial(
-        fetch, base_url=os.environ.get("DELTA_URL", "https://api.india.delta.exchange")
+    require_tick_coverage(
+        timed_windows(start, end, rules.model_copy(update={"entry_time": clock})), root=archive
     )
     trades = []
     skipped = []
     total_pnl = Decimal(0)
     async for entry, expiry, trade in replay_sessions(
-        start, end, clock, rules, archive_root=archive, index_fetch=get_index
+        start, end, clock, rules, archive_root=archive
     ):
         if trade is None:
             skipped.append(entry.date().isoformat())
@@ -88,9 +85,9 @@ async def replay(start, end, clock, archive, rules):
 
 def main():
     backend_dir = Path(__file__).resolve().parents[1]
-    archive = backend_dir / "btc-options-1m"
+    archive = backend_dir / "options-data"
     if not archive.is_dir():
-        archive = backend_dir.parent / "btc-options-1m"
+        archive = backend_dir.parent / "options-data"
 
     try:
         start = date.fromisoformat(START_DATE)
@@ -105,17 +102,15 @@ def main():
             stop_loss={"unit": "points", "value": STOP_LOSS_POINTS},
             take_profit={"unit": "points", "value": TAKE_PROFIT_POINTS},
         )
-        if not (archive / "coverage.sqlite").is_file():
-            raise FileNotFoundError(
-                f"No archive index at {archive / 'coverage.sqlite'}"
-            )
         report = asyncio.run(replay(start, end, clock, archive, rules))
-    except HTTPException as error:
-        sys.exit(f"Error: {error.detail}")
+    except InsufficientHistory as error:
+        sys.exit(f"Error: {error}")
     except (OSError, ValueError) as error:
         sys.exit(f"Error: {error}")
     print(json.dumps(report, indent=2))
     if not report["traded_sessions"]:
         sys.exit("No complete ATM straddle replays in the configured date range.")
+
+
 if __name__ == "__main__":
     main()

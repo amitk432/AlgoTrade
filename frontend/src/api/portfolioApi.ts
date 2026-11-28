@@ -1,0 +1,344 @@
+import { api } from "./axios";
+
+export interface BalanceItem {
+  asset_symbol: string;
+  balance: number;
+  available_balance: number;
+  order_margin: number;
+  position_margin: number;
+  unrealized_pnl: number;
+  balance_usd: number;
+}
+
+export interface LivePosition {
+  product_id: number;
+  symbol: string;
+  contract_type: string;
+  side: "long" | "short";
+  size: number;
+  abs_size: number;
+  entry_price: number;
+  mark_price: number;
+  spot_price: number | null;
+  unrealized_pnl_usd: number;
+  realized_pnl_usd: number;
+  margin_usd: number;
+  liquidation_price: number | null;
+  contract_value: number;
+  expiry_date: string | null;
+  minutes_to_expiry: number | null;
+  greeks: { delta: number; gamma: number; theta: number; vega: number } | null;
+}
+
+export interface OpenOrder {
+  id: number;
+  product_id: number;
+  symbol: string;
+  side: "buy" | "sell";
+  order_type: string;
+  state: string;
+  size: number;
+  unfilled_size: number;
+  limit_price: number | null;
+  stop_price: number | null;
+  reduce_only: boolean;
+  created_at: string;
+}
+
+export interface DailyLedgerTrade {
+  id: number | string | null;
+  time_ist: string;
+  date_ist: string;
+  symbol: string;
+  contract_type: string;
+  side: string;
+  order_type: string;
+  size: number | null;
+  fill_price: number;
+  cashflow_usd: number;
+  gross_pnl_usd: number;
+  fees_usd: number;
+  net_pnl_usd: number;
+  source: string;
+}
+
+export interface DailyLedgerRow {
+  date: string;
+  opening_balance_usd: number;
+  closing_balance_usd: number;
+  deposits_usd: number;
+  withdrawals_usd: number;
+  trading_cashflow_usd: number;
+  settlements_usd: number;
+  gross_pnl_usd: number;
+  fees_usd: number;
+  net_pnl_usd: number;
+  balance_change_ex_deposits_usd: number;
+  cumulative_net_pnl_usd: number;
+  drawdown_usd: number;
+  trade_count: number;
+  wins: number;
+  losses: number;
+  trades: DailyLedgerTrade[];
+}
+
+export interface IntradayStats {
+  peak_usd: number | null;
+  peak_time_ist: string | null;
+  trough_usd: number | null;
+  trough_time_ist: string | null;
+  minutes_in_profit: number;
+  minutes_in_loss: number;
+  time_in_profit_pct: number | null;
+}
+
+export interface IntradayPayload {
+  date: string;
+  samples_count: number;
+  portfolio_series: {
+    time_ist: string;
+    sampled_at: string;
+    total_balance_usd: number;
+    unrealized_pnl_usd: number;
+    equity_usd: number;
+    btc_spot_usd: number | null;
+    positions_count: number;
+  }[];
+  portfolio_stats: IntradayStats;
+  tracked_symbols: string[];
+  selected_symbol: string | null;
+  trade_series: {
+    time_ist: string;
+    sampled_at: string;
+    unrealized_pnl_usd: number;
+    mark_price: number;
+    entry_price: number;
+    btc_spot_usd: number | null;
+    side: string;
+    size: number;
+  }[];
+  trade_stats: IntradayStats;
+}
+
+export interface PortfolioDayDetail extends DailyLedgerRow {
+  intraday: IntradayPayload | null;
+}
+
+export interface PortfolioOverview {
+  inr_per_usd: number;
+  btc_spot_usd: number | null;
+  xaut_spot_usd: number | null;
+  summary: {
+    total_balance_usd: number;
+    available_balance_usd: number;
+    blocked_margin_usd: number;
+    margin_utilization_pct: number;
+    unrealized_pnl_usd: number;
+    total_deposits_usd: number;
+    total_withdrawals_usd: number;
+    total_referral_usd: number;
+    realized_pnl_usd: number;
+    orders_realized_gross_usd: number;
+    total_fees_usd: number;
+    net_realized_pnl_usd: number;
+    net_account_pnl_usd: number;
+    max_drawdown_usd: number;
+    open_positions_count: number;
+    open_orders_count: number;
+    fills_sampled: number;
+    orders_sampled: number;
+    win_rate_pct: number | null;
+    profit_factor: number | null;
+    best_fill_pnl_usd: number | null;
+    worst_fill_pnl_usd: number | null;
+  };
+  net_greeks: { delta: number; gamma: number; theta: number; vega: number };
+  balances: BalanceItem[];
+  positions: LivePosition[];
+  daily_ledger: DailyLedgerRow[];
+  charts: {
+    balance_curve: { date: string; closing_balance_usd: number; deposits_usd: number }[];
+    equity_curve: { date: string; daily_net_usd: number; cumulative_net_usd: number; fees_usd: number }[];
+    drawdown_curve: { date: string; drawdown_usd: number }[];
+    daily_pnl: { date: string; gross_pnl_usd: number; net_pnl_usd: number; fees_usd: number; trade_count: number }[];
+    by_contract_type: { contract_type: string; trades: number; fills?: number; gross_pnl_usd: number; fees_usd: number; net_pnl_usd: number }[];
+  };
+}
+
+export interface ActiveTradesPayload {
+  inr_per_usd: number;
+  btc_spot_usd: number | null;
+  xaut_spot_usd: number | null;
+  positions: LivePosition[];
+  open_orders: OpenOrder[];
+}
+
+export interface FillRow {
+  id: number;
+  order_id: number;
+  symbol: string;
+  contract_type: string;
+  side: string;
+  size: number;
+  price: number;
+  role: string;
+  fee_usd: number;
+  realized_pnl_usd?: number;
+  fill_type?: string;
+  created_at: string;
+}
+
+export interface HistoricalOrderRow {
+  id: number;
+  symbol: string;
+  contract_type?: string;
+  side: string;
+  order_type: string;
+  state: string;
+  size: number;
+  limit_price: number | null;
+  average_fill_price: number | null;
+  cashflow_usd?: number;
+  gross_pnl_usd?: number;
+  fees_usd?: number;
+  net_pnl_usd?: number;
+  source?: string;
+  cancellation_reason?: string | null;
+  created_at: string;
+}
+
+export interface TradeHistoryPayload {
+  inr_per_usd: number;
+  summary: {
+    fills_count: number;
+    orders_count: number;
+    realized_pnl_usd: number;
+    total_fees_usd: number;
+    net_pnl_usd: number;
+    wins: number;
+    losses: number;
+  };
+  fills: FillRow[];
+  orders: HistoricalOrderRow[];
+}
+
+export interface OptionQuote {
+  product_id: number;
+  symbol: string;
+  mark_price: number;
+  best_bid: number | null;
+  best_ask: number | null;
+  mark_iv: number | null;
+  oi_contracts: number;
+  volume_usd: number;
+  delta: number | null;
+  gamma: number | null;
+  theta: number | null;
+  vega: number | null;
+}
+
+export interface OptionChainPayload {
+  inr_per_usd: number;
+  btc_spot_usd: number | null;
+  xaut_spot_usd: number | null;
+  expiries: string[];
+  selected_expiry: string | null;
+  atm_strike: number | null;
+  atm_straddle: {
+    strike: number;
+    combined_mark_usd: number;
+    combined_bid_usd: number;
+    combined_ask_usd: number;
+    combined_theta: number;
+    combined_vega: number;
+    net_delta: number;
+    call: OptionQuote;
+    put: OptionQuote;
+  } | null;
+  rows: {
+    strike: number;
+    is_atm: boolean;
+    distance_pct: number | null;
+    call?: OptionQuote;
+    put?: OptionQuote;
+  }[];
+}
+
+export async function getPortfolioOverview(): Promise<PortfolioOverview> {
+  return (await api.get<PortfolioOverview>("/portfolio/overview")).data;
+}
+
+export async function getPortfolioDayDetail(day: string): Promise<PortfolioDayDetail> {
+  return (await api.get<PortfolioDayDetail>(`/portfolio/day/${encodeURIComponent(day)}`)).data;
+}
+
+export async function getPortfolioIntraday(date?: string, symbol?: string): Promise<IntradayPayload> {
+  return (await api.get<IntradayPayload>("/portfolio/intraday", { params: { date, symbol } })).data;
+}
+
+export async function triggerTrackNow(): Promise<{ captured: boolean; snapshot: unknown }> {
+  return (await api.post<{ captured: boolean; snapshot: unknown }>("/portfolio/track-now")).data;
+}
+
+export async function getActiveTrades(): Promise<ActiveTradesPayload> {
+  return (await api.get<ActiveTradesPayload>("/portfolio/active")).data;
+}
+
+export async function getTradeHistory(params?: {
+  start_date?: string;
+  end_date?: string;
+  symbol?: string;
+  side?: string;
+  contract_type?: string;
+}): Promise<TradeHistoryPayload> {
+  return (await api.get<TradeHistoryPayload>("/portfolio/history", { params })).data;
+}
+
+export async function getOptionChain(expiry?: string): Promise<OptionChainPayload> {
+  return (await api.get<OptionChainPayload>("/portfolio/option-chain", { params: expiry ? { expiry } : undefined })).data;
+}
+
+export async function placeLiveOrder(payload: {
+  product_id: number;
+  side: "buy" | "sell";
+  size: number;
+  order_type: "market_order" | "limit_order";
+  limit_price?: string;
+  reduce_only?: boolean;
+}) {
+  return (await api.post<{ order: Record<string, unknown> }>("/portfolio/orders", payload)).data;
+}
+
+export async function editLiveOrder(
+  orderId: number,
+  payload: { product_id: number; limit_price?: string; size?: number },
+) {
+  return (await api.put<{ order: Record<string, unknown> }>(`/portfolio/orders/${orderId}`, payload)).data;
+}
+
+export async function cancelLiveOrder(orderId: number, productId: number) {
+  return (await api.delete(`/portfolio/orders/${orderId}`, { params: { product_id: productId } })).data;
+}
+
+export async function closeLivePosition(payload: {
+  product_id: number;
+  current_size: number;
+  close_size?: number;
+  order_type?: "market_order" | "limit_order";
+  limit_price?: string;
+}) {
+  return (await api.post("/portfolio/positions/close", payload)).data;
+}
+
+export async function placeLiveStraddle(payload: {
+  call_product_id: number;
+  put_product_id: number;
+  side: "sell" | "buy";
+  size: number;
+  order_type: "market_order" | "limit_order";
+  call_limit_price?: string;
+  put_limit_price?: string;
+  reduce_only?: boolean;
+}) {
+  return (await api.post("/portfolio/straddle", payload)).data;
+}

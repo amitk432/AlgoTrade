@@ -1,0 +1,122 @@
+import { api } from "./axios";
+import type { PremiumThreshold } from "./backtestApi";
+
+export interface UserProfile {
+  id: number;
+  name: string;
+  email: string | null;
+  email_verified: boolean;
+  google_linked: boolean;
+  avatar_url: string | null;
+  phone: string | null;
+  timezone: string;
+  preferred_currency: "INR" | "USD";
+  default_lot_size: number;
+  default_capital_usd: string;
+  default_stop_loss_usd: string;
+  default_take_profit_usd: string;
+  default_stop_loss?: PremiumThreshold | null;
+  default_take_profit?: PremiumThreshold | null;
+  delta_configured: boolean;
+  delta_key_hint: string | null;
+  operator_configured: boolean;
+  operator_valid: boolean;
+  role: string;
+}
+
+export interface SessionStatus {
+  role: "operator" | "user";
+  is_operator: boolean;
+  execution: string;
+  user: UserProfile | null;
+}
+
+export interface AuthProviders {
+  enabled: boolean;
+  direct_google: boolean;
+  supabase_google: boolean;
+  supabase_configured: boolean;
+  client_id: string | null;
+  redirect_uri: string;
+  smtp_configured: boolean;
+}
+
+export interface AuthTokenResponse {
+  access_token: string;
+  token_type: string;
+  user: UserProfile;
+}
+
+export async function getSession(): Promise<SessionStatus> {
+  return (await api.get<SessionStatus>("/auth/session")).data;
+}
+
+export async function getAuthProviders(): Promise<AuthProviders> {
+  return (await api.get<AuthProviders>("/auth/providers")).data;
+}
+
+export async function signupWithEmail(payload: { name: string; email: string; password: string }) {
+  return (
+    await api.post<{
+      status: string;
+      email: string;
+      message: string;
+      delivery: string;
+      dev_otp?: string;
+    }>("/auth/signup", payload)
+  ).data;
+}
+
+export async function verifyEmailOtp(payload: { email: string; otp: string }) {
+  return (await api.post<AuthTokenResponse>("/auth/verify-email", payload)).data;
+}
+
+export async function resendEmailOtp(email: string) {
+  return (
+    await api.post<{ status: string; email?: string; delivery?: string; dev_otp?: string; message?: string }>(
+      "/auth/resend-otp",
+      { email },
+    )
+  ).data;
+}
+
+export async function loginWithEmail(payload: { email: string; password: string }) {
+  return (await api.post<AuthTokenResponse>("/auth/login", payload)).data;
+}
+
+export async function forgotPassword(email: string) {
+  return (
+    await api.post<{ status: string; email?: string; delivery?: string; dev_otp?: string; message?: string }>(
+      "/auth/forgot-password",
+      { email },
+    )
+  ).data;
+}
+
+export async function resetPassword(payload: { email: string; otp: string; new_password: string }) {
+  return (await api.post<AuthTokenResponse>("/auth/reset-password", payload)).data;
+}
+
+export async function logoutSession() {
+  return (await api.post<{ status: string }>("/auth/logout")).data;
+}
+
+export async function getGoogleAuthorizeUrl(redirectUri?: string, mode: "login" | "link" = "login") {
+  return (
+    await api.get<{ url: string }>("/auth/google/url", {
+      params: { redirect_uri: redirectUri, mode },
+    })
+  ).data;
+}
+
+export async function completeGoogleCallback(payload: {
+  code: string;
+  state: string;
+  redirect_uri?: string;
+}) {
+  return (await api.post<AuthTokenResponse>("/auth/google/callback", payload)).data;
+}
+
+export async function supabaseCallback(access_token: string) {
+  return (await api.post<AuthTokenResponse>("/auth/supabase/callback", { access_token })).data;
+}
