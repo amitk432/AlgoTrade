@@ -1,0 +1,234 @@
+import { useMemo } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import type { UserProfile } from "../api/authApi";
+import { getActiveTrades, getPortfolioOverview } from "../api/portfolioApi";
+import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
+import { formatMoney } from "../utils/finance";
+
+export default function PortfolioRiskPage({ user }: { user: UserProfile | null }) {
+  const hasDelta = Boolean(user?.delta_configured);
+
+  const overview = useQuery({
+    queryKey: ["risk-overview"],
+    queryFn: () => getPortfolioOverview(),
+    enabled: hasDelta,
+    staleTime: 30_000,
+  });
+
+  const active = useQuery({
+    queryKey: ["risk-active"],
+    queryFn: getActiveTrades,
+    enabled: hasDelta,
+    refetchInterval: 10_000,
+  });
+
+  const positions = active.data?.positions ?? [];
+  const spotUsd = active.data?.btc_spot_usd ?? overview.data?.btc_spot_usd ?? null;
+
+  const riskSummary = useMemo(() => {
+    let netDelta = 0;
+    let netGamma = 0;
+    let netTheta = 0;
+    let netVega = 0;
+    let totalUpnl = 0;
+    let totalMargin = 0;
+    const byExpiry = new Map<string, { expiry: string; count: number; netDelta: number; upnl: number; margin: number }>();
+
+    for (const p of positions) {
+      const g = p.greeks;
+      if (g) {
+        netDelta += g.delta ?? 0;
+        netGamma += g.gamma ?? 0;
+        netTheta += g.theta ?? 0;
+        netVega += g.vega ?? 0;
+      }
+      totalUpnl += p.unrealized_pnl_usd ?? 0;
+      totalMargin += p.margin_usd ?? 0;
+
+      const exp = p.expiry_date || "Perpetual / Spot";
+      const cur = byExpiry.get(exp) ?? { expiry: exp, count: 0, netDelta: 0, upnl: 0, margin: 0 };
+      cur.count += 1;
+      cur.netDelta += g?.delta ?? 0;
+      cur.upnl += p.unrealized_pnl_usd ?? 0;
+      cur.margin += p.margin_usd ?? 0;
+      byExpiry.set(exp, cur);
+    }
+
+    return {
+      netDelta,
+      netGamma,
+      netTheta,
+      netVega,
+      totalUpnl,
+      totalMargin,
+      expiries: Array.from(byExpiry.values()).sort((a, b) => a.expiry.localeCompare(b.expiry)),
+    };
+  }, [positions]);
+
+  const spotShocks = useMemo(() => {
+    if (!spotUsd) return [];
+    const pcts = [-5, -2, -1, 0, 1, 2, 5];
+    return pcts.map((pct) => {
+      const dS = spotUsd * (pct / 100);
+      const shockedSpot = spotUsd + dS;
+      const estPnlDelta =
+        riskSummary.netDelta * dS + 0.5 * riskSummary.netGamma * dS * dS;
+      return {
+        pct,
+        shockedSpot,
+        estPnlChange: estPnlDelta,
+        estTotalUpnl: riskSummary.totalUpnl + estPnlDelta,
+      };
+    });
+  }, [spotUsd, riskSummary]);
+
+  if (!hasDelta) {
+    return (
+      <div className="stack">
+        <div className="mode-bar">
+          <div>
+            <h1>Portfolio Risk Center</h1>
+            <p className="hint">Live Greeks, margin utilization, expiry concentration, and portfolio protection guardrails.</p>
+          </div>
+        </div>
+        <DataState
+          kind="empty"
+          title="Delta Exchange India API not connected"
+          detail="Connect your Delta Exchange India API key in Settings & Protection to monitor live portfolio risk."
+          action={<Link className="btn-link" to="/profile">Open Settings &amp; Protection</Link>}
+        />
+      </div>
+    );
+  }
+
+  const summary = overview.data?.summary;
+
+  return (
+    <div className="stack">
+      <div className="mode-bar">
+        <div>
+          <h1>Portfolio Risk Center</h1>
+          <p className="hint">Centralized live Greeks, margin utilization, expiry concentration, spot shock scenarios, and Balance Protection guardrails.</p>
+        </div>
+        <div className="actions">
+          {spotUsd != null && <span className="status-pill">BTC Spot {formatMoney(spotUsd, "USD")}</span>}
+          <Link className="btn-link" to="/profile">Configure Protection</Link>
+        </div>
+      </div>
+
+      {(overview.isError || active.isError) && (
+        <DataError
+          error={overview.error ?? active.error}
+          retry={() => { void overview.refetch(); void active.refetch(); }}
+          title="Failed to load portfolio risk metrics"
+        />
+      )}
+
+      <section className="panel">
+        <SectionHeading title="Portfolio Risk Snapshot" description="Aggregated across all open Delta Exchange India positions (10s live refresh)." />
+        <dl className="kpis">
+          <div>
+            <dt>Combined Unrealized P&amp;L</dt>
+            <dd className={riskSummary.totalUpnl >= 0 ? "pos" : "neg"}>
+              {formatMoney(riskSummary.totalUpnl, "USD")}
+              <small>{positions.length} open positions</small>
+            </dd>
+          </div>
+          <div>
+            <dt>Margin Utilization</dt>
+            <dd>
+              {summary ? `${summary.margin_utilization_pct.toFixed(1)}%` : "—"}
+              <small>
+                Blocked {summary ? formatMoney(summary.blocked_margin_usd, "USD") : "—"} · Avail {summary ? formatMoney(summary.available_balance_usd, "USD") : "—"}
+              </small>
+            </dd>
+          </div>
+          <div>
+            <dt>Net Portfolio Greeks</dt>
+            <dd>
+              Δ {riskSummary.netDelta.toFixed(3)}
+              <small>Θ {riskSummary.netTheta.toFixed(2)} · ν {riskSummary.netVega.toFixed(2)} · Γ {riskSummary.netGamma.toFixed(5)}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>Balance Protection</dt>
+            <dd className={user?.balance_protection_enabled ? "pos" : ""}>
+              {user?.balance_protection_enabled ? "Armed" : "Disabled"}
+              <small>
+                Hard SL -{formatMoney(Number(user?.balance_protection_max_loss_usd || 50), "USD")}
+                {user?.balance_protection_trailing_enabled
+                  ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}`
+                  : ""}
+              </small>
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <div className="two-col">
+        <section className="panel">
+          <SectionHeading title="Exposure by Expiry" description="Net Delta, Unrealized P&L, and Margin grouped by contract expiry." />
+          {riskSummary.expiries.length === 0 ? (
+            <DataState kind="empty" title="No open positions" detail="Open positions will appear here grouped by expiry." />
+          ) : (
+            <div className="scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Expiry</th>
+                    <th className="num">Legs</th>
+                    <th className="num">Net Δ</th>
+                    <th className="num">Margin</th>
+                    <th className="num">UPNL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {riskSummary.expiries.map((row) => (
+                    <tr key={row.expiry}>
+                      <td><strong>{row.expiry}</strong></td>
+                      <td className="num">{row.count}</td>
+                      <td className="num">{row.netDelta.toFixed(3)}</td>
+                      <td className="num">{formatMoney(row.margin, "USD")}</td>
+                      <td className={`num ${row.upnl >= 0 ? "pos" : "neg"}`}>{formatMoney(row.upnl, "USD")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section className="panel">
+          <SectionHeading title="BTC Spot Shock Scenarios" description="First/second-order Delta + Gamma approximation from current portfolio Greeks." />
+          {spotShocks.length === 0 ? (
+            <DataState kind="empty" title="Spot price unavailable" detail="Waiting for live BTC spot feed." />
+          ) : (
+            <div className="scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Spot Move</th>
+                    <th className="num">Shocked BTC</th>
+                    <th className="num">Est. P&amp;L Δ</th>
+                    <th className="num">Projected UPNL</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {spotShocks.map((s) => (
+                    <tr key={s.pct}>
+                      <td><strong>{s.pct > 0 ? `+${s.pct}%` : `${s.pct}%`}</strong></td>
+                      <td className="num">{formatMoney(s.shockedSpot, "USD")}</td>
+                      <td className={`num ${s.estPnlChange >= 0 ? "pos" : "neg"}`}>{formatMoney(s.estPnlChange, "USD")}</td>
+                      <td className={`num ${s.estTotalUpnl >= 0 ? "pos" : "neg"}`}>{formatMoney(s.estTotalUpnl, "USD")}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

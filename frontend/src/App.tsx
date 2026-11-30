@@ -8,6 +8,7 @@ import type { AutomationSeed, BacktestMode, ReplaySeed } from "./navigation";
 import { Icon } from "./components/ui/Icon";
 import { displayDate } from "./components/forms/backtestDate";
 import { ProfileSettingsModal, type ProfileModalSection } from "./components/modals/ProfileModals";
+import { CommandPalette } from "./components/ui/CommandPalette";
 import { DataState, Notice, requestError } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 
@@ -18,6 +19,8 @@ const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
 const StrategyComparePage = lazy(() => import("./pages/StrategyComparePage"));
+const PortfolioRiskPage = lazy(() => import("./pages/PortfolioRiskPage"));
+const DataExplorerPage = lazy(() => import("./pages/DataExplorerPage"));
 
 type Theme = "dark" | "light" | "system";
 const themes: Theme[] = ["dark", "light", "system"];
@@ -42,6 +45,7 @@ export default function App() {
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
   const [sessionVersion, setSessionVersion] = useState(0);
@@ -114,6 +118,17 @@ export default function App() {
     system.addEventListener("change", refresh);
     return () => system.removeEventListener("change", refresh);
   }, [theme]);
+
+  useEffect(() => {
+    function onGlobalKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
 
   useEffect(() => {
     if (!profileMenuOpen) return;
@@ -310,6 +325,10 @@ export default function App() {
                 <Icon name="activity" width="16" height="16" />
                 <span>Strategy Comparison</span>
               </Link>
+              <Link className="sidebar-link" to="/data-explorer" title={sidebarCollapsed ? "Data Explorer" : undefined} aria-current={location.pathname === "/data-explorer" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="database" width="16" height="16" />
+                <span>Data Explorer</span>
+              </Link>
             </div>
           </div>
 
@@ -341,6 +360,10 @@ export default function App() {
               <Link className="sidebar-link" to="/portfolio/chain" title={sidebarCollapsed ? "Option Chain" : undefined} aria-current={location.pathname === "/portfolio/chain" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="search" width="16" height="16" />
                 <span>Option Chain</span>
+              </Link>
+              <Link className="sidebar-link" to="/risk" title={sidebarCollapsed ? "Risk Center" : undefined} aria-current={location.pathname === "/risk" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="shield" width="16" height="16" />
+                <span>Risk Center</span>
               </Link>
             </div>
           </div>
@@ -378,6 +401,16 @@ export default function App() {
         </span>
 
         <div className="topbar-end">
+          <button
+            type="button"
+            className="secondary pill-btn"
+            onClick={() => setPaletteOpen(true)}
+            title="Open Command Palette (Cmd+K / Ctrl+K)"
+            aria-label="Open Command Palette"
+          >
+            <Icon name="search" width="14" height="14" />
+            <span>⌘K</span>
+          </button>
           <button
             type="button"
             className="secondary pill-btn"
@@ -518,6 +551,8 @@ export default function App() {
             <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
             <Route path="/compare" element={<StrategyComparePage />} />
+            <Route path="/data-explorer" element={<DataExplorerPage />} />
+            <Route path="/risk" element={<PortfolioRiskPage user={user} />} />
             <Route path="/system-health" element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
@@ -583,6 +618,16 @@ export default function App() {
           </section>
         </div>
       )}
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        extraCommands={[
+          { id: "act-theme", label: `Switch Theme (next: ${nextTheme})`, group: "Actions", icon: themeIcons[nextTheme], action: () => chooseTheme(nextTheme) },
+          { id: "act-sidebar", label: sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar", group: "Actions", icon: sidebarCollapsed ? "chevronRight" : "chevronLeft", action: toggleSidebar },
+          { id: "act-keys", label: "Manage API Keys", group: "Settings", icon: "key", action: () => setProfileModal("keys") },
+        ]}
+      />
     </div>
   );
 }

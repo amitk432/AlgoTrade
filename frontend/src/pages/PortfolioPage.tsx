@@ -1369,7 +1369,7 @@ export default function PortfolioPage({
                               initial_capital_usd: user?.default_capital_usd ?? "100",
                               ...profileThresholds(user),
                             });
-                            navigate("/");
+                            navigate("/backtesting");
                           }}
                         >
                           Backtest ATM Straddle →
@@ -1407,16 +1407,21 @@ export default function PortfolioPage({
             <section className="panel">
               <SectionHeading
                 title="BTC Options Chain"
-                description="Click any Bid/Mark price to prefill the live order ticket."
+                description="Click any Bid/Mark price to prefill the live order ticket. Shaded cells indicate In-The-Money (ITM) strikes."
                 action={
-                  <div className="chain-expiry-picker">
-                    <CustomSelect
-                      compact
-                      ariaLabel="Select option expiry"
-                      value={chain.data.selected_expiry || ""}
-                      onChange={setSelectedExpiry}
-                      options={chain.data.expiries.map((exp) => ({ value: exp, label: displayDate(exp) }))}
-                    />
+                  <div className="actions">
+                    <span className="status-pill is-ok">
+                      {chain.isFetching ? "Refreshing…" : "Live · 5s poll"}
+                    </span>
+                    <div className="chain-expiry-picker">
+                      <CustomSelect
+                        compact
+                        ariaLabel="Select option expiry"
+                        value={chain.data.selected_expiry || ""}
+                        onChange={setSelectedExpiry}
+                        options={chain.data.expiries.map((exp) => ({ value: exp, label: displayDate(exp) }))}
+                      />
+                    </div>
                   </div>
                 }
               />
@@ -1438,13 +1443,17 @@ export default function PortfolioPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {chain.data.rows.map((r) => (
+                    {chain.data.rows.map((r) => {
+                      const spot = chain.data?.btc_spot_usd ?? 0;
+                      const callItm = spot > 0 && r.strike < spot ? "chain-itm-call" : "";
+                      const putItm = spot > 0 && r.strike > spot ? "chain-itm-put" : "";
+                      return (
                       <tr key={r.strike} className={r.is_atm ? "chain-atm-row" : undefined}>
-                        <td className="num">{r.call?.oi_contracts ?? "—"}</td>
-                        <td className="num">{r.call?.mark_iv != null ? `${r.call.mark_iv}%` : "—"}</td>
-                        <td className="num">{r.call?.delta ?? "—"}</td>
-                        <td className="num">{r.call ? `${r.call.best_bid != null ? formatMoney(r.call.best_bid, currency) : "—"} / ${r.call.best_ask != null ? formatMoney(r.call.best_ask, currency) : "—"}` : "—"}</td>
-                        <td className="num">
+                        <td className={`num ${callItm}`}>{r.call?.oi_contracts ?? "—"}</td>
+                        <td className={`num ${callItm}`}>{r.call?.mark_iv != null ? `${r.call.mark_iv}%` : "—"}</td>
+                        <td className={`num ${callItm}`}>{r.call?.delta ?? "—"}</td>
+                        <td className={`num ${callItm}`}>{r.call ? `${r.call.best_bid != null ? formatMoney(r.call.best_bid, currency) : "—"} / ${r.call.best_ask != null ? formatMoney(r.call.best_ask, currency) : "—"}` : "—"}</td>
+                        <td className={`num ${callItm}`}>
                           {r.call ? (
                             <button type="button" className="link" onClick={() => pickOptionLeg(r.call!)}>
                               {formatMoney(r.call.mark_price, currency)}
@@ -1455,19 +1464,20 @@ export default function PortfolioPage({
                           <strong>{r.strike.toLocaleString()}</strong>
                           {r.is_atm && <small className="atm-badge">ATM</small>}
                         </td>
-                        <td className="num">
+                        <td className={`num ${putItm}`}>
                           {r.put ? (
                             <button type="button" className="link" onClick={() => pickOptionLeg(r.put!)}>
                               {formatMoney(r.put.mark_price, currency)}
                             </button>
                           ) : "—"}
                         </td>
-                        <td className="num">{r.put ? `${r.put.best_bid != null ? formatMoney(r.put.best_bid, currency) : "—"} / ${r.put.best_ask != null ? formatMoney(r.put.best_ask, currency) : "—"}` : "—"}</td>
-                        <td className="num">{r.put?.delta ?? "—"}</td>
-                        <td className="num">{r.put?.mark_iv != null ? `${r.put.mark_iv}%` : "—"}</td>
-                        <td className="num">{r.put?.oi_contracts ?? "—"}</td>
+                        <td className={`num ${putItm}`}>{r.put ? `${r.put.best_bid != null ? formatMoney(r.put.best_bid, currency) : "—"} / ${r.put.best_ask != null ? formatMoney(r.put.best_ask, currency) : "—"}` : "—"}</td>
+                        <td className={`num ${putItm}`}>{r.put?.delta ?? "—"}</td>
+                        <td className={`num ${putItm}`}>{r.put?.mark_iv != null ? `${r.put.mark_iv}%` : "—"}</td>
+                        <td className={`num ${putItm}`}>{r.put?.oi_contracts ?? "—"}</td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
