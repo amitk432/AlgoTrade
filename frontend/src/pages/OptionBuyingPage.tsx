@@ -70,27 +70,24 @@ export default function OptionBuyingPage() {
   function exportResults() {
     if (!displayedTrades.length) return;
     downloadCsv(
+      displayedTrades.map((t) => ({
+        Date: t.trade_date,
+        Expiry: t.expiry_date,
+        Symbol: t.symbol,
+        Type: t.option_type,
+        "Entry IST": t.entry_time_ist ?? "",
+        "Entry $": t.entry_price_usd,
+        "Peak $": t.peak_price_usd,
+        "Peak IST": t.peak_time_ist ?? "",
+        "Exit $": t.exit_price_usd,
+        "Peak Multiple": `${t.peak_multiple}x`,
+        "Target Hit": t.hit_target ? "YES" : "NO",
+        "Cost $": t.cost_usd,
+        "Target Exit PnL $": t.target_exit_pnl_usd,
+        "Peak PnL $": t.peak_pnl_usd,
+        Source: t.source,
+      })),
       `option-buying-${startDate}-to-${endDate}.csv`,
-      [
-        ["Date", "Expiry", "Symbol", "Type", "Entry IST", "Entry $", "Peak $", "Peak IST", "Exit $", "Peak Multiple", "Target Hit", "Cost $", "Target Exit PnL $", "Peak PnL $", "Source"],
-        ...displayedTrades.map((t) => [
-          t.trade_date,
-          t.expiry_date,
-          t.symbol,
-          t.option_type,
-          t.entry_time_ist ?? "",
-          t.entry_price_usd,
-          t.peak_price_usd,
-          t.peak_time_ist ?? "",
-          t.exit_price_usd,
-          `${t.peak_multiple}x`,
-          t.hit_target ? "YES" : "NO",
-          t.cost_usd,
-          t.target_exit_pnl_usd,
-          t.peak_pnl_usd,
-          t.source,
-        ]),
-      ],
     );
   }
 
