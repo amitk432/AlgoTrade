@@ -29,6 +29,10 @@ export default function OptionBuyingPage() {
   const [lotSize, setLotSize] = useState("100");
   const [optionType, setOptionType] = useState<"both" | "call" | "put">("both");
   const [filterMode, setFilterMode] = useState<"hits" | "all">("hits");
+  const [sortKey, setSortKey] = useState<
+    "peak_multiple" | "trade_date" | "symbol" | "option_type" | "entry_time_ist" | "entry_price_usd" | "peak_price_usd" | "peak_time_ist" | "target_exit_pnl_usd"
+  >("peak_multiple");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [result, setResult] = useState<OptionBuyingResponse | null>(null);
 
   const runMut = useMutation({
@@ -62,10 +66,31 @@ export default function OptionBuyingPage() {
   }
 
   const displayedTrades = useMemo(() => {
-    const rows = result?.trades ?? [];
-    if (filterMode === "hits") return rows.filter((r) => r.hit_target);
-    return rows;
-  }, [result, filterMode]);
+    const rows = (result?.trades ?? []).filter((r) => (filterMode === "hits" ? r.hit_target : true));
+    const mult = sortDir === "asc" ? 1 : -1;
+    return [...rows].sort((a, b) => {
+      const av = a[sortKey] ?? "";
+      const bv = b[sortKey] ?? "";
+      if (typeof av === "number" && typeof bv === "number") {
+        return (av - bv) * mult;
+      }
+      return String(av).localeCompare(String(bv)) * mult;
+    });
+  }, [result, filterMode, sortKey, sortDir]);
+
+  function toggleSort(key: typeof sortKey) {
+    if (sortKey === key) {
+      setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+    } else {
+      setSortKey(key);
+      setSortDir(key === "trade_date" || key === "symbol" || key === "option_type" ? "asc" : "desc");
+    }
+  }
+
+  function sortIndicator(key: typeof sortKey) {
+    if (sortKey !== key) return "";
+    return sortDir === "desc" ? " ↓" : " ↑";
+  }
 
   function exportResults() {
     if (!displayedTrades.length) return;
@@ -245,7 +270,30 @@ export default function OptionBuyingPage() {
               title={`Detected Opportunities (${displayedTrades.length.toLocaleString()})`}
               description={`Showing ${filterMode === "hits" ? `${minMultiplier}x+ winners only` : "all qualifying contracts"}.`}
               action={
-                <div className="actions">
+                <div className="actions" style={{ flexWrap: "wrap" }}>
+                  <CustomSelect
+                    compact
+                    ariaLabel="Sort results by"
+                    value={sortKey}
+                    onChange={(v) => setSortKey(v as typeof sortKey)}
+                    options={[
+                      { value: "peak_multiple", label: "Sort: Multiple" },
+                      { value: "trade_date", label: "Sort: Date" },
+                      { value: "target_exit_pnl_usd", label: "Sort: Net P&L" },
+                      { value: "peak_price_usd", label: "Sort: Peak $" },
+                      { value: "entry_price_usd", label: "Sort: Entry $" },
+                      { value: "entry_time_ist", label: "Sort: Entry Time" },
+                      { value: "symbol", label: "Sort: Contract" },
+                    ]}
+                  />
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setSortDir((d) => (d === "desc" ? "asc" : "desc"))}
+                    title="Toggle sort direction"
+                  >
+                    {sortDir === "desc" ? "↓ Desc" : "↑ Asc"}
+                  </button>
                   <button
                     type="button"
                     className={filterMode === "hits" ? "tab-pill is-active" : "tab-pill"}
@@ -280,16 +328,16 @@ export default function OptionBuyingPage() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Date</th>
-                      <th>Contract</th>
-                      <th>Type</th>
-                      <th>Entry (IST)</th>
-                      <th className="num">Entry $</th>
-                      <th className="num">Peak $</th>
-                      <th>Peak (IST)</th>
-                      <th className="num">Multiple</th>
+                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("trade_date")}>Date{sortIndicator("trade_date")}</th>
+                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("symbol")}>Contract{sortIndicator("symbol")}</th>
+                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("option_type")}>Type{sortIndicator("option_type")}</th>
+                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("entry_time_ist")}>Entry (IST){sortIndicator("entry_time_ist")}</th>
+                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("entry_price_usd")}>Entry ${sortIndicator("entry_price_usd")}</th>
+                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_price_usd")}>Peak ${sortIndicator("peak_price_usd")}</th>
+                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_time_ist")}>Peak (IST){sortIndicator("peak_time_ist")}</th>
+                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_multiple")}>Multiple{sortIndicator("peak_multiple")}</th>
                       <th>{minMultiplier}x+</th>
-                      <th className="num">Target-Exit P&amp;L</th>
+                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("target_exit_pnl_usd")}>Target-Exit P&amp;L{sortIndicator("target_exit_pnl_usd")}</th>
                     </tr>
                   </thead>
                   <tbody>
