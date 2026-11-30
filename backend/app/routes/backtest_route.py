@@ -17,6 +17,7 @@ from app.core.security import Account
 from app.db.dependencies import Database
 from app.repositories import backtest_repository
 from app.schemas.backtest_schemas import (
+    OptionBuyingRequest,
     StraddleAutomationGrid,
     StraddleAutomationRequest,
     StraddleBacktestRequest,
@@ -27,6 +28,7 @@ from app.schemas.backtest_schemas import (
 from app.services import backtest_services
 from app.services.automation_exports import finished_artifact
 from app.services.automation_results import AutomationSort, run_page
+from app.services.option_buying import run_option_buying_backtest
 from app.workers.backtest_tasks import (
     backtest_straddle,
     backtest_straddle_automation,
@@ -84,6 +86,15 @@ def enqueue_straddle(request: StraddleBacktestRequest):
 @router.get("/btc-atm-straddle/dates")
 def get_straddle_dates():
     return backtest_services.straddle_dates()
+
+
+@router.post("/option-buying")
+def run_option_buying(request: OptionBuyingRequest, account: Account):
+    del account
+    try:
+        return run_option_buying_backtest(request)
+    except InsufficientHistory as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @router.post("/btc-atm-straddle/entry-reference")

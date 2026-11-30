@@ -358,3 +358,53 @@ export async function automationRuns(
     { params: { offset, limit, sort, direction } },
   )).data;
 }
+
+export interface OptionBuyingRequest {
+  start_date: string;
+  end_date: string;
+  weekdays: number[];
+  after_time: string;
+  min_premium_usd: number;
+  max_premium_usd: number;
+  min_multiplier: number;
+  lot_size: number;
+  option_type: "both" | "call" | "put";
+}
+
+export interface OptionBuyingTrade {
+  trade_date: string;
+  expiry_date: string;
+  symbol: string;
+  option_type: "call" | "put" | "unknown";
+  entry_time_ist: string | null;
+  entry_price_usd: number;
+  peak_price_usd: number;
+  peak_time_ist: string | null;
+  exit_price_usd: number;
+  peak_multiple: number;
+  hit_target: boolean;
+  cost_usd: number;
+  target_exit_pnl_usd: number;
+  peak_pnl_usd: number;
+  source: string;
+}
+
+export interface OptionBuyingResponse {
+  summary: {
+    days_scanned: number;
+    days_with_signals: number;
+    total_qualifying_contracts: number;
+    target_hits_count: number;
+    hit_rate_pct: number;
+    best_multiple: number;
+    avg_peak_multiple: number;
+    total_cost_usd: number;
+    target_exit_net_pnl_usd: number;
+    peak_net_pnl_usd: number;
+  };
+  trades: OptionBuyingTrade[];
+}
+
+export async function runOptionBuyingBacktest(payload: OptionBuyingRequest) {
+  return (await api.post<OptionBuyingResponse>("/backtests/option-buying", payload)).data;
+}

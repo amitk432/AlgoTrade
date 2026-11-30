@@ -213,3 +213,30 @@ class StraddleAutomationRequest(StraddleAutomationGrid):
         if self.date_ranges:
             self.periods_count = len(self.date_ranges)
         return self
+
+
+class OptionBuyingRequest(BaseModel):
+    start_date: date
+    end_date: date
+    weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
+    after_time: str = Field(default="14:30", pattern=r"^\d{2}:\d{2}$")
+    min_premium_usd: float = Field(default=2.0, ge=0.01, le=10000.0)
+    max_premium_usd: float = Field(default=10.0, ge=0.01, le=10000.0)
+    min_multiplier: float = Field(default=20.0, ge=1.0, le=10000.0)
+    lot_size: int = Field(default=100, ge=1, le=1_000_000)
+    option_type: Literal["both", "call", "put"] = "both"
+
+    @model_validator(mode="after")
+    def validate_option_buying(self):
+        if self.end_date < self.start_date:
+            raise ValueError("End date must be on or after start date.")
+        if self.max_premium_usd < self.min_premium_usd:
+            raise ValueError("Max premium must be greater than or equal to min premium.")
+        if not self.weekdays:
+            raise ValueError("Select at least one weekday.")
+        if any(d < 0 or d > 6 for d in self.weekdays):
+            raise ValueError("Weekdays must be between 0 (Mon) and 6 (Sun).")
+        hh, mm = map(int, self.after_time.split(":"))
+        if hh > 23 or mm > 59:
+            raise ValueError("Invalid after_time; expected HH:MM (00:00-23:59).")
+        return self

@@ -27,6 +27,7 @@ export function CommandPalette({
   const commands = useMemo<PaletteCommand[]>(() => [
     { id: "nav-dash", label: "Dashboard", group: "Navigation", icon: "grid", to: "/" },
     { id: "nav-bt", label: "Strategy Backtest", group: "Research", icon: "sliders", to: "/backtesting" },
+    { id: "nav-ob", label: "Option Buying", group: "Research", icon: "zap", to: "/option-buying" },
     { id: "nav-opt", label: "Parameter Optimization", group: "Research", icon: "layers", to: "/automation" },
     { id: "nav-cmp", label: "Strategy Comparison", group: "Research", icon: "activity", to: "/compare" },
     { id: "nav-data", label: "Historical Data Explorer", group: "Research", icon: "database", to: "/data-explorer" },

@@ -21,6 +21,7 @@ const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
 const StrategyComparePage = lazy(() => import("./pages/StrategyComparePage"));
 const PortfolioRiskPage = lazy(() => import("./pages/PortfolioRiskPage"));
 const DataExplorerPage = lazy(() => import("./pages/DataExplorerPage"));
+const OptionBuyingPage = lazy(() => import("./pages/OptionBuyingPage"));
 
 type Theme = "dark" | "light" | "system";
 const themes: Theme[] = ["dark", "light", "system"];
@@ -317,6 +318,10 @@ export default function App() {
                 <Icon name="sliders" width="16" height="16" />
                 <span>Strategy Backtest</span>
               </Link>
+              <Link className="sidebar-link" to="/option-buying" title={sidebarCollapsed ? "Option Buying" : undefined} aria-current={location.pathname === "/option-buying" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="zap" width="16" height="16" />
+                <span>Option Buying</span>
+              </Link>
               <Link className="sidebar-link" to="/automation" title={sidebarCollapsed ? "Parameter Optimization" : undefined} aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="layers" width="16" height="16" />
                 <span>Parameter Optimization</span>
@@ -543,6 +548,7 @@ export default function App() {
             <Route path="/" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/dashboard" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
+            <Route path="/option-buying" element={<OptionBuyingPage />} />
             <Route path="/automation" element={<Backtesting {...workspaceProps} mode="automation" />} />
             <Route path="/algo-trade" element={<AlgoTradePage onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/portfolio" element={<PortfolioPage tab={portfolioTab} user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
