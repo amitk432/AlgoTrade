@@ -37,8 +37,19 @@ def test_option_buying_request_defaults_and_validation():
 def test_option_buying_backtest_detects_20x_winner():
     mem = duckdb.connect(":memory:")
     mem.execute("ATTACH ':memory:' AS trades")
+    mem.execute("ATTACH ':memory:' AS candles")
     mem.execute(
         "CREATE TABLE trades.ticks (expiry DATE, symbol VARCHAR, traded_at TIMESTAMP, price DECIMAL(18,8), size DECIMAL(18,8), buyer_role VARCHAR, sequence BIGINT, source_file VARCHAR)"
+    )
+    mem.execute(
+        "CREATE TABLE candles.index_1m (time_utc TIMESTAMP, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE)"
+    )
+    mem.executemany(
+        "INSERT INTO candles.index_1m VALUES (?, ?, ?, ?, ?)",
+        [
+            (datetime(2025, 11, 2, 9, 30, 0), 109200.0, 109200.0, 109200.0, 109200.0),
+            (datetime(2025, 11, 2, 11, 0, 0), 110450.0, 110450.0, 110450.0, 110450.0),
+        ],
     )
     # 2025-11-02 (Sunday, weekday=6):
     # Before 14:30 IST (09:00 UTC): 08:30 UTC price=4.0 (should be ignored)
@@ -62,7 +73,7 @@ def test_option_buying_backtest_detects_20x_winner():
     with (
         patch("app.services.option_buying.option_ticks.connect", return_value=mem),
         patch("app.services.option_buying.option_ticks.has_deribit", return_value=False),
-        patch("app.services.option_buying.option_ticks.has_candles", return_value=False),
+        patch("app.services.option_buying.option_ticks.has_candles", return_value=True),
     ):
         res = run_option_buying_backtest(
             OptionBuyingRequest(
@@ -85,3 +96,5 @@ def test_option_buying_backtest_detects_20x_winner():
     assert res["trades"][0]["hit_target"] is True
     assert res["trades"][0]["entry_price_usd"] == 5.0
     assert res["trades"][0]["peak_price_usd"] == 125.0
+    assert res["trades"][0]["btc_move_pts"] == 1250.0
+    assert "BTC +1,250 pts" in res["trades"][0]["move_reason"]

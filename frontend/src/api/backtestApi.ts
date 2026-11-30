@@ -386,6 +386,11 @@ export interface OptionBuyingTrade {
   cost_usd: number;
   target_exit_pnl_usd: number;
   peak_pnl_usd: number;
+  btc_entry_usd: number | null;
+  btc_peak_usd: number | null;
+  btc_move_pts: number | null;
+  btc_move_pct: number | null;
+  move_reason: string;
   source: string;
 }
 

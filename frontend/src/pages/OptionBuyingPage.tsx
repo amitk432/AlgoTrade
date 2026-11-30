@@ -30,7 +30,7 @@ export default function OptionBuyingPage() {
   const [optionType, setOptionType] = useState<"both" | "call" | "put">("both");
   const [filterMode, setFilterMode] = useState<"hits" | "all">("hits");
   const [sortKey, setSortKey] = useState<
-    "peak_multiple" | "trade_date" | "symbol" | "option_type" | "entry_time_ist" | "entry_price_usd" | "peak_price_usd" | "peak_time_ist" | "target_exit_pnl_usd"
+    "peak_multiple" | "trade_date" | "symbol" | "option_type" | "entry_time_ist" | "entry_price_usd" | "peak_price_usd" | "peak_time_ist" | "btc_move_pts" | "target_exit_pnl_usd"
   >("peak_multiple");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [result, setResult] = useState<OptionBuyingResponse | null>(null);
@@ -110,6 +110,11 @@ export default function OptionBuyingPage() {
         "Cost $": t.cost_usd,
         "Target Exit PnL $": t.target_exit_pnl_usd,
         "Peak PnL $": t.peak_pnl_usd,
+        "BTC Entry $": t.btc_entry_usd ?? "",
+        "BTC Peak $": t.btc_peak_usd ?? "",
+        "BTC Move Pts": t.btc_move_pts ?? "",
+        "BTC Move %": t.btc_move_pct ?? "",
+        "Move Reason": t.move_reason,
         Source: t.source,
       })),
       `option-buying-${startDate}-to-${endDate}.csv`,
@@ -278,6 +283,7 @@ export default function OptionBuyingPage() {
                     onChange={(v) => setSortKey(v as typeof sortKey)}
                     options={[
                       { value: "peak_multiple", label: "Sort: Multiple" },
+                      { value: "btc_move_pts", label: "Sort: BTC Move" },
                       { value: "trade_date", label: "Sort: Date" },
                       { value: "target_exit_pnl_usd", label: "Sort: Net P&L" },
                       { value: "peak_price_usd", label: "Sort: Peak $" },
@@ -336,6 +342,8 @@ export default function OptionBuyingPage() {
                       <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_price_usd")}>Peak ${sortIndicator("peak_price_usd")}</th>
                       <th style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_time_ist")}>Peak (IST){sortIndicator("peak_time_ist")}</th>
                       <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_multiple")}>Multiple{sortIndicator("peak_multiple")}</th>
+                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("btc_move_pts")}>BTC Move{sortIndicator("btc_move_pts")}</th>
+                      <th>Reason</th>
                       <th>{minMultiplier}x+</th>
                       <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("target_exit_pnl_usd")}>Target-Exit P&amp;L{sortIndicator("target_exit_pnl_usd")}</th>
                     </tr>
@@ -356,6 +364,19 @@ export default function OptionBuyingPage() {
                         <td>{t.peak_time_ist ? t.peak_time_ist.slice(11, 16) : "—"}</td>
                         <td className={`num ${t.hit_target ? "pos" : ""}`}>
                           <strong>{t.peak_multiple.toFixed(2)}x</strong>
+                        </td>
+                        <td className={`num ${(t.btc_move_pts ?? 0) > 0 ? "pos" : (t.btc_move_pts ?? 0) < 0 ? "neg" : ""}`}>
+                          {t.btc_move_pts != null ? (
+                            <>
+                              {t.btc_move_pts > 0 ? "+" : ""}{t.btc_move_pts.toLocaleString()} pts
+                              <small style={{ display: "block", color: "var(--muted)" }}>
+                                {t.btc_move_pct != null ? `${t.btc_move_pct > 0 ? "+" : ""}${t.btc_move_pct}%` : ""}
+                              </small>
+                            </>
+                          ) : "—"}
+                        </td>
+                        <td style={{ maxWidth: "18rem", whiteSpace: "normal", fontSize: "var(--text-xs)" }}>
+                          {t.move_reason}
                         </td>
                         <td>
                           {t.hit_target ? (

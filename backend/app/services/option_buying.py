@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from datetime import UTC, date, datetime, time, timedelta
 
 from app.schemas.backtest_schemas import OptionBuyingRequest
@@ -29,6 +30,43 @@ def _symbol_option_side(symbol: str) -> str:
     if symbol.startswith("P-") or symbol.endswith("-P"):
         return "put"
     return "unknown"
+
+
+def _extract_strike(symbol: str) -> float | None:
+    parts = symbol.split("-")
+    if len(parts) >= 3:
+        try:
+            return float(parts[2])
+        except ValueError:
+            return None
+    return None
+
+
+def _build_move_reason(
+    option_type: str,
+    symbol: str,
+    entry_btc: float | None,
+    peak_btc: float | None,
+) -> tuple[float | None, float | None, str]:
+    if entry_btc is None or peak_btc is None or entry_btc <= 0:
+        return None, None, "BTC spot bar unavailable for window"
+    pts = round(peak_btc - entry_btc, 2)
+    pct = round((pts / entry_btc) * 100, 2)
+    strike = _extract_strike(symbol)
+    dir_word = "rally" if pts > 0 else "drop" if pts < 0 else "flat"
+    sign = "+" if pts > 0 else ""
+
+    if option_type == "call" and pts > 25:
+        if strike is not None and peak_btc > strike:
+            itm = round(peak_btc - strike)
+            return pts, pct, f"BTC {sign}{pts:,.0f} pts ({sign}{pct}%) {dir_word}; crossed {strike:,.0f} CE ITM (+{itm:,} pts)"
+        return pts, pct, f"BTC {sign}{pts:,.0f} pts ({sign}{pct}%) {dir_word} lifted {option_type.upper()} premium"
+    if option_type == "put" and pts < -25:
+        if strike is not None and peak_btc < strike:
+            itm = round(strike - peak_btc)
+            return pts, pct, f"BTC {pts:,.0f} pts ({pct}%) {dir_word}; pushed {strike:,.0f} PE ITM (+{itm:,} pts)"
+        return pts, pct, f"BTC {pts:,.0f} pts ({pct}%) {dir_word} lifted {option_type.upper()} premium"
+    return pts, pct, f"Low-liquidity / IV spike (BTC {sign}{pts:,.0f} pts, {sign}{pct}%)"
 
 
 def run_option_buying_backtest(req: OptionBuyingRequest) -> dict:
@@ -313,8 +351,48 @@ def run_option_buying_backtest(req: OptionBuyingRequest) -> dict:
                 ).fetchall()
 
         all_rows = [*delta_rows, *candle_rows, *deribit_rows]
+
+        # Load BTC spot 1m index series covering all detected trades for fast bisect lookup
+        spot_times: list[datetime] = []
+        spot_vals: list[float] = []
+        if all_rows:
+            min_ts = min(r[4] for r in all_rows) - timedelta(minutes=10)
+            max_ts = max(r[6] for r in all_rows) + timedelta(minutes=1)
+            spot_pairs: list[tuple[datetime, float]] = []
+            if has_candles:
+                spot_pairs.extend(
+                    (ts, float(cl))
+                    for ts, cl in db.execute(
+                        "SELECT time_utc, close FROM candles.index_1m WHERE time_utc BETWEEN ? AND ? ORDER BY time_utc",
+                        [min_ts, max_ts],
+                    ).fetchall()
+                    if cl is not None
+                )
+            if has_deribit:
+                spot_pairs.extend(
+                    (ts, float(cl))
+                    for ts, cl in db.execute(
+                        "SELECT time_utc, CAST(close AS DOUBLE) FROM deribit.index_1m WHERE time_utc BETWEEN ? AND ? ORDER BY time_utc",
+                        [min_ts, max_ts],
+                    ).fetchall()
+                    if cl is not None
+                )
+            if spot_pairs:
+                spot_pairs.sort(key=lambda x: x[0])
+                spot_times = [p[0] for p in spot_pairs]
+                spot_vals = [p[1] for p in spot_pairs]
     finally:
         db.close()
+
+    def _spot_at(ts: datetime | None) -> float | None:
+        if ts is None or not spot_times:
+            return None
+        idx = bisect_right(spot_times, ts) - 1
+        if idx < 0:
+            return None
+        if (ts - spot_times[idx]) > timedelta(minutes=15):
+            return None
+        return spot_vals[idx]
 
     trades = []
     signal_dates = set()
@@ -347,11 +425,16 @@ def run_option_buying_backtest(req: OptionBuyingRequest) -> dict:
         target_exit_net += t_pnl
         peak_net += p_pnl
 
+        entry_btc = _spot_at(e_utc)
+        peak_btc = _spot_at(p_utc)
+        opt_side = _symbol_option_side(sym)
+        btc_pts, btc_pct, move_reason = _build_move_reason(opt_side, sym, entry_btc, peak_btc)
+
         trades.append({
             "trade_date": td.isoformat(),
             "expiry_date": exp.isoformat(),
             "symbol": sym,
-            "option_type": _symbol_option_side(sym),
+            "option_type": opt_side,
             "entry_time_ist": _to_ist_iso(e_utc),
             "entry_price_usd": round(entry_p, 2),
             "peak_price_usd": round(peak_p, 2),
@@ -362,6 +445,11 @@ def run_option_buying_backtest(req: OptionBuyingRequest) -> dict:
             "cost_usd": round(cost_usd, 2),
             "target_exit_pnl_usd": round(t_pnl, 2),
             "peak_pnl_usd": round(p_pnl, 2),
+            "btc_entry_usd": round(entry_btc, 2) if entry_btc is not None else None,
+            "btc_peak_usd": round(peak_btc, 2) if peak_btc is not None else None,
+            "btc_move_pts": btc_pts,
+            "btc_move_pct": btc_pct,
+            "move_reason": move_reason,
             "source": src,
         })
 
