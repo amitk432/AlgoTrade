@@ -7,7 +7,11 @@ from app.core.security import Account
 from app.db.dependencies import Database
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.schemas.algo_schemas import AlgoStrategyPayload
-from app.services.algo_engine import evaluate_algo_cycle, serialize_algo, serialize_cycle
+from app.services.algo_engine import (
+    evaluate_algo_cycle,
+    serialize_algo,
+    serialize_cycle,
+)
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.portfolio_services import owner_key_for
 
@@ -264,6 +268,35 @@ async def evaluate_now(algo_id: int, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
     res = await evaluate_algo_cycle(db, algo, account, force_check=True)
     return {"algo": serialize_algo(algo), "evaluation": res}
+
+
+@router.post("/emergency-stop")
+async def emergency_stop_all(account: Account, db: Database):
+    """Immediately pause all active algos for the authenticated owner without closing exchange positions."""
+    owner_key = owner_key_for(account)
+    active_algos = list(
+        await db.scalars(
+            select(AlgoStrategy).where(
+                AlgoStrategy.owner_key == owner_key,
+                AlgoStrategy.is_active.is_(True),
+            )
+        )
+    )
+    for algo in active_algos:
+        algo.is_active = False
+        algo.last_status = "emergency_stopped"
+        algo.last_message = "Paused by Emergency Stop (existing exchange positions left untouched)."
+        db.add(
+            AlgoExecutionLog(
+                algo_id=algo.id,
+                owner_key=algo.owner_key,
+                event_type="emergency_stop",
+                mode=algo.execution_mode,
+                details=algo.last_message,
+            )
+        )
+    await db.flush()
+    return {"paused_count": len(active_algos)}
 
 
 @router.delete("/{algo_id}")

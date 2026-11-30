@@ -13,6 +13,7 @@ import {
 import {
   createAlgo,
   deleteAlgo,
+  emergencyStopAlgos,
   evaluateAlgoNow,
   listAlgos,
   toggleAlgo,
@@ -279,14 +280,28 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
     <div className="stack">
       <div className="mode-bar">
         <div>
-          <h1>Algo Trade</h1>
+          <h1>Algo Trading</h1>
           <p className="hint">
-            Build, save, and activate hedged BTC ATM short straddle algos with per-algo P&amp;L statements, sideways filtering, and portfolio trailing stop-loss.
+            Build, save, and activate hedged BTC ATM short straddle strategies with per-strategy P&amp;L statements, sideways filtering, and trailing stop-loss.
           </p>
         </div>
         <div className="portfolio-toolbar">
           <span className="pill pill-gain">{algos.filter((a) => a.is_active).length} Active</span>
           <span className="pill">{algos.length} Saved</span>
+          {algos.some((a) => a.is_active) && (
+            <button
+              type="button"
+              className="secondary pill-btn loss"
+              onClick={async () => {
+                if (!window.confirm("Pause all active Algo Trading strategies? (Open exchange positions will remain untouched.)")) return;
+                const res = await emergencyStopAlgos();
+                setNotice({ kind: "success", text: `Emergency Stop paused ${res.paused_count} active strategy(s).` });
+                void qc.invalidateQueries({ queryKey: ["algos"] });
+              }}
+            >
+              Emergency Stop
+            </button>
+          )}
           <button
             type="button"
             className="secondary pill-btn"

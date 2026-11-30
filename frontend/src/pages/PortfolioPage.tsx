@@ -485,7 +485,7 @@ export default function PortfolioPage({
               <Icon name="portfolio" width="14" height="14" /> Overview
             </Link>
             <Link to="/portfolio/active" className={tab === "active" ? "tab-pill is-active" : "tab-pill"}>
-              <Icon name="activity" width="14" height="14" /> Active &amp; 1m Track
+              <Icon name="activity" width="14" height="14" /> Live Positions
             </Link>
             <Link to="/portfolio/history" className={tab === "history" ? "tab-pill is-active" : "tab-pill"}>
               <Icon name="history" width="14" height="14" /> Trade History
@@ -890,7 +890,7 @@ export default function PortfolioPage({
 
             <section className="panel">
               <SectionHeading
-                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Current Day Progress & Active Trades"}
+                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Intraday P&L & Active Positions"}
                 description={`Minute-by-minute realized + open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`}
                 action={
                   <div className="actions">
@@ -915,7 +915,7 @@ export default function PortfolioPage({
 
               <dl className="kpis">
                 <div>
-                  <dt>{intradaySymbol ? "Current Unrealized P&L" : "Current Day Progress"}</dt>
+                  <dt>{intradaySymbol ? "Unrealized P&L" : "Intraday P&L"}</dt>
                   <dd className={toneClass(totalLiveUnrealizedPnl)}>
                     {totalLiveUnrealizedPnl != null ? fmtAcct(totalLiveUnrealizedPnl, true) : "—"}
                     <small>

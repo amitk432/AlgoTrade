@@ -9,7 +9,10 @@ from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
 from app.services.algo_engine import run_active_algos_tick
 from app.services.delta_credentials import env_delta_credentials
-from app.services.portfolio_services import capture_active_snapshot, check_account_balance_protection
+from app.services.portfolio_services import (
+    capture_active_snapshot,
+    check_account_balance_protection,
+)
 from app.workers.worker import worker
 
 logger = logging.getLogger(__name__)

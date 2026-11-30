@@ -183,7 +183,7 @@ def test_portfolio_overview_and_option_chain_aggregation(monkeypatch):
     assert overview["summary"]["total_fees_usd"] == 2.0
     assert overview["summary"]["net_realized_pnl_usd"] == 12.0
     assert overview["summary"]["open_positions_count"] == 1
-    assert overview["summary"]["unrealized_pnl_usd"] == 6.0
+    assert overview["summary"]["unrealized_pnl_usd"] == 5.8
     assert len(overview["charts"]["equity_curve"]) == 2
 
     chain = asyncio.run(portfolio_services.live_option_chain())

@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from json import dumps, loads
 from typing import Any
 
+import httpx
+from fastapi import HTTPException
 from sqlalchemy import desc, select
 
 from app.integrations.delta_exchange.client import (
@@ -18,14 +20,16 @@ from app.integrations.delta_exchange.client import (
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
-from app.services.delta_credentials import env_delta_credentials, resolve_user_delta_credentials
+from app.services.delta_credentials import (
+    env_delta_credentials,
+    resolve_user_delta_credentials,
+)
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
     _num,
     _to_usd,
     close_all_active_positions,
-    owner_key_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -272,7 +276,7 @@ async def evaluate_algo_cycle(
             positions_raw = await client.margined_positions()
             ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
             positions = _enrich_positions(positions_raw, ticker_by_symbol)
-        except Exception as exc:
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
             algo.last_status = "error"
             algo.last_message = f"Delta positions check failed: {exc}"
             await db.flush()
@@ -320,8 +324,8 @@ async def evaluate_algo_cycle(
                     sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in bals),
                     2,
                 )
-            except Exception:
-                pass
+            except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+                logger.debug("Could not fetch ending balance after algo exit: %s", exc)
             open_cycle = await db.scalar(
                 select(AlgoTradeCycle)
                 .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status == "open")
@@ -455,7 +459,7 @@ async def evaluate_algo_cycle(
                 sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in bals),
                 2,
             )
-        except Exception:
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
             start_capital = None
         lev = getattr(algo, "leverage", 100)
         await asyncio.gather(

@@ -16,6 +16,8 @@ const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const AlgoTradePage = lazy(() => import("./pages/AlgoTradePage"));
 const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
+const StrategyComparePage = lazy(() => import("./pages/StrategyComparePage"));
 
 type Theme = "dark" | "light" | "system";
 const themes: Theme[] = ["dark", "light", "system"];
@@ -35,6 +37,11 @@ function applyColor(theme: Theme) {
 export default function App() {
   const [theme, setTheme] = useState<Theme>(preference);
   const [showCoverage, setShowCoverage] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem("delta-sidebar-collapsed") === "1"; } catch { return false; }
+  });
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
   const [sessionVersion, setSessionVersion] = useState(0);
@@ -43,6 +50,7 @@ export default function App() {
   const [automationSeed, setAutomationSeed] = useState<AutomationSeed | null>(null);
   const main = useRef<HTMLElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
   const cache = useQueryClient();
   const location = useLocation();
   const nextTheme = themes[(themes.indexOf(theme) + 1) % themes.length];
@@ -210,39 +218,171 @@ export default function App() {
     onOpenKeys: () => setProfileModal("keys"),
   };
 
-  return (
-    <>
-      <a className="skip-link" href="#workspace">Skip to content</a>
-      <header className="topbar">
-        <Link className="brand" to="/">
-          <Icon name="brand" width="20" height="20" />
-          <span>Delta Research</span>
-        </Link>
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try { localStorage.setItem("delta-sidebar-collapsed", next ? "1" : "0"); } catch {}
+      return next;
+    });
+  }
 
-        <nav className="nav" aria-label="Workspace modules">
-          <Link to="/" aria-current={isDashboardRoute ? "page" : undefined}>
-            Dashboard
+  const notifications = [
+    ...(user?.balance_protection_last_triggered_at
+      ? [{
+          id: "prot-trigger",
+          title: "Portfolio Protection Triggered",
+          detail: user.balance_protection_last_reason || "Positions closed by protection rule.",
+          time: new Date(user.balance_protection_last_triggered_at).toLocaleString(),
+        }]
+      : []),
+    {
+      id: "prot-status",
+      title: user?.balance_protection_enabled ? "Portfolio Protection Armed" : "Portfolio Protection Off",
+      detail: user?.balance_protection_enabled
+        ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}${
+            user.balance_protection_trailing_enabled
+              ? ` · Trailing at +$${user.balance_protection_trail_activation_usd || "15"} (lock +$${user.balance_protection_breakeven_profit_usd || "2"})`
+              : ""
+          }`
+        : "Configure hard loss & trailing stop-loss in Settings.",
+      time: "10s monitor",
+    },
+    {
+      id: "delta-conn",
+      title: user?.delta_configured ? "Delta Exchange Connected" : "Delta Exchange Not Connected",
+      detail: user?.delta_configured
+        ? `Key ${user.delta_key_hint ?? "active"} ready for live sync & orders.`
+        : "Add your Delta Exchange India API key in Settings.",
+      time: "Exchange",
+    },
+  ];
+
+  const isLiveExecution = (session.data?.execution || "").toLowerCase() === "live" && Boolean(user?.delta_configured);
+
+  return (
+    <div className={sidebarCollapsed ? "app-shell is-collapsed" : "app-shell"}>
+      <a className="skip-link" href="#workspace">Skip to content</a>
+
+      {mobileNavOpen && (
+        <div className="sidebar-backdrop" role="presentation" onClick={() => setMobileNavOpen(false)} />
+      )}
+
+      <aside className={mobileNavOpen ? "sidebar is-mobile-open" : "sidebar"} aria-label="Primary navigation">
+        <div className="sidebar-head">
+          <Link className="sidebar-brand" to="/" onClick={() => setMobileNavOpen(false)}>
+            <Icon name="brand" width="20" height="20" />
+            <span>Delta Research</span>
           </Link>
-          <Link to="/backtesting" aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined}>
-            Manual Backtest
-          </Link>
-          <Link to="/automation" aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined}>
-            Backtest Automation
-          </Link>
-          <Link to="/algo-trade" aria-current={isAlgoRoute ? "page" : undefined}>
-            Algo Trade
-          </Link>
-          <Link to="/portfolio" aria-current={isPortfolioRoute ? "page" : undefined}>
-            Portfolio &amp; Trading
-          </Link>
+          <button
+            type="button"
+            className="icon-button"
+            onClick={toggleSidebar}
+            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="16" height="16" />
+          </button>
+        </div>
+
+        <nav className="sidebar-groups" aria-label="Workspace modules">
+          <div>
+            <div className="sidebar-group-title">Overview</div>
+            <div className="sidebar-list">
+              <Link className="sidebar-link" to="/" aria-current={isDashboardRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="grid" width="16" height="16" />
+                <span>Dashboard</span>
+              </Link>
+            </div>
+          </div>
+
+          <div>
+            <div className="sidebar-group-title">Research &amp; Backtesting</div>
+            <div className="sidebar-list">
+              <Link className="sidebar-link" to="/backtesting" aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="sliders" width="16" height="16" />
+                <span>Strategy Backtest</span>
+              </Link>
+              <Link className="sidebar-link" to="/automation" aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="layers" width="16" height="16" />
+                <span>Parameter Optimization</span>
+              </Link>
+              <Link className="sidebar-link" to="/compare" aria-current={location.pathname === "/compare" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="activity" width="16" height="16" />
+                <span>Strategy Comparison</span>
+              </Link>
+            </div>
+          </div>
+
+          <div>
+            <div className="sidebar-group-title">Algo Trading</div>
+            <div className="sidebar-list">
+              <Link className="sidebar-link" to="/algo-trade" aria-current={isAlgoRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="zap" width="16" height="16" />
+                <span>Algo Trading</span>
+              </Link>
+            </div>
+          </div>
+
+          <div>
+            <div className="sidebar-group-title">Portfolio</div>
+            <div className="sidebar-list">
+              <Link className="sidebar-link" to="/portfolio" aria-current={location.pathname === "/portfolio" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="portfolio" width="16" height="16" />
+                <span>Portfolio Overview</span>
+              </Link>
+              <Link className="sidebar-link" to="/portfolio/active" aria-current={location.pathname === "/portfolio/active" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="activity" width="16" height="16" />
+                <span>Live Positions</span>
+              </Link>
+              <Link className="sidebar-link" to="/portfolio/history" aria-current={location.pathname === "/portfolio/history" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="history" width="16" height="16" />
+                <span>Trade History</span>
+              </Link>
+              <Link className="sidebar-link" to="/portfolio/chain" aria-current={location.pathname === "/portfolio/chain" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="search" width="16" height="16" />
+                <span>Option Chain</span>
+              </Link>
+            </div>
+          </div>
+
+          <div>
+            <div className="sidebar-group-title">Settings &amp; Ops</div>
+            <div className="sidebar-list">
+              <Link className="sidebar-link" to="/profile" aria-current={isProfileRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="shield" width="16" height="16" />
+                <span>Settings &amp; Protection</span>
+              </Link>
+              <Link className="sidebar-link" to="/system-health" aria-current={location.pathname === "/system-health" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="server" width="16" height="16" />
+                <span>System Health</span>
+              </Link>
+            </div>
+          </div>
         </nav>
+      </aside>
+
+      <div className="app-main">
+      <header className="topbar">
+        <button
+          type="button"
+          className="icon-button mobile-menu-btn"
+          aria-label="Open navigation menu"
+          onClick={() => setMobileNavOpen((o) => !o)}
+        >
+          <Icon name="menu" width="18" height="18" />
+        </button>
+
+        <span className={isLiveExecution ? "mode-badge mode-badge-live" : "mode-badge mode-badge-paper"}>
+          <span className="mode-badge-dot" aria-hidden="true" />
+          {isLiveExecution ? "LIVE READY" : "PAPER MODE"}
+        </span>
 
         <div className="topbar-end">
           <button
             type="button"
             className="secondary pill-btn"
             onClick={() => setShowCoverage(true)}
-            title="Inspect 7-year combined Deribit + Delta archive completeness"
+            title="Inspect combined Deribit + Delta archive completeness"
           >
             <Icon name="database" width="15" height="15" />
             <span>
@@ -253,6 +393,38 @@ export default function App() {
                 : "Data Completeness"}
             </span>
           </button>
+
+          <div className="notif-wrap" ref={notifRef}>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setNotifOpen((o) => !o)}
+              aria-label="Notifications"
+              title="Notifications & Protection Alerts"
+            >
+              <Icon name="bell" width="18" height="18" />
+              {user?.balance_protection_last_triggered_at && <span className="notif-badge">1</span>}
+            </button>
+            {notifOpen && (
+              <div className="notif-popover" role="region" aria-label="Notifications">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <strong style={{ fontSize: "var(--text-sm)" }}>Alerts &amp; Protection Status</strong>
+                  <button type="button" className="icon-button" aria-label="Close notifications" onClick={() => setNotifOpen(false)}>
+                    <Icon name="close" width="14" height="14" />
+                  </button>
+                </div>
+                {notifications.map((n) => (
+                  <div key={n.id} className="notif-item">
+                    <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                      <strong>{n.title}</strong>
+                      <span className="muted">{n.time}</span>
+                    </div>
+                    <span className="muted">{n.detail}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -345,10 +517,13 @@ export default function App() {
             <Route path="/portfolio/history" element={<PortfolioPage tab="history" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
+            <Route path="/compare" element={<StrategyComparePage />} />
+            <Route path="/system-health" element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
       </main>
+      </div>
 
       {profileModal && (
         <ProfileSettingsModal
@@ -408,6 +583,6 @@ export default function App() {
           </section>
         </div>
       )}
-    </>
+    </div>
   );
 }

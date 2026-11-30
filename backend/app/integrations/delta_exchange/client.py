@@ -225,7 +225,7 @@ class DeltaClient:
                 json_body={"leverage": str(int(leverage))},
             )
             return data.get("result") or data
-        except Exception:
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
             return None
 
     async def edit_order(self, payload: dict) -> dict:

@@ -185,3 +185,7 @@ export async function evaluateAlgoNow(id: number): Promise<{ algo: AlgoStrategy;
 export async function deleteAlgo(id: number): Promise<{ deleted: number }> {
   return (await api.delete<{ deleted: number }>(`/algos/${id}`)).data;
 }
+
+export async function emergencyStopAlgos(): Promise<{ paused_count: number }> {
+  return (await api.post<{ paused_count: number }>("/algos/emergency-stop")).data;
+}

@@ -182,15 +182,61 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             </dd>
           </div>
           <div>
-            <dt>Algo Engine</dt>
+            <dt>Algo Trading Engine</dt>
             <dd>
               {d.algo_summary.active_algos} / {d.algo_summary.total_algos} Active
               <small>
-                {d.algo_summary.trailing_sl_active ? "Portfolio Trailing SL Active" : "Trailing SL Standby"}
+                {d.algo_summary.trailing_sl_active ? "Trailing Stop-Loss Active" : "Trailing Stop-Loss Standby"}
               </small>
             </dd>
           </div>
         </dl>
+      </section>
+
+      <section className="protection-card" aria-label="Portfolio Protection Status">
+        <div className="protection-card-head">
+          <div className="protection-card-title">
+            <Icon name="shield" width="18" height="18" />
+            <span>Portfolio Protection</span>
+          </div>
+          <span className={p.balance_protection_enabled ? "pill pill-gain" : "pill"}>
+            {p.balance_protection_enabled ? "Monitoring (10s)" : "Disabled"}
+          </span>
+        </div>
+        <div className="protection-metrics">
+          <div>
+            <div className="protection-metric-label">Peak P&amp;L</div>
+            <div className="protection-metric-val gain">
+              {p.balance_protection_peak_pnl_usd != null
+                ? fmtUsd(p.balance_protection_peak_pnl_usd, true, hideBalances)
+                : "—"}
+            </div>
+          </div>
+          <div>
+            <div className="protection-metric-label">Locked Floor</div>
+            <div className="protection-metric-val">
+              {p.balance_protection_locked_floor_usd != null
+                ? fmtUsd(p.balance_protection_locked_floor_usd, true, hideBalances)
+                : p.balance_protection_enabled
+                  ? `-$${p.balance_protection_max_loss_usd || "50"}`
+                  : "—"}
+            </div>
+          </div>
+          <div>
+            <div className="protection-metric-label">Current P&amp;L</div>
+            <div className={`protection-metric-val ${toneClass(snap.unrealized_pnl_usd)}`}>
+              {fmtUsd(snap.unrealized_pnl_usd, true, hideBalances)}
+            </div>
+          </div>
+          <div>
+            <div className="protection-metric-label">Trailing Activation</div>
+            <div className="protection-metric-val">
+              {p.balance_protection_trailing_enabled
+                ? `+$${p.balance_protection_trail_activation_usd || "15"} (Lock +$${p.balance_protection_breakeven_profit_usd || "2"})`
+                : "Hard Loss Only"}
+            </div>
+          </div>
+        </div>
       </section>
 
       <section className="panel">

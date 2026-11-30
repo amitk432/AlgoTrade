@@ -1005,7 +1005,7 @@ export default function StraddleBacktest({
           {savedList.data && savedList.data.length > 0 && (
             <section className="panel">
               <SectionHeading
-                title={`Saved Manual Backtests (${savedList.data.length})`}
+                title={`Saved Strategy Backtests (${savedList.data.length})`}
                 description="Persisted in Supabase DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
               />
               <div className="scroll compact">

@@ -16,19 +16,28 @@ from app.integrations.delta_exchange.client import (
 )
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
+from app.services.finance_math import (
+    INR_PER_USD,
+)
+from app.services.finance_math import (
+    is_option as _is_option,
+)
+from app.services.finance_math import (
+    mark_pnl as _mark_pnl,
+)
+from app.services.finance_math import (
+    num as _num,
+)
+from app.services.finance_math import (
+    option_exit_price as _option_exit_price,
+)
+from app.services.finance_math import (
+    to_usd as _to_usd,
+)
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
-INR_PER_USD = 85.0
-
-
-def _num(val, default: float = 0.0) -> float:
-    if val is None or val == "":
-        return default
-    try:
-        return float(val)
-    except (TypeError, ValueError):
-        return default
+_PROTECTION_LOCKS: dict[int, asyncio.Lock] = {}
 
 
 def _parse_iso_dt(value) -> datetime | None:
@@ -63,13 +72,6 @@ def owner_key_for(account) -> str:
     return f"user:{account.id}" if account is not None else "operator"
 
 
-def _to_usd(amount: float, asset_symbol: str) -> float:
-    sym = (asset_symbol or "USD").upper()
-    if sym == "INR":
-        return amount / INR_PER_USD
-    return amount
-
-
 def require_delta_client(account) -> DeltaClient:
     creds = resolve_user_delta_credentials(account)
     if creds is None:
@@ -78,14 +80,6 @@ def require_delta_client(account) -> DeltaClient:
             "Connect your Delta Exchange India API key & secret in API Keys to view and manage live portfolio data.",
         )
     return DeltaClient(*creds)
-
-
-def _is_option(contract_type, symbol):
-    return contract_type in {"options", "call_options", "put_options"} or symbol.startswith(("C-", "P-"))
-
-
-def _mark_pnl(entry, mark, signed_size, contract_value):
-    return round((mark - entry) * signed_size * contract_value, 4)
 
 
 def _snapshot_position_pnl(position):
@@ -120,11 +114,7 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
         greeks = ticker.get("greeks") or pos.get("greeks") or {}
         entry_px = _num(pos.get("entry_price"))
         mark_px = _num(ticker.get("mark_price") or pos.get("mark_price") or entry_px)
-        quotes = ticker.get("quotes") or {}
-        best_bid = _num(quotes.get("best_bid"))
-        best_ask = _num(quotes.get("best_ask"))
-        # Delta Exchange computes option UPNL from realizable exit quote (best_bid for long, best_ask for short).
-        exit_px = (best_bid if best_bid > 0 else mark_px) if size > 0 else (best_ask if best_ask > 0 else mark_px)
+        exit_px = _option_exit_price(size, mark_px, ticker.get("quotes"))
         contract_type = product.get("contract_type") or ticker.get("contract_type") or "options"
         contract_val = _num(product.get("contract_value") or pos.get("contract_value") or ticker.get("contract_value"), 0.001)
         asset = (product.get("settling_asset") or {}).get("symbol") or "USD"
@@ -913,24 +903,29 @@ async def evaluate_balance_protection(
             return None
         client = DeltaClient(*creds)
 
-    closed = await close_all_active_positions(client, positions)
-    reason = f"Closed {len(closed)}/{len(positions)} active trade(s) on {trigger_detail}"
-    account.balance_protection_last_triggered_at = now_utc
-    account.balance_protection_last_reason = reason[:512]
-    account.balance_protection_peak_pnl_usd = None
-    account.balance_protection_locked_floor_usd = None
-    if db is not None:
-        await db.flush()
-    logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
-    return {
-        "triggered": True,
-        "trigger_kind": trigger_kind,
-        "combined_pnl_usd": total_upnl,
-        "max_loss_usd": max_loss,
-        "closed_count": len(closed),
-        "total_positions": len(positions),
-        "reason": reason,
-    }
+    account_id = int(getattr(account, "id", 0) or 0)
+    lock = _PROTECTION_LOCKS.setdefault(account_id, asyncio.Lock())
+    async with lock:
+        closed = await close_all_active_positions(client, positions)
+        reason = f"Closed {len(closed)}/{len(positions)} active trade(s) on {trigger_detail}"
+        account.balance_protection_last_triggered_at = now_utc
+        account.balance_protection_last_reason = reason[:512]
+        # Only reset trailing high-water mark & floor if every open position was closed.
+        if len(closed) >= len(positions):
+            account.balance_protection_peak_pnl_usd = None
+            account.balance_protection_locked_floor_usd = None
+        if db is not None:
+            await db.flush()
+        logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
+        return {
+            "triggered": True,
+            "trigger_kind": trigger_kind,
+            "combined_pnl_usd": total_upnl,
+            "max_loss_usd": max_loss,
+            "closed_count": len(closed),
+            "total_positions": len(positions),
+            "reason": reason,
+        }
 
 
 async def check_account_balance_protection(db, account) -> dict | None:

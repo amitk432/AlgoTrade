@@ -13,7 +13,6 @@ from fastapi import HTTPException
 from sqlalchemy import desc, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.core.config import settings
 from app.integrations.delta_exchange.client import (
     DeltaClient,
     public_btc_option_tickers,
@@ -182,7 +181,7 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
             public_btc_spot(),
             public_xaut_spot(),
         )
-    except Exception as exc:
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
         logger.warning("Public market ticker fetch failed in dashboard: %s", exc)
 
     if creds is not None:
@@ -213,7 +212,7 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
             await sync_trade_records(db, account, orders_raw)
         except HTTPException as exc:
             delta_error = str(exc.detail)
-        except Exception as exc:
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             delta_error = str(exc)
 
     # Query ALL durable saved trade history from PostgreSQL for accurate stats
