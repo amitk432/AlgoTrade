@@ -103,22 +103,11 @@ async def enqueue_straddle_summary(
     account: Account,
     force_rerun: bool = Query(default=False),
 ):
+    del force_rerun  # Always run fresh; saved runs remain accessible in Saved Backtests.
     params = request.model_dump(mode="json")
     params_hash = backtest_repository.compute_params_hash(
         "manual", params, data_end=_archive_end_stamp()
     )
-    if not force_rerun:
-        existing = await backtest_repository.find_by_hash(db, "manual", params_hash)
-        if existing and existing.backtest_code and existing.result_json:
-            payload = loads(existing.result_json)
-            payload["backtest_id"] = existing.backtest_code
-            return {
-                "job_id": existing.backtest_code,
-                "backtest_id": existing.backtest_code,
-                "cached": True,
-                "status": "SUCCESS",
-                "result": payload,
-            }
     base_code = backtest_repository.generate_backtest_code("manual", params, params_hash)
     code = await backtest_repository.ensure_unique_code(db, base_code)
     job = backtest_straddle_summary.apply_async(
@@ -169,19 +158,7 @@ async def enqueue_automation(
     params_hash = backtest_repository.compute_params_hash(
         "automation", params, data_end=_archive_end_stamp()
     )
-    if not force_rerun:
-        existing = await backtest_repository.find_by_hash(db, "automation", params_hash)
-        if existing and existing.backtest_code and existing.result_json:
-            await _ensure_automation_artifacts(existing.backtest_code, db)
-            payload = loads(existing.result_json)
-            payload["backtest_id"] = existing.backtest_code
-            return {
-                "job_id": existing.backtest_code,
-                "backtest_id": existing.backtest_code,
-                "cached": True,
-                "status": "SUCCESS",
-                "result": payload,
-            }
+    del force_rerun  # Always run fresh; saved sweeps remain accessible in Saved Sweeps.
     base_code = backtest_repository.generate_backtest_code("automation", params, params_hash)
     code = await backtest_repository.ensure_unique_code(db, base_code)
     job = backtest_straddle_automation.apply_async(

@@ -19,6 +19,13 @@ export interface UserProfile {
   default_take_profit?: PremiumThreshold | null;
   delta_configured: boolean;
   delta_key_hint: string | null;
+  balance_protection_enabled?: boolean;
+  balance_protection_max_loss_usd?: string;
+  balance_protection_last_triggered_at?: string | null;
+  balance_protection_last_reason?: string | null;
+  nvidia_nim_configured?: boolean;
+  nvidia_nim_key_hint?: string | null;
+  nvidia_nim_model?: string | null;
   operator_configured: boolean;
   operator_valid: boolean;
   role: string;

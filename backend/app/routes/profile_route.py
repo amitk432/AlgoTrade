@@ -6,47 +6,30 @@ from app.integrations.delta_exchange.authentication import verify_delta_credenti
 from app.schemas.auth_schemas import GoogleCallbackRequest, SupabaseTokenRequest
 from app.schemas.profile_schemas import (
     DeltaKeyRequest,
+    NvidiaNimRequest,
     OperatorTokenRequest,
     PasswordChangeRequest,
     ProfileUpdateRequest,
 )
 from app.services import auth_service
 from app.services.delta_credentials import (
-    credential_status,
     encrypt_delta_pair,
     encrypt_secret,
-    load_credentials,
-    mask_key,
     remove_credentials,
     save_credentials,
+)
+from app.services.nvidia_nim import (
+    load_operator_nim,
+    remove_operator_nim,
+    save_operator_nim,
+    verify_nim_key,
 )
 
 router = APIRouter(prefix="/profile")
 
 
 def _operator_virtual_profile():
-    status = credential_status()
-    creds = load_credentials() if status["configured"] else None
-    return {
-        "id": 0,
-        "name": "Workspace Operator",
-        "email": None,
-        "email_verified": True,
-        "google_linked": False,
-        "avatar_url": None,
-        "phone": None,
-        "timezone": "Asia/Kolkata",
-        "preferred_currency": "USD",
-        "default_lot_size": 100,
-        "default_capital_usd": "100",
-        "default_stop_loss_usd": "30",
-        "default_take_profit_usd": "30",
-        "delta_configured": status["configured"],
-        "delta_key_hint": mask_key(creds[0]) if creds else None,
-        "operator_configured": True,
-        "operator_valid": True,
-        "role": "operator",
-    }
+    return auth_service.operator_virtual_profile()
 
 
 @router.get("")
@@ -84,6 +67,15 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_stop_loss = payload.default_stop_loss.model_dump(mode="json")
     if payload.default_take_profit is not None:
         account.default_take_profit = payload.default_take_profit.model_dump(mode="json")
+    if payload.balance_protection_max_loss_usd is not None:
+        account.balance_protection_max_loss_usd = str(payload.balance_protection_max_loss_usd)
+    if payload.balance_protection_enabled is not None:
+        if payload.balance_protection_enabled and not account.delta_key_encrypted:
+            raise HTTPException(
+                400,
+                "Add and activate your Delta Exchange India API key before enabling Portfolio Balance Protection.",
+            )
+        account.balance_protection_enabled = payload.balance_protection_enabled
     await db.flush()
     return auth_service.user_summary(account)
 
@@ -127,6 +119,7 @@ async def delete_delta_key(account: Account, db: Database):
         return _operator_virtual_profile()
     account.delta_key_encrypted = None
     account.delta_key_hint = None
+    account.balance_protection_enabled = False
     await db.flush()
     return auth_service.user_summary(account)
 
@@ -148,6 +141,46 @@ async def delete_operator_token(account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account to remove an attached operator token.")
     account.operator_token_encrypted = None
+    await db.flush()
+    return auth_service.user_summary(account)
+
+
+@router.put("/nvidia-nim")
+async def save_nvidia_nim(payload: NvidiaNimRequest, account: Account, db: Database):
+    raw_key = payload.api_key.get_secret_value().strip() if payload.api_key else ""
+    next_model = payload.model
+    verified_key: str | None = None
+    hint: str | None = None
+
+    if raw_key:
+        verified_key, hint = await verify_nim_key(raw_key, next_model)
+    elif account is None:
+        cur_key, _ = load_operator_nim()
+        if not cur_key and not next_model:
+            raise HTTPException(422, "Enter your NVIDIA NIM API key or select a model.")
+    elif not account.nvidia_nim_key_encrypted and not next_model:
+        raise HTTPException(422, "Enter your NVIDIA NIM API key or select a model.")
+
+    if account is None:
+        save_operator_nim(verified_key, next_model)
+        return _operator_virtual_profile()
+
+    if verified_key is not None:
+        account.nvidia_nim_key_encrypted = encrypt_secret(verified_key)
+        account.nvidia_nim_key_hint = hint
+    if next_model is not None:
+        account.nvidia_nim_model = next_model
+    await db.flush()
+    return auth_service.user_summary(account)
+
+
+@router.delete("/nvidia-nim")
+async def delete_nvidia_nim(account: Account, db: Database):
+    if account is None:
+        remove_operator_nim()
+        return _operator_virtual_profile()
+    account.nvidia_nim_key_encrypted = None
+    account.nvidia_nim_key_hint = None
     await db.flush()
     return auth_service.user_summary(account)
 

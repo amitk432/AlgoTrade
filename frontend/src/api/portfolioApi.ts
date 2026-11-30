@@ -100,9 +100,12 @@ export interface IntradayPayload {
     sampled_at: string;
     total_balance_usd: number;
     unrealized_pnl_usd: number;
+    realized_today_usd?: number;
+    day_pnl_usd?: number;
     equity_usd: number;
     btc_spot_usd: number | null;
     positions_count: number;
+    active_trades?: string[];
   }[];
   portfolio_stats: IntradayStats;
   tracked_symbols: string[];
@@ -305,6 +308,7 @@ export async function placeLiveOrder(payload: {
   order_type: "market_order" | "limit_order";
   limit_price?: string;
   reduce_only?: boolean;
+  leverage?: number;
 }) {
   return (await api.post<{ order: Record<string, unknown> }>("/portfolio/orders", payload)).data;
 }
@@ -339,6 +343,7 @@ export async function placeLiveStraddle(payload: {
   call_limit_price?: string;
   put_limit_price?: string;
   reduce_only?: boolean;
+  leverage?: number;
 }) {
   return (await api.post("/portfolio/straddle", payload)).data;
 }

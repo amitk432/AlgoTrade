@@ -7,8 +7,9 @@ from sqlalchemy import delete, select
 from app.db.database import sessions
 from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
+from app.services.algo_engine import run_active_algos_tick
 from app.services.delta_credentials import env_delta_credentials
-from app.services.portfolio_services import capture_active_snapshot
+from app.services.portfolio_services import capture_active_snapshot, check_account_balance_protection
 from app.workers.worker import worker
 
 logger = logging.getLogger(__name__)
@@ -44,3 +45,30 @@ async def _track_all_accounts() -> int:
 @worker.task(name="app.workers.portfolio_tasks.track_active_portfolios")
 def track_active_portfolios() -> int:
     return asyncio.run(_track_all_accounts())
+
+
+async def _check_all_balance_protections() -> int:
+    triggered = 0
+    async with sessions.begin() as db:
+        users = (
+            await db.scalars(
+                select(User).where(
+                    User.balance_protection_enabled.is_(True),
+                    User.delta_key_encrypted.is_not(None),
+                )
+            )
+        ).all()
+        for u in users:
+            try:
+                if await check_account_balance_protection(db, u):
+                    triggered += 1
+            except Exception:
+                logger.warning("Failed balance protection check for user_id=%s", u.id, exc_info=True)
+    return triggered
+
+
+@worker.task(name="app.workers.portfolio_tasks.check_balance_protection")
+def check_balance_protection() -> int:
+    triggered = asyncio.run(_check_all_balance_protections())
+    algos_processed = asyncio.run(run_active_algos_tick())
+    return triggered + algos_processed

@@ -8,6 +8,7 @@ import {
   listSavedBacktests,
   previewAutomation,
   requestAutomationExport,
+  straddleEntryReference,
   submitAutomation,
   type AutomationRow,
   type AutomationSort,
@@ -21,7 +22,7 @@ import { Icon } from "../components/ui/Icon";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { CustomTimePicker } from "../components/ui/TimePicker";
 import { PremiumField } from "../components/forms/PremiumField";
-import { legacyUsdThreshold, profileThresholds } from "../components/forms/premiumThresholds";
+import { formatApproxThresholds, legacyUsdThreshold, profileThresholds } from "../components/forms/premiumThresholds";
 import { ReplayCalendar } from "../components/forms/Calendar";
 import { displayDate, displayDateTime } from "../components/forms/backtestDate";
 
@@ -112,12 +113,14 @@ export default function BacktestAutomations({
   completeness,
   seed,
   onReplayRow,
+  onAiContextChange,
 }: {
   operator?: boolean;
   user?: UserProfile | null;
   completeness?: CompletenessReport;
   seed?: AutomationSeed | null;
   onReplayRow?: (seed: ReplaySeed) => void;
+  onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
   const qc = useQueryClient();
   const [jobId, setJobId] = useState(() => sessionStorage.getItem("straddle-automation-job") ?? "");
@@ -227,6 +230,31 @@ export default function BacktestAutomations({
     enabled: operator && Boolean(grid),
   });
 
+  const usesPercent = stopLoss.unit === "percent" || takeProfit.unit === "percent";
+  const canPreviewRef = Boolean(operator && usesPercent && validRange && entryTime && selectedDays.length);
+  const entryReference = useQuery({
+    queryKey: ["straddle-entry-reference", { start_date: startDate, end_date: endDate, entry_time: entryTime, weekdays: selectedDays }],
+    queryFn: ({ signal }) =>
+      straddleEntryReference(
+        { start_date: startDate, end_date: endDate, entry_time: entryTime, weekdays: selectedDays },
+        signal,
+      ),
+    enabled: canPreviewRef,
+    retry: false,
+    staleTime: 30_000,
+  });
+
+  function thresholdAmount(threshold: PremiumThreshold, takeProfitFlag: boolean) {
+    return formatApproxThresholds({
+      threshold,
+      lotSize: Number(lotSize),
+      entryPremiumPoints: Number(entryReference.data?.premium_points),
+      isLoading: canPreviewRef && entryReference.isPending,
+      takeProfit: takeProfitFlag,
+      formatUsd: (amount) => usd.format(amount),
+    });
+  }
+
   const run = useMutation({
     mutationFn: ({ payload, forceRerun }: { payload: Record<string, unknown>; forceRerun?: boolean }) =>
       submitAutomation(payload, Boolean(forceRerun)),
@@ -317,6 +345,36 @@ export default function BacktestAutomations({
   const progress = job.data?.progress;
   const fileBusy = requestFile.isPending || Boolean(exporting);
   const active = progress?.current;
+
+  useEffect(() => {
+    onAiContextChange?.(() => ({
+      sweep_settings: {
+        start_date: startDate,
+        end_date: endDate,
+        entry_from: entryTime,
+        exit_at: exitTime,
+        step_minutes: stepVal,
+        stop_loss: stopLoss,
+        take_profit: takeProfit,
+        capital_usd: capitalUsd,
+        lot_size: lotSize,
+        weekdays: selectedDays.map((d) => DAYS[d]),
+        fee_bps: feeBps,
+        slippage_points: slippagePts,
+        planned_combinations: preview.data?.configurations ?? null,
+      },
+      has_result: Boolean(result),
+      result_summary: result
+        ? {
+            backtest_id: batchKey,
+            combinations: result.combinations,
+            combinations_with_trades: result.combinations_with_trades,
+            top_configurations: (runs.data?.rows ?? result.top ?? []).slice(0, 10),
+          }
+        : null,
+      saved_sweeps_count: savedList.data?.length ?? 0,
+    }));
+  });
 
   function applyCostPreset(val: string) {
     setCostPreset(val);
@@ -428,7 +486,7 @@ export default function BacktestAutomations({
             <div className="header-controls auto-header-controls">
               <div className="inline-label">
                 <span>Costs</span>
-                <CustomSelect ariaLabel="Fee and slippage profile" value={costPreset} options={COST_PRESETS} onChange={applyCostPreset} />
+                <CustomSelect compact align="right" ariaLabel="Fee and slippage profile" value={costPreset} options={COST_PRESETS} onChange={applyCostPreset} />
               </div>
               <div className="inline-label auto-num-field">
                 <span>Capital (USD)</span>
@@ -497,13 +555,11 @@ export default function BacktestAutomations({
           <fieldset className="auto-fieldset">
             <legend>Exits on combined premium</legend>
             <div className="premium-fields">
-              <PremiumField label="Stop losses" threshold={stopLoss} onChange={setStopLoss} multiple />
-              <PremiumField label="Take profits" threshold={takeProfit} onChange={setTakeProfit} multiple />
+              <PremiumField label="Stop losses" threshold={stopLoss} onChange={setStopLoss} multiple
+                detail={thresholdAmount(stopLoss, false)} />
+              <PremiumField label="Take profits" threshold={takeProfit} onChange={setTakeProfit} takeProfit multiple
+                detail={thresholdAmount(takeProfit, true)} />
             </div>
-            <p className="hint">Separate values with commas. Percentage uses the combined entry premium.</p>
-            {!targets && takeProfit.unit === "percent" && (
-              <p className="hint">Enter take-profit percentages greater than 0 and up to 100.</p>
-            )}
           </fieldset>
         </div>
 
@@ -558,7 +614,7 @@ export default function BacktestAutomations({
           <section className="panel">
             <DataState
               title="Ready to sweep across your time window"
-              detail="Pick Start & End dates, Entry & Exit times, and a Step interval (e.g. 09:00 → 17:30 every 15m). Matching runs saved in Supabase load immediately without re-running."
+              detail="Pick Start & End dates, Entry & Exit times, and a Step interval (e.g. 09:00 → 17:30 every 15m). Every completed sweep is saved in Supabase below."
             />
           </section>
         )}

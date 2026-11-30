@@ -19,6 +19,8 @@ class ProfileUpdateRequest(BaseModel):
 
     default_stop_loss: PremiumThreshold | None = None
     default_take_profit: PremiumThreshold | None = None
+    balance_protection_enabled: bool | None = None
+    balance_protection_max_loss_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
 
     @model_validator(mode="after")
     def validate_default_exits(self):
@@ -48,6 +50,19 @@ class DeltaKeyRequest(BaseModel):
 
 class OperatorTokenRequest(BaseModel):
     token: SecretStr
+
+
+class NvidiaNimRequest(BaseModel):
+    api_key: SecretStr | None = None
+    model: str | None = Field(default=None, min_length=2, max_length=160)
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
 
 class PasswordChangeRequest(BaseModel):

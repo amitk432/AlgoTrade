@@ -248,59 +248,108 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
 
   return (
     <div className="auth-shell">
-      <section className="panel auth-card">
-        <div className="auth-brand">
-          <Icon name="brand" width="24" height="24" />
-          <div>
-            <h1>Delta Research Terminal</h1>
-            <p>7-Year BTC Options Backtesting, Automation &amp; Live Delta Portfolio</p>
+      <div className="auth-layout">
+        <section className="auth-hero" aria-label="Platform overview">
+          <div className="auth-brand">
+            <span className="auth-brand-mark">
+              <Icon name="brand" width="22" height="22" />
+            </span>
+            <span className="auth-brand-name">Delta Research Terminal</span>
           </div>
-        </div>
+          <h1>Systematic BTC Options Research &amp; Live Execution</h1>
+          <p className="auth-lead">
+            Backtest daily ATM straddles, sweep intraday entry windows, and monitor live Delta Exchange India positions in one workspace.
+          </p>
+          <ul className="auth-features">
+            <li>
+              <Icon name="layers" width="18" height="18" />
+              <div>
+                <strong>Manual &amp; Automated Backtests</strong>
+                <span>Points &amp; percentage risk rules across tick and 1-minute market data.</span>
+              </div>
+            </li>
+            <li>
+              <Icon name="portfolio" width="18" height="18" />
+              <div>
+                <strong>Live Portfolio &amp; Option Chain</strong>
+                <span>Reconciled day-wise balance ledger, Greeks, and active trade monitoring.</span>
+              </div>
+            </li>
+            <li>
+              <Icon name="sparkles" width="18" height="18" />
+              <div>
+                <strong>NVIDIA NIM AI Advisor</strong>
+                <span>Contextual hold, exit, and strategy optimization suggestions on every module.</span>
+              </div>
+            </li>
+          </ul>
+        </section>
 
-        <div className="auth-highlights" aria-label="Platform capabilities">
-          <span className="pill">7Y BTC Options Replay</span>
-          <span className="pill">1m Portfolio Tracking</span>
-          <span className="pill">Supabase Auth &amp; Vault</span>
-        </div>
+        <section className="panel auth-card">
+          <div className="auth-card-head">
+            <h2>
+              {mode === "login"
+                ? "Welcome back"
+                : mode === "signup"
+                  ? "Create your account"
+                  : mode === "verify"
+                    ? "Verify your email"
+                    : mode === "forgot"
+                      ? "Reset password"
+                      : "Operator access"}
+            </h2>
+            <p className="hint">
+              {mode === "login"
+                ? "Sign in to access backtesting, automation, and live Delta portfolio."
+                : mode === "signup"
+                  ? "Sign up with Google or verify via 6-digit email OTP."
+                  : mode === "operator"
+                    ? "Authenticate directly with your workspace API_TOKEN."
+                    : "Complete verification to continue."}
+            </p>
+          </div>
 
-        {(mode === "login" || mode === "signup") && (
-          <>
-            <div className="mode-tabs auth-tabs" role="tablist" aria-label="Authentication mode">
+          {(mode === "login" || mode === "signup") && (
+            <>
+              <div className="mode-tabs auth-tabs" role="tablist" aria-label="Authentication mode">
+                <button
+                  type="button"
+                  className={mode === "login" ? "tab-pill is-active" : "tab-pill"}
+                  onClick={() => { setMode("login"); setError(""); setInfo(""); setDevOtp(""); }}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className={mode === "signup" ? "tab-pill is-active" : "tab-pill"}
+                  onClick={() => { setMode("signup"); setError(""); setInfo(""); setDevOtp(""); }}
+                >
+                  Create Account
+                </button>
+              </div>
+
               <button
                 type="button"
-                className={mode === "login" ? "tab-pill is-active" : "tab-pill"}
-                onClick={() => { setMode("login"); setError(""); setInfo(""); setDevOtp(""); }}
+                className="secondary google-btn"
+                disabled={busy}
+                onClick={() => void handleGoogle()}
               >
-                Sign In
-              </button>
-              <button
-                type="button"
-                className={mode === "signup" ? "tab-pill is-active" : "tab-pill"}
-                onClick={() => { setMode("signup"); setError(""); setInfo(""); setDevOtp(""); }}
-              >
-                Create Account
-              </button>
-            </div>
-
-            <button
-              type="button"
-              className="secondary google-btn"
-              disabled={busy}
-              onClick={() => void handleGoogle()}
-            >
-              <span>G</span>
-              <span>
-                {providers?.enabled
-                  ? "Continue with Google"
-                  : providers?.supabase_configured
-                    ? "Continue with Google (Enable provider in Supabase)"
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97Z" />
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
+                </svg>
+                <span>
+                  {providers === null || providers.enabled
+                    ? "Continue with Google"
                     : "Continue with Google (Configure OAuth)"}
-              </span>
-            </button>
+                </span>
+              </button>
 
-            <div className="auth-divider"><span>or with email</span></div>
-          </>
-        )}
+              <div className="auth-divider"><span>or with email</span></div>
+            </>
+          )}
 
         {error && <Notice kind="error">{error}</Notice>}
         {info && <Notice kind="info">{info}</Notice>}
@@ -424,7 +473,8 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
             </button>
           </div>
         )}
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

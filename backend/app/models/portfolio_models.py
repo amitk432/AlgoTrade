@@ -77,3 +77,31 @@ class LiveOptionCandle1m(Base):
     open: Mapped[float] = mapped_column(Float, nullable=False)
     close: Mapped[float] = mapped_column(Float, nullable=False)
     spot_close: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class DeltaTradeRecord(Base):
+    __tablename__ = "delta_trade_records"
+    __table_args__ = (
+        UniqueConstraint("owner_key", "delta_order_id", name="uq_delta_trade_owner_order"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    delta_order_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    contract_type: Mapped[str] = mapped_column(String(32), default="options", nullable=False)
+    side: Mapped[str] = mapped_column(String(16), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    source: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    state: Mapped[str] = mapped_column(String(32), default="closed", nullable=False)
+    size: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cashflow_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    gross_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    fees_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    net_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trade_time_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    trade_date_ist: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    raw_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

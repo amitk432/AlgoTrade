@@ -215,6 +215,19 @@ class DeltaClient:
         data = await _request("POST", "/v2/orders", auth=self.auth, json_body=payload)
         return data.get("result") or data
 
+    async def set_leverage(self, product_id: int, leverage: int) -> dict | None:
+        """Set order leverage for a product (best-effort; Portfolio Margin accounts may ignore)."""
+        try:
+            data = await _request(
+                "POST",
+                f"/v2/products/{int(product_id)}/orders/leverage",
+                auth=self.auth,
+                json_body={"leverage": str(int(leverage))},
+            )
+            return data.get("result") or data
+        except Exception:
+            return None
+
     async def edit_order(self, payload: dict) -> dict:
         data = await _request("PUT", "/v2/orders", auth=self.auth, json_body=payload)
         return data.get("result") or data

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from json import dumps, loads
@@ -16,6 +17,7 @@ from app.integrations.delta_exchange.client import (
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
 
+logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 INR_PER_USD = 85.0
 
@@ -552,14 +554,24 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
             pos_list = []
         position_pnls = [_snapshot_position_pnl(p) for p in pos_list]
         total_pnl = sum(position_pnls) if len(pos_list) == r.positions_count else r.total_unrealized_pnl_usd
+        realized_today = round(r.realized_today_usd or 0.0, 2)
+        day_pnl = round(realized_today + total_pnl, 2)
+        active_trades = [
+            f"{p.get('symbol')} ({str(p.get('side') or '').upper()} {abs(int(_num(p.get('size'))))})"
+            for p in pos_list
+            if p.get("symbol")
+        ]
         portfolio_series.append(
             {
                 **timestamp,
                 "total_balance_usd": round(r.total_balance_usd, 2),
                 "unrealized_pnl_usd": round(total_pnl, 2),
+                "realized_today_usd": realized_today,
+                "day_pnl_usd": day_pnl,
                 "equity_usd": round(r.total_balance_usd + total_pnl, 2),
                 "btc_spot_usd": r.btc_spot_usd,
                 "positions_count": r.positions_count,
+                "active_trades": active_trades,
             }
         )
         for p, pnl in zip(pos_list, position_pnls, strict=True):
@@ -603,7 +615,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         "date": day_ist.isoformat(),
         "samples_count": len(portfolio_series),
         "portfolio_series": portfolio_series,
-        "portfolio_stats": _stats_for(portfolio_series, "unrealized_pnl_usd"),
+        "portfolio_stats": _stats_for(portfolio_series, "day_pnl_usd"),
         "tracked_symbols": tracked_symbols,
         "selected_symbol": chosen_symbol,
         "trade_series": chosen_pts,
@@ -782,6 +794,110 @@ async def portfolio_day_detail(account, day: date, db=None) -> dict:
     return {**match, "intraday": intraday}
 
 
+async def close_all_active_positions(client: DeltaClient, positions: list[dict]) -> list[dict]:
+    """Close every open position via market reduce-only orders."""
+    close_specs: list[tuple[dict, dict]] = []
+    for pos in positions:
+        product_id = pos.get("product_id")
+        size = _num(pos.get("size"))
+        abs_size = pos.get("abs_size") or abs(size)
+        if not product_id or size == 0 or not abs_size:
+            continue
+        close_side = "sell" if size > 0 else "buy"
+        body = {
+            "product_id": int(product_id),
+            "side": close_side,
+            "size": abs_size,
+            "order_type": "market_order",
+            "reduce_only": True,
+        }
+        close_specs.append((pos, body))
+    if not close_specs:
+        return []
+    results = await asyncio.gather(
+        *(client.place_order(body) for _, body in close_specs),
+        return_exceptions=True,
+    )
+    closed: list[dict] = []
+    for (pos, _), res in zip(close_specs, results, strict=False):
+        if isinstance(res, Exception):
+            logger.error("Balance protection failed to close %s: %s", pos.get("symbol"), res)
+        else:
+            closed.append({"symbol": pos.get("symbol"), "product_id": pos.get("product_id"), "order": res})
+    return closed
+
+
+async def evaluate_balance_protection(
+    db,
+    account,
+    positions: list[dict],
+    client: DeltaClient | None = None,
+) -> dict | None:
+    """Close all active positions if enabled, Delta key is active, and combined unrealized loss hits threshold."""
+    if account is None or not getattr(account, "balance_protection_enabled", False):
+        return None
+    if not getattr(account, "delta_key_encrypted", None) or not positions:
+        return None
+
+    max_loss = abs(_num(getattr(account, "balance_protection_max_loss_usd", "50"), 50.0))
+    if max_loss <= 0:
+        return None
+
+    total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
+    if total_upnl > -max_loss:
+        return None
+
+    now_utc = datetime.now(UTC)
+    last_triggered = getattr(account, "balance_protection_last_triggered_at", None)
+    if last_triggered is not None:
+        last_ts = last_triggered if last_triggered.tzinfo else last_triggered.replace(tzinfo=UTC)
+        if (now_utc - last_ts).total_seconds() < 10:
+            return None
+
+    if client is None:
+        creds = resolve_user_delta_credentials(account)
+        if creds is None:
+            return None
+        client = DeltaClient(*creds)
+
+    closed = await close_all_active_positions(client, positions)
+    reason = (
+        f"Closed {len(closed)}/{len(positions)} active trade(s) at combined P&L "
+        f"${total_upnl:.2f} (limit -${max_loss:.2f})"
+    )
+    account.balance_protection_last_triggered_at = now_utc
+    account.balance_protection_last_reason = reason[:512]
+    if db is not None:
+        await db.flush()
+    logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
+    return {
+        "triggered": True,
+        "combined_pnl_usd": total_upnl,
+        "max_loss_usd": max_loss,
+        "closed_count": len(closed),
+        "total_positions": len(positions),
+        "reason": reason,
+    }
+
+
+async def check_account_balance_protection(db, account) -> dict | None:
+    """Lightweight worker check for a single user's active positions against their max loss limit."""
+    if account is None or not account.balance_protection_enabled or not account.delta_key_encrypted:
+        return None
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        return None
+    client = DeltaClient(*creds)
+    positions_raw = await client.margined_positions()
+    has_open = any(_num(p.get("size")) != 0 for p in positions_raw)
+    if not has_open:
+        return None
+    tickers = await public_btc_option_tickers()
+    ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
+    positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    return await evaluate_balance_protection(db, account, positions, client)
+
+
 async def active_trades(account, db=None) -> dict:
     client = require_delta_client(account)
     positions_raw, orders_raw, tickers, xaut_spot = await asyncio.gather(
@@ -792,6 +908,7 @@ async def active_trades(account, db=None) -> dict:
     )
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    protection_event = await evaluate_balance_protection(db, account, positions, client)
     if db is not None and positions:
         await capture_active_snapshot(db, account)
     orders = []
@@ -822,6 +939,7 @@ async def active_trades(account, db=None) -> dict:
         "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
         "positions": positions,
         "open_orders": orders,
+        "balance_protection_triggered": protection_event,
     }
 
 

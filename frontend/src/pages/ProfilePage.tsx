@@ -11,6 +11,7 @@ import {
   unlinkGoogleAccount,
   updateProfile,
 } from "../api/profileApi";
+import { NvidiaNimConfig } from "../components/forms/NvidiaNimConfig";
 import { PremiumField } from "../components/forms/PremiumField";
 import { profileThresholds } from "../components/forms/premiumThresholds";
 import { CustomSelect } from "../components/ui/CustomSelect";
@@ -44,6 +45,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [capitalUsd, setCapitalUsd] = useState("100");
   const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
+  const [protectionEnabled, setProtectionEnabled] = useState(false);
+  const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -65,6 +68,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     const defaults = profileThresholds(profile.data);
     setStopLoss(defaults.stop_loss);
     setTakeProfit(defaults.take_profit);
+    setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
+    setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
   }, [profile.data]);
 
   function refreshAll() {
@@ -91,6 +96,24 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       refreshAll();
     },
     onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not update profile.") }),
+  });
+
+  const saveProtection = useMutation({
+    mutationFn: () =>
+      updateProfile({
+        balance_protection_enabled: protectionEnabled,
+        balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
+      }),
+    onSuccess: (updated) => {
+      setMsg({
+        kind: "success",
+        text: updated.balance_protection_enabled
+          ? `Portfolio Balance Protection enabled at -$${updated.balance_protection_max_loss_usd} combined loss.`
+          : "Portfolio Balance Protection disabled.",
+      });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not save balance protection settings.") }),
   });
 
   const saveDelta = useMutation({
@@ -203,7 +226,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               saveDetails.mutate();
             }}
           >
-            <div className="fields">
+            <div className="fields fields-2">
               <label>
                 Full Name
                 <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
@@ -222,7 +245,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               </label>
             </div>
 
-            <div className="fields">
+            <div className="fields fields-2">
               <label>
                 Timezone
                 <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
@@ -300,6 +323,87 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               )}
             </div>
           </form>
+        </section>
+
+        <section className="panel">
+          <SectionHeading
+            title="Portfolio Balance Protection"
+            description="Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 10s in background & on live refresh)."
+          />
+          {!p?.delta_configured && !isVirtualOperator && (
+            <Notice kind="info">
+              Add and verify your Delta Exchange India API key above to enable Portfolio Balance Protection.
+            </Notice>
+          )}
+          {isVirtualOperator && (
+            <Notice kind="info">
+              Sign in with an email or Google account to configure per-user Portfolio Balance Protection.
+            </Notice>
+          )}
+          <form
+            className="form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveProtection.mutate();
+            }}
+          >
+            <div className="form-grid-2">
+              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                <input
+                  type="checkbox"
+                  checked={protectionEnabled}
+                  disabled={!p?.delta_configured || isVirtualOperator}
+                  onChange={(e) => setProtectionEnabled(e.target.checked)}
+                  style={{ width: "18px", height: "18px", margin: 0 }}
+                />
+                <span>
+                  <strong>Enable Balance Protection</strong>
+                  <div className="muted" style={{ fontSize: "0.8rem" }}>
+                    {protectionEnabled && p?.delta_configured
+                      ? `Active — auto-closes all positions at -$${protectionMaxLossUsd || "50"}`
+                      : "Disabled"}
+                  </div>
+                </span>
+              </label>
+
+              <label>
+                Max Combined Loss Limit (USD)
+                <input
+                  type="number"
+                  min="1"
+                  step="0.5"
+                  required
+                  value={protectionMaxLossUsd}
+                  disabled={isVirtualOperator}
+                  onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
+                  placeholder="50"
+                />
+              </label>
+            </div>
+
+            {p?.balance_protection_last_triggered_at && (
+              <Notice kind="info">
+                Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
+                {p.balance_protection_last_reason}
+              </Notice>
+            )}
+
+            {!isVirtualOperator && (
+              <div className="actions end">
+                <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && protectionEnabled)}>
+                  {saveProtection.isPending ? "Saving…" : "Save Protection Settings"}
+                </button>
+              </div>
+            )}
+          </form>
+        </section>
+
+        <section className="panel">
+          <SectionHeading
+            title="NVIDIA NIM AI Key &amp; Model"
+            description="Powers the AI Advisor across Manual Backtest, Automation, and Portfolio &amp; Trading (build.nvidia.com/models)."
+          />
+          <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
         </section>
 
         <section className="panel">

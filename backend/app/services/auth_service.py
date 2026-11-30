@@ -184,6 +184,46 @@ def user_has_valid_operator_token(user) -> bool:
     return compare_digest(saved.encode(), settings.api_token.get_secret_value().encode())
 
 
+def operator_virtual_profile() -> dict:
+    from app.services.delta_credentials import (
+        credential_status,
+        load_credentials,
+        mask_key,
+    )
+    from app.services.nvidia_nim import load_operator_nim
+
+    status = credential_status()
+    creds = load_credentials() if status["configured"] else None
+    nim_key, nim_model = load_operator_nim()
+    return {
+        "id": 0,
+        "name": "Workspace Operator",
+        "email": None,
+        "email_verified": True,
+        "google_linked": False,
+        "avatar_url": None,
+        "phone": None,
+        "timezone": "Asia/Kolkata",
+        "preferred_currency": "USD",
+        "default_lot_size": 100,
+        "default_capital_usd": "100",
+        "default_stop_loss_usd": "30",
+        "default_take_profit_usd": "30",
+        "delta_configured": status["configured"],
+        "delta_key_hint": mask_key(creds[0]) if creds else None,
+        "balance_protection_enabled": False,
+        "balance_protection_max_loss_usd": "50",
+        "balance_protection_last_triggered_at": None,
+        "balance_protection_last_reason": None,
+        "nvidia_nim_configured": bool(nim_key),
+        "nvidia_nim_key_hint": mask_key(nim_key) if nim_key else None,
+        "nvidia_nim_model": nim_model,
+        "operator_configured": True,
+        "operator_valid": True,
+        "role": "operator",
+    }
+
+
 def user_summary(user) -> dict | None:
     if user is None:
         return None
@@ -205,6 +245,17 @@ def user_summary(user) -> dict | None:
         "default_take_profit": user.default_take_profit,
         "delta_configured": bool(user.delta_key_encrypted),
         "delta_key_hint": user.delta_key_hint,
+        "balance_protection_enabled": bool(user.balance_protection_enabled and user.delta_key_encrypted),
+        "balance_protection_max_loss_usd": user.balance_protection_max_loss_usd or "50",
+        "balance_protection_last_triggered_at": (
+            user.balance_protection_last_triggered_at.isoformat()
+            if user.balance_protection_last_triggered_at
+            else None
+        ),
+        "balance_protection_last_reason": user.balance_protection_last_reason,
+        "nvidia_nim_configured": bool(user.nvidia_nim_key_encrypted),
+        "nvidia_nim_key_hint": user.nvidia_nim_key_hint,
+        "nvidia_nim_model": user.nvidia_nim_model or settings.nvidia_nim_model,
         "operator_configured": bool(user.operator_token_encrypted),
         "operator_valid": user_has_valid_operator_token(user),
         "role": user.role,

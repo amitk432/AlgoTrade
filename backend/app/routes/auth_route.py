@@ -25,7 +25,7 @@ def session(account: Account):
         "role": "operator" if is_op else "user",
         "is_operator": is_op,
         "execution": "paper",
-        "user": auth_service.user_summary(account),
+        "user": auth_service.user_summary(account) if account is not None else auth_service.operator_virtual_profile(),
     }
 
 

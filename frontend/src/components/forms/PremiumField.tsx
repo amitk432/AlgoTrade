@@ -1,5 +1,11 @@
 import { useId, type ReactNode } from "react";
 import type { PremiumThreshold, PremiumUnit } from "../../api/backtestApi";
+import { CustomSelect } from "../ui/CustomSelect";
+
+const UNIT_OPTIONS = [
+  { value: "points", label: "Points", description: "Fixed combined premium points" },
+  { value: "percent", label: "%", description: "Percentage of combined entry premium" },
+];
 
 export function PremiumField({
   label,
@@ -24,7 +30,7 @@ export function PremiumField({
 
   return (
     <div className="premium-field">
-      <label htmlFor={inputId}>{label}</label>
+      <label className="field-sub" htmlFor={inputId}>{label}</label>
       <input
         id={inputId}
         name={name}
@@ -39,16 +45,23 @@ export function PremiumField({
         disabled={disabled}
         required
       />
-      <select
-        name={name ? `${name}_unit` : undefined}
-        aria-label={`${label} unit`}
-        value={threshold.unit}
-        onChange={(event) => onChange({ ...threshold, unit: event.target.value as PremiumUnit })}
-        disabled={disabled}
-      >
-        <option value="points">Points</option>
-        <option value="percent">Percentage</option>
-      </select>
+      <div className="premium-unit-select">
+        <CustomSelect
+          name={name ? `${name}_unit` : undefined}
+          ariaLabel={`${label} unit`}
+          value={threshold.unit}
+          options={UNIT_OPTIONS}
+          disabled={disabled}
+          onChange={(val) => {
+            const nextUnit = val as PremiumUnit;
+            const nextValue =
+              !multiple && nextUnit === "percent" && threshold.unit !== "percent"
+                ? "50"
+                : threshold.value;
+            onChange({ ...threshold, unit: nextUnit, value: nextValue });
+          }}
+        />
+      </div>
       {detail && <p className="hint premium-field-detail" id={`${inputId}-detail`}>{detail}</p>}
     </div>
   );

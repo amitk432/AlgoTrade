@@ -27,7 +27,7 @@ export function saveAuthToken(token: string, persist = true) {
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
-  timeout: 60000,
+  timeout: 120000,
 });
 
 api.interceptors.request.use((config) => {

@@ -3,8 +3,11 @@ from fastapi import Depends, FastAPI
 from app.core.logging import configure_logging
 from app.core.security import authorize, authorize_workspace
 from app.routes import (
+    ai_route,
+    algo_route,
     auth_route,
     backtest_route,
+    dashboard_route,
     portfolio_route,
     profile_route,
     settings_route,
@@ -12,6 +15,15 @@ from app.routes import (
 
 configure_logging()
 app = FastAPI(title="Delta Research Terminal — BTC Options Platform")
+app.include_router(
+    ai_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
+)
+app.include_router(
+    algo_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
+)
+app.include_router(
+    dashboard_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
+)
 app.include_router(
     backtest_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )

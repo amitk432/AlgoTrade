@@ -1,10 +1,10 @@
-import { Suspense, lazy } from "react";
+import { Suspense, lazy, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import type { UserProfile } from "../api/authApi";
 import type { CompletenessReport } from "../api/backtestApi";
 import type { AutomationSeed, BacktestMode, ReplaySeed } from "../navigation";
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { DataState, Notice } from "../components/ui/Workspace";
-import { displayDate } from "../components/forms/backtestDate";
 
 const StraddleBacktest = lazy(() => import("../components/forms/StraddleBacktest"));
 const BacktestAutomations = lazy(() => import("./BacktestAutomations"));
@@ -21,6 +21,7 @@ export default function Backtesting({
   onSeedReplay,
   onSeedAutomation,
   onRequireAccess,
+  onOpenKeys,
 }: {
   mode: BacktestMode;
   operator: boolean;
@@ -33,8 +34,10 @@ export default function Backtesting({
   onSeedReplay: (seed: ReplaySeed) => void;
   onSeedAutomation: (seed: AutomationSeed) => void;
   onRequireAccess?: () => void;
+  onOpenKeys?: () => void;
 }) {
   const navigate = useNavigate();
+  const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
 
   function sendManualToAutomation(seed: AutomationSeed) {
     onSeedAutomation(seed);
@@ -59,15 +62,11 @@ export default function Backtesting({
         </div>
 
         <div className="mode-actions">
-          {completeness && (
-            <div className="archive-strip" role="status">
-              <span className="status-dot on">
-                {displayDate(completeness.start_date)} → {displayDate(completeness.end_date)} (
-                {completeness.days_deribit_ticks ? `${completeness.days_deribit_ticks} Deribit + ` : ""}
-                {completeness.days_full_ticks + completeness.days_hybrid + completeness.days_candles_1m} Delta days)
-              </span>
-            </div>
-          )}
+          <AiAdvisorControl
+            module={mode === "automation" ? "automation" : "manual_backtest"}
+            getContext={() => aiContextRef.current()}
+            onOpenKeys={onOpenKeys}
+          />
         </div>
       </div>
 
@@ -101,6 +100,7 @@ export default function Backtesting({
             completeness={completeness}
             seed={replaySeed}
             onAutomate={sendManualToAutomation}
+            onAiContextChange={(fn) => { aiContextRef.current = fn; }}
           />
         ) : (
           <BacktestAutomations
@@ -109,6 +109,7 @@ export default function Backtesting({
             completeness={completeness}
             seed={automationSeed}
             onReplayRow={loadRunIntoManual}
+            onAiContextChange={(fn) => { aiContextRef.current = fn; }}
           />
         )}
       </Suspense>

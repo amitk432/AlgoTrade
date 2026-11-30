@@ -11,6 +11,7 @@ class PlaceOrderRequest(BaseModel):
     order_type: Literal["market_order", "limit_order"] = "limit_order"
     limit_price: Decimal | None = Field(default=None, gt=0)
     reduce_only: bool = False
+    leverage: int | None = Field(default=None, ge=1, le=200)
 
     @model_validator(mode="after")
     def validate_limit_price(self):
@@ -50,6 +51,7 @@ class LiveStraddleOrderRequest(BaseModel):
     call_limit_price: Decimal | None = Field(default=None, gt=0)
     put_limit_price: Decimal | None = Field(default=None, gt=0)
     reduce_only: bool = False
+    leverage: int | None = Field(default=None, ge=1, le=200)
 
     @model_validator(mode="after")
     def validate_straddle(self):

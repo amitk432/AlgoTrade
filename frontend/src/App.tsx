@@ -12,6 +12,8 @@ import { DataState, Notice, requestError } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const AlgoTradePage = lazy(() => import("./pages/AlgoTradePage"));
 const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 
@@ -45,10 +47,13 @@ export default function App() {
   const location = useLocation();
   const nextTheme = themes[(themes.indexOf(theme) + 1) % themes.length];
 
+  const isDashboardRoute = location.pathname === "/" || location.pathname === "/dashboard";
+  const isAlgoRoute = location.pathname === "/algo-trade";
   const isAutomationRoute =
     location.pathname === "/automation" ||
     new URLSearchParams(location.search).get("strategy") === "automations" ||
     new URLSearchParams(location.search).get("mode") === "automation";
+  const isBacktestRoute = location.pathname === "/backtesting" || isAutomationRoute;
   const isPortfolioRoute = location.pathname.startsWith("/portfolio");
   const isProfileRoute = location.pathname === "/profile";
   const isGoogleCallback = location.pathname === "/auth/google/callback";
@@ -81,15 +86,19 @@ export default function App() {
   });
 
   useEffect(() => {
-    const title = isPortfolioRoute
-      ? "Portfolio & Live Trading"
-      : isProfileRoute
-        ? "Profile & API Keys"
-        : activeMode === "automation"
-          ? "Automation"
-          : "Manual Backtest";
+    const title = isDashboardRoute
+      ? "Dashboard"
+      : isAlgoRoute
+        ? "Algo Trade"
+        : isPortfolioRoute
+          ? "Portfolio & Trading"
+          : isProfileRoute
+            ? "Profile & API Keys"
+            : activeMode === "automation"
+              ? "Backtest Automation"
+              : "Manual Backtest";
     document.title = `${title} · Delta Research Terminal`;
-  }, [activeMode, isPortfolioRoute, isProfileRoute]);
+  }, [activeMode, isAlgoRoute, isDashboardRoute, isPortfolioRoute, isProfileRoute]);
 
   useEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
@@ -175,6 +184,9 @@ export default function App() {
         <main className="page">
           <AuthPage onAuthenticated={refreshAuth} />
         </main>
+        <footer className="app-footer">
+          Made with ❤️ by <strong>AmiT</strong> under guidance of <strong>Sandeep</strong>
+        </footer>
       </>
     );
   }
@@ -198,6 +210,7 @@ export default function App() {
     automationSeed,
     onSeedReplay: setReplaySeed,
     onSeedAutomation: setAutomationSeed,
+    onOpenKeys: () => setProfileModal("keys"),
   };
 
   return (
@@ -210,11 +223,17 @@ export default function App() {
         </Link>
 
         <nav className="nav" aria-label="Workspace modules">
-          <Link to="/" aria-current={!isPortfolioRoute && !isProfileRoute && activeMode === "manual" ? "page" : undefined}>
+          <Link to="/" aria-current={isDashboardRoute ? "page" : undefined}>
+            Dashboard
+          </Link>
+          <Link to="/backtesting" aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined}>
             Manual Backtest
           </Link>
-          <Link to="/automation" aria-current={!isPortfolioRoute && !isProfileRoute && activeMode === "automation" ? "page" : undefined}>
-            Automation
+          <Link to="/automation" aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined}>
+            Backtest Automation
+          </Link>
+          <Link to="/algo-trade" aria-current={isAlgoRoute ? "page" : undefined}>
+            Algo Trade
           </Link>
           <Link to="/portfolio" aria-current={isPortfolioRoute ? "page" : undefined}>
             Portfolio &amp; Trading
@@ -319,9 +338,11 @@ export default function App() {
       <main id="workspace" className="page" tabIndex={-1} ref={main}>
         <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
           <Routes>
-            <Route path="/" element={<Backtesting {...workspaceProps} />} />
+            <Route path="/" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
+            <Route path="/dashboard" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
             <Route path="/automation" element={<Backtesting {...workspaceProps} mode="automation" />} />
+            <Route path="/algo-trade" element={<AlgoTradePage onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/portfolio" element={<PortfolioPage tab={portfolioTab} user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/portfolio/active" element={<PortfolioPage tab="active" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/portfolio/history" element={<PortfolioPage tab="history" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
@@ -331,6 +352,10 @@ export default function App() {
           </Routes>
         </Suspense>
       </main>
+
+      <footer className="app-footer">
+        Made with ❤️ by <strong>AmiT</strong> under guidance of <strong>Sandeep</strong>
+      </footer>
 
       {profileModal && (
         <ProfileSettingsModal

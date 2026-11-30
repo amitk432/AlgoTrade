@@ -5,7 +5,7 @@ import {
   useBacktestCurrency, type Currency,
 } from "./BacktestCurrency";
 import { PremiumField } from "./PremiumField";
-import { premiumPointsToUsd, profileThresholds, readThreshold } from "./premiumThresholds";
+import { formatApproxThresholds, profileThresholds, readThreshold } from "./premiumThresholds";
 import { ReplayCalendar } from "./Calendar";
 import { scheduledExitTotals } from "./scheduledExitTotals";
 import { DataState, Notice, SectionHeading, requestError } from "../ui/Workspace";
@@ -425,12 +425,14 @@ export default function StraddleBacktest({
   completeness,
   seed,
   onAutomate,
+  onAiContextChange,
 }: {
   operator?: boolean;
   user?: UserProfile | null;
   completeness?: CompletenessReport;
   seed?: ReplaySeed | null;
   onAutomate?: (seed: AutomationSeed) => void;
+  onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
   const queryClient = useQueryClient();
   const prefCur: Currency = user?.preferred_currency ?? "USD";
@@ -482,16 +484,14 @@ export default function StraddleBacktest({
   });
 
   function thresholdAmount(threshold: PremiumThreshold, takeProfit: boolean) {
-    const value = Number(threshold.value);
-    const lots = Number(lotSize);
-    if (!(value > 0) || !Number.isSafeInteger(lots) || lots < 1) return "—";
-    const premium = Number(entryReference.data?.premium_points);
-    if (threshold.unit === "percent") {
-      if (takeProfit && value > 100) return "—";
-      if (!(premium > 0)) return canPreview && entryReference.isPending ? "Loading amount…" : "Amount unavailable";
-    }
-    const points = threshold.unit === "percent" ? value * premium / 100 : value;
-    return `${takeProfit ? "+" : "−"}${fromUsd(premiumPointsToUsd(points, lots))} gross at trigger`;
+    return formatApproxThresholds({
+      threshold,
+      lotSize: Number(lotSize),
+      entryPremiumPoints: Number(entryReference.data?.premium_points),
+      isLoading: canPreview && entryReference.isPending,
+      takeProfit,
+      formatUsd: (amount) => fromUsd(amount),
+    });
   }
 
   useEffect(() => {
@@ -585,6 +585,50 @@ export default function StraddleBacktest({
       void queryClient.invalidateQueries({ queryKey: ["saved-backtests", "manual"] });
     }
   }, [jobId, status, queryClient]);
+
+  useEffect(() => {
+    onAiContextChange?.(() => ({
+      settings: {
+        start_date: startDate || dates.data?.start_date || "",
+        end_date: endDate || dates.data?.end_date || "",
+        entry_time: entryTime,
+        exit_time: exitTime || "17:30 expiry",
+        stop_loss: stopLoss,
+        take_profit: takeProfit,
+        capital: `${capitalVal} ${currency}`,
+        lot_size: Number(lotSize),
+        weekdays: selectedDays.map((d) => weekdays[d]),
+        fee_bps: feeBps,
+        slippage_points: slippagePts,
+      },
+      has_result: Boolean(result),
+      summary: result
+        ? {
+            backtest_id: displayBacktestId,
+            requested_sessions: result.requested_sessions,
+            traded_sessions: result.traded_sessions,
+            initial_capital_usd: result.initial_capital_usd,
+            ending_equity_usd: result.ending_equity_usd,
+            capital_return_pct: result.capital_return_pct,
+            gross_pnl_inr: result.gross_pnl_inr,
+            net_pnl_inr: result.net_pnl_inr,
+            max_drawdown_inr: result.max_drawdown_inr,
+            net_drawdown_inr: result.net_drawdown_inr,
+            win_rate_pct: trades.length ? Number(((100 * wins) / trades.length).toFixed(2)) : null,
+            data_sources: result.data_sources,
+            entry_price_totals: result.entry_price_totals,
+            sample_trades: trades.slice(-8).map((t) => ({
+              date: t.date,
+              strike: t.strike,
+              reason: t.exit_reason,
+              gross_pnl_inr: t.gross_pnl_inr,
+              net_pnl_inr: t.net_pnl_inr,
+            })),
+          }
+        : null,
+      saved_runs_count: savedList.data?.length ?? 0,
+    }));
+  });
 
   function changeCurrency(next: Currency) {
     if (next === currency) return;
@@ -766,18 +810,6 @@ export default function StraddleBacktest({
               <PremiumField label="Take profit" name="take_profit" threshold={takeProfit} onChange={setTakeProfit} takeProfit
                 detail={thresholdAmount(takeProfit, true)} />
             </div>
-            {usesPercent && entryReference.data && (
-              <p className="hint replay-risk-hint">
-                Percentage based on the {displayDate(entryReference.data.entry_ist)} {entryReference.data.entry_ist.slice(11, 16)} IST entry.
-                Amounts vary by session.
-              </p>
-            )}
-            {canPreview && entryReference.isSuccess && !entryReference.data && (
-              <p className="hint replay-risk-hint">No entry quote found near the end of this period for the selected schedule.</p>
-            )}
-            {canPreview && entryReference.isError && (
-              <p className="hint replay-risk-hint">Could not load the entry quote.</p>
-            )}
           </fieldset>
 
           <fieldset className="replay-size">
@@ -863,7 +895,7 @@ export default function StraddleBacktest({
           <section className="panel">
             <DataState
               title="Run a manual backtest first"
-              detail="Inspect P&L, capital growth, monthly stats, and trade fills — every run receives a unique ID saved in Supabase so identical runs load instantly without re-running."
+              detail="Inspect P&L, capital growth, monthly stats, and trade fills — every completed run is saved in Supabase with a unique ID for quick recall below."
             />
           </section>
         )}

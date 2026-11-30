@@ -15,9 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import {
-  cancelLiveOrder,
   closeLivePosition,
-  editLiveOrder,
   getActiveTrades,
   getOptionChain,
   getPortfolioDayDetail,
@@ -28,16 +26,17 @@ import {
   placeLiveStraddle,
   type DailyLedgerRow,
   type LivePosition,
-  type OpenOrder,
   type OptionQuote,
 } from "../api/portfolioApi";
 import type { UserProfile } from "../api/authApi";
 import { INR_PER_USD } from "../components/forms/BacktestCurrency";
-import { profileThresholds } from "../components/forms/premiumThresholds";
+import { premiumPointsToUsd, profileThresholds } from "../components/forms/premiumThresholds";
 import { ReplayCalendar } from "../components/forms/Calendar";
 import { displayDate, displayDateTime } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
+import type { AiModule } from "../api/aiApi";
 import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 import type { PortfolioTab, ReplaySeed } from "../navigation";
 import { downloadCsv } from "../utils/csv";
@@ -135,22 +134,39 @@ export default function PortfolioPage({
 
   const [selectedExpiry, setSelectedExpiry] = useState("");
   const [actionNotice, setActionNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [hideBalances, setHideBalances] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("portfolio_hide_balances") === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleHideBalances() {
+    setHideBalances((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("portfolio_hide_balances", next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
+  const fmtAcct = (usdAmount: number | null | undefined, signed = false) =>
+    hideBalances ? "••••••" : formatMoney(usdAmount, currency, signed);
 
-  // Order / Close modals
+  // Close modal
   const [closeModal, setCloseModal] = useState<LivePosition | null>(null);
   const [closeSize, setCloseSize] = useState("");
   const [closeType, setCloseType] = useState<"market_order" | "limit_order">("market_order");
   const [closeLimit, setCloseLimit] = useState("");
-
-  const [editModal, setEditModal] = useState<OpenOrder | null>(null);
-  const [editLimit, setEditLimit] = useState("");
-  const [editSize, setEditSize] = useState("");
 
   // Quick Order ticket (Active Trades)
   const [ticketProductId, setTicketProductId] = useState("");
   const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
   const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
   const [ticketSize, setTicketSize] = useState("100");
+  const [ticketLeverage, setTicketLeverage] = useState("100");
   const [ticketLimit, setTicketLimit] = useState("");
   const [ticketReduce, setTicketReduce] = useState(false);
 
@@ -164,6 +180,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-overview"],
     queryFn: getPortfolioOverview,
     enabled: hasDelta && tab === "overview",
+    refetchInterval: 30000,
     retry: false,
   });
 
@@ -171,7 +188,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-active"],
     queryFn: getActiveTrades,
     enabled: hasDelta && tab === "active",
-    refetchInterval: 30000,
+    refetchInterval: 5000,
     retry: false,
   });
 
@@ -179,7 +196,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-intraday", intradayDate, intradaySymbol],
     queryFn: () => getPortfolioIntraday(intradayDate || undefined, intradaySymbol || undefined),
     enabled: hasDelta && tab === "active",
-    refetchInterval: 30000,
+    refetchInterval: 5000,
     retry: false,
   });
 
@@ -228,7 +245,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-option-chain", selectedExpiry],
     queryFn: () => getOptionChain(selectedExpiry || undefined),
     enabled: tab === "chain" || tab === "active",
-    refetchInterval: tab === "chain" ? 10000 : false,
+    refetchInterval: tab === "chain" ? 5000 : false,
   });
 
   function invalidatePortfolio() {
@@ -246,26 +263,6 @@ export default function PortfolioPage({
       invalidatePortfolio();
     },
     onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Order submission failed.") }),
-  });
-
-  const editMut = useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: { product_id: number; limit_price?: string; size?: number } }) =>
-      editLiveOrder(id, payload),
-    onSuccess: () => {
-      setEditModal(null);
-      setActionNotice({ kind: "success", text: "Open order updated." });
-      invalidatePortfolio();
-    },
-    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not update order.") }),
-  });
-
-  const cancelMut = useMutation({
-    mutationFn: ({ id, productId }: { id: number; productId: number }) => cancelLiveOrder(id, productId),
-    onSuccess: () => {
-      setActionNotice({ kind: "success", text: "Open order cancelled." });
-      invalidatePortfolio();
-    },
-    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not cancel order.") }),
   });
 
   const closeMut = useMutation({
@@ -304,14 +301,21 @@ export default function PortfolioPage({
     navigate("/portfolio/active");
   }
 
+  const isRefreshing =
+    (tab === "overview" && overview.isFetching) ||
+    (tab === "active" && (active.isFetching || intraday.isFetching || chain.isFetching)) ||
+    (tab === "history" && history.isFetching) ||
+    (tab === "chain" && chain.isFetching);
+
   function refreshActiveTab() {
-    if (tab === "overview") void overview.refetch();
+    if (tab === "overview") void overview.refetch({ cancelRefetch: true });
     if (tab === "active") {
-      void active.refetch();
-      void intraday.refetch();
+      void active.refetch({ cancelRefetch: true });
+      void intraday.refetch({ cancelRefetch: true });
+      void chain.refetch({ cancelRefetch: true });
     }
-    if (tab === "history") void history.refetch();
-    if (tab === "chain") void chain.refetch();
+    if (tab === "history") void history.refetch({ cancelRefetch: true });
+    if (tab === "chain") void chain.refetch({ cancelRefetch: true });
   }
 
   const spotDisplay =
@@ -323,16 +327,129 @@ export default function PortfolioPage({
     : undefined;
   const modalDay = dayDetail.data ?? fallbackDayRow;
 
-  const eqOffset = zeroSplitOffset(
-    (overview.data?.charts.equity_curve ?? []).map((x) => x.cumulative_net_usd),
-  );
-  const lastCumNet = overview.data?.charts.equity_curve.at(-1)?.cumulative_net_usd ?? 0;
-
   const activeSeriesRaw = intradaySymbol
     ? (intraday.data?.trade_series ?? [])
     : (intraday.data?.portfolio_series ?? []);
+  const seriesMetricKey = intradaySymbol ? "unrealized_pnl_usd" : "day_pnl_usd";
+  const pointValue = (pt: (typeof activeSeriesRaw)[number] | undefined) => {
+    if (!pt) return 0;
+    if (!intradaySymbol && "day_pnl_usd" in pt && pt.day_pnl_usd != null) return pt.day_pnl_usd;
+    return pt.unrealized_pnl_usd;
+  };
   const activeStats = intradaySymbol ? intraday.data?.trade_stats : intraday.data?.portfolio_stats;
-  const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => p.unrealized_pnl_usd));
+  const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => pointValue(p)));
+  const latestPortfolioSample = intraday.data?.portfolio_series.at(-1);
+  const totalLiveUnrealizedPnl = useMemo(() => {
+    const positions = active.data?.positions ?? [];
+    if (intradaySymbol) {
+      const match = positions.find((p) => p.symbol === intradaySymbol);
+      return match ? match.unrealized_pnl_usd : (activeSeriesRaw.at(-1)?.unrealized_pnl_usd ?? null);
+    }
+    const openSum = positions.reduce((sum, p) => sum + p.unrealized_pnl_usd, 0);
+    if (latestPortfolioSample?.realized_today_usd != null) {
+      return latestPortfolioSample.realized_today_usd + openSum;
+    }
+    return positions.length ? openSum : (latestPortfolioSample?.day_pnl_usd ?? latestPortfolioSample?.unrealized_pnl_usd ?? null);
+  }, [active.data?.positions, activeSeriesRaw, intradaySymbol, latestPortfolioSample]);
+  const portfolioUnrealizedPnl = useMemo(() => {
+    const positions = active.data?.positions ?? [];
+    if (!positions.length) return null;
+    return positions.reduce((sum, p) => sum + p.unrealized_pnl_usd, 0);
+  }, [active.data?.positions]);
+
+  const slTpSummary = useMemo(() => {
+    const allPos = active.data?.positions ?? [];
+    const scopedPos = intradaySymbol ? allPos.filter((p) => p.symbol === intradaySymbol) : allPos;
+    if (!scopedPos.length) return null;
+
+    const orders = active.data?.open_orders ?? [];
+    const scopedOrders = intradaySymbol ? orders.filter((o) => o.symbol === intradaySymbol) : orders;
+    const stopOrder = scopedOrders.find((o) => o.stop_price != null);
+    const tpOrder = scopedOrders.find((o) => o.reduce_only && o.limit_price != null && o.stop_price == null);
+
+    const entryCombinedPts = scopedPos.reduce((sum, p) => sum + p.entry_price, 0);
+    const markCombinedPts = scopedPos.reduce((sum, p) => sum + p.mark_price, 0);
+    const lots = scopedPos[0]?.abs_size || user?.default_lot_size || 100;
+    const isShort = scopedPos.every((p) => p.side === "short");
+    const defaults = profileThresholds(user);
+
+    const slVal = Number(defaults.stop_loss.value);
+    const slPts = defaults.stop_loss.unit === "percent" ? (entryCombinedPts * slVal) / 100 : slVal;
+    const slUsd = slPts > 0 ? premiumPointsToUsd(slPts, lots) : null;
+    const slTriggerPts = slPts > 0 ? (isShort ? entryCombinedPts + slPts : Math.max(0, entryCombinedPts - slPts)) : null;
+
+    const tpVal = Number(defaults.take_profit.value);
+    const tpPts = defaults.take_profit.unit === "percent" ? (entryCombinedPts * tpVal) / 100 : tpVal;
+    const tpUsd = tpPts > 0 ? premiumPointsToUsd(tpPts, lots) : null;
+    const tpTriggerPts = tpPts > 0 ? (isShort ? Math.max(0, entryCombinedPts - tpPts) : entryCombinedPts + tpPts) : null;
+
+    return {
+      exactSlPrice: stopOrder?.stop_price ?? null,
+      exactTpPrice: tpOrder?.limit_price ?? null,
+      slUsd,
+      slPts,
+      slTriggerPts,
+      slLabel: defaults.stop_loss.unit === "percent" ? `${defaults.stop_loss.value}%` : `${defaults.stop_loss.value} pts`,
+      tpUsd,
+      tpPts,
+      tpTriggerPts,
+      tpLabel: defaults.take_profit.unit === "percent" ? `${defaults.take_profit.value}%` : `${defaults.take_profit.value} pts`,
+      markCombinedPts,
+    };
+  }, [active.data?.positions, active.data?.open_orders, intradaySymbol, user]);
+
+  const aiModule: AiModule =
+    tab === "active"
+      ? "portfolio_active"
+      : tab === "history"
+        ? "portfolio_history"
+        : tab === "chain"
+          ? "portfolio_chain"
+          : "portfolio_overview";
+
+  function getAiContext(): Record<string, unknown> {
+    if (tab === "active") {
+      return {
+        btc_spot_usd: spotDisplay,
+        xaut_spot_usd: xautSpotDisplay,
+        currency,
+        total_unrealized_pnl_usd: portfolioUnrealizedPnl,
+        tracked_symbol: intradaySymbol || "All Positions",
+        positions: active.data?.positions ?? [],
+        intraday_stats: activeStats ?? null,
+        intraday_samples_count: activeSeriesRaw.length,
+        latest_sample: activeSeriesRaw.at(-1) ?? null,
+      };
+    }
+    if (tab === "history") {
+      return {
+        currency,
+        filters: { histStart, histEnd, histSymbol, histSide, histContractType },
+        summary: history.data?.summary ?? null,
+        recent_orders: (history.data?.orders ?? []).slice(0, 12),
+        recent_fills: (history.data?.fills ?? []).slice(0, 12),
+      };
+    }
+    if (tab === "chain") {
+      return {
+        btc_spot_usd: chain.data?.btc_spot_usd ?? spotDisplay,
+        selected_expiry: chain.data?.selected_expiry ?? null,
+        atm_straddle: chain.data?.atm_straddle ?? null,
+        nearby_strikes: (chain.data?.rows ?? [])
+          .filter((r) => chain.data?.atm_straddle ? Math.abs(r.strike - chain.data.atm_straddle.strike) <= 1500 : true)
+          .slice(0, 9),
+      };
+    }
+    return {
+      currency,
+      btc_spot_usd: spotDisplay,
+      xaut_spot_usd: xautSpotDisplay,
+      summary: overview.data?.summary ?? null,
+      net_greeks: overview.data?.net_greeks ?? null,
+      by_contract_type: overview.data?.charts.by_contract_type ?? [],
+      recent_daily_ledger: (overview.data?.daily_ledger ?? []).slice(0, 10),
+    };
+  }
   const intradaySymbolOptions = useMemo(() => {
     const syms = new Set<string>(intraday.data?.tracked_symbols ?? []);
     for (const pos of active.data?.positions ?? []) syms.add(pos.symbol);
@@ -383,9 +500,19 @@ export default function PortfolioPage({
                 { value: "INR", label: "INR (₹)" },
               ]}
             />
-            <button type="button" className="secondary pill-btn" onClick={refreshActiveTab}>
-              <Icon name="refresh" width="14" height="14" /> Refresh
+            <button
+              type="button"
+              className="secondary pill-btn"
+              onClick={toggleHideBalances}
+              aria-label={hideBalances ? "Show balances and P&L" : "Hide balances and P&L"}
+              title={hideBalances ? "Show balances & P&L" : "Hide balances & P&L"}
+            >
+              <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
             </button>
+            <button type="button" className="secondary pill-btn" disabled={isRefreshing} onClick={refreshActiveTab}>
+              <Icon name="refresh" width="14" height="14" /> {isRefreshing ? "Refreshing…" : "Refresh"}
+            </button>
+            <AiAdvisorControl module={aiModule} getContext={getAiContext} onOpenKeys={onOpenKeys} />
           </div>
         </div>
       </div>
@@ -409,13 +536,25 @@ export default function PortfolioPage({
               />
               <dl className="kpis">
                 <div>
-                  <dt>Total Balance</dt>
+                  <dt style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>Total Balance</span>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      onClick={toggleHideBalances}
+                      aria-label={hideBalances ? "Show balances" : "Hide balances"}
+                      title={hideBalances ? "Show balances" : "Hide balances"}
+                      style={{ padding: "2px", width: "22px", height: "22px" }}
+                    >
+                      <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
+                    </button>
+                  </dt>
                   <dd>
-                    {formatMoney(overview.data.summary.total_balance_usd, currency)}
+                    {fmtAcct(overview.data.summary.total_balance_usd)}
                     <small>
-                      Avail {formatMoney(overview.data.summary.available_balance_usd, currency)} · Deposits {formatMoney(overview.data.summary.total_deposits_usd, currency)}
+                      Avail {fmtAcct(overview.data.summary.available_balance_usd)} · Deposits {fmtAcct(overview.data.summary.total_deposits_usd)}
                       {overview.data.summary.total_withdrawals_usd > 0
-                        ? ` · Withdrawn ${formatMoney(overview.data.summary.total_withdrawals_usd, currency)}`
+                        ? ` · Withdrawn ${fmtAcct(overview.data.summary.total_withdrawals_usd)}`
                         : " · No withdrawals"}
                     </small>
                   </dd>
@@ -423,23 +562,23 @@ export default function PortfolioPage({
                 <div>
                   <dt>Blocked Margin</dt>
                   <dd>
-                    {formatMoney(overview.data.summary.blocked_margin_usd, currency)}
+                    {fmtAcct(overview.data.summary.blocked_margin_usd)}
                     <small>{overview.data.summary.margin_utilization_pct}% utilization</small>
                   </dd>
                 </div>
                 <div>
                   <dt>Unrealized P&amp;L</dt>
                   <dd className={toneClass(overview.data.summary.unrealized_pnl_usd)}>
-                    {formatMoney(overview.data.summary.unrealized_pnl_usd, currency, true)}
+                    {fmtAcct(overview.data.summary.unrealized_pnl_usd, true)}
                     <small>{overview.data.summary.open_positions_count} open · {overview.data.summary.open_orders_count} working</small>
                   </dd>
                 </div>
                 <div>
                   <dt>Net Trading P&amp;L</dt>
                   <dd className={toneClass(overview.data.summary.net_realized_pnl_usd)}>
-                    {formatMoney(overview.data.summary.net_realized_pnl_usd, currency, true)}
+                    {fmtAcct(overview.data.summary.net_realized_pnl_usd, true)}
                     <small>
-                      Gross {formatMoney(overview.data.summary.realized_pnl_usd, currency, true)} − Fees {formatMoney(overview.data.summary.total_fees_usd, currency)}
+                      Gross {fmtAcct(overview.data.summary.realized_pnl_usd, true)} − Fees {fmtAcct(overview.data.summary.total_fees_usd)}
                     </small>
                   </dd>
                 </div>
@@ -448,7 +587,7 @@ export default function PortfolioPage({
                   <dd>
                     {overview.data.summary.win_rate_pct != null ? `${overview.data.summary.win_rate_pct}%` : "—"}
                     <small>
-                      Orders Gross {formatMoney(overview.data.summary.orders_realized_gross_usd, currency, true)} · PF {overview.data.summary.profit_factor ?? "—"}
+                      Orders Gross {fmtAcct(overview.data.summary.orders_realized_gross_usd, true)} · PF {overview.data.summary.profit_factor ?? "—"}
                     </small>
                   </dd>
                 </div>
@@ -463,14 +602,14 @@ export default function PortfolioPage({
             </section>
 
             {overview.data.charts.equity_curve.length > 0 ? (
-              <section className="panel analytics-charts-grid">
-                <div>
+              <>
+                <section className="panel">
                   <div className="monthly-head">
                     <h3>Day-Wise Closing Account Balance ({currency})</h3>
                     <span className="hint">End-of-day IST wallet balance</span>
                   </div>
                   <div className="chart-frame" aria-label="Closing balance curve">
-                    <ResponsiveContainer width="100%" height={240}>
+                    <ResponsiveContainer width="100%" height={250}>
                       <AreaChart data={overview.data.charts.balance_curve}>
                         <defs>
                           <linearGradient id="portBalGrad" x1="0" y1="0" x2="0" y2="1">
@@ -480,25 +619,25 @@ export default function PortfolioPage({
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                         <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency)} />
+                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v))} />
                         <Tooltip
                           contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
                           labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [formatMoney(v, currency), "Closing Balance"]}
+                          formatter={(v: number) => [fmtAcct(v), "Closing Balance"]}
                         />
                         <Area type="monotone" dataKey="closing_balance_usd" stroke="#3b82f6" strokeWidth={2} fill="url(#portBalGrad)" isAnimationActive={false} />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
-                </div>
+                </section>
 
-                <div>
+                <section className="panel">
                   <div className="monthly-head">
                     <h3>Daily Realized Net P&amp;L ({currency})</h3>
                     <span className="hint">Click a bar to inspect that day&apos;s trades</span>
                   </div>
                   <div className="chart-frame" aria-label="Daily realized P&L bar chart">
-                    <ResponsiveContainer width="100%" height={240}>
+                    <ResponsiveContainer width="100%" height={250}>
                       <BarChart
                         data={overview.data.charts.daily_pnl}
                         onClick={(state) => {
@@ -508,12 +647,12 @@ export default function PortfolioPage({
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                         <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency)} />
+                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v))} />
                         <ReferenceLine y={0} stroke="var(--border-control)" />
                         <Tooltip
                           contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
                           labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [formatMoney(v, currency, true), "Daily Net P&L"]}
+                          formatter={(v: number) => [fmtAcct(v, true), "Daily Net P&L"]}
                         />
                         <Bar dataKey="net_pnl_usd" radius={[4, 4, 0, 0]} cursor="pointer" isAnimationActive={false}>
                           {overview.data.charts.daily_pnl.map((entry) => (
@@ -523,73 +662,11 @@ export default function PortfolioPage({
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
-                </div>
-              </section>
+                </section>
+              </>
             ) : (
               <section className="panel">
                 <DataState title="No ledger activity synced yet" detail="Once deposits or trades occur on Delta Exchange, your daily balance and P&L curves appear automatically." />
-              </section>
-            )}
-
-            {overview.data.charts.drawdown_curve.length > 0 && (
-              <section className="panel analytics-charts-grid">
-                <div>
-                  <div className="monthly-head">
-                    <h3>Cumulative Order Net P&amp;L ({currency})</h3>
-                    <span className="hint">Order fills &amp; settlements after fees</span>
-                  </div>
-                  <div className="chart-frame">
-                    <ResponsiveContainer width="100%" height={210}>
-                      <AreaChart data={overview.data.charts.equity_curve}>
-                        <defs>
-                          <linearGradient id="portEqSplit" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset={eqOffset} stopColor="#10b981" stopOpacity={0.28} />
-                            <stop offset={eqOffset} stopColor="#ef4444" stopOpacity={0.26} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency)} />
-                        <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
-                        <Tooltip
-                          contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                          labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [formatMoney(v, currency, true), "Cumulative P&L"]}
-                        />
-                        <Area
-                          type="monotone"
-                          dataKey="cumulative_net_usd"
-                          stroke={lastCumNet >= 0 ? "#10b981" : "#ef4444"}
-                          strokeWidth={2}
-                          fill="url(#portEqSplit)"
-                          isAnimationActive={false}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="monthly-head">
-                    <h3>Drawdown Curve ({currency})</h3>
-                    <span className="hint">Max DD {formatMoney(overview.data.summary.max_drawdown_usd, currency)}</span>
-                  </div>
-                  <div className="chart-frame">
-                    <ResponsiveContainer width="100%" height={210}>
-                      <AreaChart data={overview.data.charts.drawdown_curve}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency)} />
-                        <Tooltip
-                          contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                          labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [formatMoney(v, currency, true), "Drawdown"]}
-                        />
-                        <Area type="monotone" dataKey="drawdown_usd" stroke="#ef4444" fill="#ef4444" fillOpacity={0.18} isAnimationActive={false} />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
               </section>
             )}
 
@@ -632,15 +709,15 @@ export default function PortfolioPage({
                           }}
                         >
                           <td><strong>{displayDate(d.date)}</strong></td>
-                          <td className="num">{formatMoney(d.opening_balance_usd, currency)}</td>
-                          <td className="num">{d.deposits_usd ? formatMoney(d.deposits_usd, currency, true) : "—"}</td>
-                          <td className="num loss">{d.withdrawals_usd ? formatMoney(-d.withdrawals_usd, currency, true) : "—"}</td>
-                          <td className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{formatMoney(d.gross_pnl_usd, currency, true)}</td>
-                          <td className="num">{formatMoney(d.fees_usd, currency)}</td>
+                          <td className="num">{fmtAcct(d.opening_balance_usd)}</td>
+                          <td className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
+                          <td className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
+                          <td className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
+                          <td className="num">{fmtAcct(d.fees_usd)}</td>
                           <td className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
-                            <strong>{formatMoney(d.net_pnl_usd, currency, true)}</strong>
+                            <strong>{fmtAcct(d.net_pnl_usd, true)}</strong>
                           </td>
-                          <td className="num"><strong>{formatMoney(d.closing_balance_usd, currency)}</strong></td>
+                          <td className="num"><strong>{fmtAcct(d.closing_balance_usd)}</strong></td>
                           <td className="num">{d.trade_count} ({d.wins}W/{d.losses}L)</td>
                           <td className="num">
                             <button
@@ -681,17 +758,17 @@ export default function PortfolioPage({
                     {overview.data.balances.map((b) => (
                       <tr key={b.asset_symbol}>
                         <td><strong>{b.asset_symbol} Wallet</strong></td>
-                        <td className="num">{formatMoney(b.balance, currency)}</td>
-                        <td className="num">{formatMoney(b.available_balance, currency)}</td>
-                        <td className="num">{formatMoney(b.order_margin + b.position_margin, currency)}</td>
+                        <td className="num">{fmtAcct(b.balance)}</td>
+                        <td className="num">{fmtAcct(b.available_balance)}</td>
+                        <td className="num">{fmtAcct(b.order_margin + b.position_margin)}</td>
                       </tr>
                     ))}
                     {overview.data.charts.by_contract_type.map((c) => (
                       <tr key={c.contract_type}>
                         <td>{c.contract_type.replaceAll("_", " ")}</td>
                         <td className="num">{c.trades ?? c.fills ?? 0} trades</td>
-                        <td className={["num", toneClass(c.gross_pnl_usd)].join(" ")}>{formatMoney(c.gross_pnl_usd, currency, true)}</td>
-                        <td className={["num", toneClass(c.net_pnl_usd)].join(" ")}>{formatMoney(c.net_pnl_usd, currency, true)}</td>
+                        <td className={["num", toneClass(c.gross_pnl_usd)].join(" ")}>{fmtAcct(c.gross_pnl_usd, true)}</td>
+                        <td className={["num", toneClass(c.net_pnl_usd)].join(" ")}>{fmtAcct(c.net_pnl_usd, true)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -716,6 +793,13 @@ export default function PortfolioPage({
               <SectionHeading
                 title={`Active Positions (${active.data.positions.length})`}
                 description="Click any open trade row (or 1m Graph) to inspect its dedicated minute-by-minute profit & loss curve."
+                action={
+                  portfolioUnrealizedPnl != null ? (
+                    <span className={`pill ${portfolioUnrealizedPnl > 0 ? "pill-gain" : portfolioUnrealizedPnl < 0 ? "pill-loss" : ""}`}>
+                      Current P&amp;L: {fmtAcct(portfolioUnrealizedPnl, true)}
+                    </span>
+                  ) : undefined
+                }
               />
               {active.data.positions.length === 0 ? (
                 <DataState title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
@@ -749,9 +833,9 @@ export default function PortfolioPage({
                           <td className="num">{formatMoney(pos.entry_price, currency)}</td>
                           <td className="num">{formatMoney(pos.mark_price, currency)}</td>
                           <td className={["num", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
-                            {formatMoney(pos.unrealized_pnl_usd, currency, true)}
+                            {fmtAcct(pos.unrealized_pnl_usd, true)}
                           </td>
-                          <td className="num">{formatMoney(pos.margin_usd, currency)}</td>
+                          <td className="num">{fmtAcct(pos.margin_usd)}</td>
                           <td>{expiryCountdown(pos.minutes_to_expiry)}</td>
                           <td>
                             {pos.greeks
@@ -795,17 +879,20 @@ export default function PortfolioPage({
 
             <section className="panel">
               <SectionHeading
-                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Intraday Active Portfolio P&L Timeline"}
-                description={`Minute-by-minute mark-to-market tracking (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`}
+                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Current Day Progress & Active Trades"}
+                description={`Minute-by-minute realized + open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`}
                 action={
                   <div className="actions">
-                    <CustomSelect
-                      compact
-                      ariaLabel="Select tracked trade symbol"
-                      value={intradaySymbol}
-                      options={intradaySymbolOptions}
-                      onChange={setIntradaySymbol}
-                    />
+                    <div className="intraday-select-wrap">
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Select tracked trade symbol"
+                        value={intradaySymbol}
+                        options={intradaySymbolOptions}
+                        onChange={setIntradaySymbol}
+                      />
+                    </div>
                     {intradayDate && (
                       <button type="button" className="ghost row-action" onClick={() => setIntradayDate("")}>
                         Today
@@ -817,33 +904,64 @@ export default function PortfolioPage({
 
               <dl className="kpis">
                 <div>
-                  <dt>Highest Unrealized P&amp;L</dt>
-                  <dd className={toneClass(activeStats?.peak_usd)}>
-                    {activeStats?.peak_usd != null ? formatMoney(activeStats.peak_usd, currency, true) : "—"}
-                    <small>{activeStats?.peak_time_ist ? `at ${activeStats.peak_time_ist} IST` : "Awaiting samples"}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Lowest Unrealized P&amp;L</dt>
-                  <dd className={toneClass(activeStats?.trough_usd)}>
-                    {activeStats?.trough_usd != null ? formatMoney(activeStats.trough_usd, currency, true) : "—"}
-                    <small>{activeStats?.trough_time_ist ? `at ${activeStats.trough_time_ist} IST` : "Awaiting samples"}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Profitable Samples</dt>
-                  <dd className={activeStats?.time_in_profit_pct != null && activeStats.time_in_profit_pct >= 50 ? "gain" : ""}>
-                    {activeStats?.time_in_profit_pct != null ? `${activeStats.time_in_profit_pct}%` : "—"}
+                  <dt>{intradaySymbol ? "Current Unrealized P&L" : "Current Day Progress"}</dt>
+                  <dd className={toneClass(totalLiveUnrealizedPnl)}>
+                    {totalLiveUnrealizedPnl != null ? fmtAcct(totalLiveUnrealizedPnl, true) : "—"}
                     <small>
-                      {activeStats ? `${activeStats.minutes_in_profit} positive · ${activeStats.minutes_in_loss} negative` : "Awaiting samples"}
+                      {intradaySymbol
+                        ? intradaySymbol
+                        : latestPortfolioSample?.realized_today_usd != null
+                          ? `Realized ${fmtAcct(latestPortfolioSample.realized_today_usd, true)} · Open ${fmtAcct(portfolioUnrealizedPnl ?? 0, true)}`
+                          : `${active.data.positions.length} open position${active.data.positions.length === 1 ? "" : "s"}`}
                     </small>
                   </dd>
                 </div>
                 <div>
-                  <dt>Recorded Samples</dt>
-                  <dd>
-                    {activeSeriesRaw.length}
-                    <small>Up to one sample per minute</small>
+                  <dt>{intradaySymbol ? "Highest Unrealized P&L" : "Highest Day P&L"}</dt>
+                  <dd className={toneClass(activeStats?.peak_usd)}>
+                    {activeStats?.peak_usd != null ? fmtAcct(activeStats.peak_usd, true) : "—"}
+                    <small>{activeStats?.peak_time_ist ? `at ${activeStats.peak_time_ist} IST` : "Awaiting samples"}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{intradaySymbol ? "Lowest Unrealized P&L" : "Lowest Day P&L"}</dt>
+                  <dd className={toneClass(activeStats?.trough_usd)}>
+                    {activeStats?.trough_usd != null ? fmtAcct(activeStats.trough_usd, true) : "—"}
+                    <small>{activeStats?.trough_time_ist ? `at ${activeStats.trough_time_ist} IST` : "Awaiting samples"}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{slTpSummary?.exactSlPrice != null ? "Stop Loss (Order)" : "Approx Stop Loss"}</dt>
+                  <dd className="loss">
+                    {slTpSummary?.exactSlPrice != null
+                      ? formatMoney(slTpSummary.exactSlPrice, currency)
+                      : slTpSummary?.slUsd != null
+                        ? `~${fmtAcct(-slTpSummary.slUsd, true)}`
+                        : "—"}
+                    <small>
+                      {slTpSummary?.exactSlPrice != null
+                        ? "Exact stop order on Delta"
+                        : slTpSummary?.slTriggerPts != null
+                          ? `${slTpSummary.slLabel} · Trigger ~${slTpSummary.slTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
+                          : "Awaiting open position"}
+                    </small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{slTpSummary?.exactTpPrice != null ? "Take Profit (Order)" : "Approx Take Profit"}</dt>
+                  <dd className="gain">
+                    {slTpSummary?.exactTpPrice != null
+                      ? formatMoney(slTpSummary.exactTpPrice, currency)
+                      : slTpSummary?.tpUsd != null
+                        ? `~${fmtAcct(slTpSummary.tpUsd, true)}`
+                        : "—"}
+                    <small>
+                      {slTpSummary?.exactTpPrice != null
+                        ? "Exact reduce-only limit order"
+                        : slTpSummary?.tpTriggerPts != null
+                          ? `${slTpSummary.tpLabel} · Target ~${slTpSummary.tpTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
+                          : "Awaiting open position"}
+                    </small>
                   </dd>
                 </div>
               </dl>
@@ -860,17 +978,46 @@ export default function PortfolioPage({
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                       <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={activeSeriesRaw.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                      <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency, true)} />
+                      <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v), true)} />
                       <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
                       <Tooltip
-                        contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                        formatter={(v: number) => [formatMoney(v, currency, true), intradaySymbol ? `${intradaySymbol} P&L` : "Portfolio MTM"]}
-                        labelFormatter={(stamp) => `${intradayClock.format(stamp)} IST`}
+                        content={({ active: tipActive, payload }) => {
+                          if (!tipActive || !payload?.length) return null;
+                          const pt = payload[0].payload as {
+                            time_ist?: string;
+                            day_pnl_usd?: number;
+                            realized_today_usd?: number;
+                            unrealized_pnl_usd: number;
+                            active_trades?: string[];
+                          };
+                          const mainVal = !intradaySymbol && pt.day_pnl_usd != null ? pt.day_pnl_usd : pt.unrealized_pnl_usd;
+                          return (
+                            <div style={{ background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px", maxWidth: "280px" }}>
+                              <div style={{ fontWeight: 700, marginBottom: "4px" }}>{pt.time_ist} IST</div>
+                              <div>
+                                {intradaySymbol ? `${intradaySymbol}: ` : "Day Progress: "}
+                                <strong className={toneClass(mainVal)}>{fmtAcct(mainVal, true)}</strong>
+                              </div>
+                              {!intradaySymbol && pt.realized_today_usd != null && (
+                                <div style={{ color: "var(--muted)", marginTop: "2px" }}>
+                                  Realized {fmtAcct(pt.realized_today_usd, true)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
+                                </div>
+                              )}
+                              {!intradaySymbol && (
+                                <div style={{ color: "var(--muted)", marginTop: "4px", borderTop: "1px solid var(--border)", paddingTop: "4px" }}>
+                                  {pt.active_trades?.length
+                                    ? <>Active: {pt.active_trades.join(", ")}</>
+                                    : "Active: Flat (no open trades)"}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        }}
                       />
                       <Area
                         type="monotone"
-                        dataKey="unrealized_pnl_usd"
-                        stroke={(activeSeriesRaw.at(-1)?.unrealized_pnl_usd ?? 0) >= 0 ? "#10b981" : "#ef4444"}
+                        dataKey={seriesMetricKey}
+                        stroke={pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444"}
                         strokeWidth={2}
                         fill="url(#intradaySplit)"
                         dot={activeSeriesRaw.length < 20}
@@ -884,71 +1031,6 @@ export default function PortfolioPage({
                   title="No active position timeline yet"
                   detail="When trades are open, intraday mark-to-market points accumulate automatically every minute."
                 />
-              )}
-            </section>
-
-            <section className="panel">
-              <SectionHeading
-                title={`Working Orders (${active.data.open_orders.length})`}
-                description="Modify limit prices/sizes or cancel active working orders."
-              />
-              {active.data.open_orders.length === 0 ? (
-                <DataState title="No open working orders" />
-              ) : (
-                <div className="scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Symbol</th>
-                        <th>Side</th>
-                        <th>Type</th>
-                        <th className="num">Unfilled / Size</th>
-                        <th className="num">Limit Price</th>
-                        <th>Flags</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {active.data.open_orders.map((ord) => (
-                        <tr key={ord.id}>
-                          <td>#{ord.id}</td>
-                          <td><strong>{ord.symbol}</strong></td>
-                          <td><span className={ord.side === "sell" ? "loss" : "gain"}>{ord.side.toUpperCase()}</span></td>
-                          <td>{ord.order_type.replaceAll("_", " ")}</td>
-                          <td className="num">{ord.unfilled_size} / {ord.size}</td>
-                          <td className="num">{ord.limit_price != null ? formatMoney(ord.limit_price, currency) : "Market"}</td>
-                          <td>{ord.reduce_only ? "Reduce-Only" : "Standard"}</td>
-                          <td>
-                            <div className="actions">
-                              {ord.limit_price != null && (
-                                <button
-                                  type="button"
-                                  className="secondary row-action"
-                                  onClick={() => {
-                                    setEditModal(ord);
-                                    setEditLimit(String(ord.limit_price ?? ""));
-                                    setEditSize(String(ord.size));
-                                  }}
-                                >
-                                  Edit
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className="danger row-action"
-                                disabled={cancelMut.isPending}
-                                onClick={() => cancelMut.mutate({ id: ord.id, productId: ord.product_id })}
-                              >
-                                Cancel
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               )}
             </section>
 
@@ -973,6 +1055,7 @@ export default function PortfolioPage({
                     order_type: ticketType,
                     limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
                     reduce_only: ticketReduce,
+                    leverage: Number(ticketLeverage) || undefined,
                   });
                 }}
               >
@@ -1018,6 +1101,10 @@ export default function PortfolioPage({
                   <label>
                     Size (Contracts)
                     <input type="number" min="1" required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
+                  </label>
+                  <label>
+                    Leverage (1x–200x)
+                    <input type="number" min="1" max="200" value={ticketLeverage} onChange={(e) => setTicketLeverage(e.target.value)} />
                   </label>
                   {ticketType === "limit_order" && (
                     <label>
@@ -1132,17 +1219,17 @@ export default function PortfolioPage({
                     <div>
                       <dt>Realized P&amp;L</dt>
                       <dd className={toneClass(history.data.summary.realized_pnl_usd)}>
-                        {formatMoney(history.data.summary.realized_pnl_usd, currency, true)}
+                        {fmtAcct(history.data.summary.realized_pnl_usd, true)}
                       </dd>
                     </div>
                     <div>
                       <dt>Total Fees</dt>
-                      <dd>{formatMoney(history.data.summary.total_fees_usd, currency)}</dd>
+                      <dd>{fmtAcct(history.data.summary.total_fees_usd)}</dd>
                     </div>
                     <div>
                       <dt>Net P&amp;L</dt>
                       <dd className={toneClass(history.data.summary.net_pnl_usd)}>
-                        {formatMoney(history.data.summary.net_pnl_usd, currency, true)}
+                        {fmtAcct(history.data.summary.net_pnl_usd, true)}
                         <small>{history.data.summary.wins}W / {history.data.summary.losses}L</small>
                       </dd>
                     </div>
@@ -1182,7 +1269,7 @@ export default function PortfolioPage({
                               <td className="num">{f.size}</td>
                               <td className="num">{formatMoney(f.price, currency)}</td>
                               <td>{f.role || f.fill_type || "—"}</td>
-                              <td className="num">{formatMoney(f.fee_usd, currency)}</td>
+                              <td className="num">{fmtAcct(f.fee_usd)}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -1219,14 +1306,14 @@ export default function PortfolioPage({
                                 {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
                               </td>
                               <td className={["num", toneClass(o.cashflow_usd)].join(" ")}>
-                                {o.cashflow_usd != null ? formatMoney(o.cashflow_usd, currency, true) : "—"}
+                                {o.cashflow_usd != null ? fmtAcct(o.cashflow_usd, true) : "—"}
                               </td>
                               <td className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
-                                {o.gross_pnl_usd != null ? formatMoney(o.gross_pnl_usd, currency, true) : "—"}
+                                {o.gross_pnl_usd != null ? fmtAcct(o.gross_pnl_usd, true) : "—"}
                               </td>
-                              <td className="num">{o.fees_usd != null ? formatMoney(o.fees_usd, currency) : "—"}</td>
+                              <td className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
                               <td className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
-                                <strong>{o.net_pnl_usd != null ? formatMoney(o.net_pnl_usd, currency, true) : "—"}</strong>
+                                <strong>{o.net_pnl_usd != null ? fmtAcct(o.net_pnl_usd, true) : "—"}</strong>
                               </td>
                             </tr>
                           ))}
@@ -1382,11 +1469,15 @@ export default function PortfolioPage({
       {closeModal && (
         <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setCloseModal(null); }}>
           <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
-            <SectionHeading
-              id="close-pos-title"
-              title={`Close ${closeModal.symbol}`}
-              description={`Submit reduce-only ${closeModal.side === "short" ? "BUY" : "SELL"} order against current ${closeModal.abs_size}-contract position.`}
-            />
+            <header className="modal-head">
+              <div>
+                <h2 id="close-pos-title">Close {closeModal.symbol}</h2>
+                <p>Submit reduce-only {closeModal.side === "short" ? "BUY" : "SELL"} order against current {closeModal.abs_size}-contract position.</p>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close modal" onClick={() => setCloseModal(null)}>
+                <Icon name="close" width="18" height="18" />
+              </button>
+            </header>
             <form
               className="form"
               onSubmit={(e) => {
@@ -1435,49 +1526,19 @@ export default function PortfolioPage({
         </div>
       )}
 
-      {/* Edit Open Order Modal */}
-      {editModal && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setEditModal(null); }}>
-          <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-ord-title">
-            <SectionHeading id="edit-ord-title" title={`Modify Order #${editModal.id}`} description={editModal.symbol} />
-            <form
-              className="form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                editMut.mutate({
-                  id: editModal.id,
-                  payload: { product_id: editModal.product_id, limit_price: editLimit, size: Number(editSize) },
-                });
-              }}
-            >
-              <div className="fields">
-                <label>
-                  Limit Price (USD)
-                  <input type="number" min="0.01" step="0.01" required value={editLimit} onChange={(e) => setEditLimit(e.target.value)} />
-                </label>
-                <label>
-                  Total Size
-                  <input type="number" min="1" required value={editSize} onChange={(e) => setEditSize(e.target.value)} />
-                </label>
-              </div>
-              <div className="actions end">
-                <button type="button" className="secondary" onClick={() => setEditModal(null)}>Cancel</button>
-                <button type="submit" disabled={editMut.isPending}>{editMut.isPending ? "Updating…" : "Save Order Changes"}</button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-
       {/* Execute 2-Leg ATM Straddle Confirmation Modal */}
       {straddleModal && chain.data?.atm_straddle && (
         <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setStraddleModal(false); }}>
           <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="straddle-exec-title">
-            <SectionHeading
-              id="straddle-exec-title"
-              title={`Execute ATM Straddle · Strike ${chain.data.atm_straddle.strike}`}
-              description={`Places live paired orders on ${chain.data.atm_straddle.call.symbol} and ${chain.data.atm_straddle.put.symbol}.`}
-            />
+            <header className="modal-head">
+              <div>
+                <h2 id="straddle-exec-title">Execute ATM Straddle · Strike {chain.data.atm_straddle.strike}</h2>
+                <p>Places live paired orders on {chain.data.atm_straddle.call.symbol} and {chain.data.atm_straddle.put.symbol}.</p>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close modal" onClick={() => setStraddleModal(false)}>
+                <Icon name="close" width="18" height="18" />
+              </button>
+            </header>
             <form
               className="form"
               onSubmit={(e) => {
@@ -1543,7 +1604,7 @@ export default function PortfolioPage({
               <div>
                 <h2 id="day-detail-title">Trading Day Breakdown · {displayDate(modalDay.date)} (IST)</h2>
                 <p className="hint">
-                  Opening {formatMoney(modalDay.opening_balance_usd, currency)} → Closing {formatMoney(modalDay.closing_balance_usd, currency)} · {modalDay.trade_count} trades ({modalDay.wins}W / {modalDay.losses}L)
+                  Opening {fmtAcct(modalDay.opening_balance_usd)} → Closing {fmtAcct(modalDay.closing_balance_usd)} · {modalDay.trade_count} trades ({modalDay.wins}W / {modalDay.losses}L)
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close day detail" onClick={() => setSelectedDay(null)}>
@@ -1554,35 +1615,35 @@ export default function PortfolioPage({
             <dl className="kpis">
               <div>
                 <dt>Opening Balance</dt>
-                <dd>{formatMoney(modalDay.opening_balance_usd, currency)}</dd>
+                <dd>{fmtAcct(modalDay.opening_balance_usd)}</dd>
               </div>
               <div>
                 <dt>Deposits / Withdrawals</dt>
                 <dd>
-                  {modalDay.deposits_usd ? formatMoney(modalDay.deposits_usd, currency, true) : formatMoney(0, currency)}
-                  <small>Withdrawn: {modalDay.withdrawals_usd ? formatMoney(-modalDay.withdrawals_usd, currency, true) : formatMoney(0, currency)}</small>
+                  {modalDay.deposits_usd ? fmtAcct(modalDay.deposits_usd, true) : fmtAcct(0)}
+                  <small>Withdrawn: {modalDay.withdrawals_usd ? fmtAcct(-modalDay.withdrawals_usd, true) : fmtAcct(0)}</small>
                 </dd>
               </div>
               <div>
                 <dt>Gross Trade P&amp;L</dt>
                 <dd className={toneClass(modalDay.gross_pnl_usd)}>
-                  {formatMoney(modalDay.gross_pnl_usd, currency, true)}
-                  <small>Cashflow {formatMoney(modalDay.trading_cashflow_usd, currency, true)} · Settle {formatMoney(modalDay.settlements_usd, currency, true)}</small>
+                  {fmtAcct(modalDay.gross_pnl_usd, true)}
+                  <small>Cashflow {fmtAcct(modalDay.trading_cashflow_usd, true)} · Settle {fmtAcct(modalDay.settlements_usd, true)}</small>
                 </dd>
               </div>
               <div>
                 <dt>Commissions &amp; Fees</dt>
-                <dd>{formatMoney(modalDay.fees_usd, currency)}</dd>
+                <dd>{fmtAcct(modalDay.fees_usd)}</dd>
               </div>
               <div>
                 <dt>Net Day P&amp;L</dt>
                 <dd className={toneClass(modalDay.net_pnl_usd)}>
-                  {formatMoney(modalDay.net_pnl_usd, currency, true)}
+                  {fmtAcct(modalDay.net_pnl_usd, true)}
                 </dd>
               </div>
               <div>
                 <dt>Closing Balance</dt>
-                <dd>{formatMoney(modalDay.closing_balance_usd, currency)}</dd>
+                <dd>{fmtAcct(modalDay.closing_balance_usd)}</dd>
               </div>
             </dl>
 
@@ -1597,7 +1658,7 @@ export default function PortfolioPage({
                     <div>
                       <h3>1-Minute Intraday Profit &amp; Loss ({idata.samples_count} samples)</h3>
                       <p className="hint">
-                        Peak {dstats.peak_usd != null ? formatMoney(dstats.peak_usd, currency, true) : "—"} ({dstats.peak_time_ist ?? "—"}) · Trough {dstats.trough_usd != null ? formatMoney(dstats.trough_usd, currency, true) : "—"} ({dstats.trough_time_ist ?? "—"}) · {dstats.time_in_profit_pct == null ? "—" : `${dstats.time_in_profit_pct}% profitable samples`}
+                        Peak {dstats.peak_usd != null ? fmtAcct(dstats.peak_usd, true) : "—"} ({dstats.peak_time_ist ?? "—"}) · Trough {dstats.trough_usd != null ? fmtAcct(dstats.trough_usd, true) : "—"} ({dstats.trough_time_ist ?? "—"}) · {dstats.time_in_profit_pct == null ? "—" : `${dstats.time_in_profit_pct}% profitable samples`}
                       </p>
                     </div>
                     {idata.tracked_symbols.length > 0 && (
@@ -1624,11 +1685,11 @@ export default function PortfolioPage({
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                         <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={pts.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={20} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => formatMoney(Number(v), currency, true)} />
+                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v), true)} />
                         <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
                         <Tooltip
                           contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                          formatter={(v: number) => [formatMoney(v, currency, true), selectedDaySymbol || "Portfolio MTM"]}
+                          formatter={(v: number) => [fmtAcct(v, true), selectedDaySymbol || "Portfolio MTM"]}
                           labelFormatter={(stamp) => `${intradayClock.format(stamp)} IST`}
                         />
                         <Area
@@ -1689,11 +1750,11 @@ export default function PortfolioPage({
                           <td>{t.source || t.order_type}</td>
                           <td className="num">{t.size ?? "—"}</td>
                           <td className="num">{formatMoney(t.fill_price, currency)}</td>
-                          <td className={["num", toneClass(t.cashflow_usd)].join(" ")}>{formatMoney(t.cashflow_usd, currency, true)}</td>
-                          <td className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{formatMoney(t.gross_pnl_usd, currency, true)}</td>
-                          <td className="num">{formatMoney(t.fees_usd, currency)}</td>
+                          <td className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
+                          <td className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtAcct(t.gross_pnl_usd, true)}</td>
+                          <td className="num">{fmtAcct(t.fees_usd)}</td>
                           <td className={["num", toneClass(t.net_pnl_usd)].join(" ")}>
-                            <strong>{formatMoney(t.net_pnl_usd, currency, true)}</strong>
+                            <strong>{fmtAcct(t.net_pnl_usd, true)}</strong>
                           </td>
                         </tr>
                       ))}

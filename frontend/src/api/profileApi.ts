@@ -16,6 +16,8 @@ export async function updateProfile(payload: {
   default_capital_usd?: string;
   default_stop_loss?: PremiumThreshold;
   default_take_profit?: PremiumThreshold;
+  balance_protection_enabled?: boolean;
+  balance_protection_max_loss_usd?: string;
 }): Promise<UserProfile> {
   return (await api.put<UserProfile>("/profile", payload)).data;
 }
@@ -38,6 +40,17 @@ export async function saveProfileOperatorToken(token: string): Promise<UserProfi
 
 export async function removeProfileOperatorToken(): Promise<UserProfile> {
   return (await api.delete<UserProfile>("/profile/operator-token")).data;
+}
+
+export async function saveProfileNvidiaNim(payload: {
+  api_key?: string;
+  model?: string;
+}): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile/nvidia-nim", payload)).data;
+}
+
+export async function removeProfileNvidiaNim(): Promise<UserProfile> {
+  return (await api.delete<UserProfile>("/profile/nvidia-nim")).data;
 }
 
 export async function linkGoogleAccount(payload: {

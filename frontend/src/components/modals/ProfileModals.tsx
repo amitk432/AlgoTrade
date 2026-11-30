@@ -11,6 +11,7 @@ import {
   unlinkGoogleAccount,
   updateProfile,
 } from "../../api/profileApi";
+import { NvidiaNimConfig } from "../forms/NvidiaNimConfig";
 import { PremiumField } from "../forms/PremiumField";
 import { profileThresholds } from "../forms/premiumThresholds";
 import { CustomSelect } from "../ui/CustomSelect";
@@ -56,6 +57,8 @@ export function ProfileSettingsModal({
   const [capitalUsd, setCapitalUsd] = useState("100");
   const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
+  const [protectionEnabled, setProtectionEnabled] = useState(false);
+  const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -76,6 +79,8 @@ export function ProfileSettingsModal({
     const defaults = profileThresholds(profile.data);
     setStopLoss(defaults.stop_loss);
     setTakeProfit(defaults.take_profit);
+    setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
+    setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
   }, [profile.data]);
 
   useEffect(() => {
@@ -110,6 +115,24 @@ export function ProfileSettingsModal({
       refreshAll();
     },
     onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not update profile.") }),
+  });
+
+  const saveProtection = useMutation({
+    mutationFn: () =>
+      updateProfile({
+        balance_protection_enabled: protectionEnabled,
+        balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
+      }),
+    onSuccess: (updated) => {
+      setMsg({
+        kind: "success",
+        text: updated.balance_protection_enabled
+          ? `Portfolio Balance Protection enabled at -$${updated.balance_protection_max_loss_usd} combined loss.`
+          : "Portfolio Balance Protection disabled.",
+      });
+      refreshAll();
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Could not save balance protection settings.") }),
   });
 
   const saveDelta = useMutation({
@@ -250,7 +273,7 @@ export function ProfileSettingsModal({
                 saveDetails.mutate();
               }}
             >
-              <div className="fields">
+              <div className="fields fields-2">
                 <label>
                   Full Name
                   <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
@@ -298,6 +321,73 @@ export function ProfileSettingsModal({
                 </div>
               )}
             </form>
+
+            <div className="modal-sep stack">
+              <div>
+                <strong>Portfolio Balance Protection</strong>
+                <p className="hint">
+                  Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 10s &amp; on live refresh).
+                </p>
+              </div>
+              {!p?.delta_configured && !isVirtualOperator && (
+                <Notice kind="info">
+                  Add and verify your Delta Exchange India API key in &quot;API Keys &amp; Tokens&quot; to enable Balance Protection.
+                </Notice>
+              )}
+              <form
+                className="form"
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  saveProtection.mutate();
+                }}
+              >
+                <div className="fields fields-2">
+                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                    <input
+                      type="checkbox"
+                      checked={protectionEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator}
+                      onChange={(e) => setProtectionEnabled(e.target.checked)}
+                      style={{ width: "18px", height: "18px", margin: 0 }}
+                    />
+                    <span>
+                      <strong>Enable Balance Protection</strong>
+                      <div className="hint" style={{ margin: 0 }}>
+                        {protectionEnabled && p?.delta_configured
+                          ? `Active — auto-closes at -$${protectionMaxLossUsd || "50"}`
+                          : "Disabled"}
+                      </div>
+                    </span>
+                  </label>
+                  <label>
+                    Max Combined Loss Limit (USD)
+                    <input
+                      type="number"
+                      min="1"
+                      step="0.5"
+                      required
+                      value={protectionMaxLossUsd}
+                      disabled={isVirtualOperator}
+                      onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
+                      placeholder="50"
+                    />
+                  </label>
+                </div>
+                {p?.balance_protection_last_triggered_at && (
+                  <Notice kind="info">
+                    Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
+                    {p.balance_protection_last_reason}
+                  </Notice>
+                )}
+                {!isVirtualOperator && (
+                  <div className="actions end">
+                    <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && protectionEnabled)}>
+                      {saveProtection.isPending ? "Saving…" : "Save Protection Settings"}
+                    </button>
+                  </div>
+                )}
+              </form>
+            </div>
 
             {!isVirtualOperator && (
               <div className="modal-sep stack">
@@ -363,7 +453,7 @@ export function ProfileSettingsModal({
               <p className="hint">
                 Stored encrypted in Supabase. Powers Portfolio Overview, Active Trades, 1-Minute P&amp;L Tracking, Trade History &amp; Execution.
               </p>
-              <div className="fields">
+              <div className="fields fields-2">
                 <label>
                   API Key
                   <input
@@ -399,6 +489,16 @@ export function ProfileSettingsModal({
                 </button>
               </div>
             </form>
+
+            <div className="modal-sep stack">
+              <h3>NVIDIA NIM AI Key &amp; Model</h3>
+              <p className="hint">
+                Connect your <span className="mono">nvapi-...</span> key and select any model from{" "}
+                <a href="https://build.nvidia.com/models" target="_blank" rel="noreferrer">build.nvidia.com/models</a>{" "}
+                to power AI suggestions on every module.
+              </p>
+              <NvidiaNimConfig profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
+            </div>
 
             <div className="modal-sep stack">
               <h3>Workspace Operator Token</h3>

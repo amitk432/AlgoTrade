@@ -79,6 +79,8 @@ async def get_option_chain(
 @router.post("/orders", status_code=201)
 async def place_order(payload: PlaceOrderRequest, account: Account):
     client = portfolio_services.require_delta_client(account)
+    if payload.leverage is not None:
+        await client.set_leverage(payload.product_id, payload.leverage)
     body: dict = {
         "product_id": payload.product_id,
         "side": payload.side,
@@ -132,6 +134,11 @@ async def close_position(payload: ClosePositionRequest, account: Account):
 @router.post("/straddle", status_code=201)
 async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     client = portfolio_services.require_delta_client(account)
+    if payload.leverage is not None:
+        await asyncio.gather(
+            client.set_leverage(payload.call_product_id, payload.leverage),
+            client.set_leverage(payload.put_product_id, payload.leverage),
+        )
     call_body: dict = {
         "product_id": payload.call_product_id,
         "side": payload.side,

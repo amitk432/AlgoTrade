@@ -1,0 +1,54 @@
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
+
+TIME_RE = re.compile(r"^\d{2}:\d{2}$")
+
+
+class AlgoStrategyPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    strategy_type: Literal["btc_atm_straddle"] = "btc_atm_straddle"
+    execution_mode: Literal["paper", "live"] = "paper"
+    symbol: Literal["BTC"] = "BTC"
+    expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
+    entry_time_ist: str = Field(default="21:30")
+    exit_time_ist: str = Field(default="17:20")
+    exit_next_day: bool = True
+    active_days: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
+    lots_per_leg: int = Field(default=100, ge=1, le=100_000)
+    leverage: int = Field(default=100, ge=1, le=200)
+    margin_mode: Literal["portfolio", "cross", "isolated"] = "portfolio"
+    sideways_filter_enabled: bool = True
+    max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
+    min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
+    combined_stop_loss_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
+    combined_take_profit_usd: float = Field(default=60.0, gt=0.0, le=1_000_000.0)
+    trailing_sl_enabled: bool = True
+    trailing_sl_activate_usd: float = Field(default=15.0, ge=0.0, le=1_000_000.0)
+    trailing_sl_offset_usd: float = Field(default=10.0, gt=0.0, le=1_000_000.0)
+    move_sl_to_breakeven_usd: float = Field(default=15.0, ge=0.0, le=1_000_000.0)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        return v.strip()
+
+    @field_validator("entry_time_ist", "exit_time_ist")
+    @classmethod
+    def check_hhmm(cls, v: str) -> str:
+        val = v.strip()
+        if not TIME_RE.match(val):
+            raise ValueError("Time must be HH:MM (24-hour IST)")
+        hh, mm = map(int, val.split(":"))
+        if hh > 23 or mm > 59:
+            raise ValueError("Invalid hour or minute in HH:MM")
+        return val
+
+    @field_validator("active_days")
+    @classmethod
+    def check_days(cls, v: list[int]) -> list[int]:
+        days = sorted({d for d in v if 0 <= d <= 6})
+        if not days:
+            raise ValueError("Select at least one weekday")
+        return days

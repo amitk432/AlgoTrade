@@ -29,7 +29,12 @@ def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
     connect_args: dict = {}
     is_supabase = "supabase.com" in hostpart or "supabase.co" in hostpart or "sslmode=require" in query
     if is_supabase:
-        connect_args = {"ssl": "require", "statement_cache_size": 0}
+        connect_args = {
+            "ssl": "require",
+            "statement_cache_size": 0,
+            "timeout": 30,
+            "command_timeout": 60,
+        }
     return f"{target_scheme}://{encoded}", connect_args
 
 
@@ -61,6 +66,11 @@ class Settings(BaseSettings):
     smtp_password: SecretStr | None = None
     smtp_from: str = ""
     smtp_use_tls: bool = True
+
+    nvidia_nim_api_key: SecretStr | None = None
+    nvidia_nim_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
+    nvidia_nim_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_nim_credentials_path: Path = Path("options-data/delta-settings/nvidia-nim-credentials")
 
 
 settings = Settings()

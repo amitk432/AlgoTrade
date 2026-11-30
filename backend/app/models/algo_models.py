@@ -1,0 +1,95 @@
+from datetime import UTC, datetime
+
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class AlgoStrategy(Base):
+    __tablename__ = "algo_strategies"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    strategy_type: Mapped[str] = mapped_column(String(64), default="btc_atm_straddle", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    execution_mode: Mapped[str] = mapped_column(String(16), default="paper", nullable=False)
+    symbol: Mapped[str] = mapped_column(String(32), default="BTC", nullable=False)
+    expiry_mode: Mapped[str] = mapped_column(String(24), default="daily", nullable=False)
+    entry_time_ist: Mapped[str] = mapped_column(String(8), default="21:30", nullable=False)
+    exit_time_ist: Mapped[str] = mapped_column(String(8), default="17:20", nullable=False)
+    exit_next_day: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    active_days_json: Mapped[str] = mapped_column(String(64), default="[0,1,2,3,4,5,6]", nullable=False)
+    lots_per_leg: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    leverage: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    margin_mode: Mapped[str] = mapped_column(String(16), default="portfolio", nullable=False)
+    sideways_filter_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    max_spot_move_pct: Mapped[float] = mapped_column(Float, default=1.2, nullable=False)
+    min_combined_premium_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    combined_stop_loss_usd: Mapped[float] = mapped_column(Float, default=50.0, nullable=False)
+    combined_take_profit_usd: Mapped[float] = mapped_column(Float, default=60.0, nullable=False)
+    trailing_sl_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    trailing_sl_activate_usd: Mapped[float] = mapped_column(Float, default=15.0, nullable=False)
+    trailing_sl_offset_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
+    move_sl_to_breakeven_usd: Mapped[float] = mapped_column(Float, default=15.0, nullable=False)
+    trailing_peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    trailing_floor_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_entered_date_ist: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_message: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    total_runs: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_pnl_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class AlgoExecutionLog(Base):
+    __tablename__ = "algo_execution_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    algo_id: Mapped[int] = mapped_column(ForeignKey("algo_strategies.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    mode: Mapped[str] = mapped_column(String(16), default="paper", nullable=False)
+    btc_spot_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    combined_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    details: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+
+class AlgoTradeCycle(Base):
+    __tablename__ = "algo_trade_cycles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    algo_id: Mapped[int] = mapped_column(ForeignKey("algo_strategies.id", ondelete="CASCADE"), nullable=False, index=True)
+    algo_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    mode: Mapped[str] = mapped_column(String(16), default="paper", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False)
+    leverage: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    margin_mode: Mapped[str] = mapped_column(String(16), default="portfolio", nullable=False)
+    entry_time_utc: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    exit_time_utc: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    entry_spot_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_spot_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    starting_capital_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ending_capital_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    capital_return_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    call_symbol: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    put_symbol: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    lots_per_leg: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
+    entry_combined_premium_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exit_combined_premium_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    orders_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    gross_pnl_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    fees_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    net_pnl_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    close_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)

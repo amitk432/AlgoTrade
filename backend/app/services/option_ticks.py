@@ -132,12 +132,12 @@ def connect(root=None):
         )
     primary = path if path.is_file() else deribit
     db = duckdb.connect(str(primary), read_only=True, config={"threads": 2})
-    if candles.is_file():
+    if candles.is_file() and not has_candles(db):
         escaped = str(candles).replace("'", "''")
-        db.execute(f"ATTACH '{escaped}' AS candles (READ_ONLY)")
-    if path.is_file() and deribit.is_file():
+        db.execute(f"ATTACH IF NOT EXISTS '{escaped}' AS candles (READ_ONLY)")
+    if path.is_file() and deribit.is_file() and not has_deribit(db):
         escaped = str(deribit).replace("'", "''")
-        db.execute(f"ATTACH '{escaped}' AS deribit (READ_ONLY)")
+        db.execute(f"ATTACH IF NOT EXISTS '{escaped}' AS deribit (READ_ONLY)")
     return db
 
 
