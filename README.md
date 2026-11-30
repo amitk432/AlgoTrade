@@ -1,6 +1,6 @@
-# BTC Options Straddle Backtesting & Automation Platform
+# Delta Research — BTC Options Backtesting, Algo Trading & Live Portfolio Platform
 
-A production-ready offline research, hybrid backtesting, and multi-range parameter automation platform for **Delta Exchange India** BTC options. The platform fuses millisecond Delta option trade ticks with 1-minute `.DEXBTUSD` index and option trade/mark candles in DuckDB, and serves two focused workspace modules: **Manual Backtest** and **Automation**.
+A full-stack quantitative research, hybrid backtesting, automated straddle execution, and live portfolio risk-management platform for **Delta Exchange India** BTC options. The platform combines **89.99M+ historical option trade ticks** and **33.66M+ 1-minute candles** in DuckDB with **PostgreSQL (Supabase)** persistence, **Celery** background workers, **NVIDIA NIM** AI coaching, and live **Delta Exchange India** trading & portfolio protection.
 
 ---
 
@@ -9,68 +9,102 @@ A production-ready offline research, hybrid backtesting, and multi-range paramet
 ```
                                   ┌────────────────────────┐
                                   │   Public Web Traffic   │
+                                  │   (HTTPS / Caddy TLS)  │
                                   └───────────┬────────────┘
                                               │
                       ┌───────────────────────┴───────────────────────┐
                       │                                               │
-               rewrites: /api/(.*)                               rewrites: /(.*)
-               /docs, /openapi.json                                   │
+               /api/(.*), /docs, /openapi.json                     /(.*)
                       │                                               │
                       ▼                                               ▼
          ┌─────────────────────────┐                     ┌─────────────────────────┐
-         │     Backend Service     │◄───── bindings ─────│    Frontend Service     │
-         │      (FastAPI ASGI)     │   BACKEND_URL       │      (Vite + React)     │
+         │     Backend Service     │◄───── proxy ────────│    Frontend Service     │
+         │      (FastAPI ASGI)     │   BACKEND_URL       │   (React + Vite/Nginx)  │
          └────────────┬────────────┘                     └─────────────────────────┘
                       │
-         ┌────────────┼────────────────────────┐
-         │            │                        │
-         ▼            ▼                        ▼
-  ┌────────────┐┌───────────┐       ┌────────────────────────┐
-  │ PostgreSQL ││   Redis   │       │    Offline DuckDB +    │
-  │ (Runs/Jobs)││  (Broker) │       │  Delta India REST API  │
-  └────────────┘└─────┬─────┘       └────────────────────────┘
+         ┌────────────┼────────────────────────┬────────────────────────┐
+         │            │                        │                        │
+         ▼            ▼                        ▼                        ▼
+  ┌────────────┐┌───────────┐       ┌─────────────────────┐  ┌─────────────────────┐
+  │ PostgreSQL ││   Redis   │       │   Offline DuckDB    │  │ Delta Exchange India│
+  │ (Supabase) ││  (Broker) │       │ (Ticks + 1m Candles)│  │   & NVIDIA NIM API  │
+  └────────────┘└─────┬─────┘       └─────────────────────┘  └─────────────────────┘
                       │
                       ▼
          ┌─────────────────────────┐
-         │      Celery Worker      │
-         │   (Manual Replay &      │
-         │  Multi-Range Sweeps)    │
+         │   Celery Worker & Beat  │
+         │ • Backtest & Sweeps     │
+         │ • 1m Active Snapshots   │
+         │ • 10s Balance Protection│
+         │ • Algo Trade Engine     │
          └─────────────────────────┘
 ```
 
 ---
 
-## Core Capabilities
+## Workspace Modules
 
-### 1. Unified Offline BTC Options Archives (`options-data/`)
-- **`options-data/trades.duckdb`** (`1,007.26 MB`): Delta Exchange India BTC option trade ticks (`64,818,827` ticks across `86,319` contracts, `2024-04-01` to `2026-11-28`, `0` invalid rows) with materialized `archive_buckets`.
-- **`options-data/delta_candles_1m.duckdb`** (`780.51 MB`): Delta `.DEXBTUSD` 1-minute spot index (`1,549,379` bars, `2023-12-18` to `2026-11-28`) plus 1-minute option trade OHLCV (`13,728,307` bars) and `MARK` candles (`18,386,406` bars; `32,114,713` option bars total across `13,431` symbols and `289` pre-archive/gap expiries from `2023-12-29` to `2026-11-28`).
-- **`options-data/deribit.duckdb`** (`614.01 MB`): Deribit inverse BTC option trade ticks (`25,172,584` unique ticks across `96,849` contracts, `2016-11-29` to `2026-11-28`, `0` duplicate `trade_id`s).
-- **Combined Totals**: `89,991,411` real option trade ticks (`89,526,788` regular ticks in `combined_ticks`) and `33,664,092` 1-minute bars audited in `options-data/completeness_report.json`.
+### 1. Dashboard (`/` & `/dashboard`)
+- **Account & Trading Snapshot**: Live Delta wallet balance, available margin, active open positions P&L, persisted PostgreSQL trade history win-rate & net P&L, and active Algo Engine status.
+- **BTC Sideways & Hedge Readiness**: Real-time BTC spot price, recent move percentage vs threshold, and combined ATM straddle mark price.
+- **AI Account Coach & Trade Advisor (NVIDIA NIM)**: Analyzes saved PostgreSQL trade history, open positions (`HOLD` / `CLOSE` decisions), historical mistakes, and account growth recommendations inside an interactive modal.
+- **Saved Trade History**: Automatically synced order & fill ledger with balance visibility masking (`eye` toggle).
 
-### 2. Hybrid BTC ATM Short Straddle Engine
-- **True Spot Strike Selection & Gap Bridging** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
-  - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb`.
-  - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) when available to pick the nearest traded ATM strike, falling back cleanly to put-call parity median when index history is absent.
-  - Combines real trade ticks first and bridges pre-archive expiries, missing 15-minute buckets, or silent legs (`>= 2m` tick lull) using strictly causal 1-minute option candles (`open` at minute boundary or closed bar `<= t`, preferring `trade` bars over `mark`), tagging every trade with `ticks`, `hybrid`, or `candles_1m`.
-- **Execution Costs & Risk Analytics** (`backend/app/strategies/btc_atm_straddle.py`, `btc_straddle.py`):
-  - Models maker/taker fee assumptions (`fee_bps` of spot notional capped at 10% of leg premium) and round-trip `slippage_points` alongside gross P&L.
-  - Reports Gross & Net P&L (INR / USD), ROI %, Sharpe ratio, win rate, profit factor, max drawdown, win/loss streaks, monthly breakdowns, equity curve, and leg fill ledgers.
-  - Supports customizable stop loss (% or points), take profit (% or points), max USD exit cap, scheduled exits (`17:30 IST` expiry), weekday filters, and 3× premium imbalance rebalancing.
+### 2. Manual Backtest (`/backtesting`)
+- **Hybrid BTC ATM Short Straddle Engine** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
+  - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb` and `deribit.duckdb`.
+  - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) to select the nearest traded ATM strike, falling back to put-call parity median when index history is unavailable.
+  - Bridges pre-archive expiries, missing 15-minute buckets, and silent legs (`>= 2m` tick lull) using strictly causal 1-minute option candles (`open` at minute boundary or closed bar `<= t`, preferring `trade` bars over `mark`), tagging every trade as `ticks`, `hybrid`, or `candles_1m`.
+- **Execution Costs & Risk Controls**:
+  - Supports **percentage (%)** (default) or **points** Stop Loss and Take Profit, combined max USD exit cap, scheduled exits (`17:30 IST` expiry), weekday filters, `fee_bps` + `slippage_points`, and 3× premium imbalance rebalancing.
+  - Outputs Gross & Net P&L (`USD` / `INR`), ROI %, Sharpe ratio, win rate, profit factor, max drawdown, monthly breakdowns, equity curve, and leg-level fill ledgers.
+- **AI Advisor Integration**: Pop-up AI review of backtest parameters and results.
 
-### 3. Multi-Range Automation Module
-- Dedicated **Automation** workspace (`frontend/src/pages/BacktestAutomations.tsx`, `/automation`) with seamless handoff from **Manual Backtest** (`Automate Across Time Ranges →`) and row replay (`Replay →` back to `/`).
-- Sweeps combinations of entry times, exit times, stop losses, and take profits across **multiple distinct date periods** (`date_ranges`, with one-click `Split yearly`, `Last 4 quarters`, and custom range rows), ranking all runs by Net Return %, Net P&L, Sharpe, or Drawdown with async CSV export.
+### 3. Backtest Automation (`/automation`)
+- **Multi-Range Strategy Sweep** (`frontend/src/pages/BacktestAutomations.tsx`):
+  - Sweeps combinations of entry times, exit times, stop losses, and take profits across **multiple distinct date periods** (`date_ranges`, with one-click `Split yearly`, `Last 4 quarters`, and custom range rows).
+  - Ranks all runs by Net Return %, Net P&L, Sharpe, or Drawdown with async `.csv.gz` export, seamless handoff from Manual Backtest (`Automate Across Time Ranges →`), and one-click `Replay →` back to Manual Backtest.
+
+### 4. Algo Trade Engine (`/algo-trade`)
+- **Strategy Builder**: Configure and save hedged BTC ATM short straddle strategies with:
+  - Execution Mode (`Paper` dry-run or `Live` Delta execution)
+  - Expiry Cycle (`Daily 0DTE`, etc.), IST Entry/Exit windows (including next-day exit), weekday toggles
+  - Position sizing (`Lots per Leg`), `Leverage (1x–200x)`, `Margin Mode` (`Portfolio` / `Cross` / `Isolated`)
+  - Sideways BTC filter (`Max BTC Move %`), Combined Hard Stop Loss, Combined Take Profit, Breakeven SL Lock Profit, Trailing SL Activation & Offset, and Minimum Combined Premium
+- **Performance & History**:
+  - Per-strategy equity/performance chart on the main page and full strategy detail pop-up with graphs & P&L statements.
+  - Persisted PostgreSQL **Algo Trade Cycles** (`algo_trade_cycles`) tracking starting/ending capital, return %, and placed orders with a `View` pop-up for full cycle breakdown, plus chronological execution audit logs and AI Advisor pop-up.
+
+### 5. Portfolio & Live Delta Trading (`/portfolio`)
+Four integrated sub-modules:
+- **Overview (`/portfolio`)**: Reconciled day-wise balance ledger combining Delta wallet deposits/withdrawals, synced orders, and recent fills; click any day for a full trade breakdown modal.
+- **Active & 1m Track (`/portfolio/active`)**:
+  - Live open positions table with **Delta-accurate realizable UPNL** (`best_bid` for long options, `best_ask` for short options, falling back to `mark_price`), entry/mark prices, margin (Portfolio Margin aware), expiry countdown, and live Greeks (`Δ / Θ / ν`).
+  - Minute-by-minute intraday realized + open MTM P&L chart (`Current Day Progress`), High/Low day P&L, exact Delta Stop Loss / Take Profit order detection (`stop_order_type`), per-position approximate SL/TP USD targets, and a **Place Live Order Ticket** (Market/Limit, Leverage, Reduce-only).
+- **Trade History (`/portfolio/history`)**: Filterable and exportable synced fills and order history.
+- **Option Chain (`/portfolio/chain`)**: Live BTC options chain from Delta Exchange India with strikes, bids/asks, mark prices, IV, Greeks, and one-click order/straddle prefill.
+
+### 6. Portfolio Balance Protection & Trailing Stoploss
+Configured in **Profile & Trading Defaults** (`/profile` or header modal):
+- **Max Combined Loss Limit (USD)**: Automatically closes all active Delta positions when combined unrealized loss hits your threshold (checked every **10 seconds** by Celery Beat and on live refresh).
+- **Portfolio Trailing Stoploss & Breakeven Lock**:
+  - Monitors your complete portfolio combined unrealized P&L **without modifying any SL/TP orders on Delta Exchange**.
+  - **Activation Profit (USD)**: Once combined P&L reaches this threshold (e.g. `+$15`), trailing protection activates.
+  - **Breakeven Lock Profit (USD)**: Immediately locks a minimum profit floor above breakeven (e.g. `+$2`) so a winning portfolio never turns into a loss.
+  - **Trailing Offset from Peak (USD)**: Trails the stop floor upward (`max(breakeven_profit, peak_pnl - trail_offset)`) as portfolio profit rises, closing all positions automatically if P&L pulls back to the locked floor.
+
+### 7. Authentication, Profiles & Encrypted Credentials
+- Supports Email/Password signup with OTP verification, Google OAuth / Supabase Auth linking, and Workspace Operator Token access.
+- Per-user encrypted storage (Fernet/AES) for **Delta Exchange India API keys** and **NVIDIA NIM API keys + model selection** (`nvidia/nemotron-3.5-bolt-e4b` default, switchable in-app).
 
 ---
 
-## Frontend UI & Custom Controls
+## Offline BTC Options Archives (`options-data/`)
 
-- Focused dual-module navigation: **Manual Backtest** (`/`) and **Automation** (`/automation`), plus header **Data Completeness** and **Operator Access & Delta API** modals and Theme toggle (System / Light / Dark).
-- Custom accessible controls replacing all native browser `<select>`, `<input type="date">`, and `<input type="time">` controls:
-  - `CustomSelect` (`frontend/src/components/ui/CustomSelect.tsx`)
-  - `TimePicker` (`frontend/src/components/ui/TimePicker.tsx`) — 24h IST selector with quick presets
-  - `Calendar` (`frontend/src/components/forms/Calendar.tsx`) — range picker with live per-day archive coverage dots (`ticks`, `hybrid`, `candles_1m`, `partial`)
+- **`options-data/trades.duckdb`**: Delta Exchange India BTC option trade ticks (`64,818,827` ticks across `86,319` contracts, `2024-04-01` to `2026-11-28`, `0` invalid rows) with materialized `archive_buckets`.
+- **`options-data/delta_candles_1m.duckdb`**: Delta `.DEXBTUSD` 1-minute spot index (`1,549,379` bars, `2023-12-18` to `2026-11-28`) plus 1-minute option trade OHLCV (`13,728,307` bars) and `MARK` candles (`18,386,406` bars; `32,114,713` option bars across `13,431` symbols).
+- **`options-data/deribit.duckdb`**: Deribit inverse BTC option trade ticks (`25,172,584` unique ticks across `96,849` contracts, `2016-11-29` to `2026-11-28`).
+- **Combined Totals**: `89,991,411` option trade ticks and `33,664,092` 1-minute bars audited in `options-data/completeness_report.json`.
 
 ---
 
@@ -78,46 +112,50 @@ A production-ready offline research, hybrid backtesting, and multi-range paramet
 
 ```
 ├── backend/
+│   ├── alembic/
+│   │   └── versions/             # Migrations 001–012 (users, portfolio, backtests, NIM AI, protection, algo)
 │   ├── app/
-│   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, portfolio, reports
-│   │   ├── core/                 # Config, security (bearer auth), logging, exceptions
+│   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, reports
+│   │   ├── core/                 # Config, security, encryption, logging, exceptions
 │   │   ├── db/                   # Async SQLAlchemy engine, session management, base model
-│   │   ├── integrations/         # Delta Exchange HMAC-SHA256 authentication
-│   │   ├── models/               # SQLAlchemy ORM models
+│   │   ├── integrations/         # Delta Exchange India REST/HMAC client, NVIDIA NIM client
+│   │   ├── models/               # User, Backtest, Portfolio, AlgoStrategy, AlgoCycle ORM models
 │   │   ├── repositories/         # Database persistence layers
-│   │   ├── routes/               # FastAPI routers (auth, backtests, settings)
+│   │   ├── routes/               # FastAPI routers (ai, algo, auth, backtest, dashboard, portfolio, profile, settings)
 │   │   ├── schemas/              # Pydantic request/response schemas
-│   │   ├── services/             # Tick/candle DuckDB store, preflight, refresh, exports, results
-│   │   ├── strategies/           # BTC ATM Straddle strategy rules and cost helpers
-│   │   └── workers/              # Celery worker configuration and async backtest tasks
-│   ├── alembic/                  # Database migrations
-│   ├── scripts/                  # CLI backtest & sweep utilities
-│   ├── tests/                    # Unit and integration tests
+│   │   ├── services/             # DuckDB option ticks, portfolio reconciliation & protection, algo engine, AI coach
+│   │   ├── strategies/           # BTC ATM Straddle rules and cost helpers
+│   │   └── workers/              # Celery app + Beat schedule (backtest_tasks, portfolio_tasks)
+│   ├── tests/                    # Pytest unit and integration tests
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
-│   │   ├── api/                  # Axios client and typed backtesting API handlers
+│   │   ├── api/                  # Typed Axios clients (ai, algo, auth, backtest, dashboard, portfolio, profile)
 │   │   ├── components/
-│   │   │   ├── forms/            # StraddleBacktest, Calendar, RunAnalytics, currency/date helpers
+│   │   │   ├── forms/            # StraddleBacktest, Calendar, RunAnalytics, PremiumField, NvidiaNimConfig
+│   │   │   ├── modals/           # AiAdvisorModal, ProfileModals (Profile, Defaults, API Keys, Balance Protection)
 │   │   │   └── ui/               # CustomSelect, TimePicker, Icon, Workspace shell
-│   │   ├── pages/                # Backtesting (/), BacktestAutomations (/automation)
-│   │   ├── utils/                # CSV utilities
+│   │   ├── pages/                # DashboardPage, Backtesting, BacktestAutomations, AlgoTradePage, PortfolioPage, ProfilePage, AuthPage
+│   │   ├── types/                # Shared TypeScript interfaces
+│   │   ├── utils/                # CSV export utilities
 │   │   ├── App.tsx
 │   │   ├── navigation.ts
-│   │   └── style.css
+│   │   └── style.css             # Responsive desktop & mobile layout + light/dark/system themes
 │   ├── Dockerfile
 │   ├── nginx.conf
 │   ├── package.json
 │   └── vite.config.ts
+├── deploy/
+│   └── oci/                      # Oracle Cloud VM bootstrap, Caddyfile, micro compose & deploy script
 ├── scripts/
 │   ├── setup.sh                  # Bootstrap .env & start Docker services
 │   ├── migrate.sh                # Run Alembic migrations
-│   ├── import_option_ticks.py    # Import Delta BTC option CSVs into DuckDB
+│   ├── audit_options_data.py     # Generate completeness_report.json across all archives
 │   ├── build_clean_archives.py   # Build/fill Delta, Deribit, and 1m candle DuckDB archives
+│   ├── import_option_ticks.py    # Import Delta BTC option CSVs into DuckDB
 │   ├── combined_options.py       # Query unified cross-venue DuckDB views
 │   ├── candle_straddle_backtest.py # Hybrid tick + 1m candle CLI backtester
-│   ├── audit_options_data.py     # Generate completeness_report.json across all archives
 │   └── test_delta_api.py         # Verify Delta India API connectivity
 ├── docker-compose.yml
 ├── docker-compose.prod.yml
@@ -128,28 +166,42 @@ A production-ready offline research, hybrid backtesting, and multi-range paramet
 
 ## API Reference
 
-Protected endpoints require `Authorization: Bearer <API_TOKEN>` (read-only routes are open when unauthenticated; mutation/execution routes require operator auth):
+Protected endpoints accept session cookies, user bearer tokens, or `Authorization: Bearer <API_TOKEN>`:
 
-- `GET /health` — Service health probe.
-- `GET /api/auth/session` — Validate operator or read-only session.
-- `GET|PUT|DELETE /api/settings/delta` — Manage encrypted Delta Exchange India credentials.
-- `GET /api/backtests/completeness` — Archive totals and per-day coverage status (`ticks`, `hybrid`, `candles_1m`, `partial`).
-- `GET /api/backtests/btc-atm-straddle/dates` — Available Manual Backtest date bounds.
-- `POST /api/backtests/btc-atm-straddle` — Enqueue single/session straddle job.
-- `POST /api/backtests/btc-atm-straddle/summary` — Enqueue full Manual Backtest summary & ledger job (supports `fee_bps`, `slippage_points`, `rebalance_on_imbalance`).
-- `POST /api/backtests/btc-atm-straddle/sweep` — Enqueue SL/TP sweep with CSV export.
-- `GET /api/backtests/automation/dates` — Available Automation date bounds and `data_end_utc`.
-- `POST /api/backtests/automation/preview` — Preview slot/configuration count across date periods.
-- `POST /api/backtests/automation` — Enqueue multi-range Automation sweep (`date_ranges`, `fee_bps`, `slippage_points`).
-- `GET /api/backtests/automation/{batch_id}/runs` — Query ranked Automation run results.
-- `POST /api/backtests/automation/{batch_id}/export` — Enqueue CSV export for Automation results.
-- `GET /api/backtests/jobs/{job_id}` — Poll Celery task progress & result.
-- `GET /api/backtests/jobs/{job_id}/sweep-export` — Download compressed `.csv.gz` export.
+- **Health**: `GET /health`
+- **Auth (`/api/auth`)**:
+  - `GET /session`, `GET /providers`
+  - `POST /signup`, `POST /verify-email`, `POST /resend-otp`, `POST /login`, `POST /logout`
+  - `POST /forgot-password`, `POST /reset-password`
+  - `GET /google/url`, `POST /google/callback`, `POST /supabase/callback`
+- **Profile & Keys (`/api/profile`, `/api/settings/delta`)**:
+  - `GET|PUT /api/profile` (profile, trading defaults, Balance Protection & Trailing SL settings)
+  - `PUT /api/profile/password`
+  - `PUT|DELETE /api/profile/delta-key`, `PUT|DELETE /api/profile/operator-token`, `PUT|DELETE /api/profile/nvidia-nim`
+  - `POST|DELETE /api/profile/google/link`, `POST /api/profile/supabase/link`
+- **Dashboard (`/api/dashboard`)**:
+  - `GET /summary`, `POST /ai-insights`
+- **Backtesting & Automation (`/api/backtests`)**:
+  - `GET /completeness`, `GET /btc-atm-straddle/dates`, `POST /btc-atm-straddle/entry-reference`
+  - `POST /btc-atm-straddle`, `POST /btc-atm-straddle/summary`, `POST /btc-atm-straddle/sweep`
+  - `GET /automation/dates`, `POST /automation/preview`, `POST /automation`, `GET /automation/{batch_id}/runs`, `POST /automation/{batch_id}/export`
+  - `GET /saved`, `GET /saved/{backtest_id}`
+  - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/sweep-export`
+- **Algo Trade (`/api/algo`)**:
+  - `GET /`, `POST /`, `PUT /{algo_id}`, `POST /{algo_id}/toggle`, `POST /{algo_id}/evaluate`, `DELETE /{algo_id}`
+- **Portfolio & Live Trading (`/api/portfolio`)**:
+  - `GET /overview`, `GET /day/{day}`, `GET /active`, `GET /intraday`, `POST /track-now`
+  - `GET /history`, `GET /option-chain`
+  - `POST /orders`, `PUT /orders/{order_id}`, `DELETE /orders/{order_id}`
+  - `POST /positions/close`, `POST /straddle`
+- **AI Advisor (`/api/ai`)**:
+  - `GET /models`, `POST /advise`
 
 ---
 
-## Running with Docker Compose
+## Running Locally
 
+### Option 1: Docker Compose (Recommended)
 1. **Bootstrap & Start**:
    ```bash
    ./scripts/setup.sh
@@ -159,46 +211,46 @@ Protected endpoints require `Authorization: Bearer <API_TOKEN>` (read-only route
    docker compose up -d --build --remove-orphans
    ```
 2. **Access the Application**:
-   - Web UI: [http://localhost:8080](http://localhost:8080) (**Manual Backtest** at `/`, **Automation** at `/automation`)
+   - Web UI: [http://localhost:8080](http://localhost:8080)
    - Interactive OpenAPI Docs: [http://localhost:8080/docs](http://localhost:8080/docs)
-   - Click **Sign In** in the header and paste `API_TOKEN` from `.env` to run backtests, manage Delta Exchange credentials, or trigger sweeps.
+   - Sign in with Email/Google or use `API_TOKEN` from `.env` for operator mode.
 3. **Database Migrations**:
    ```bash
    ./scripts/migrate.sh
    ```
-4. **Offline Data Audits & CLI Backtesting**:
-   ```bash
-   backend/.venv/bin/python scripts/audit_options_data.py
-   backend/.venv/bin/python scripts/combined_options.py
-   backend/.venv/bin/python scripts/build_clean_archives.py --fill-candle-gaps
-   backend/.venv/bin/python scripts/candle_straddle_backtest.py --start 2024-01-01 --end 2026-11-28
-   ```
+
+### Option 2: Without Docker
+- **Backend**:
+  ```bash
+  cd backend
+  python -m venv .venv && source .venv/bin/activate
+  pip install -r requirements.txt
+  export DATABASE_URL="postgresql+asyncpg://algo:password@localhost:5432/algo"
+  export API_TOKEN="your-dev-secret-token"
+  export REDIS_URL="redis://localhost:6379/0"
+  pytest && ruff check .
+  uvicorn app.main:app --reload --port 8000
+  ```
+- **Celery Worker + Beat**:
+  ```bash
+  cd backend
+  celery -A app.workers.worker worker --beat --loglevel=info
+  ```
+- **Frontend**:
+  ```bash
+  cd frontend
+  npm install
+  npm run build
+  npm run dev
+  ```
+  The Vite dev server runs on `http://localhost:5173` and proxies `/api` to `BACKEND_URL` (default `http://127.0.0.1:8000`).
 
 ---
 
-## Local Development (Without Docker)
+## Production Deployment (Oracle Cloud Infrastructure)
 
-### Backend
-```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-export DATABASE_URL="postgresql+asyncpg://algo:password@localhost:5432/algo"
-export API_TOKEN="your-dev-secret-token"
-export REDIS_URL="redis://localhost:6379/0"
-
-pytest
-ruff check .
-uvicorn app.main:app --reload --port 8000
-```
-
-### Frontend
-```bash
-cd frontend
-npm install
-npm run build
-npm run dev
-```
-The Vite dev server runs on `http://localhost:5173` and proxies `/api` to `BACKEND_URL` (default `http://127.0.0.1:8000`).
+Production deployment scripts and compose overrides live under `deploy/oci/`:
+- `deploy/oci/bootstrap-vm.sh` — Provisions Docker, swap, and firewall rules on an OCI Ubuntu VM.
+- `deploy/oci/Caddyfile` — Automatic HTTPS reverse proxy (`algotradedelta.duckdns.org`).
+- `deploy/oci/docker-compose.micro.yml` — Memory-tuned compose override for micro instances.
+- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker`, `frontend`, and `caddy`.
