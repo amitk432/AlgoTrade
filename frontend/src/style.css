@@ -97,6 +97,7 @@ html {
   background: var(--bg);
   scroll-padding-top: calc(var(--topbar) + var(--s4));
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
@@ -105,6 +106,7 @@ body {
   color: var(--text);
   font: var(--text-md)/1.5 var(--font);
   font-variant-numeric: tabular-nums;
+  overflow-x: clip;
 }
 
 h1,
@@ -303,6 +305,7 @@ label:has(> input[type="checkbox"], > input[type="radio"]) {
   margin-inline: auto;
   padding: var(--s6) var(--gutter) var(--s8);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
   align-content: start;
 }
@@ -343,6 +346,7 @@ label:has(> input[type="checkbox"], > input[type="radio"]) {
 .stack,
 .results {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
   align-content: start;
   min-width: 0;
@@ -401,6 +405,7 @@ label:has(> input[type="checkbox"], > input[type="radio"]) {
 
 .panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
   align-content: start;
   min-width: 0;
@@ -417,6 +422,11 @@ label:has(> input[type="checkbox"], > input[type="radio"]) {
   align-items: start;
   justify-content: space-between;
   gap: var(--s2) var(--s4);
+}
+
+.panel-head > div {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .panel-head p {
@@ -1376,6 +1386,14 @@ td.reasons b {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .kpis>div {
+    padding: var(--s3);
+  }
+
+  .kpis dd {
+    font-size: var(--text-md);
+  }
+
   .modal-dialog {
     width: calc(100vw - 1rem);
     max-height: 92dvh;
@@ -1561,6 +1579,13 @@ td.reasons b {
   align-items: center;
   justify-content: space-between;
   gap: var(--s3);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mode-bar > div {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mode-actions {
@@ -1582,6 +1607,7 @@ td.reasons b {
 .tab-pill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: var(--s1);
   min-height: 2.125rem;
   padding: 0 var(--s4);
@@ -2534,6 +2560,8 @@ td.reasons b {
   justify-content: space-between;
   flex: 1 1 100%;
   gap: var(--s3);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .portfolio-toolbar {
@@ -2542,10 +2570,14 @@ td.reasons b {
   align-items: center;
   gap: var(--s2);
   margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .portfolio-toolbar .cselect {
+  width: auto;
   min-width: 6.75rem;
+  flex: 0 0 auto;
 }
 
 .intraday-select-wrap {
@@ -2699,6 +2731,8 @@ td.reasons b {
 
   .portfolio-toolbar {
     flex-wrap: wrap;
+    margin-left: 0;
+    width: 100%;
   }
 
   .profile-trigger-name {
