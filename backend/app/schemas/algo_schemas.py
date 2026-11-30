@@ -1,7 +1,7 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
@@ -23,7 +23,9 @@ class AlgoStrategyPayload(BaseModel):
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
     min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
     combined_stop_loss_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
-    combined_take_profit_usd: float = Field(default=60.0, gt=0.0, le=1_000_000.0)
+    combined_sl_unit: Literal["percent", "points", "usd"] = "percent"
+    combined_take_profit_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
+    combined_tp_unit: Literal["percent", "points", "usd"] = "percent"
     trailing_sl_enabled: bool = True
     trailing_sl_activate_usd: float = Field(default=15.0, ge=0.0, le=1_000_000.0)
     trailing_sl_offset_usd: float = Field(default=10.0, gt=0.0, le=1_000_000.0)
@@ -52,3 +54,9 @@ class AlgoStrategyPayload(BaseModel):
         if not days:
             raise ValueError("Select at least one weekday")
         return days
+
+    @model_validator(mode="after")
+    def validate_units(self):
+        if self.combined_tp_unit == "percent" and self.combined_take_profit_usd > 100:
+            raise ValueError("Take profit percentage cannot exceed 100% of entry premium.")
+        return self

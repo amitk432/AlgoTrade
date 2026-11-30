@@ -24,6 +24,7 @@ from app.services.delta_credentials import (
     env_delta_credentials,
     resolve_user_delta_credentials,
 )
+from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
@@ -33,6 +34,42 @@ from app.services.portfolio_services import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def resolve_algo_sl_tp_usd(algo: AlgoStrategy, positions: list[dict]) -> tuple[float, float]:
+    """Resolve combined Stop Loss and Take Profit in USD from percent, points, or usd units.
+
+    For `percent`, computes percentage of each leg's entry premium converted to USD
+    (`entry_price * pct / 100 * abs_size * 0.001`). For `points`, converts combined
+    premium points (`pts * lots_per_leg * 0.001`) to USD.
+    """
+    sl_val = float(algo.combined_stop_loss_usd)
+    tp_val = float(algo.combined_take_profit_usd)
+    sl_unit = getattr(algo, "combined_sl_unit", "usd") or "usd"
+    tp_unit = getattr(algo, "combined_tp_unit", "usd") or "usd"
+    lots_fallback = float(getattr(algo, "lots_per_leg", 100) or 100)
+
+    def _resolve(val: float, unit: str) -> float:
+        if unit == "percent":
+            if not positions:
+                return val
+            total = sum(
+                (_num(p.get("entry_price")) * (val / 100.0))
+                * (_num(p.get("abs_size")) or lots_fallback)
+                * (_num(p.get("contract_value")) or DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+                for p in positions
+            )
+            return round(total, 4) if total > 0 else val
+        if unit == "points":
+            avg_lots = (
+                sum(_num(p.get("abs_size")) or lots_fallback for p in positions) / len(positions)
+                if positions
+                else lots_fallback
+            )
+            return round(val * avg_lots * DEFAULT_BTC_OPTION_CONTRACT_VALUE, 4)
+        return val
+
+    return _resolve(sl_val, sl_unit), _resolve(tp_val, tp_unit)
 
 
 def evaluate_trailing_stop_loss(
@@ -124,7 +161,9 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "max_spot_move_pct": algo.max_spot_move_pct,
         "min_combined_premium_usd": algo.min_combined_premium_usd,
         "combined_stop_loss_usd": algo.combined_stop_loss_usd,
+        "combined_sl_unit": getattr(algo, "combined_sl_unit", "usd"),
         "combined_take_profit_usd": algo.combined_take_profit_usd,
+        "combined_tp_unit": getattr(algo, "combined_tp_unit", "usd"),
         "trailing_sl_enabled": algo.trailing_sl_enabled,
         "trailing_sl_activate_usd": algo.trailing_sl_activate_usd,
         "trailing_sl_offset_usd": algo.trailing_sl_offset_usd,
@@ -285,12 +324,13 @@ async def evaluate_algo_cycle(
     # 1. If positions are open, enforce portfolio balance trailing SL / hard SL / TP / exit time
     if positions:
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
+        hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=algo.trailing_sl_activate_usd,
             offset_usd=algo.trailing_sl_offset_usd,
-            hard_sl_usd=algo.combined_stop_loss_usd,
-            hard_tp_usd=algo.combined_take_profit_usd,
+            hard_sl_usd=hard_sl_usd,
+            hard_tp_usd=hard_tp_usd,
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
             current_pnl_usd=total_upnl,
             breakeven_activate_usd=getattr(algo, "move_sl_to_breakeven_usd", 0.0),

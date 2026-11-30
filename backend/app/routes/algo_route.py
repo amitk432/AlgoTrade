@@ -192,7 +192,9 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         max_spot_move_pct=payload.max_spot_move_pct,
         min_combined_premium_usd=payload.min_combined_premium_usd,
         combined_stop_loss_usd=payload.combined_stop_loss_usd,
+        combined_sl_unit=payload.combined_sl_unit,
         combined_take_profit_usd=payload.combined_take_profit_usd,
+        combined_tp_unit=payload.combined_tp_unit,
         trailing_sl_enabled=payload.trailing_sl_enabled,
         trailing_sl_activate_usd=payload.trailing_sl_activate_usd,
         trailing_sl_offset_usd=payload.trailing_sl_offset_usd,
@@ -226,7 +228,9 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.max_spot_move_pct = payload.max_spot_move_pct
     algo.min_combined_premium_usd = payload.min_combined_premium_usd
     algo.combined_stop_loss_usd = payload.combined_stop_loss_usd
+    algo.combined_sl_unit = payload.combined_sl_unit
     algo.combined_take_profit_usd = payload.combined_take_profit_usd
+    algo.combined_tp_unit = payload.combined_tp_unit
     algo.trailing_sl_enabled = payload.trailing_sl_enabled
     algo.trailing_sl_activate_usd = payload.trailing_sl_activate_usd
     algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd

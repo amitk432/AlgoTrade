@@ -19,7 +19,9 @@ export interface AlgoStrategy {
   max_spot_move_pct: number;
   min_combined_premium_usd: number;
   combined_stop_loss_usd: number;
+  combined_sl_unit: "percent" | "points" | "usd";
   combined_take_profit_usd: number;
+  combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
   trailing_sl_offset_usd: number;
@@ -141,7 +143,9 @@ export interface AlgoPayload {
   max_spot_move_pct: number;
   min_combined_premium_usd: number;
   combined_stop_loss_usd: number;
+  combined_sl_unit: "percent" | "points" | "usd";
   combined_take_profit_usd: number;
+  combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
   trailing_sl_offset_usd: number;

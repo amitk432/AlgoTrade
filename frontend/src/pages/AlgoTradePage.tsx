@@ -54,7 +54,9 @@ const DEFAULT_FORM: AlgoPayload = {
   max_spot_move_pct: 1.2,
   min_combined_premium_usd: 0,
   combined_stop_loss_usd: 50,
-  combined_take_profit_usd: 60,
+  combined_sl_unit: "percent",
+  combined_take_profit_usd: 50,
+  combined_tp_unit: "percent",
   trailing_sl_enabled: true,
   trailing_sl_activate_usd: 15,
   trailing_sl_offset_usd: 10,
@@ -197,7 +199,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       max_spot_move_pct: a.max_spot_move_pct,
       min_combined_premium_usd: a.min_combined_premium_usd,
       combined_stop_loss_usd: a.combined_stop_loss_usd,
+      combined_sl_unit: a.combined_sl_unit ?? "usd",
       combined_take_profit_usd: a.combined_take_profit_usd,
+      combined_tp_unit: a.combined_tp_unit ?? "usd",
       trailing_sl_enabled: a.trailing_sl_enabled,
       trailing_sl_activate_usd: a.trailing_sl_activate_usd,
       trailing_sl_offset_usd: a.trailing_sl_offset_usd,
@@ -459,7 +463,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
                     `Sizing: ${a.lots_per_leg} lots/leg · ${a.leverage ?? 100}x leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
-                    `Hard SL / TP: -$${a.combined_stop_loss_usd} / +$${a.combined_take_profit_usd}`,
+                    `Hard SL / TP: -${a.combined_sl_unit === "percent" ? `${a.combined_stop_loss_usd}%` : a.combined_sl_unit === "points" ? `${a.combined_stop_loss_usd} pts` : `$${a.combined_stop_loss_usd}`} / +${a.combined_tp_unit === "percent" ? `${a.combined_take_profit_usd}%` : a.combined_tp_unit === "points" ? `${a.combined_take_profit_usd} pts` : `$${a.combined_take_profit_usd}`}`,
                     `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
                     `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
                   ].join("\n");
@@ -746,26 +750,67 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <h3>3. Portfolio Risk &amp; Trailing Stop-Loss</h3>
               <div className="algo-form-grid">
                 <label>
-                  Combined Hard Stop Loss (USD)
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    value={form.combined_stop_loss_usd}
-                    onChange={(e) => setForm({ ...form, combined_stop_loss_usd: Number(e.target.value) || 50 })}
-                  />
+                  Combined Hard Stop Loss
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      value={form.combined_stop_loss_usd}
+                      onChange={(e) => setForm({ ...form, combined_stop_loss_usd: Number(e.target.value) || 50 })}
+                    />
+                    <CustomSelect
+                      compact
+                      ariaLabel="Combined Stop Loss unit"
+                      value={form.combined_sl_unit}
+                      onChange={(v) => setForm({ ...form, combined_sl_unit: v as "percent" | "points" | "usd" })}
+                      options={[
+                        { value: "percent", label: "% Entry" },
+                        { value: "points", label: "Points" },
+                        { value: "usd", label: "USD ($)" },
+                      ]}
+                    />
+                  </div>
+                  <small className="hint" style={{ margin: 0 }}>
+                    {form.combined_sl_unit === "percent"
+                      ? `${form.combined_stop_loss_usd}% of entry prem (e.g. 1,000 pts → $${((1000 * (form.combined_stop_loss_usd / 100)) * form.lots_per_leg * 0.001).toFixed(2)})`
+                      : form.combined_sl_unit === "points"
+                        ? `${form.combined_stop_loss_usd} pts = $${(form.combined_stop_loss_usd * form.lots_per_leg * 0.001).toFixed(2)} at ${form.lots_per_leg} lots`
+                        : `Fixed -$${form.combined_stop_loss_usd} combined SL`}
+                  </small>
                 </label>
                 <label>
-                  Combined Take Profit (USD)
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    value={form.combined_take_profit_usd}
-                    onChange={(e) => setForm({ ...form, combined_take_profit_usd: Number(e.target.value) || 60 })}
-                  />
+                  Combined Take Profit
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="1"
+                      max={form.combined_tp_unit === "percent" ? 100 : undefined}
+                      step="1"
+                      required
+                      value={form.combined_take_profit_usd}
+                      onChange={(e) => setForm({ ...form, combined_take_profit_usd: Number(e.target.value) || 50 })}
+                    />
+                    <CustomSelect
+                      compact
+                      ariaLabel="Combined Take Profit unit"
+                      value={form.combined_tp_unit}
+                      onChange={(v) => setForm({ ...form, combined_tp_unit: v as "percent" | "points" | "usd" })}
+                      options={[
+                        { value: "percent", label: "% Entry" },
+                        { value: "points", label: "Points" },
+                        { value: "usd", label: "USD ($)" },
+                      ]}
+                    />
+                  </div>
+                  <small className="hint" style={{ margin: 0 }}>
+                    {form.combined_tp_unit === "percent"
+                      ? `${form.combined_take_profit_usd}% of entry prem (e.g. 1,000 pts → $${((1000 * (form.combined_take_profit_usd / 100)) * form.lots_per_leg * 0.001).toFixed(2)})`
+                      : form.combined_tp_unit === "points"
+                        ? `${form.combined_take_profit_usd} pts = $${(form.combined_take_profit_usd * form.lots_per_leg * 0.001).toFixed(2)} at ${form.lots_per_leg} lots`
+                        : `Fixed +$${form.combined_take_profit_usd} combined TP`}
+                  </small>
                 </label>
                 <label>
                   Breakeven SL Lock Profit (USD)
