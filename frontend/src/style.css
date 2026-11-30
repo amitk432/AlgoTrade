@@ -3036,6 +3036,21 @@ td.reasons b {
   padding-inline: var(--s1);
 }
 
+.sidebar-head .icon-button {
+  flex: none;
+}
+
+.app-shell.is-collapsed .sidebar-head {
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 0;
+  gap: var(--s1);
+}
+
+.app-shell.is-collapsed .sidebar-brand {
+  justify-content: center;
+}
+
 .sidebar-brand {
   display: inline-flex;
   align-items: center;
@@ -3094,6 +3109,10 @@ td.reasons b {
   font-weight: 500;
   white-space: nowrap;
   transition: background-color .15s ease, color .15s ease;
+}
+
+.sidebar-link svg {
+  flex: none;
 }
 
 .app-shell.is-collapsed .sidebar-link {

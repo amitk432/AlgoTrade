@@ -288,7 +288,7 @@ export default function App() {
           <div>
             <div className="sidebar-group-title">Overview</div>
             <div className="sidebar-list">
-              <Link className="sidebar-link" to="/" aria-current={isDashboardRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/" title={sidebarCollapsed ? "Dashboard" : undefined} aria-current={isDashboardRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="grid" width="16" height="16" />
                 <span>Dashboard</span>
               </Link>
@@ -298,15 +298,15 @@ export default function App() {
           <div>
             <div className="sidebar-group-title">Research &amp; Backtesting</div>
             <div className="sidebar-list">
-              <Link className="sidebar-link" to="/backtesting" aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/backtesting" title={sidebarCollapsed ? "Strategy Backtest" : undefined} aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="sliders" width="16" height="16" />
                 <span>Strategy Backtest</span>
               </Link>
-              <Link className="sidebar-link" to="/automation" aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/automation" title={sidebarCollapsed ? "Parameter Optimization" : undefined} aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="layers" width="16" height="16" />
                 <span>Parameter Optimization</span>
               </Link>
-              <Link className="sidebar-link" to="/compare" aria-current={location.pathname === "/compare" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/compare" title={sidebarCollapsed ? "Strategy Comparison" : undefined} aria-current={location.pathname === "/compare" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="activity" width="16" height="16" />
                 <span>Strategy Comparison</span>
               </Link>
@@ -316,7 +316,7 @@ export default function App() {
           <div>
             <div className="sidebar-group-title">Algo Trading</div>
             <div className="sidebar-list">
-              <Link className="sidebar-link" to="/algo-trade" aria-current={isAlgoRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/algo-trade" title={sidebarCollapsed ? "Algo Trading" : undefined} aria-current={isAlgoRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="zap" width="16" height="16" />
                 <span>Algo Trading</span>
               </Link>
@@ -326,19 +326,19 @@ export default function App() {
           <div>
             <div className="sidebar-group-title">Portfolio</div>
             <div className="sidebar-list">
-              <Link className="sidebar-link" to="/portfolio" aria-current={location.pathname === "/portfolio" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/portfolio" title={sidebarCollapsed ? "Portfolio Overview" : undefined} aria-current={location.pathname === "/portfolio" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="portfolio" width="16" height="16" />
                 <span>Portfolio Overview</span>
               </Link>
-              <Link className="sidebar-link" to="/portfolio/active" aria-current={location.pathname === "/portfolio/active" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/portfolio/active" title={sidebarCollapsed ? "Live Positions" : undefined} aria-current={location.pathname === "/portfolio/active" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="activity" width="16" height="16" />
                 <span>Live Positions</span>
               </Link>
-              <Link className="sidebar-link" to="/portfolio/history" aria-current={location.pathname === "/portfolio/history" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/portfolio/history" title={sidebarCollapsed ? "Trade History" : undefined} aria-current={location.pathname === "/portfolio/history" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="history" width="16" height="16" />
                 <span>Trade History</span>
               </Link>
-              <Link className="sidebar-link" to="/portfolio/chain" aria-current={location.pathname === "/portfolio/chain" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/portfolio/chain" title={sidebarCollapsed ? "Option Chain" : undefined} aria-current={location.pathname === "/portfolio/chain" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="search" width="16" height="16" />
                 <span>Option Chain</span>
               </Link>
@@ -348,11 +348,11 @@ export default function App() {
           <div>
             <div className="sidebar-group-title">Settings &amp; Ops</div>
             <div className="sidebar-list">
-              <Link className="sidebar-link" to="/profile" aria-current={isProfileRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/profile" title={sidebarCollapsed ? "Settings & Protection" : undefined} aria-current={isProfileRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="shield" width="16" height="16" />
                 <span>Settings &amp; Protection</span>
               </Link>
-              <Link className="sidebar-link" to="/system-health" aria-current={location.pathname === "/system-health" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+              <Link className="sidebar-link" to="/system-health" title={sidebarCollapsed ? "System Health" : undefined} aria-current={location.pathname === "/system-health" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="server" width="16" height="16" />
                 <span>System Health</span>
               </Link>
