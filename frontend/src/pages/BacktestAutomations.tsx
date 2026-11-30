@@ -4,6 +4,9 @@ import {
   automationDates,
   automationJob,
   automationRuns,
+  backtestConfigTooltip,
+  compactBacktestId,
+  deleteSavedBacktest,
   getSavedBacktest,
   listSavedBacktests,
   previewAutomation,
@@ -843,7 +846,9 @@ export default function BacktestAutomations({
                       className={batchKey === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
                       onClick={() => void loadSavedFromDb(item.backtest_id)}
                     >
-                      <td><strong className="mono">{item.backtest_id}</strong></td>
+                      <td title={backtestConfigTooltip(item)}>
+                        <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
+                      </td>
                       <td>{item.title || "—"}</td>
                       <td className="num">{item.trades_count.toLocaleString()}</td>
                       <td className={`num ${tone(item.net_pnl_usd)}`}>{item.net_pnl_usd != null ? usd.format(item.net_pnl_usd) : "—"}</td>
@@ -851,16 +856,33 @@ export default function BacktestAutomations({
                       <td className="num">{item.drawdown_pct.toFixed(2)}%</td>
                       <td>{displayDateTime(item.created_at)}</td>
                       <td className="num">
-                        <button
-                          type="button"
-                          className="secondary row-action"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void loadSavedFromDb(item.backtest_id);
-                          }}
-                        >
-                          Load Run
-                        </button>
+                        <div className="actions" style={{ justifyContent: "flex-end" }}>
+                          <button
+                            type="button"
+                            className="secondary row-action"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void loadSavedFromDb(item.backtest_id);
+                            }}
+                          >
+                            Load Run
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary row-action loss"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              if (!window.confirm(`Delete saved sweep ${compactBacktestId(item.backtest_id)}?`)) return;
+                              await deleteSavedBacktest(item.backtest_id);
+                              if (batchKey === item.backtest_id) {
+                                setActiveBacktestId("");
+                              }
+                              void savedList.refetch();
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

@@ -17,6 +17,9 @@ import type { AutomationSeed, ReplaySeed } from "../../navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, type FormEvent, useEffect, useRef, useState } from "react";
 import {
+  backtestConfigTooltip,
+  compactBacktestId,
+  deleteSavedBacktest,
   getSavedBacktest,
   listSavedBacktests,
   straddleDates,
@@ -1029,7 +1032,9 @@ export default function StraddleBacktest({
                         className={displayBacktestId === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
                         onClick={() => void loadSavedManualRun(item.backtest_id)}
                       >
-                        <td><strong className="mono">{item.backtest_id}</strong></td>
+                        <td title={backtestConfigTooltip(item)}>
+                          <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
+                        </td>
                         <td>{item.title || "—"}</td>
                         <td className="num">{item.trades_count.toLocaleString()}</td>
                         <td className={`num ${item.net_pnl_usd == null ? "" : item.net_pnl_usd > 0 ? "gain" : item.net_pnl_usd < 0 ? "loss" : ""}`}>
@@ -1039,16 +1044,33 @@ export default function StraddleBacktest({
                         <td className="num">{item.drawdown_pct.toFixed(2)}%</td>
                         <td>{displayDateTime(item.created_at)}</td>
                         <td className="num">
-                          <button
-                            type="button"
-                            className="secondary row-action"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void loadSavedManualRun(item.backtest_id);
-                            }}
-                          >
-                            Load Run
-                          </button>
+                          <div className="actions" style={{ justifyContent: "flex-end" }}>
+                            <button
+                              type="button"
+                              className="secondary row-action"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void loadSavedManualRun(item.backtest_id);
+                              }}
+                            >
+                              Load Run
+                            </button>
+                            <button
+                              type="button"
+                              className="secondary row-action loss"
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!window.confirm(`Delete saved backtest ${compactBacktestId(item.backtest_id)}?`)) return;
+                                await deleteSavedBacktest(item.backtest_id);
+                                if (displayBacktestId === item.backtest_id) {
+                                  setActiveBacktestId("");
+                                }
+                                void savedList.refetch();
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

@@ -284,6 +284,49 @@ export async function getSavedBacktest<T = unknown>(backtestId: string) {
   return (await api.get<SavedBacktestDetail<T>>(`/backtests/saved/${encodeURIComponent(backtestId)}`)).data;
 }
 
+export async function deleteSavedBacktest(backtestId: string) {
+  return (await api.delete<{ deleted: string }>(`/backtests/saved/${encodeURIComponent(backtestId)}`)).data;
+}
+
+export function compactBacktestId(backtestId: string): string {
+  const parts = backtestId.split("-");
+  if (parts.length <= 2) return backtestId;
+  const prefix = parts[0];
+  const last = parts[parts.length - 1];
+  const prev = parts[parts.length - 2];
+  // Preserve collision suffix like "-2" when present
+  const tail = /^\d+$/.test(last) && parts.length >= 4 ? `${prev}-${last}` : last;
+  return `${prefix}-${tail}`;
+}
+
+export function backtestConfigTooltip(item: SavedBacktestItem): string {
+  const p = item.params ?? {};
+  const fmtThresh = (t: unknown) => {
+    if (t && typeof t === "object" && "value" in t && "unit" in t) {
+      const obj = t as { value: unknown; unit: unknown };
+      return `${String(obj.value)}${obj.unit === "percent" ? "%" : " pts"}`;
+    }
+    return t != null ? String(t) : "—";
+  };
+  const lines = [
+    `ID: ${item.backtest_id}`,
+    `Period: ${String(p.start_date ?? "—")} → ${String(p.end_date ?? "—")}`,
+  ];
+  if (p.entry_time || p.exit_time) {
+    lines.push(`Hours (IST): ${String(p.entry_time ?? "—")} → ${String(p.exit_time ?? "—")}`);
+  }
+  if (p.stop_loss || p.take_profit) {
+    lines.push(`SL / TP: ${fmtThresh(p.stop_loss)} / ${fmtThresh(p.take_profit)}`);
+  }
+  if (p.initial_capital_usd != null || p.lot_size != null) {
+    lines.push(`Capital / Lots: $${String(p.initial_capital_usd ?? "—")} / ${String(p.lot_size ?? "—")} lots`);
+  }
+  if (p.fee_bps != null || p.slippage_points != null) {
+    lines.push(`Costs: fee ${String(p.fee_bps ?? 0)} bps · slip ${String(p.slippage_points ?? 0)} pts`);
+  }
+  return lines.join("\n");
+}
+
 export async function automationJob(id: string) {
   return (await api.get<AutomationJob>(`/backtests/jobs/${id}`)).data;
 }

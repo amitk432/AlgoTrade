@@ -261,6 +261,16 @@ async def get_saved_backtest(backtest_id: str, db: Database):
     }
 
 
+@router.delete("/saved/{backtest_id}")
+async def delete_saved_backtest(backtest_id: str, db: Database):
+    row = await backtest_repository.by_code(db, backtest_id)
+    if row is None:
+        raise HTTPException(404, f"Saved backtest '{backtest_id}' was not found.")
+    await db.delete(row)
+    await db.flush()
+    return {"deleted": backtest_id}
+
+
 @download_router.get("/automation-download/{token}")
 def automation_download(token: str):
     with Redis.from_url(settings.redis_url) as redis:
