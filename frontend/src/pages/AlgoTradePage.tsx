@@ -98,7 +98,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
   const qc = useQueryClient();
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [builderOpen, setBuilderOpen] = useState(true);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const [viewCycle, setViewCycle] = useState<AlgoTradeCycle | null>(null);
@@ -109,11 +109,18 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       if (e.key === "Escape") {
         if (viewCycle) setViewCycle(null);
         else if (selectedAlgo) setSelectedAlgo(null);
+        else if (builderOpen) setBuilderOpen(false);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedAlgo, viewCycle]);
+  }, [selectedAlgo, viewCycle, builderOpen]);
+
+  function openCreateModal() {
+    setEditingId(null);
+    setForm(DEFAULT_FORM);
+    setBuilderOpen(true);
+  }
 
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
@@ -132,6 +139,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       setNotice({ kind: "success", text: `Algo "${saved.name}" saved.` });
       setEditingId(null);
       setForm(DEFAULT_FORM);
+      setBuilderOpen(false);
       invalidate();
     },
     onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not save algo.") }),
@@ -304,10 +312,10 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
           )}
           <button
             type="button"
-            className="secondary pill-btn"
-            onClick={() => setBuilderOpen((v) => !v)}
+            className="pill-btn"
+            onClick={openCreateModal}
           >
-            <Icon name="plus" width="14" height="14" /> {builderOpen ? "Hide Builder" : "New Algo"}
+            <Icon name="plus" width="14" height="14" /> Create Algo
           </button>
           <AiAdvisorControl module="algo_trade" getContext={getAiContext} onOpenKeys={onOpenKeys} />
         </div>
@@ -410,44 +418,61 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         )}
       </section>
 
-      {/* SAVED ALGOS TABLE (CLICK ROW OR DETAILS FOR POPUP) */}
+      {/* SAVED ALGOS TABLE (NO HORIZONTAL SCROLL ON DESKTOP, ICON ACTIONS + TOOLTIPS) */}
       <section className="panel">
         <SectionHeading
           title={`Saved Algos (${algos.length})`}
-          description="Click any algo strategy row (or Details) to open its full P&L statement, equity graph, cycles, and logs."
+          description="Hover any row for full parameters, or click to open its P&L statement, equity graph, cycles, and logs."
+          action={
+            <button type="button" className="secondary" onClick={openCreateModal}>
+              <Icon name="plus" width="14" height="14" /> Create Algo
+            </button>
+          }
         />
         {algosQuery.isPending ? (
           <DataState kind="loading" title="Loading saved algos…" />
         ) : algos.length === 0 ? (
-          <DataState title="No saved algos yet" detail="Create your first BTC sideways ATM straddle algo below." />
+          <DataState
+            title="No saved algos yet"
+            detail="Click Create Algo to configure your first BTC sideways ATM straddle strategy."
+          />
         ) : (
-          <div className="scroll">
+          <div>
             <table>
               <thead>
                 <tr>
-                  <th>Algo Strategy</th>
+                  <th>Strategy</th>
                   <th>Status</th>
                   <th>Window (IST)</th>
-                  <th>Lots · Lev</th>
-                  <th className="num">Cycles · Win %</th>
-                  <th className="num">Algo Net P&amp;L</th>
-                  <th>Last Activity</th>
-                  <th />
+                  <th>Size</th>
+                  <th className="num">Net P&amp;L</th>
+                  <th>Activity</th>
+                  <th className="num">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {algos.map((a) => {
                   const st = a.stats;
+                  const configTooltip = [
+                    `Name: ${a.name}`,
+                    `Mode: ${a.execution_mode.toUpperCase()} · Margin: ${a.margin_mode} · Expiry: ${a.expiry_mode}`,
+                    `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
+                    `Sizing: ${a.lots_per_leg} lots/leg · ${a.leverage ?? 100}x leverage`,
+                    `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
+                    `Hard SL / TP: -$${a.combined_stop_loss_usd} / +$${a.combined_take_profit_usd}`,
+                    `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
+                    `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
+                  ].join("\n");
                   return (
                     <tr
                       key={a.id}
                       className="clickable-row"
                       onClick={() => setSelectedAlgo(a)}
                     >
-                      <td>
+                      <td title={configTooltip}>
                         <strong>{a.name}</strong>
                         <div className="hint" style={{ margin: 0 }}>
-                          {a.execution_mode.toUpperCase()} · {a.margin_mode} · {a.expiry_mode} · {a.sideways_filter_enabled ? `Sideways ≤ ${a.max_spot_move_pct}%` : "No sideways filter"}
+                          {a.execution_mode.toUpperCase()} · {a.margin_mode}
                         </div>
                       </td>
                       <td>
@@ -455,52 +480,73 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                           {a.is_active ? "ACTIVE" : "PAUSED"}
                         </span>
                       </td>
-                      <td>
-                        {a.entry_time_ist} → {a.exit_time_ist}
+                      <td className="mono" title={`Entry ${a.entry_time_ist} IST → Exit ${a.exit_time_ist} IST`}>
+                        {a.entry_time_ist}→{a.exit_time_ist}
                         {a.exit_next_day ? " (+1d)" : ""}
                       </td>
-                      <td>{a.lots_per_leg} · {a.leverage ?? 100}x</td>
-                      <td className="num">
-                        {st ? `${st.total_cycles} (${st.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"})` : "0 (—)"}
+                      <td className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
+                        {a.lots_per_leg} · {a.leverage ?? 100}x
                       </td>
-                      <td className={["num", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}>
+                      <td
+                        className={["num mono", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}
+                        title={`${st?.total_cycles ?? 0} cycles · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
+                      >
                         <strong>{fmtUsd(st?.net_pnl_usd ?? 0, true)}</strong>
                       </td>
-                      <td style={{ maxWidth: "240px" }}>
-                        <div><strong>{a.last_status || "saved"}</strong></div>
-                        <div className="hint" style={{ margin: 0 }}>{a.last_message || "—"}</div>
+                      <td title={a.last_message || a.last_status || "saved"}>
+                        <span className="pill">{a.last_status || "saved"}</span>
                       </td>
-                      <td onClick={(e) => e.stopPropagation()}>
-                        <div className="actions">
-                          <button type="button" className="secondary" onClick={() => setSelectedAlgo(a)}>
-                            Details
+                      <td className="num" onClick={(e) => e.stopPropagation()}>
+                        <div className="actions" style={{ justifyContent: "flex-end", gap: "4px", flexWrap: "nowrap" }}>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="View P&L Statement & Graphs"
+                            aria-label={`View details for ${a.name}`}
+                            onClick={() => setSelectedAlgo(a)}
+                          >
+                            <Icon name="eye" width="15" height="15" />
                           </button>
                           <button
                             type="button"
-                            className={a.is_active ? "secondary" : ""}
+                            className="icon-button"
+                            title={a.is_active ? "Deactivate Algo" : "Activate Algo"}
+                            aria-label={a.is_active ? `Deactivate ${a.name}` : `Activate ${a.name}`}
                             disabled={toggleMut.isPending}
                             onClick={() => toggleMut.mutate(a.id)}
                           >
-                            {a.is_active ? "Deactivate" : "Activate"}
+                            <Icon name={a.is_active ? "pause" : "play"} width="15" height="15" />
                           </button>
                           <button
                             type="button"
-                            className="secondary"
+                            className="icon-button"
+                            title="Check & Evaluate Now"
+                            aria-label={`Evaluate ${a.name} now`}
                             disabled={evalMut.isPending}
                             onClick={() => evalMut.mutate(a.id)}
                           >
-                            Check Now
-                          </button>
-                          <button type="button" className="secondary" onClick={() => startEdit(a)}>
-                            Edit
+                            <Icon name="refresh" width="15" height="15" />
                           </button>
                           <button
                             type="button"
-                            className="danger"
-                            disabled={delMut.isPending}
-                            onClick={() => delMut.mutate(a.id)}
+                            className="icon-button"
+                            title="Edit Algo Strategy"
+                            aria-label={`Edit ${a.name}`}
+                            onClick={() => startEdit(a)}
                           >
-                            Delete
+                            <Icon name="edit" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button loss"
+                            title="Delete Algo Strategy"
+                            aria-label={`Delete ${a.name}`}
+                            disabled={delMut.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Delete algo "${a.name}"?`)) delMut.mutate(a.id);
+                            }}
+                          >
+                            <Icon name="trash" width="15" height="15" />
                           </button>
                         </div>
                       </td>
@@ -513,13 +559,25 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         )}
       </section>
 
-      {/* ALGO BUILDER */}
+      {/* CREATE / EDIT ALGO POP-UP MODAL */}
       {builderOpen && (
-        <section className="panel">
-          <SectionHeading
-            title={editingId != null ? "Edit Algo Strategy" : "Create & Save Algo Strategy"}
-            description="Sells both ATM Call & Put of BTC during sideways windows and protects combined portfolio P&L with a trailing stop-loss."
-          />
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBuilderOpen(false);
+          }}
+        >
+        <section className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
+          <div className="panel-head">
+            <div>
+              <h2 id="algo-builder-title">{editingId != null ? "Edit Algo Strategy" : "Create & Save Algo Strategy"}</h2>
+              <p>Sells both ATM Call &amp; Put of BTC during sideways windows and protects combined portfolio P&amp;L with a trailing stop-loss.</p>
+            </div>
+            <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
+              <Icon name="close" width="18" height="18" />
+            </button>
+          </div>
           <form
             className="form"
             onSubmit={(e: FormEvent) => {
@@ -774,6 +832,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             </div>
           </form>
         </section>
+        </div>
       )}
 
       {/* SAVED ALGO TRADE HISTORY */}

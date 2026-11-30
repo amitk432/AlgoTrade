@@ -38,6 +38,10 @@ const paths = {
   sliders: "M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6",
   zap: "M13 2 3 14h9l-1 8 10-12h-9l1-8Z",
   grid: "M3 3h7v7H3V3Zm11 0h7v7h-7V3ZM3 14h7v7H3v-7Zm11 0h7v7h-7v-7Z",
+  play: "M6 4l14 8-14 8V4Z",
+  pause: "M6 4h4v16H6V4Zm8 0h4v16h-4V4Z",
+  edit: "M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z",
+  trash: "M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14",
 };
 
 export type IconName = keyof typeof paths;
