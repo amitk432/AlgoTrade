@@ -119,12 +119,12 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
         ticker = ticker_by_symbol.get(symbol, {})
         greeks = ticker.get("greeks") or pos.get("greeks") or {}
         entry_px = _num(pos.get("entry_price"))
-        mark_px = _num(pos.get("mark_price") or ticker.get("mark_price") or entry_px)
+        mark_px = _num(ticker.get("mark_price") or pos.get("mark_price") or entry_px)
         contract_type = product.get("contract_type") or ticker.get("contract_type") or "options"
         contract_val = _num(product.get("contract_value") or pos.get("contract_value") or ticker.get("contract_value"), 0.001)
         asset = (product.get("settling_asset") or {}).get("symbol") or "USD"
         raw_upnl = pos.get("unrealized_pnl")
-        if raw_upnl in (None, "") or (size < 0 and _is_option(contract_type, symbol)):
+        if raw_upnl in (None, "") or _is_option(contract_type, symbol):
             unrealized = _to_usd(_mark_pnl(entry_px, mark_px, size, contract_val), asset)
         else:
             unrealized = _to_usd(_num(raw_upnl), asset)
