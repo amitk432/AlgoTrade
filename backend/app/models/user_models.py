@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -35,6 +35,12 @@ class User(Base):
     delta_key_hint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     balance_protection_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     balance_protection_max_loss_usd: Mapped[str] = mapped_column(String(32), default="50", nullable=False)
+    balance_protection_trailing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    balance_protection_trail_activation_usd: Mapped[str] = mapped_column(String(32), default="15", nullable=False)
+    balance_protection_breakeven_profit_usd: Mapped[str] = mapped_column(String(32), default="2", nullable=False)
+    balance_protection_trail_offset_usd: Mapped[str] = mapped_column(String(32), default="10", nullable=False)
+    balance_protection_peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    balance_protection_locked_floor_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     balance_protection_last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     balance_protection_last_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
     nvidia_nim_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -364,28 +364,39 @@ export default function PortfolioPage({
 
     const orders = active.data?.open_orders ?? [];
     const scopedOrders = intradaySymbol ? orders.filter((o) => o.symbol === intradaySymbol) : orders;
-    const stopOrder = scopedOrders.find((o) => o.stop_price != null);
-    const tpOrder = scopedOrders.find((o) => o.reduce_only && o.limit_price != null && o.stop_price == null);
+    const stopOrder = scopedOrders.find((o) => o.stop_price != null && o.stop_order_type !== "take_profit_order");
+    const tpOrder = scopedOrders.find(
+      (o) =>
+        o.stop_order_type === "take_profit_order" ||
+        (o.reduce_only && o.limit_price != null && o.stop_price == null),
+    );
 
     const entryCombinedPts = scopedPos.reduce((sum, p) => sum + p.entry_price, 0);
     const markCombinedPts = scopedPos.reduce((sum, p) => sum + p.mark_price, 0);
-    const lots = scopedPos[0]?.abs_size || user?.default_lot_size || 100;
     const isShort = scopedPos.every((p) => p.side === "short");
     const defaults = profileThresholds(user);
 
     const slVal = Number(defaults.stop_loss.value);
     const slPts = defaults.stop_loss.unit === "percent" ? (entryCombinedPts * slVal) / 100 : slVal;
-    const slUsd = slPts > 0 ? premiumPointsToUsd(slPts, lots) : null;
+    const slUsdRaw = scopedPos.reduce((sum, p) => {
+      const pts = defaults.stop_loss.unit === "percent" ? (p.entry_price * slVal) / 100 : slVal;
+      return sum + (pts > 0 ? premiumPointsToUsd(pts, p.abs_size || user?.default_lot_size || 100) : 0);
+    }, 0);
+    const slUsd = slUsdRaw > 0 ? slUsdRaw : null;
     const slTriggerPts = slPts > 0 ? (isShort ? entryCombinedPts + slPts : Math.max(0, entryCombinedPts - slPts)) : null;
 
     const tpVal = Number(defaults.take_profit.value);
     const tpPts = defaults.take_profit.unit === "percent" ? (entryCombinedPts * tpVal) / 100 : tpVal;
-    const tpUsd = tpPts > 0 ? premiumPointsToUsd(tpPts, lots) : null;
+    const tpUsdRaw = scopedPos.reduce((sum, p) => {
+      const pts = defaults.take_profit.unit === "percent" ? (p.entry_price * tpVal) / 100 : tpVal;
+      return sum + (pts > 0 ? premiumPointsToUsd(pts, p.abs_size || user?.default_lot_size || 100) : 0);
+    }, 0);
+    const tpUsd = tpUsdRaw > 0 ? tpUsdRaw : null;
     const tpTriggerPts = tpPts > 0 ? (isShort ? Math.max(0, entryCombinedPts - tpPts) : entryCombinedPts + tpPts) : null;
 
     return {
       exactSlPrice: stopOrder?.stop_price ?? null,
-      exactTpPrice: tpOrder?.limit_price ?? null,
+      exactTpPrice: tpOrder?.stop_price ?? tpOrder?.limit_price ?? null,
       slUsd,
       slPts,
       slTriggerPts,

@@ -213,6 +213,12 @@ def operator_virtual_profile() -> dict:
         "delta_key_hint": mask_key(creds[0]) if creds else None,
         "balance_protection_enabled": False,
         "balance_protection_max_loss_usd": "50",
+        "balance_protection_trailing_enabled": False,
+        "balance_protection_trail_activation_usd": "15",
+        "balance_protection_breakeven_profit_usd": "2",
+        "balance_protection_trail_offset_usd": "10",
+        "balance_protection_peak_pnl_usd": None,
+        "balance_protection_locked_floor_usd": None,
         "balance_protection_last_triggered_at": None,
         "balance_protection_last_reason": None,
         "nvidia_nim_configured": bool(nim_key),
@@ -247,6 +253,12 @@ def user_summary(user) -> dict | None:
         "delta_key_hint": user.delta_key_hint,
         "balance_protection_enabled": bool(user.balance_protection_enabled and user.delta_key_encrypted),
         "balance_protection_max_loss_usd": user.balance_protection_max_loss_usd or "50",
+        "balance_protection_trailing_enabled": bool(getattr(user, "balance_protection_trailing_enabled", False)),
+        "balance_protection_trail_activation_usd": getattr(user, "balance_protection_trail_activation_usd", None) or "15",
+        "balance_protection_breakeven_profit_usd": getattr(user, "balance_protection_breakeven_profit_usd", None) or "2",
+        "balance_protection_trail_offset_usd": getattr(user, "balance_protection_trail_offset_usd", None) or "10",
+        "balance_protection_peak_pnl_usd": getattr(user, "balance_protection_peak_pnl_usd", None),
+        "balance_protection_locked_floor_usd": getattr(user, "balance_protection_locked_floor_usd", None),
         "balance_protection_last_triggered_at": (
             user.balance_protection_last_triggered_at.isoformat()
             if user.balance_protection_last_triggered_at

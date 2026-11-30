@@ -107,7 +107,11 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
           </span>
           <span className={p.balance_protection_enabled ? "pill pill-gain" : "pill"}>
             {p.balance_protection_enabled
-              ? `Protection -$${p.balance_protection_max_loss_usd || "50"}`
+              ? `Protection -$${p.balance_protection_max_loss_usd || "50"}${
+                  p.balance_protection_trailing_enabled
+                    ? ` · Trail +$${p.balance_protection_trail_activation_usd || "15"}`
+                    : ""
+                }`
               : "Protection Off"}
           </span>
           <button
@@ -225,7 +229,15 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             <dt>Balance Protection</dt>
             <dd>
               {p.balance_protection_enabled ? `-$${p.balance_protection_max_loss_usd || "50"}` : "Off"}
-              <small>{p.delta_configured ? "Delta key ready" : "Add Delta key in Profile"}</small>
+              <small>
+                {p.balance_protection_enabled && p.balance_protection_trailing_enabled
+                  ? p.balance_protection_locked_floor_usd != null
+                    ? `Trailing active · Floor +$${p.balance_protection_locked_floor_usd.toFixed(2)}`
+                    : `Trail at +$${p.balance_protection_trail_activation_usd || "15"} · Lock +$${p.balance_protection_breakeven_profit_usd || "2"}`
+                  : p.delta_configured
+                    ? "Delta key ready"
+                    : "Add Delta key in Profile"}
+              </small>
             </dd>
           </div>
         </dl>

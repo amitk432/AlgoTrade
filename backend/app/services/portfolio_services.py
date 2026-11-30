@@ -120,12 +120,17 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
         greeks = ticker.get("greeks") or pos.get("greeks") or {}
         entry_px = _num(pos.get("entry_price"))
         mark_px = _num(ticker.get("mark_price") or pos.get("mark_price") or entry_px)
+        quotes = ticker.get("quotes") or {}
+        best_bid = _num(quotes.get("best_bid"))
+        best_ask = _num(quotes.get("best_ask"))
+        # Delta Exchange computes option UPNL from realizable exit quote (best_bid for long, best_ask for short).
+        exit_px = (best_bid if best_bid > 0 else mark_px) if size > 0 else (best_ask if best_ask > 0 else mark_px)
         contract_type = product.get("contract_type") or ticker.get("contract_type") or "options"
         contract_val = _num(product.get("contract_value") or pos.get("contract_value") or ticker.get("contract_value"), 0.001)
         asset = (product.get("settling_asset") or {}).get("symbol") or "USD"
         raw_upnl = pos.get("unrealized_pnl")
         if raw_upnl in (None, "") or _is_option(contract_type, symbol):
-            unrealized = _to_usd(_mark_pnl(entry_px, mark_px, size, contract_val), asset)
+            unrealized = _to_usd(_mark_pnl(entry_px, exit_px, size, contract_val), asset)
         else:
             unrealized = _to_usd(_num(raw_upnl), asset)
         exp_date = _parse_symbol_expiry(symbol)
@@ -827,24 +832,72 @@ async def close_all_active_positions(client: DeltaClient, positions: list[dict])
     return closed
 
 
+async def _reset_protection_trail_state(db, account) -> None:
+    if account is None:
+        return
+    if (
+        getattr(account, "balance_protection_peak_pnl_usd", None) is not None
+        or getattr(account, "balance_protection_locked_floor_usd", None) is not None
+    ):
+        account.balance_protection_peak_pnl_usd = None
+        account.balance_protection_locked_floor_usd = None
+        if db is not None:
+            await db.flush()
+
+
 async def evaluate_balance_protection(
     db,
     account,
     positions: list[dict],
     client: DeltaClient | None = None,
 ) -> dict | None:
-    """Close all active positions if enabled, Delta key is active, and combined unrealized loss hits threshold."""
+    """Close all active positions if hard loss limit or portfolio trailing SL / breakeven floor is hit.
+
+    Monitors combined unrealized P&L without modifying any SL/TP orders on Delta Exchange.
+    """
     if account is None or not getattr(account, "balance_protection_enabled", False):
         return None
-    if not getattr(account, "delta_key_encrypted", None) or not positions:
+    if not getattr(account, "delta_key_encrypted", None):
+        return None
+    if not positions:
+        await _reset_protection_trail_state(db, account)
         return None
 
     max_loss = abs(_num(getattr(account, "balance_protection_max_loss_usd", "50"), 50.0))
-    if max_loss <= 0:
-        return None
-
     total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
-    if total_upnl > -max_loss:
+
+    trigger_kind: str | None = None
+    trigger_detail: str = ""
+    if max_loss > 0 and total_upnl <= -max_loss:
+        trigger_kind = "max_loss"
+        trigger_detail = f"combined P&L ${total_upnl:.2f} (limit -${max_loss:.2f})"
+    elif getattr(account, "balance_protection_trailing_enabled", False):
+        activation = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "15"), 15.0))
+        breakeven_profit = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "2"), 2.0))
+        trail_offset = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
+        prev_peak = getattr(account, "balance_protection_peak_pnl_usd", None)
+        prev_floor = getattr(account, "balance_protection_locked_floor_usd", None)
+
+        if (prev_peak is not None and prev_peak >= activation) or total_upnl >= activation:
+            new_peak = round(max(float(prev_peak) if prev_peak is not None else total_upnl, total_upnl), 4)
+            trailing_floor = new_peak - trail_offset
+            new_floor = round(
+                max(breakeven_profit, trailing_floor, float(prev_floor) if prev_floor is not None else breakeven_profit),
+                4,
+            )
+            if total_upnl <= new_floor:
+                trigger_kind = "trailing_sl"
+                trigger_detail = (
+                    f"Trailing SL / Breakeven Lock at combined P&L ${total_upnl:.2f} "
+                    f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f})"
+                )
+            elif prev_peak != new_peak or prev_floor != new_floor:
+                account.balance_protection_peak_pnl_usd = new_peak
+                account.balance_protection_locked_floor_usd = new_floor
+                if db is not None:
+                    await db.flush()
+
+    if trigger_kind is None:
         return None
 
     now_utc = datetime.now(UTC)
@@ -861,17 +914,17 @@ async def evaluate_balance_protection(
         client = DeltaClient(*creds)
 
     closed = await close_all_active_positions(client, positions)
-    reason = (
-        f"Closed {len(closed)}/{len(positions)} active trade(s) at combined P&L "
-        f"${total_upnl:.2f} (limit -${max_loss:.2f})"
-    )
+    reason = f"Closed {len(closed)}/{len(positions)} active trade(s) on {trigger_detail}"
     account.balance_protection_last_triggered_at = now_utc
     account.balance_protection_last_reason = reason[:512]
+    account.balance_protection_peak_pnl_usd = None
+    account.balance_protection_locked_floor_usd = None
     if db is not None:
         await db.flush()
     logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
     return {
         "triggered": True,
+        "trigger_kind": trigger_kind,
         "combined_pnl_usd": total_upnl,
         "max_loss_usd": max_loss,
         "closed_count": len(closed),
@@ -881,7 +934,7 @@ async def evaluate_balance_protection(
 
 
 async def check_account_balance_protection(db, account) -> dict | None:
-    """Lightweight worker check for a single user's active positions against their max loss limit."""
+    """Lightweight worker check for a single user's active positions against their protection & trailing SL limits."""
     if account is None or not account.balance_protection_enabled or not account.delta_key_encrypted:
         return None
     creds = resolve_user_delta_credentials(account)
@@ -891,6 +944,7 @@ async def check_account_balance_protection(db, account) -> dict | None:
     positions_raw = await client.margined_positions()
     has_open = any(_num(p.get("size")) != 0 for p in positions_raw)
     if not has_open:
+        await _reset_protection_trail_state(db, account)
         return None
     tickers = await public_btc_option_tickers()
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
@@ -921,6 +975,7 @@ async def active_trades(account, db=None) -> dict:
                 "symbol": o.get("product_symbol") or product.get("symbol") or "",
                 "side": o.get("side"),
                 "order_type": o.get("order_type"),
+                "stop_order_type": o.get("stop_order_type"),
                 "state": o.get("state"),
                 "size": o.get("size"),
                 "unfilled_size": o.get("unfilled_size"),

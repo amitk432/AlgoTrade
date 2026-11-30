@@ -69,6 +69,17 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_take_profit = payload.default_take_profit.model_dump(mode="json")
     if payload.balance_protection_max_loss_usd is not None:
         account.balance_protection_max_loss_usd = str(payload.balance_protection_max_loss_usd)
+    if payload.balance_protection_trail_activation_usd is not None:
+        account.balance_protection_trail_activation_usd = str(payload.balance_protection_trail_activation_usd)
+    if payload.balance_protection_breakeven_profit_usd is not None:
+        account.balance_protection_breakeven_profit_usd = str(payload.balance_protection_breakeven_profit_usd)
+    if payload.balance_protection_trail_offset_usd is not None:
+        account.balance_protection_trail_offset_usd = str(payload.balance_protection_trail_offset_usd)
+    if payload.balance_protection_trailing_enabled is not None:
+        account.balance_protection_trailing_enabled = payload.balance_protection_trailing_enabled
+        if not payload.balance_protection_trailing_enabled:
+            account.balance_protection_peak_pnl_usd = None
+            account.balance_protection_locked_floor_usd = None
     if payload.balance_protection_enabled is not None:
         if payload.balance_protection_enabled and not account.delta_key_encrypted:
             raise HTTPException(
@@ -76,6 +87,9 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
                 "Add and activate your Delta Exchange India API key before enabling Portfolio Balance Protection.",
             )
         account.balance_protection_enabled = payload.balance_protection_enabled
+        if not payload.balance_protection_enabled:
+            account.balance_protection_peak_pnl_usd = None
+            account.balance_protection_locked_floor_usd = None
     await db.flush()
     return auth_service.user_summary(account)
 

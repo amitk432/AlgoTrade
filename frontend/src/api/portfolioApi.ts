@@ -36,6 +36,7 @@ export interface OpenOrder {
   symbol: string;
   side: "buy" | "sell";
   order_type: string;
+  stop_order_type?: string | null;
   state: string;
   size: number;
   unfilled_size: number;
@@ -197,6 +198,7 @@ export interface HistoricalOrderRow {
   contract_type?: string;
   side: string;
   order_type: string;
+  stop_order_type?: string | null;
   state: string;
   size: number;
   limit_price: number | null;

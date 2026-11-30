@@ -18,6 +18,10 @@ export async function updateProfile(payload: {
   default_take_profit?: PremiumThreshold;
   balance_protection_enabled?: boolean;
   balance_protection_max_loss_usd?: string;
+  balance_protection_trailing_enabled?: boolean;
+  balance_protection_trail_activation_usd?: string;
+  balance_protection_breakeven_profit_usd?: string;
+  balance_protection_trail_offset_usd?: string;
 }): Promise<UserProfile> {
   return (await api.put<UserProfile>("/profile", payload)).data;
 }

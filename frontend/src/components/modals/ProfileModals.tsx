@@ -59,6 +59,10 @@ export function ProfileSettingsModal({
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
+  const [trailingEnabled, setTrailingEnabled] = useState(false);
+  const [trailActivationUsd, setTrailActivationUsd] = useState("15");
+  const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("2");
+  const [trailOffsetUsd, setTrailOffsetUsd] = useState("10");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -81,6 +85,10 @@ export function ProfileSettingsModal({
     setTakeProfit(defaults.take_profit);
     setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
     setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
+    setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
+    setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "15");
+    setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "2");
+    setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "10");
   }, [profile.data]);
 
   useEffect(() => {
@@ -122,12 +130,20 @@ export function ProfileSettingsModal({
       updateProfile({
         balance_protection_enabled: protectionEnabled,
         balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
+        balance_protection_trailing_enabled: trailingEnabled,
+        balance_protection_trail_activation_usd: trailActivationUsd || "15",
+        balance_protection_breakeven_profit_usd: breakevenProfitUsd || "2",
+        balance_protection_trail_offset_usd: trailOffsetUsd || "10",
       }),
     onSuccess: (updated) => {
       setMsg({
         kind: "success",
         text: updated.balance_protection_enabled
-          ? `Portfolio Balance Protection enabled at -$${updated.balance_protection_max_loss_usd} combined loss.`
+          ? `Portfolio Balance Protection enabled at -$${updated.balance_protection_max_loss_usd} combined loss${
+              updated.balance_protection_trailing_enabled
+                ? ` with trailing SL (activates +$${updated.balance_protection_trail_activation_usd}, breakeven +$${updated.balance_protection_breakeven_profit_usd}, trail -$${updated.balance_protection_trail_offset_usd}).`
+                : "."
+            }`
           : "Portfolio Balance Protection disabled.",
       });
       refreshAll();
@@ -373,6 +389,71 @@ export function ProfileSettingsModal({
                     />
                   </label>
                 </div>
+                <div className="fields">
+                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                    <input
+                      type="checkbox"
+                      checked={trailingEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator || !protectionEnabled}
+                      onChange={(e) => setTrailingEnabled(e.target.checked)}
+                      style={{ width: "18px", height: "18px", margin: 0 }}
+                    />
+                    <span>
+                      <strong>Enable Portfolio Trailing Stoploss &amp; Breakeven Lock</strong>
+                      <div className="hint" style={{ margin: 0 }}>
+                        Monitors portfolio P&amp;L without modifying Delta Exchange SL/TP orders. Locks breakeven + profit once activated, then trails peak P&amp;L.
+                      </div>
+                    </span>
+                  </label>
+                </div>
+                {trailingEnabled && (
+                  <div className="fields fields-3">
+                    <label>
+                      Activation Profit (USD)
+                      <input
+                        type="number"
+                        min="0.5"
+                        step="0.5"
+                        required
+                        value={trailActivationUsd}
+                        disabled={isVirtualOperator || !protectionEnabled}
+                        onChange={(e) => setTrailActivationUsd(e.target.value)}
+                        placeholder="15"
+                      />
+                    </label>
+                    <label>
+                      Breakeven Lock Profit (USD)
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        required
+                        value={breakevenProfitUsd}
+                        disabled={isVirtualOperator || !protectionEnabled}
+                        onChange={(e) => setBreakevenProfitUsd(e.target.value)}
+                        placeholder="2"
+                      />
+                    </label>
+                    <label>
+                      Trailing Offset from Peak (USD)
+                      <input
+                        type="number"
+                        min="0.5"
+                        step="0.5"
+                        required
+                        value={trailOffsetUsd}
+                        disabled={isVirtualOperator || !protectionEnabled}
+                        onChange={(e) => setTrailOffsetUsd(e.target.value)}
+                        placeholder="10"
+                      />
+                    </label>
+                  </div>
+                )}
+                {protectionEnabled && trailingEnabled && p?.balance_protection_locked_floor_usd != null && (
+                  <Notice kind="info">
+                    Trailing Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
+                  </Notice>
+                )}
                 {p?.balance_protection_last_triggered_at && (
                   <Notice kind="info">
                     Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
