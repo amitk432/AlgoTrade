@@ -184,9 +184,6 @@ export default function App() {
         <main className="page">
           <AuthPage onAuthenticated={refreshAuth} />
         </main>
-        <footer className="app-footer">
-          Made with ❤️ by <strong>AmiT</strong> under guidance of <strong>Sandeep</strong>
-        </footer>
       </>
     );
   }
@@ -352,10 +349,6 @@ export default function App() {
           </Routes>
         </Suspense>
       </main>
-
-      <footer className="app-footer">
-        Made with ❤️ by <strong>AmiT</strong> under guidance of <strong>Sandeep</strong>
-      </footer>
 
       {profileModal && (
         <ProfileSettingsModal
