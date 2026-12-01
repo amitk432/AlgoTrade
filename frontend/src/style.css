@@ -2371,7 +2371,7 @@ td.reasons b {
 
 /* Trading terminal additions: profile dropdown, modal sizing, portfolio toolbar & ledger */
 .modal-wide {
-  width: min(100%, 48rem);
+  width: min(100%, 54rem);
 }
 
 .modal-xl {
@@ -2380,11 +2380,15 @@ td.reasons b {
 
 .modal-head {
   display: flex;
-  align-items: start;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--s4);
   padding-bottom: var(--s3);
   border-bottom: 1px solid var(--border);
+}
+
+.modal-head .icon-button {
+  flex: none;
 }
 
 .ai-two-col {
@@ -2419,7 +2423,23 @@ td.reasons b {
 .algo-form-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s3) var(--s4);
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+
+.input-unit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.input-unit-row input {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.input-unit-row .cselect {
+  flex: 0 0 auto;
 }
 
 @media (max-width: 64rem) {

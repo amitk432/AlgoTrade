@@ -573,7 +573,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
           }}
         >
         <section className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
-          <div className="panel-head">
+          <header className="modal-head">
             <div>
               <h2 id="algo-builder-title">{editingId != null ? "Edit Algo Strategy" : "Create & Save Algo Strategy"}</h2>
               <p>Sells both ATM Call &amp; Put of BTC during sideways windows and protects combined portfolio P&amp;L with a trailing stop-loss.</p>
@@ -581,7 +581,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
               <Icon name="close" width="18" height="18" />
             </button>
-          </div>
+          </header>
           <form
             className="form"
             onSubmit={(e: FormEvent) => {
@@ -751,7 +751,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <div className="algo-form-grid">
                 <label>
                   Combined Hard Stop Loss
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                  <div className="input-unit-row">
                     <input
                       type="number"
                       min="1"
@@ -782,7 +782,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                 </label>
                 <label>
                   Combined Take Profit
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                  <div className="input-unit-row">
                     <input
                       type="number"
                       min="1"
