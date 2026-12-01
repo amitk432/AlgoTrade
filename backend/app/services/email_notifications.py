@@ -671,8 +671,8 @@ async def send_account_digest_email(
                         "name": a.name,
                         "mode": a.execution_mode,
                         "entry_exit_ist": f"{a.entry_time_ist} → {a.exit_time_ist} IST" + (" (+1d)" if a.exit_next_day else ""),
-                        "stop_loss": f"{a.stop_loss_value} ({a.stop_loss_unit})",
-                        "take_profit": f"{a.take_profit_value} ({a.take_profit_unit})",
+                        "stop_loss": f"{a.combined_stop_loss_usd} ({a.combined_sl_unit})",
+                        "take_profit": f"{a.combined_take_profit_usd} ({a.combined_tp_unit})",
                         "breakeven": (
                             f"Active (activate +${a.move_sl_to_breakeven_usd:.2f}, buffer +${a.breakeven_buffer_usd:.2f})"
                             if getattr(a, "breakeven_enabled", False)
