@@ -302,7 +302,8 @@ async def test_smtp_config(account: Account):
         account.smtp_enabled = was_enabled
     if not sent:
         raise HTTPException(400, "SMTP configuration is incomplete.")
-    return {"status": "sent", "to": account.smtp_to or account.email}
+    recipient = account.smtp_to or account.email
+    return {"status": "sent", "to": recipient, "recipient": recipient}
 
 
 @router.delete("/smtp")

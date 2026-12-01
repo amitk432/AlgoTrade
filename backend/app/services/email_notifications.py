@@ -11,7 +11,6 @@ from typing import Any
 
 from cryptography.fernet import InvalidToken
 
-from app.core.config import settings
 from app.services.delta_credentials import decrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -36,16 +35,16 @@ _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
 
 
 def resolve_user_smtp(account) -> dict[str, Any] | None:
-    """Return decrypted SMTP config for an account if enabled & configured."""
+    """Return decrypted user-specific SMTP config for an account if enabled & configured."""
     if account is None:
         return None
     if not getattr(account, "smtp_enabled", False):
         return None
-    host = (getattr(account, "smtp_host", None) or settings.smtp_host or "").strip()
+    host = (getattr(account, "smtp_host", None) or "").strip()
     if not host:
         return None
-    port = int(getattr(account, "smtp_port", None) or settings.smtp_port or 587)
-    user = (getattr(account, "smtp_user", None) or settings.smtp_user or "").strip()
+    port = int(getattr(account, "smtp_port", None) or 587)
+    user = (getattr(account, "smtp_user", None) or "").strip()
     pw_enc = getattr(account, "smtp_password_encrypted", None)
     password = ""
     if pw_enc:
@@ -54,9 +53,7 @@ def resolve_user_smtp(account) -> dict[str, Any] | None:
         except (InvalidToken, ValueError):
             logger.warning("Could not decrypt SMTP password for user_id=%s", getattr(account, "id", None))
             return None
-    elif settings.smtp_password:
-        password = settings.smtp_password.get_secret_value()
-    from_addr = (getattr(account, "smtp_from", None) or settings.smtp_from or user).strip()
+    from_addr = (getattr(account, "smtp_from", None) or user).strip()
     to_addr = (getattr(account, "smtp_to", None) or getattr(account, "email", None) or "").strip()
     if not to_addr:
         return None
