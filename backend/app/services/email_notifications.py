@@ -15,7 +15,11 @@ from fastapi import HTTPException
 
 from app.integrations.delta_exchange.client import public_btc_spot
 from app.services.delta_credentials import decrypt_secret
-from app.services.nvidia_nim import call_nim_with_fallback, resolve_user_nim_credentials
+from app.services.nvidia_nim import (
+    call_nim_with_fallback,
+    load_operator_nim,
+    resolve_user_nim_credentials,
+)
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -399,6 +403,7 @@ def build_action_email(
               <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
                 <strong>Current BTC Price Analysis:</strong> {html.escape(str(ai.get("btc_price_analysis", "")))}
               </div>
+              {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Active Trade Trajectory &amp; AI Prediction:</strong> {html.escape(str(ai.get("trade_prediction", "")))}</div>' if ai.get("trade_prediction") else ""}
               <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
                 <strong>Position &amp; Risk Assessment:</strong> {html.escape(str(ai.get("position_assessment", "")))}
               </div>
@@ -641,6 +646,49 @@ async def send_account_digest_email(
     today_detail = await _fetch_day(today_ist)
     yesterday_detail = await _fetch_day(yesterday_ist)
 
+    # Fetch active algo strategies for SL / TP / Breakeven / Trailing / Exit context
+    active_algos_info: list[dict[str, Any]] = []
+    if db is not None:
+        try:
+            from sqlalchemy import select
+
+            from app.models.algo_models import AlgoStrategy
+
+            owner_key = portfolio_services.owner_key_for(account)
+            algos = list(
+                (
+                    await db.scalars(
+                        select(AlgoStrategy).where(
+                            AlgoStrategy.owner_key == owner_key,
+                            AlgoStrategy.is_active.is_(True),
+                        )
+                    )
+                ).all()
+            )
+            for a in algos:
+                active_algos_info.append(
+                    {
+                        "name": a.name,
+                        "mode": a.execution_mode,
+                        "entry_exit_ist": f"{a.entry_time_ist} → {a.exit_time_ist} IST" + (" (+1d)" if a.exit_next_day else ""),
+                        "stop_loss": f"{a.stop_loss_value} ({a.stop_loss_unit})",
+                        "take_profit": f"{a.take_profit_value} ({a.take_profit_unit})",
+                        "breakeven": (
+                            f"Active (activate +${a.move_sl_to_breakeven_usd:.2f}, buffer +${a.breakeven_buffer_usd:.2f})"
+                            if getattr(a, "breakeven_enabled", False)
+                            else "Disabled"
+                        ),
+                        "trailing_sl": (
+                            f"Active (activate +${a.trailing_sl_activate_usd:.2f}, offset ${a.trailing_sl_offset_usd:.2f})"
+                            if a.trailing_sl_enabled
+                            else "Disabled"
+                        ),
+                        "floor_pnl_usd": a.trailing_floor_pnl_usd,
+                    }
+                )
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            logger.debug("Digest active algos fetch skipped: %s", exc)
+
     def _day_stats(detail: dict[str, Any]) -> dict[str, Any]:
         return {
             "net_pnl_usd": float(detail.get("net_pnl_usd") or detail.get("net_realized_pnl_usd") or 0.0),
@@ -655,6 +703,8 @@ async def send_account_digest_email(
     y_stats = _day_stats(yesterday_detail)
 
     api_key, _ = resolve_user_nim_credentials(account) if account is not None else (None, "")
+    if not api_key:
+        api_key, _ = load_operator_nim()
     ai_analysis: dict[str, Any] | None = None
     if api_key:
         pos_compact = [
@@ -679,23 +729,30 @@ async def send_account_digest_email(
             "current_day": t_stats,
             "past_day_ist": str(yesterday_ist),
             "past_day": y_stats,
-            "protection": {
-                "enabled": bool(getattr(account, "balance_protection_enabled", False)),
+            "portfolio_protection": {
+                "hard_sl_enabled": bool(getattr(account, "balance_protection_enabled", False)),
                 "max_loss_usd": getattr(account, "balance_protection_max_loss_usd", "50"),
                 "breakeven_enabled": bool(getattr(account, "balance_protection_breakeven_enabled", False)),
+                "breakeven_activate_usd": getattr(account, "balance_protection_breakeven_activation_usd", "10"),
+                "breakeven_buffer_usd": getattr(account, "balance_protection_breakeven_profit_usd", "1"),
                 "trailing_enabled": bool(getattr(account, "balance_protection_trailing_enabled", False)),
+                "trail_activate_usd": getattr(account, "balance_protection_trail_activation_usd", "20"),
+                "trail_offset_usd": getattr(account, "balance_protection_trail_offset_usd", "10"),
                 "locked_floor_usd": getattr(account, "balance_protection_locked_floor_usd", None),
+                "peak_pnl_usd": getattr(account, "balance_protection_peak_pnl_usd", None),
             },
+            "active_algos_rules": active_algos_info,
         }
         messages = [
             {
                 "role": "system",
                 "content": (
                     "You are a senior institutional BTC options & portfolio strategist for Delta Exchange India. "
-                    "Analyze the account's active trades, current day vs past day performance, and BTC spot price. "
+                    "Analyze the account's active trades, implemented SL/BE/Trailing/TP rules, current day vs past day performance, and BTC spot price. "
                     "Return ONLY valid JSON with keys: "
                     '"btc_price_analysis" (2-3 sentences on current BTC price & volatility/strike risk), '
-                    '"position_assessment" (3-4 sentences covering active trades, current day vs past day P&L/fees comparison, and wallet health), '
+                    '"trade_prediction" (2-3 sentences predicting how the active trades can proceed from here — theta decay vs breakout risk, strike boundaries, and likelihood of hitting TP vs Trailing SL/Breakeven), '
+                    '"position_assessment" (2-3 sentences covering active trades, current day vs past day P&L/fees comparison, and wallet health), '
                     '"next_steps" (array of 4 concise, actionable bullet strings).'
                 ),
             },
@@ -708,33 +765,47 @@ async def send_account_digest_email(
                     primary_model=_NEMOTRON_ULTRA_MODEL,
                     messages=messages,
                     temperature=0.2,
-                    max_tokens=700,
+                    max_tokens=800,
                     require_json=True,
                 ),
-                timeout=28.0,
+                timeout=30.0,
             )
             btc_a = str(parsed.get("btc_price_analysis") or "").strip()
+            pred_a = str(parsed.get("trade_prediction") or "").strip()
             pos_a = str(parsed.get("position_assessment") or "").strip()
-            steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
+            raw_steps = parsed.get("next_steps")
+            if isinstance(raw_steps, str):
+                steps = [s.strip("-• \t") for s in raw_steps.splitlines() if s.strip()]
+            else:
+                steps = [str(s).strip() for s in (raw_steps or []) if str(s).strip()]
             if btc_a and pos_a and steps:
                 ai_analysis = {
                     "source": f"NVIDIA NIM ({used_model})",
                     "btc_price_analysis": btc_a,
+                    "trade_prediction": pred_a,
                     "position_assessment": pos_a,
                     "next_steps": steps[:5],
                 }
             else:
                 logger.warning("Digest NIM parsed JSON missing keys from %s: %s", used_model, list(parsed.keys()))
         except (httpx.HTTPError, HTTPException, TimeoutError, ValueError, TypeError, KeyError) as exc:
-            logger.warning("Digest AI analysis fallback used: %s", exc)
+            logger.warning("Digest AI analysis fallback used (%s): %s", type(exc).__name__, exc)
 
     if ai_analysis is None:
+        pred_fallback = (
+            f"With {len(positions)} open position(s) at {_fmt_money(open_upnl, signed=True)} and BTC spot around "
+            f"{'$' + f'{spot_usd:,.2f}' if spot_usd else 'current levels'}, continued range-bound consolidation allows theta decay "
+            "to expand profits toward TP/Trailing SL, whereas a sharp >1% directional move will test your Breakeven/Hard SL floor."
+            if positions
+            else "No active positions are currently open; waiting for the next scheduled entry window."
+        )
         ai_analysis = {
             "source": "Quantitative Account Engine",
             "btc_price_analysis": (
                 f"BTC spot is at ${spot_usd:,.2f}. " if spot_usd else "BTC spot is updating. "
             )
             + "Monitor ±1% intraday moves around active option strikes for gamma expansion.",
+            "trade_prediction": pred_fallback,
             "position_assessment": (
                 f"Wallet Balance is ${wallet_usd:,.2f} (Available ${avail_usd:,.2f}) with {len(positions)} active position(s) "
                 f"at {_fmt_money(open_upnl, signed=True)} unrealized P&L. "
@@ -748,9 +819,41 @@ async def send_account_digest_email(
             ],
         }
 
+    prot_sl = (
+        f"Active · Auto-close at -${getattr(account, 'balance_protection_max_loss_usd', '50')}"
+        if getattr(account, "balance_protection_enabled", False)
+        else "Disabled"
+    )
+    prot_be = (
+        f"Active · Activate at +${getattr(account, 'balance_protection_breakeven_activation_usd', '10')} · "
+        f"Locked Profit Buffer +${getattr(account, 'balance_protection_breakeven_profit_usd', '1')}"
+        if getattr(account, "balance_protection_breakeven_enabled", False)
+        else "Disabled"
+    )
+    prot_trail = (
+        f"Active · Activate at +${getattr(account, 'balance_protection_trail_activation_usd', '20')} · "
+        f"Offset ${getattr(account, 'balance_protection_trail_offset_usd', '10')}"
+        + (
+            f" · Current Floor +${account.balance_protection_locked_floor_usd:.2f}"
+            if getattr(account, "balance_protection_locked_floor_usd", None) is not None
+            else ""
+        )
+        if getattr(account, "balance_protection_trailing_enabled", False)
+        else "Disabled"
+    )
+    if active_algos_info:
+        tp_summary = " | ".join(f"{a['name']}: TP {a['take_profit']} · SL {a['stop_loss']} ({a['entry_exit_ist']})" for a in active_algos_info)
+    else:
+        def_tp = getattr(account, "default_take_profit_usd", None)
+        tp_summary = f"Default Target: {def_tp}% / USD (no active algo cycle; Portfolio TP not capped)" if def_tp else "Managed manually / via Algo"
+
     details = {
         "Wallet Balance": f"${wallet_usd:,.2f} (Available ${avail_usd:,.2f})",
         "Active Positions": f"{len(positions)} open ({_fmt_money(open_upnl, signed=True)} unrealized)",
+        "Hard Stop Loss (Portfolio)": prot_sl,
+        "Breakeven Stop Loss": prot_be,
+        "Trailing Stop Loss": prot_trail,
+        "Take Profit (TP) & Algo Rules": tp_summary,
         f"Current Day ({today_ist})": (
             f"Net {_fmt_money(t_stats['net_pnl_usd'], signed=True)} · Gross {_fmt_money(t_stats['gross_pnl_usd'], signed=True)} "
             f"· Fees ${t_stats['fees_usd']:.2f} · {t_stats['trades_count']} trades ({t_stats['wins']}W/{t_stats['losses']}L)"
