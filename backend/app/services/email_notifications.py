@@ -1,4 +1,4 @@
-"""Rich HTML trading & risk-action email notifications using per-user SMTP settings."""
+"""Rich full-width HTML trading & risk-action email notifications with AI analysis."""
 from __future__ import annotations
 
 import asyncio
@@ -9,9 +9,13 @@ from datetime import UTC, datetime, timedelta, timezone
 from email.message import EmailMessage
 from typing import Any
 
+import httpx
 from cryptography.fernet import InvalidToken
+from fastapi import HTTPException
 
+from app.integrations.delta_exchange.client import public_btc_spot
 from app.services.delta_credentials import decrypt_secret
+from app.services.nvidia_nim import call_nim_with_fallback, resolve_user_nim_credentials
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -19,13 +23,13 @@ IST = timezone(timedelta(hours=5, minutes=30), "IST")
 _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
     "TRADE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
     "STRADDLE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
-    "STOP LOSS HIT": ("#dc2626", "#fee2e2", "#b91c1c"),
     "TAKE PROFIT HIT": ("#10b981", "#d1fae5", "#047857"),
-    "BREAKEVEN LOCKED": ("#0d9488", "#ccfbf1", "#0f766e"),
-    "BREAKEVEN SL HIT": ("#f59e0b", "#fef3c7", "#b45309"),
+    "BREAKEVEN LOCKED": ("#0ea5e9", "#e0f2fe", "#0369a1"),
     "TRAILING SL ACTIVE": ("#6366f1", "#e0e7ff", "#4338ca"),
+    "STOP LOSS HIT": ("#ef4444", "#fee2e2", "#b91c1c"),
+    "BREAKEVEN SL HIT": ("#f59e0b", "#fef3c7", "#b45309"),
     "TRAILING SL HIT": ("#f59e0b", "#fef3c7", "#b45309"),
-    "BALANCE PROTECTION": ("#dc2626", "#fee2e2", "#b91c1c"),
+    "BALANCE PROTECTION": ("#ef4444", "#fee2e2", "#b91c1c"),
     "POSITION CLOSED": ("#475569", "#f1f5f9", "#334155"),
     "SCHEDULED EXIT": ("#475569", "#f1f5f9", "#334155"),
     "ALGO ERROR": ("#dc2626", "#fee2e2", "#b91c1c"),
@@ -78,6 +82,167 @@ def _fmt_money(val: float | None, *, signed: bool = False) -> str:
     return f"${val:,.2f}"
 
 
+def _fallback_ai_analysis(
+    *,
+    event_type: str,
+    title: str,
+    pnl_usd: float | None,
+    fees_usd: float | None,
+    floor_pnl_usd: float | None,
+    spot_usd: float | None,
+    positions: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    spot_txt = f"${spot_usd:,.2f}" if spot_usd else "unavailable"
+    net_after_fees = (pnl_usd - fees_usd) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
+    btc_analysis = (
+        f"BTC spot is trading around {spot_txt}. "
+        "For short-straddle / sideways option positions, monitor ±0.8% to ±1.2% intraday spot expansion from ATM strike as the key gamma-risk threshold."
+    )
+    if floor_pnl_usd is not None and pnl_usd is not None:
+        pos_assessment = (
+            f"Event '{title}' locked a protective floor at {_fmt_money(floor_pnl_usd, signed=True)} "
+            f"(Current P&L: {_fmt_money(pnl_usd, signed=True)}"
+            f"{f', Est. Round-Trip Fees: {_fmt_money(fees_usd)}' if fees_usd is not None else ''}"
+            f"{f', Net After Fees: {_fmt_money(net_after_fees, signed=True)}' if net_after_fees is not None else ''})."
+        )
+    elif pnl_usd is not None:
+        pos_assessment = (
+            f"{event_type} recorded at {_fmt_money(pnl_usd, signed=True)}"
+            f"{f' across {len(positions)} active position(s)' if positions else ''}."
+        )
+    else:
+        pos_assessment = f"{event_type} executed cleanly and logged to your Delta Research audit trail."
+
+    ev_upper = event_type.upper()
+    if "STOP LOSS" in ev_upper or "PROTECTION" in ev_upper:
+        steps = [
+            "Review BTC 15m/1h directional trend before re-entering a sideways straddle.",
+            "Verify remaining wallet margin and confirm no orphan reduce-only orders remain on Delta Exchange.",
+            "Keep Balance Protection active and wait for volatility contraction before starting the next cycle.",
+        ]
+    elif "BREAKEVEN" in ev_upper or "TRAILING" in ev_upper:
+        steps = [
+            f"Hold positions while P&L stays above the locked floor ({_fmt_money(floor_pnl_usd, signed=True)}); Delta Research monitors every 10s.",
+            "Avoid manual early exit unless BTC breaks strongly beyond your short option strikes.",
+            "Let Trailing SL ratchet upward automatically as theta decay accelerates.",
+        ]
+    elif "EXECUTED" in ev_upper:
+        steps = [
+            "Confirm both Call and Put legs are hedged and Portfolio Balance Protection is active.",
+            "Monitor BTC spot distance from the ATM strike over the next 30–60 minutes.",
+            "Let Breakeven Lock and Trailing SL manage downside automatically once profit targets are hit.",
+        ]
+    else:
+        steps = [
+            "Verify updated wallet balance and realized P&L in Portfolio Overview.",
+            "Review trade execution fees and slippage in Trade History.",
+            "Prepare parameters for the next scheduled IST trading window.",
+        ]
+    return {
+        "source": "Quantitative Risk Engine",
+        "btc_price_analysis": btc_analysis,
+        "position_assessment": pos_assessment,
+        "next_steps": steps,
+    }
+
+
+async def _generate_email_ai_analysis(
+    account,
+    *,
+    event_type: str,
+    title: str,
+    subtitle: str,
+    mode: str,
+    pnl_usd: float | None,
+    fees_usd: float | None,
+    peak_pnl_usd: float | None,
+    floor_pnl_usd: float | None,
+    spot_usd: float | None,
+    details: dict[str, Any] | None,
+    positions: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    api_key, model = resolve_user_nim_credentials(account) if account is not None else (None, "")
+    if not api_key:
+        return _fallback_ai_analysis(
+            event_type=event_type,
+            title=title,
+            pnl_usd=pnl_usd,
+            fees_usd=fees_usd,
+            floor_pnl_usd=floor_pnl_usd,
+            spot_usd=spot_usd,
+            positions=positions,
+        )
+    pos_summary = [
+        {
+            "symbol": p.get("symbol"),
+            "size": p.get("size"),
+            "entry": p.get("entry_price"),
+            "mark": p.get("mark_price"),
+            "upnl": p.get("unrealized_pnl_usd"),
+        }
+        for p in (positions or [])[:6]
+    ]
+    prompt_ctx = {
+        "event_type": event_type,
+        "title": title,
+        "subtitle": subtitle,
+        "mode": mode,
+        "btc_spot_usd": spot_usd,
+        "combined_pnl_usd": pnl_usd,
+        "est_roundtrip_fees_usd": fees_usd,
+        "peak_pnl_usd": peak_pnl_usd,
+        "locked_floor_usd": floor_pnl_usd,
+        "details": details or {},
+        "positions": pos_summary,
+    }
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an institutional BTC options & portfolio risk analyst for Delta Exchange India. "
+                "Return ONLY valid JSON with keys: "
+                '"btc_price_analysis" (2 concise sentences on current BTC spot price & volatility/strike risk), '
+                '"position_assessment" (2 concise sentences interpreting this trade/risk event, fees, and floor), '
+                '"next_steps" (array of 3 short actionable bullet strings).'
+            ),
+        },
+        {"role": "user", "content": f"Analyze this live trading alert and provide BTC analysis and next steps:\n{prompt_ctx}"},
+    ]
+    try:
+        _, parsed, used_model, _ = await asyncio.wait_for(
+            call_nim_with_fallback(
+                api_key=api_key,
+                primary_model=model,
+                messages=messages,
+                temperature=0.2,
+                max_tokens=500,
+                require_json=True,
+            ),
+            timeout=9.0,
+        )
+        btc_a = str(parsed.get("btc_price_analysis") or "").strip()
+        pos_a = str(parsed.get("position_assessment") or "").strip()
+        steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
+        if btc_a and pos_a and steps:
+            return {
+                "source": f"NVIDIA NIM ({used_model})",
+                "btc_price_analysis": btc_a,
+                "position_assessment": pos_a,
+                "next_steps": steps[:4],
+            }
+    except (httpx.HTTPError, HTTPException, TimeoutError, ValueError, TypeError, KeyError) as exc:
+        logger.debug("Email AI analysis fallback used: %s", exc)
+    return _fallback_ai_analysis(
+        event_type=event_type,
+        title=title,
+        pnl_usd=pnl_usd,
+        fees_usd=fees_usd,
+        floor_pnl_usd=floor_pnl_usd,
+        spot_usd=spot_usd,
+        positions=positions,
+    )
+
+
 def build_action_email(
     *,
     event_type: str,
@@ -90,15 +255,28 @@ def build_action_email(
     floor_pnl_usd: float | None = None,
     spot_usd: float | None = None,
     details: dict[str, Any] | None = None,
+    positions: list[dict[str, Any]] | None = None,
+    ai_analysis: dict[str, Any] | None = None,
     account_name: str = "Trader",
 ) -> tuple[str, str, str]:
-    """Build (subject, plain_text, rich_html) for a trading/risk event."""
+    """Build (subject, plain_text, full_width_rich_html) for a trading/risk event."""
     now_ist = datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
     accent, pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
     pnl_color = "#10b981" if (pnl_usd or 0) > 0 else ("#ef4444" if (pnl_usd or 0) < 0 else "#64748b")
+    net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None
     subject = f"[Delta Research · {mode.upper()}] {event_type}: {title}"
 
     rows = details or {}
+    ai = ai_analysis or _fallback_ai_analysis(
+        event_type=event_type,
+        title=title,
+        pnl_usd=pnl_usd,
+        fees_usd=fees_usd,
+        floor_pnl_usd=floor_pnl_usd,
+        spot_usd=spot_usd,
+        positions=positions,
+    )
+
     text_lines = [
         f"Delta Research — {event_type} ({mode.upper()})",
         f"Time: {now_ist}",
@@ -108,9 +286,11 @@ def build_action_email(
         "",
     ]
     if pnl_usd is not None:
-        text_lines.append(f"P&L: {_fmt_money(pnl_usd, signed=True)}")
+        text_lines.append(f"Combined P&L: {_fmt_money(pnl_usd, signed=True)}")
     if fees_usd is not None:
-        text_lines.append(f"Est. Fees: {_fmt_money(fees_usd)}")
+        text_lines.append(f"Est. Round-Trip Fees: {_fmt_money(fees_usd)}")
+    if net_after_fees is not None:
+        text_lines.append(f"Net P&L After Fees: {_fmt_money(net_after_fees, signed=True)}")
     if peak_pnl_usd is not None:
         text_lines.append(f"Peak P&L: {_fmt_money(peak_pnl_usd, signed=True)}")
     if floor_pnl_usd is not None:
@@ -119,15 +299,22 @@ def build_action_email(
         text_lines.append(f"BTC Spot: ${spot_usd:,.2f}")
     for k, v in rows.items():
         text_lines.append(f"{k}: {v}")
+    text_lines.extend([
+        "",
+        f"AI & Market Analysis ({ai.get('source', 'Risk Engine')}):",
+        f"- BTC Price Analysis: {ai.get('btc_price_analysis', '')}",
+        f"- Position Assessment: {ai.get('position_assessment', '')}",
+        "- Next Steps:",
+        *[f"  * {step}" for step in (ai.get("next_steps") or [])],
+    ])
     plain = "\n".join(text_lines)
 
-    # Visual progress bar graphic (normalized -50..+50 or dynamic range)
     bar_html = ""
     if pnl_usd is not None:
         pct = max(4, min(96, int(50 + max(-50.0, min(50.0, pnl_usd)))))
         bar_html = f"""
         <tr><td style="padding:14px 24px 6px 24px;">
-          <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:6px;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:6px;">
             P&amp;L &amp; Risk Position Gauge
           </div>
           <table width="100%" cellpadding="0" cellspacing="0" style="background:#e2e8f0;border-radius:999px;height:10px;overflow:hidden;">
@@ -142,49 +329,133 @@ def build_action_email(
     detail_rows_html = "".join(
         f"""
         <tr>
-          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:13px;width:38%;">{html.escape(str(k))}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:600;">{html.escape(str(v))}</td>
+          <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:13px;width:30%;">{html.escape(str(k))}</td>
+          <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:600;">{html.escape(str(v))}</td>
         </tr>
         """
         for k, v in rows.items()
     )
 
+    positions_html = ""
+    if positions:
+        pos_rows = []
+        for p in positions:
+            sym = html.escape(str(p.get("symbol") or "—"))
+            sz = float(p.get("size") or 0)
+            side = "LONG" if sz > 0 else ("SHORT" if sz < 0 else "FLAT")
+            side_col = "#047857" if sz > 0 else "#b91c1c"
+            entry_px = p.get("entry_price")
+            mark_px = p.get("mark_price")
+            upnl = p.get("unrealized_pnl_usd")
+            upnl_val = float(upnl) if upnl is not None else 0.0
+            upnl_col = "#10b981" if upnl_val > 0 else ("#ef4444" if upnl_val < 0 else "#64748b")
+            pos_rows.append(
+                f"""
+                <tr>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:600;color:#0f172a;">{sym}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;color:{side_col};">{side}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;">{abs(sz):g}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#475569;">{"$" + f"{float(entry_px):,.2f}" if entry_px else "—"}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#475569;">{"$" + f"{float(mark_px):,.2f}" if mark_px else "—"}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:{upnl_col};text-align:right;">{_fmt_money(upnl_val, signed=True)}</td>
+                </tr>
+                """
+            )
+        positions_html = f"""
+        <tr>
+          <td style="padding:10px 24px 6px 24px;">
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">
+              Active / Affected Positions ({len(positions)})
+            </div>
+            <table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;">
+              <tr style="background:#f8fafc;">
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Contract</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Side</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Lots</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Entry</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Mark</th>
+                <th align="right" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Unrealized P&amp;L</th>
+              </tr>
+              {"".join(pos_rows)}
+            </table>
+          </td>
+        </tr>
+        """
+
+    next_steps_html = "".join(
+        f'<li style="margin:4px 0;color:#1e293b;font-size:13px;line-height:1.5;">{html.escape(str(step))}</li>'
+        for step in (ai.get("next_steps") or [])
+    )
+    ai_html = f"""
+    <tr>
+      <td style="padding:12px 24px 18px 24px;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:10px;">
+          <tr>
+            <td style="padding:14px 18px;">
+              <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;margin-bottom:8px;">
+                AI Market &amp; Risk Analysis · {html.escape(str(ai.get("source", "Risk Engine")))}
+              </div>
+              <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
+                <strong>Current BTC Price Analysis:</strong> {html.escape(str(ai.get("btc_price_analysis", "")))}
+              </div>
+              <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
+                <strong>Position &amp; Risk Assessment:</strong> {html.escape(str(ai.get("position_assessment", "")))}
+              </div>
+              <div style="font-size:13px;font-weight:700;color:#0f172a;margin-top:6px;">Recommended Next Steps:</div>
+              <ul style="margin:6px 0 0 18px;padding:0;">
+                {next_steps_html}
+              </ul>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    """
+
     kpi_cards = f"""
-    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:8px 0;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;border-spacing:10px 0;">
       <tr>
-        <td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
           <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Combined P&amp;L</div>
           <div style="font-size:18px;font-weight:700;color:{pnl_color};margin-top:4px;">{_fmt_money(pnl_usd, signed=True)}</div>
         </td>
-        <td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
           <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Locked Floor</div>
           <div style="font-size:18px;font-weight:700;color:#0f172a;margin-top:4px;">{_fmt_money(floor_pnl_usd, signed=True)}</div>
         </td>
-        <td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
           <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Peak P&amp;L</div>
           <div style="font-size:18px;font-weight:700;color:#10b981;margin-top:4px;">{_fmt_money(peak_pnl_usd, signed=True)}</div>
         </td>
-        <td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+          <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Est. Fees</div>
+          <div style="font-size:18px;font-weight:700;color:#475569;margin-top:4px;">{_fmt_money(fees_usd)}</div>
+        </td>
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
+          <div style="font-size:11px;color:#64748b;text-transform:uppercase;">Net After Fees</div>
+          <div style="font-size:18px;font-weight:700;color:{pnl_color};margin-top:4px;">{_fmt_money(net_after_fees, signed=True)}</div>
+        </td>
+        <td width="16.6%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;">
           <div style="font-size:11px;color:#64748b;text-transform:uppercase;">BTC Spot</div>
-          <div style="font-size:18px;font-weight:700;color:#0f172a;margin-top:4px;">{"$" + f"{spot_usd:,.0f}" if spot_usd else "—"}</div>
+          <div style="font-size:18px;font-weight:700;color:#0f172a;margin-top:4px;">{"$" + f"{spot_usd:,.2f}" if spot_usd else "—"}</div>
         </td>
       </tr>
     </table>
     """
 
     html_body = f"""<!DOCTYPE html>
-<html><body style="margin:0;padding:24px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-<table width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,0.08);">
+<html><body style="margin:0;padding:12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:100%;margin:0;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
   <tr>
     <td style="background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);padding:20px 24px;color:#ffffff;">
       <table width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td>
-            <div style="font-size:16px;font-weight:700;letter-spacing:-0.01em;">&#9650; Delta Research Terminal</div>
-            <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Automated Execution &amp; Portfolio Risk Alert · {html.escape(account_name)}</div>
+            <div style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">&#9650; Delta Research Terminal</div>
+            <div style="font-size:12px;color:#94a3b8;margin-top:3px;">Automated Execution, Portfolio Risk &amp; AI Market Brief · {html.escape(account_name)}</div>
           </td>
           <td align="right">
-            <span style="display:inline-block;padding:5px 11px;border-radius:999px;background:{pill_bg};color:{pill_fg};font-size:11px;font-weight:700;letter-spacing:0.04em;">
+            <span style="display:inline-block;padding:6px 13px;border-radius:999px;background:{pill_bg};color:{pill_fg};font-size:11px;font-weight:700;letter-spacing:0.05em;">
               {html.escape(event_type.upper())}
             </span>
           </td>
@@ -195,17 +466,19 @@ def build_action_email(
   <tr><td style="height:4px;background:{accent};"></td></tr>
   <tr>
     <td style="padding:20px 24px 10px 24px;">
-      <div style="font-size:18px;font-weight:700;color:#0f172a;">{html.escape(title)}</div>
-      <div style="font-size:13px;color:#475569;margin-top:4px;line-height:1.5;">{html.escape(subtitle)}</div>
-      <div style="font-size:11px;color:#94a3b8;margin-top:6px;">{html.escape(now_ist)} · Mode: <strong>{html.escape(mode.upper())}</strong>{f" · Est. Fees: <strong>{_fmt_money(fees_usd)}</strong>" if fees_usd is not None else ""}</div>
+      <div style="font-size:20px;font-weight:700;color:#0f172a;">{html.escape(title)}</div>
+      <div style="font-size:14px;color:#475569;margin-top:4px;line-height:1.5;">{html.escape(subtitle)}</div>
+      <div style="font-size:12px;color:#64748b;margin-top:6px;">{html.escape(now_ist)} · Mode: <strong>{html.escape(mode.upper())}</strong></div>
     </td>
   </tr>
-  <tr><td style="padding:8px 16px;">{kpi_cards}</td></tr>
+  <tr><td style="padding:8px 14px;">{kpi_cards}</td></tr>
   {bar_html}
-  {f'<tr><td style="padding:14px 24px 20px 24px;"><table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;">{detail_rows_html}</table></td></tr>' if detail_rows_html else ""}
+  {positions_html}
+  {f'<tr><td style="padding:14px 24px 8px 24px;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">Execution &amp; Risk Parameters</div><table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;">{detail_rows_html}</table></td></tr>' if detail_rows_html else ""}
+  {ai_html}
   <tr>
     <td style="background:#f8fafc;padding:12px 24px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
-      Sent automatically by Delta Research · Manage SMTP &amp; notification preferences in Profile Settings.
+      Sent automatically by Delta Research · Manage SMTP &amp; AI API Configs in Profile Settings.
     </td>
   </tr>
 </table>
@@ -247,11 +520,31 @@ async def send_action_email(
     floor_pnl_usd: float | None = None,
     spot_usd: float | None = None,
     details: dict[str, Any] | None = None,
+    positions: list[dict[str, Any]] | None = None,
     raise_on_error: bool = False,
 ) -> bool:
     cfg = resolve_user_smtp(account)
     if cfg is None:
         return False
+    if spot_usd is None:
+        try:
+            spot_usd = await public_btc_spot()
+        except (httpx.HTTPError, ValueError, TypeError):
+            spot_usd = None
+    ai_analysis = await _generate_email_ai_analysis(
+        account,
+        event_type=event_type,
+        title=title,
+        subtitle=subtitle,
+        mode=mode,
+        pnl_usd=pnl_usd,
+        fees_usd=fees_usd,
+        peak_pnl_usd=peak_pnl_usd,
+        floor_pnl_usd=floor_pnl_usd,
+        spot_usd=spot_usd,
+        details=details,
+        positions=positions,
+    )
     subject, plain, html_body = build_action_email(
         event_type=event_type,
         title=title,
@@ -263,6 +556,8 @@ async def send_action_email(
         floor_pnl_usd=floor_pnl_usd,
         spot_usd=spot_usd,
         details=details,
+        positions=positions,
+        ai_analysis=ai_analysis,
         account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
     )
     try:

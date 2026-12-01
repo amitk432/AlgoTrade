@@ -483,6 +483,7 @@ async def evaluate_algo_cycle(
                 peak_pnl_usd=decision["peak_pnl_usd"],
                 floor_pnl_usd=decision["floor_pnl_usd"],
                 spot_usd=spot,
+                positions=positions,
                 details={
                     "Algo": algo.name,
                     "Closed Positions": f"{len(closed)}/{len(positions)}",
@@ -504,6 +505,7 @@ async def evaluate_algo_cycle(
                 peak_pnl_usd=decision["peak_pnl_usd"],
                 floor_pnl_usd=decision["floor_pnl_usd"],
                 spot_usd=spot,
+                positions=positions,
                 details={
                     "Algo": algo.name,
                     "Open Positions": len(positions),

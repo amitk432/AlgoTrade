@@ -907,7 +907,7 @@ def _estimate_positions_roundtrip_fee_usd(positions: list[dict]) -> float:
         mark_px = _num(p.get("mark_price") or entry_px)
         if _is_option(p.get("contract_type"), p.get("symbol")):
             spot = _num(p.get("spot_price")) or 60000.0
-            notional_fee = spot * qty * 0.0003
+            notional_fee = spot * qty * 0.00011
             entry_fee = min(notional_fee, entry_px * qty * 0.10)
             exit_fee = min(notional_fee, mark_px * qty * 0.10)
             total_fee += entry_fee + exit_fee
@@ -952,20 +952,23 @@ async def evaluate_balance_protection(
 
         candidate_floors: list[float] = []
         floor_notes: list[str] = []
+        est_fees_val: float | None = None
+        trail_active = False
 
         if breakeven_enabled:
             be_act = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
             if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
-                est_fees = _estimate_positions_roundtrip_fee_usd(positions)
-                be_floor = round(est_fees + be_buf, 4)
+                est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
+                be_floor = round(est_fees_val + be_buf, 4)
                 candidate_floors.append(be_floor)
-                floor_notes.append(f"BE fees ${est_fees:.2f} + ${be_buf:.2f} = +${be_floor:.2f}")
+                floor_notes.append(f"BE est. fees ${est_fees_val:.2f} + buffer ${be_buf:.2f} = +${be_floor:.2f}")
 
         if trailing_enabled:
             trail_act = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
             trail_offset = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
             if (prev_peak is not None and prev_peak >= trail_act) or total_upnl >= trail_act:
+                trail_active = True
                 trailing_floor = round(new_peak - trail_offset, 4)
                 candidate_floors.append(trailing_floor)
                 floor_notes.append(f"Trail peak +${new_peak:.2f} - ${trail_offset:.2f}")
@@ -975,9 +978,9 @@ async def evaluate_balance_protection(
                 candidate_floors.append(float(prev_floor))
             new_floor = round(max(candidate_floors), 4)
             if total_upnl <= new_floor:
-                trigger_kind = "trailing_sl" if trailing_enabled else "breakeven_sl"
+                trigger_kind = "trailing_sl" if trail_active else "breakeven_sl"
                 trigger_detail = (
-                    f"{'Trailing SL' if trailing_enabled else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
+                    f"{'Trailing SL' if trail_active else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
                     f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f}; {', '.join(floor_notes)})"
                 )
             elif prev_peak != new_peak or prev_floor != new_floor:
@@ -986,19 +989,24 @@ async def evaluate_balance_protection(
                 if db is not None:
                     await db.flush()
                 if prev_floor is None and new_floor is not None:
+                    spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
                     fire_action_email(
                         account,
-                        event_type="TRAILING SL ACTIVE" if trailing_enabled else "BREAKEVEN LOCKED",
-                        title="Portfolio Profit Floor Locked",
+                        event_type="TRAILING SL ACTIVE" if trail_active else "BREAKEVEN LOCKED",
+                        title="Portfolio Trailing SL Activated" if trail_active else "Portfolio Breakeven Floor Locked",
                         subtitle=f"Combined unrealized P&L reached +${total_upnl:.2f}, locking a protective floor at +${new_floor:.2f}.",
                         mode="LIVE",
                         pnl_usd=total_upnl,
+                        fees_usd=est_fees_val,
                         peak_pnl_usd=new_peak,
                         floor_pnl_usd=new_floor,
+                        spot_usd=spot_val,
+                        positions=positions,
                         details={
-                            "Protection Mode": "Trailing SL" if trailing_enabled else "Breakeven Lock",
+                            "Protection Mode": "Trailing SL" if trail_active else "Breakeven Lock",
                             "Open Positions": len(positions),
-                            "Floor Notes": "; ".join(floor_notes),
+                            "Hard Stop Loss": f"-${max_loss:.2f}" if hard_loss_enabled else "Disabled",
+                            "Floor Calculation": "; ".join(floor_notes),
                         },
                     )
 
@@ -1037,6 +1045,8 @@ async def evaluate_balance_protection(
             "breakeven_sl": "BREAKEVEN SL HIT",
             "trailing_sl": "TRAILING SL HIT",
         }
+        spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
+        est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
         fire_action_email(
             account,
             event_type=event_map.get(trigger_kind, "BALANCE PROTECTION"),
@@ -1044,6 +1054,9 @@ async def evaluate_balance_protection(
             subtitle=reason,
             mode="LIVE",
             pnl_usd=total_upnl,
+            fees_usd=est_fees_val,
+            spot_usd=spot_val,
+            positions=positions,
             details={
                 "Trigger": trigger_kind,
                 "Closed Positions": f"{len(closed)}/{len(positions)}",
