@@ -97,7 +97,7 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
         </span>
       </div>
 
-      <div className={compact ? "grid two" : "grid three"}>
+      <div className={compact ? "fields fields-2" : "fields fields-3"}>
         <label>
           Recipient Email (To)
           <input

@@ -251,7 +251,7 @@ export default function App() {
     automationSeed,
     onSeedReplay: setReplaySeed,
     onSeedAutomation: setAutomationSeed,
-    onOpenKeys: () => setProfileModal("keys"),
+    onOpenKeys: () => setProfileModal("delta"),
   };
 
   function toggleSidebar() {
@@ -547,10 +547,46 @@ export default function App() {
                   type="button"
                   className="profile-drop-item"
                   role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("keys"); }}
+                  onClick={() => { setProfileMenuOpen(false); setProfileModal("protection"); }}
+                >
+                  <Icon name="shield" width="15" height="15" />
+                  <span>Portfolio Balance Protection</span>
+                </button>
+                <button
+                  type="button"
+                  className="profile-drop-item"
+                  role="menuitem"
+                  onClick={() => { setProfileMenuOpen(false); setProfileModal("delta"); }}
                 >
                   <Icon name="key" width="15" height="15" />
-                  <span>API Keys &amp; Operator Token</span>
+                  <span>Delta Exchange API</span>
+                </button>
+                <button
+                  type="button"
+                  className="profile-drop-item"
+                  role="menuitem"
+                  onClick={() => { setProfileMenuOpen(false); setProfileModal("ai"); }}
+                >
+                  <Icon name="sparkles" width="15" height="15" />
+                  <span>AI API Configs</span>
+                </button>
+                <button
+                  type="button"
+                  className="profile-drop-item"
+                  role="menuitem"
+                  onClick={() => { setProfileMenuOpen(false); setProfileModal("smtp"); }}
+                >
+                  <Icon name="bell" width="15" height="15" />
+                  <span>SMTP &amp; Email Alerts</span>
+                </button>
+                <button
+                  type="button"
+                  className="profile-drop-item"
+                  role="menuitem"
+                  onClick={() => { setProfileMenuOpen(false); setProfileModal("security"); }}
+                >
+                  <Icon name="lock" width="15" height="15" />
+                  <span>Security &amp; Operator</span>
                 </button>
                 <div className="profile-drop-sep" />
                 <button
@@ -571,16 +607,16 @@ export default function App() {
       <main id="workspace" className="page" tabIndex={-1} ref={main}>
         <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
           <Routes>
-            <Route path="/" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
-            <Route path="/dashboard" element={<DashboardPage onOpenKeys={() => setProfileModal("keys")} />} />
+            <Route path="/" element={<DashboardPage onOpenKeys={() => setProfileModal("delta")} />} />
+            <Route path="/dashboard" element={<DashboardPage onOpenKeys={() => setProfileModal("delta")} />} />
             <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
             <Route path="/option-buying" element={<OptionBuyingPage />} />
             <Route path="/automation" element={<Backtesting {...workspaceProps} mode="automation" />} />
-            <Route path="/algo-trade" element={<AlgoTradePage onOpenKeys={() => setProfileModal("keys")} />} />
-            <Route path="/portfolio" element={<PortfolioPage tab={portfolioTab} user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
-            <Route path="/portfolio/active" element={<PortfolioPage tab="active" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
-            <Route path="/portfolio/history" element={<PortfolioPage tab="history" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
-            <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
+            <Route path="/algo-trade" element={<AlgoTradePage onOpenKeys={() => setProfileModal("delta")} />} />
+            <Route path="/portfolio" element={<PortfolioPage tab={portfolioTab} user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
+            <Route path="/portfolio/active" element={<PortfolioPage tab="active" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
+            <Route path="/portfolio/history" element={<PortfolioPage tab="history" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
+            <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
             <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
             <Route path="/compare" element={<StrategyComparePage />} />
             <Route path="/quant-lab" element={<QuantLabPage />} />
@@ -659,7 +695,7 @@ export default function App() {
         extraCommands={[
           { id: "act-theme", label: `Switch Theme (next: ${nextTheme})`, group: "Actions", icon: themeIcons[nextTheme], action: () => chooseTheme(nextTheme) },
           { id: "act-sidebar", label: sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar", group: "Actions", icon: sidebarCollapsed ? "chevronRight" : "chevronLeft", action: toggleSidebar },
-          { id: "act-keys", label: "Manage API Keys", group: "Settings", icon: "key", action: () => setProfileModal("keys") },
+          { id: "act-keys", label: "Manage API Keys", group: "Settings", icon: "key", action: () => setProfileModal("delta") },
         ]}
       />
     </div>

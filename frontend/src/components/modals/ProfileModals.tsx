@@ -19,7 +19,34 @@ import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError } from "../ui/Workspace";
 
-export type ProfileModalSection = "profile" | "keys";
+export type ProfileModalSection = "profile" | "protection" | "delta" | "ai" | "smtp" | "security";
+
+const MODAL_META: Record<ProfileModalSection, { title: string; subtitle: string }> = {
+  profile: {
+    title: "Profile & Trading Defaults",
+    subtitle: "Configure your account identity, USD/INR display preference, and default replay parameters.",
+  },
+  protection: {
+    title: "Portfolio Balance Protection",
+    subtitle: "Automatically close active Delta trades on hard loss limit, breakeven lock, or trailing stop-loss.",
+  },
+  delta: {
+    title: "Delta Exchange India API",
+    subtitle: "Encrypted credential vault powering Portfolio Overview, Active Trades, History & Live Execution.",
+  },
+  ai: {
+    title: "AI API Configs (NVIDIA NIM)",
+    subtitle: "Connect your NVIDIA NIM API key and select any model from build.nvidia.com/models.",
+  },
+  smtp: {
+    title: "SMTP & Email Alerts",
+    subtitle: "Configure per-user SMTP to receive rich HTML trade & risk reports with AI BTC analysis.",
+  },
+  security: {
+    title: "Security & Workspace Operator",
+    subtitle: "Manage Google OAuth linking, account password, and optional Workspace Operator Token.",
+  },
+};
 
 const TIMEZONES = [
   { value: "Asia/Kolkata", label: "Asia/Kolkata (IST, UTC+5:30)" },
@@ -242,14 +269,8 @@ export function ProfileSettingsModal({
       <section className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
         <header className="modal-head">
           <div>
-            <h2 id="profile-modal-title">
-              {section === "profile" ? "Profile & Trading Defaults" : "API Keys & Operator Access"}
-            </h2>
-            <p className="hint">
-              {section === "profile"
-                ? "Configure your account identity, USD/INR display preference, and default replay parameters."
-                : "Encrypted credential vault for Delta Exchange India live trading and workspace operator access."}
-            </p>
+            <h2 id="profile-modal-title">{MODAL_META[section].title}</h2>
+            <p className="hint">{MODAL_META[section].subtitle}</p>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Close modal">
             <Icon name="close" width="18" height="18" />
@@ -263,14 +284,42 @@ export function ProfileSettingsModal({
               className={section === "profile" ? "tab-pill is-active" : "tab-pill"}
               onClick={() => { onChangeSection("profile"); setMsg(null); }}
             >
-              <Icon name="user" width="14" height="14" /> Profile &amp; Defaults
+              <Icon name="user" width="14" height="14" /> Profile
             </button>
             <button
               type="button"
-              className={section === "keys" ? "tab-pill is-active" : "tab-pill"}
-              onClick={() => { onChangeSection("keys"); setMsg(null); }}
+              className={section === "protection" ? "tab-pill is-active" : "tab-pill"}
+              onClick={() => { onChangeSection("protection"); setMsg(null); }}
             >
-              <Icon name="key" width="14" height="14" /> API Keys &amp; Tokens
+              <Icon name="shield" width="14" height="14" /> Balance Protection
+            </button>
+            <button
+              type="button"
+              className={section === "delta" ? "tab-pill is-active" : "tab-pill"}
+              onClick={() => { onChangeSection("delta"); setMsg(null); }}
+            >
+              <Icon name="key" width="14" height="14" /> Delta API
+            </button>
+            <button
+              type="button"
+              className={section === "ai" ? "tab-pill is-active" : "tab-pill"}
+              onClick={() => { onChangeSection("ai"); setMsg(null); }}
+            >
+              <Icon name="sparkles" width="14" height="14" /> AI APIs
+            </button>
+            <button
+              type="button"
+              className={section === "smtp" ? "tab-pill is-active" : "tab-pill"}
+              onClick={() => { onChangeSection("smtp"); setMsg(null); }}
+            >
+              <Icon name="bell" width="14" height="14" /> SMTP Alerts
+            </button>
+            <button
+              type="button"
+              className={section === "security" ? "tab-pill is-active" : "tab-pill"}
+              onClick={() => { onChangeSection("security"); setMsg(null); }}
+            >
+              <Icon name="lock" width="14" height="14" /> Security
             </button>
           </div>
           {p && (
@@ -346,17 +395,13 @@ export function ProfileSettingsModal({
                 </div>
               )}
             </form>
-
-            <div className="modal-sep stack">
-              <div>
-                <strong>Portfolio Balance Protection</strong>
-                <p className="hint">
-                  Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 10s &amp; on live refresh).
-                </p>
-              </div>
+          </div>
+        ) : section === "protection" ? (
+          <div className="stack">
+            <div>
               {!p?.delta_configured && !isVirtualOperator && (
                 <Notice kind="info">
-                  Add and verify your Delta Exchange India API key in &quot;API Keys &amp; Tokens&quot; to enable Balance Protection.
+                  Add and verify your Delta Exchange India API key in &quot;Delta API&quot; to enable Balance Protection.
                 </Notice>
               )}
               <form
@@ -512,9 +557,11 @@ export function ProfileSettingsModal({
                 )}
               </form>
             </div>
-
+          </div>
+        ) : section === "security" ? (
+          <div className="stack">
             {!isVirtualOperator && (
-              <div className="modal-sep stack">
+              <div className="stack">
                 <div className="actions spread">
                   <div>
                     <strong>Google OAuth Linking</strong>
@@ -563,8 +610,46 @@ export function ProfileSettingsModal({
                 </form>
               </div>
             )}
+
+            <div className={isVirtualOperator ? "stack" : "modal-sep stack"}>
+              <h3>Workspace Operator Token</h3>
+              <p className="hint">Optional workspace admin token (`API_TOKEN`) for archive synchronization and multi-range sweep access.</p>
+              {isVirtualOperator ? (
+                <Notice kind="info">Active via headless Workspace Operator session (`.env` fallback credentials active).</Notice>
+              ) : (
+                <form
+                  className="form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    saveOp.mutate();
+                  }}
+                >
+                  <label>
+                    Operator Token
+                    <input
+                      type="password"
+                      required
+                      autoComplete="off"
+                      value={opToken}
+                      onChange={(e) => setOpToken(e.target.value)}
+                      placeholder={p?.operator_valid ? "Operator attached (enter new token to replace)" : "Paste workspace API_TOKEN"}
+                    />
+                  </label>
+                  <div className="actions end">
+                    {p?.operator_configured && (
+                      <button type="button" className="danger" disabled={removeOp.isPending} onClick={() => removeOp.mutate()}>
+                        Detach Token
+                      </button>
+                    )}
+                    <button type="submit" className="secondary" disabled={saveOp.isPending}>
+                      {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Attach Operator Token"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
-        ) : (
+        ) : section === "delta" ? (
           <div className="stack">
             <form
               className="form"
@@ -613,62 +698,19 @@ export function ProfileSettingsModal({
                 </button>
               </div>
             </form>
-
-            <div className="modal-sep stack">
-              <h3>NVIDIA NIM AI Key &amp; Model</h3>
-              <p className="hint">
-                Connect your <span className="mono">nvapi-...</span> key and select any model from{" "}
-                <a href="https://build.nvidia.com/models" target="_blank" rel="noreferrer">build.nvidia.com/models</a>{" "}
-                to power AI suggestions on every module.
-              </p>
-              <NvidiaNimConfig profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
-            </div>
-
-            <div className="modal-sep stack">
-              <h3>Email Notifications &amp; SMTP</h3>
-              <p className="hint">
-                Receive formatted HTML email reports whenever an order executes, breakeven/trailing SL locks, or a stop loss / exit triggers.
-              </p>
-              <SmtpConfigForm profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
-            </div>
-
-            <div className="modal-sep stack">
-              <h3>Workspace Operator Token</h3>
-              <p className="hint">Optional workspace admin token (`API_TOKEN`) for archive synchronization and multi-range sweep access.</p>
-              {isVirtualOperator ? (
-                <Notice kind="info">Active via headless Workspace Operator session (`.env` fallback credentials active).</Notice>
-              ) : (
-                <form
-                  className="form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    saveOp.mutate();
-                  }}
-                >
-                  <label>
-                    Operator Token
-                    <input
-                      type="password"
-                      required
-                      autoComplete="off"
-                      value={opToken}
-                      onChange={(e) => setOpToken(e.target.value)}
-                      placeholder={p?.operator_valid ? "Operator attached (enter new token to replace)" : "Paste workspace API_TOKEN"}
-                    />
-                  </label>
-                  <div className="actions end">
-                    {p?.operator_configured && (
-                      <button type="button" className="danger" disabled={removeOp.isPending} onClick={() => removeOp.mutate()}>
-                        Detach Token
-                      </button>
-                    )}
-                    <button type="submit" className="secondary" disabled={saveOp.isPending}>
-                      {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Attach Operator Token"}
-                    </button>
-                  </div>
-                </form>
-              )}
-            </div>
+          </div>
+        ) : section === "ai" ? (
+          <div className="stack">
+            <p className="hint">
+              Connect your <span className="mono">nvapi-...</span> key and select any model from{" "}
+              <a href="https://build.nvidia.com/models" target="_blank" rel="noreferrer">build.nvidia.com/models</a>{" "}
+              to power AI suggestions and email market analysis.
+            </p>
+            <NvidiaNimConfig profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
+          </div>
+        ) : (
+          <div className="stack">
+            <SmtpConfigForm profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
           </div>
         )}
       </section>
