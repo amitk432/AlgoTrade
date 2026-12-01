@@ -455,7 +455,7 @@ export function ProfileSettingsModal({
                     <span>
                       <strong>Enable Portfolio Breakeven</strong>
                       <div className="hint" style={{ margin: 0 }}>
-                        Monitors complete portfolio balance. Once combined profit hits activation, sets SL to Open Trade Fees + Profit Buffer (e.g. $2 fees + $1 = +$3).
+                        Monitors complete portfolio balance. Once combined profit hits activation, locks SL at your configured Profit Buffer (e.g. +$1).
                       </div>
                     </span>
                   </label>

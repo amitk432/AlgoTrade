@@ -120,7 +120,7 @@ def evaluate_trailing_stop_loss(
 
     floor: float | None = None
     if breakeven_enabled and new_peak >= breakeven_activate_usd:
-        be_floor = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
+        be_floor = round(max(0.0, breakeven_buffer_usd), 4)
         floor = be_floor
     if trailing_enabled and offset_usd > 0 and new_peak >= activate_usd:
         trail_floor = round(new_peak - abs(offset_usd), 4)
@@ -132,7 +132,7 @@ def evaluate_trailing_stop_loss(
             "floor_pnl_usd": floor,
             "reason": (
                 f"Combined P&L ${pnl:.2f} dropped below {'trailing' if trailing_enabled else 'breakeven'} SL floor ${floor:.2f} "
-                f"(peak ${new_peak:.2f}, fees ${estimated_fees_usd:.2f})"
+                f"(peak ${new_peak:.2f})"
             ),
         }
 

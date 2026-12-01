@@ -959,10 +959,9 @@ async def evaluate_balance_protection(
             be_act = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
             if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
-                est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
-                be_floor = round(est_fees_val + be_buf, 4)
+                be_floor = round(be_buf, 4)
                 candidate_floors.append(be_floor)
-                floor_notes.append(f"BE est. fees ${est_fees_val:.2f} + buffer ${be_buf:.2f} = +${be_floor:.2f}")
+                floor_notes.append(f"BE profit buffer +${be_floor:.2f}")
 
         if trailing_enabled:
             trail_act = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
