@@ -441,8 +441,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             detail="Click Create Algo to configure your first BTC sideways ATM straddle strategy."
           />
         ) : (
-          <div>
-            <table>
+          <div className="scroll">
+            <table className="mobile-cards">
               <thead>
                 <tr>
                   <th>Strategy</th>
@@ -473,34 +473,35 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       className="clickable-row"
                       onClick={() => setSelectedAlgo(a)}
                     >
-                      <td title={configTooltip}>
+                      <td data-label="Strategy" className="mobile-span-2" title={configTooltip}>
                         <strong>{a.name}</strong>
                         <div className="hint" style={{ margin: 0 }}>
                           {a.execution_mode.toUpperCase()} · {a.margin_mode}
                         </div>
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <span className={a.is_active ? "pill pill-gain" : "pill"}>
                           {a.is_active ? "ACTIVE" : "PAUSED"}
                         </span>
                       </td>
-                      <td className="mono" title={`Entry ${a.entry_time_ist} IST → Exit ${a.exit_time_ist} IST`}>
+                      <td data-label="Window (IST)" className="mono" title={`Entry ${a.entry_time_ist} IST → Exit ${a.exit_time_ist} IST`}>
                         {a.entry_time_ist}→{a.exit_time_ist}
                         {a.exit_next_day ? " (+1d)" : ""}
                       </td>
-                      <td className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
+                      <td data-label="Size" className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
                         {a.lots_per_leg} · {a.leverage ?? 100}x
                       </td>
                       <td
+                        data-label="Net P&L"
                         className={["num mono", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}
                         title={`${st?.total_cycles ?? 0} cycles · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
                       >
                         <strong>{fmtUsd(st?.net_pnl_usd ?? 0, true)}</strong>
                       </td>
-                      <td title={a.last_message || a.last_status || "saved"}>
+                      <td data-label="Activity" title={a.last_message || a.last_status || "saved"}>
                         <span className="pill">{a.last_status || "saved"}</span>
                       </td>
-                      <td className="num" onClick={(e) => e.stopPropagation()}>
+                      <td className="num actions-cell" onClick={(e) => e.stopPropagation()}>
                         <div className="actions" style={{ justifyContent: "flex-end", gap: "4px", flexWrap: "nowrap" }}>
                           <button
                             type="button"
@@ -890,7 +891,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
           <DataState title="No algo trade cycles recorded yet" detail="Entries and exits from your algos are saved here automatically." />
         ) : (
           <div className="scroll">
-            <table>
+            <table className="mobile-cards">
               <thead>
                 <tr>
                   <th>Entry (IST)</th>
@@ -905,26 +906,26 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <tbody>
                 {cycles.map((c) => (
                   <tr key={c.id}>
-                    <td>{c.entry_time_utc ? new Date(c.entry_time_utc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
-                    <td>
+                    <td data-label="Entry (IST)">{c.entry_time_utc ? new Date(c.entry_time_utc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                    <td data-label="Algo">
                       <strong>{c.algo_name}</strong>
                       <div className="hint" style={{ margin: 0 }}>{c.mode.toUpperCase()} · {c.leverage}x · {c.lots_per_leg} lots</div>
                     </td>
-                    <td><span className={c.status === "open" ? "pill pill-gain" : "pill"}>{c.status.toUpperCase()}</span></td>
-                    <td>
+                    <td data-label="Status"><span className={c.status === "open" ? "pill pill-gain" : "pill"}>{c.status.toUpperCase()}</span></td>
+                    <td data-label="Straddle Legs" className="mobile-span-2">
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
                       <div style={{ fontSize: "0.82rem" }}>{c.put_symbol}</div>
                     </td>
-                    <td className="num">
+                    <td data-label="Capital Start → End" className="num">
                       {fmtUsd(c.starting_capital_usd)} → {fmtUsd(c.ending_capital_usd)}
                       {c.capital_return_pct != null && (
                         <div className="hint" style={{ margin: 0 }}>{c.capital_return_pct > 0 ? `+${c.capital_return_pct}%` : `${c.capital_return_pct}%`}</div>
                       )}
                     </td>
-                    <td className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
+                    <td data-label="Net P&L" className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
                       <strong>{fmtUsd(c.net_pnl_usd, true)}</strong>
                     </td>
-                    <td className="num">
+                    <td className="num actions-cell">
                       <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>
                         View
                       </button>
@@ -946,7 +947,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
           <DataState title="No execution logs yet" detail="Logs appear once an algo is activated or checked." />
         ) : (
           <div className="scroll">
-            <table>
+            <table className="mobile-cards">
               <thead>
                 <tr>
                   <th>Time (IST)</th>

@@ -177,7 +177,7 @@ export default function JournalPage() {
           <DataState kind="empty" title="No journal entries yet" detail="Click '+ New Journal Entry' to log your first trade review." />
         ) : (
           <div className="scroll">
-            <table className="data-table">
+            <table className="data-table mobile-cards">
               <thead>
                 <tr>
                   <th>Date</th>
@@ -192,19 +192,19 @@ export default function JournalPage() {
               <tbody>
                 {filtered.map((e) => (
                   <tr key={e.id}>
-                    <td>{displayDate(e.trade_date)}</td>
-                    <td><strong>{e.symbol}</strong> <small>({e.direction})</small></td>
-                    <td><span className="status-pill">{e.strategy_tag}</span></td>
-                    <td>
+                    <td data-label="Date">{displayDate(e.trade_date)}</td>
+                    <td data-label="Symbol"><strong>{e.symbol}</strong> <small>({e.direction})</small></td>
+                    <td data-label="Strategy"><span className="status-pill">{e.strategy_tag}</span></td>
+                    <td data-label="Mistake Tag">
                       <span className={`status-pill ${e.mistake_tag === "none" ? "is-ok" : "is-warn"}`}>
                         {e.mistake_tag}
                       </span>
                     </td>
-                    <td className={`num ${(e.pnl_usd ?? 0) >= 0 ? "pos" : "neg"}`}>
+                    <td data-label="P&L" className={`num ${(e.pnl_usd ?? 0) >= 0 ? "pos" : "neg"}`}>
                       {e.pnl_usd != null ? formatMoney(e.pnl_usd, "USD") : "—"}
                     </td>
-                    <td style={{ maxWidth: "22rem", whiteSpace: "normal" }}>{e.lessons_learned || e.entry_rationale || "—"}</td>
-                    <td className="num">
+                    <td data-label="Lessons Learned" className="mobile-span-2" style={{ maxWidth: "22rem", whiteSpace: "normal" }}>{e.lessons_learned || e.entry_rationale || "—"}</td>
+                    <td className="num actions-cell">
                       <div className="actions end">
                         <button type="button" className="icon-button" aria-label="Edit entry" title="Edit" onClick={() => openEdit(e)}>
                           <Icon name="edit" width="15" height="15" />

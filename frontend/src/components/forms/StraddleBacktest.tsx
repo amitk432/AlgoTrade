@@ -1012,7 +1012,7 @@ export default function StraddleBacktest({
                 description="Persisted in Supabase DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
               />
               <div className="scroll compact">
-                <table>
+                <table className="mobile-cards">
                   <thead>
                     <tr>
                       <th>Backtest ID</th>
@@ -1032,18 +1032,18 @@ export default function StraddleBacktest({
                         className={displayBacktestId === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
                         onClick={() => void loadSavedManualRun(item.backtest_id)}
                       >
-                        <td title={backtestConfigTooltip(item)}>
+                        <td data-label="Backtest ID" title={backtestConfigTooltip(item)}>
                           <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
                         </td>
-                        <td>{item.title || "—"}</td>
-                        <td className="num">{item.trades_count.toLocaleString()}</td>
-                        <td className={`num ${item.net_pnl_usd == null ? "" : item.net_pnl_usd > 0 ? "gain" : item.net_pnl_usd < 0 ? "loss" : ""}`}>
+                        <td data-label="Summary" className="mobile-span-2">{item.title || "—"}</td>
+                        <td data-label="Sessions" className="num">{item.trades_count.toLocaleString()}</td>
+                        <td data-label="Net P&L" className={`num ${item.net_pnl_usd == null ? "" : item.net_pnl_usd > 0 ? "gain" : item.net_pnl_usd < 0 ? "loss" : ""}`}>
                           {item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—"}
                         </td>
-                        <td className={`num ${item.return_pct > 0 ? "gain" : item.return_pct < 0 ? "loss" : ""}`}>{item.return_pct.toFixed(2)}%</td>
-                        <td className="num">{item.drawdown_pct.toFixed(2)}%</td>
-                        <td>{displayDateTime(item.created_at)}</td>
-                        <td className="num">
+                        <td data-label="Return %" className={`num ${item.return_pct > 0 ? "gain" : item.return_pct < 0 ? "loss" : ""}`}>{item.return_pct.toFixed(2)}%</td>
+                        <td data-label="Max DD %" className="num">{item.drawdown_pct.toFixed(2)}%</td>
+                        <td data-label="Saved (IST)">{displayDateTime(item.created_at)}</td>
+                        <td className="num actions-cell">
                           <div className="actions" style={{ justifyContent: "flex-end" }}>
                             <button
                               type="button"

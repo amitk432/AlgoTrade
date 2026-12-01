@@ -816,7 +816,7 @@ export default function PortfolioPage({
                 <DataState title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
               ) : (
                 <div className="scroll">
-                  <table>
+                  <table className="mobile-cards">
                     <thead>
                       <tr>
                         <th>Symbol</th>
@@ -838,22 +838,22 @@ export default function PortfolioPage({
                           className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
                           onClick={() => setIntradaySymbol(pos.symbol)}
                         >
-                          <td><strong>{pos.symbol}</strong></td>
-                          <td><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
-                          <td className="num">{pos.abs_size}</td>
-                          <td className="num">{formatMoney(pos.entry_price, currency)}</td>
-                          <td className="num">{formatMoney(pos.mark_price, currency)}</td>
-                          <td className={["num", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
+                          <td data-label="Symbol" className="mobile-span-2"><strong>{pos.symbol}</strong></td>
+                          <td data-label="Side"><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
+                          <td data-label="Size" className="num">{pos.abs_size}</td>
+                          <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
+                          <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
+                          <td data-label="Unrealized P&L" className={["num", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
                             {fmtAcct(pos.unrealized_pnl_usd, true)}
                           </td>
-                          <td className="num">{fmtAcct(pos.margin_usd)}</td>
-                          <td>{expiryCountdown(pos.minutes_to_expiry)}</td>
-                          <td>
+                          <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
+                          <td data-label="Expiry">{expiryCountdown(pos.minutes_to_expiry)}</td>
+                          <td data-label="Greeks" className="mobile-span-2">
                             {pos.greeks
                               ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`
                               : "—"}
                           </td>
-                          <td>
+                          <td className="actions-cell">
                             <div className="actions">
                               <button
                                 type="button"
