@@ -748,15 +748,15 @@ async def send_account_digest_email(
                 "role": "system",
                 "content": (
                     "You are a senior institutional BTC options & portfolio strategist for Delta Exchange India. "
-                    "Analyze the account's active trades, implemented SL/BE/Trailing/TP rules, current day vs past day performance, and BTC spot price. "
+                    "Analyze the account's active trades, implemented SL/BE/Trailing/TP rules, current day vs past day performance, and BTC spot price in thorough detail. "
                     "Return ONLY valid JSON with keys: "
-                    '"btc_price_analysis" (2-3 sentences on current BTC price & volatility/strike risk), '
-                    '"trade_prediction" (2-3 sentences predicting how the active trades can proceed from here — theta decay vs breakout risk, strike boundaries, and likelihood of hitting TP vs Trailing SL/Breakeven), '
-                    '"position_assessment" (2-3 sentences covering active trades, current day vs past day P&L/fees comparison, and wallet health), '
-                    '"next_steps" (array of 4 concise, actionable bullet strings).'
+                    '"btc_price_analysis" (3-4 detailed sentences covering current BTC spot, intraday momentum, volatility/gamma exposure near active strikes, and key support/resistance levels), '
+                    '"trade_prediction" (3-4 detailed sentences predicting how the active trades can proceed — theta decay pace vs directional breakout scenarios, exact strike/breakeven danger zones, and likelihood of hitting Trailing SL, BE, or TP), '
+                    '"position_assessment" (3-4 detailed sentences covering wallet balance, margin utilization, open P&L vs active protection floors, and today vs yesterday net P&L, fee drag, and win-rate comparison), '
+                    '"next_steps" (array of 4-5 specific, detailed, actionable bullet strings referencing exact dollar levels and strikes).'
                 ),
             },
-            {"role": "user", "content": f"Generate a deep scheduled account digest analysis:\n{digest_ctx}"},
+            {"role": "user", "content": f"Generate a comprehensive, deep scheduled account digest analysis:\n{digest_ctx}"},
         ]
         try:
             _, parsed, used_model, _ = await asyncio.wait_for(
@@ -765,10 +765,10 @@ async def send_account_digest_email(
                     primary_model=_NEMOTRON_ULTRA_MODEL,
                     messages=messages,
                     temperature=0.2,
-                    max_tokens=800,
+                    max_tokens=1500,
                     require_json=True,
                 ),
-                timeout=30.0,
+                timeout=35.0,
             )
             btc_a = str(parsed.get("btc_price_analysis") or "").strip()
             pred_a = str(parsed.get("trade_prediction") or "").strip()
@@ -862,7 +862,6 @@ async def send_account_digest_email(
             f"Net {_fmt_money(y_stats['net_pnl_usd'], signed=True)} · Gross {_fmt_money(y_stats['gross_pnl_usd'], signed=True)} "
             f"· Fees ${y_stats['fees_usd']:.2f} · {y_stats['trades_count']} trades ({y_stats['wins']}W/{y_stats['losses']}L)"
         ),
-        "Digest Schedule": f"Every {getattr(account, 'digest_interval_minutes', 60)} minutes",
     }
 
     subject, plain, html_body = build_action_email(
