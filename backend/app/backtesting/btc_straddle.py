@@ -167,7 +167,7 @@ async def find_trade(expiry_day, entry, exit_at, rules, *, store, data_end, cove
             )
         )
     premium = strategy.short_trade_on_quotes(
-        call_entry, put_entry, exit_at, quotes, rules
+        call_entry, put_entry, exit_at, quotes, rules, spot=spot
     )
     if premium is None:
         return None
@@ -262,7 +262,7 @@ def find_rebalanced_trades(expiry_day, entry, exit_at, rules, *, store, data_end
             break
 
         premium = strategy.short_trade_on_quotes(
-            call_entry, put_entry, exit_at, quotes(call, put), rules, roll_when=roll_when
+            call_entry, put_entry, exit_at, quotes(call, put), rules, roll_when=roll_when, spot=spot
         )
         if premium is None:
             # Omit sessions with an open position lacking a valid closing quote.
@@ -518,6 +518,10 @@ async def summarize_inr(
         },
         "trades": trades,
     }
+    if rules.breakeven_enabled:
+        summary["breakeven_exits"] = sum(t["exit_reason"] == "breakeven_stop" for t in trades)
+    if rules.trailing_sl_enabled:
+        summary["trailing_sl_exits"] = sum(t["exit_reason"] == "trailing_stop_loss" for t in trades)
     if any(source_counts[k] for k in ("hybrid", "candles_1m", "deribit_ticks")):
         summary["data_sources"] = {
             k: v for k, v in source_counts.items() if k != "deribit_ticks" or v > 0

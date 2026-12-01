@@ -28,6 +28,7 @@ from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
+    _estimate_positions_roundtrip_fee_usd,
     _num,
     _to_usd,
     close_all_active_positions,
@@ -81,7 +82,10 @@ def evaluate_trailing_stop_loss(
     hard_tp_usd: float,
     peak_pnl_usd: float | None,
     current_pnl_usd: float,
-    breakeven_activate_usd: float = 0.0,
+    breakeven_enabled: bool = False,
+    breakeven_activate_usd: float = 10.0,
+    breakeven_buffer_usd: float = 1.0,
+    estimated_fees_usd: float = 0.0,
 ) -> dict[str, Any]:
     """Evaluate portfolio-level hard SL/TP and trailing stop-loss on combined active P&L.
 
@@ -114,18 +118,20 @@ def evaluate_trailing_stop_loss(
         }
 
     floor: float | None = None
+    if breakeven_enabled and new_peak >= breakeven_activate_usd:
+        be_floor = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
+        floor = be_floor
     if trailing_enabled and offset_usd > 0 and new_peak >= activate_usd:
-        floor = round(new_peak - abs(offset_usd), 4)
-    if breakeven_activate_usd > 0 and new_peak >= breakeven_activate_usd:
-        floor = 0.0 if floor is None else max(0.0, floor)
+        trail_floor = round(new_peak - abs(offset_usd), 4)
+        floor = trail_floor if floor is None else max(floor, trail_floor)
     if floor is not None and pnl <= floor:
         return {
             "action": "close_trailing_sl",
             "peak_pnl_usd": new_peak,
             "floor_pnl_usd": floor,
             "reason": (
-                f"Combined P&L ${pnl:.2f} dropped below trailing/breakeven SL floor ${floor:.2f} "
-                f"(peak ${new_peak:.2f}, offset ${abs(offset_usd):.2f})"
+                f"Combined P&L ${pnl:.2f} dropped below {'trailing' if trailing_enabled else 'breakeven'} SL floor ${floor:.2f} "
+                f"(peak ${new_peak:.2f}, fees ${estimated_fees_usd:.2f})"
             ),
         }
 
@@ -167,7 +173,9 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "trailing_sl_enabled": algo.trailing_sl_enabled,
         "trailing_sl_activate_usd": algo.trailing_sl_activate_usd,
         "trailing_sl_offset_usd": algo.trailing_sl_offset_usd,
-        "move_sl_to_breakeven_usd": getattr(algo, "move_sl_to_breakeven_usd", 15.0),
+        "breakeven_enabled": bool(getattr(algo, "breakeven_enabled", False)),
+        "move_sl_to_breakeven_usd": getattr(algo, "move_sl_to_breakeven_usd", 10.0),
+        "breakeven_buffer_usd": getattr(algo, "breakeven_buffer_usd", 1.0),
         "trailing_peak_pnl_usd": algo.trailing_peak_pnl_usd,
         "trailing_floor_pnl_usd": algo.trailing_floor_pnl_usd,
         "last_entered_date_ist": algo.last_entered_date_ist,
@@ -325,6 +333,7 @@ async def evaluate_algo_cycle(
     if positions:
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
+        est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=algo.trailing_sl_activate_usd,
@@ -333,7 +342,10 @@ async def evaluate_algo_cycle(
             hard_tp_usd=hard_tp_usd,
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
             current_pnl_usd=total_upnl,
-            breakeven_activate_usd=getattr(algo, "move_sl_to_breakeven_usd", 0.0),
+            breakeven_enabled=bool(getattr(algo, "breakeven_enabled", False)),
+            breakeven_activate_usd=getattr(algo, "move_sl_to_breakeven_usd", 10.0),
+            breakeven_buffer_usd=getattr(algo, "breakeven_buffer_usd", 1.0),
+            estimated_fees_usd=est_fees_usd,
         )
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]

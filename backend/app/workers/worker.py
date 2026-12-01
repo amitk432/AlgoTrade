@@ -16,9 +16,9 @@ worker.conf.beat_schedule = {
         "task": "app.workers.portfolio_tasks.track_active_portfolios",
         "schedule": 60.0,
     },
-    "check-balance-protection-10s": {
+    "check-balance-protection-3s": {
         "task": "app.workers.portfolio_tasks.check_balance_protection",
-        "schedule": 10.0,
+        "schedule": 3.0,
     },
 }
 worker.set_default()

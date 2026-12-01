@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.db.database import sessions
 from app.models.portfolio_models import ActiveTradeSnapshot
@@ -56,8 +56,12 @@ async def _check_all_balance_protections() -> int:
         users = (
             await db.scalars(
                 select(User).where(
-                    User.balance_protection_enabled.is_(True),
                     User.delta_key_encrypted.is_not(None),
+                    or_(
+                        User.balance_protection_enabled.is_(True),
+                        User.balance_protection_breakeven_enabled.is_(True),
+                        User.balance_protection_trailing_enabled.is_(True),
+                    ),
                 )
             )
         ).all()

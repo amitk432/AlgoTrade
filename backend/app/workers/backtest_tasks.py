@@ -1,5 +1,6 @@
 import asyncio
 import json
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -117,6 +118,30 @@ def backtest_straddle_summary(
             if request.take_profit
             else {"unit": "points", "value": request.take_profit_points}
         ),
+        breakeven_enabled=request.breakeven_enabled,
+        breakeven_activation_points=(
+            exit_limit_points(request.lot_size, request.breakeven_activation_usd)
+            if request.breakeven_enabled and request.breakeven_activation_usd > 0
+            else Decimal(0)
+        ),
+        breakeven_buffer_points=(
+            exit_limit_points(request.lot_size, request.breakeven_buffer_usd)
+            if request.breakeven_enabled and request.breakeven_buffer_usd > 0
+            else Decimal(0)
+        ),
+        trailing_sl_enabled=request.trailing_sl_enabled,
+        trailing_activation_points=(
+            exit_limit_points(request.lot_size, request.trailing_activation_usd)
+            if request.trailing_sl_enabled and request.trailing_activation_usd > 0
+            else Decimal(0)
+        ),
+        trailing_offset_points=(
+            exit_limit_points(request.lot_size, request.trailing_offset_usd)
+            if request.trailing_sl_enabled and request.trailing_offset_usd > 0
+            else Decimal(0)
+        ),
+        fee_bps=request.fee_bps,
+        slippage_points=request.slippage_points,
     )
     windows = timed_windows(request.start_date, request.end_date, rules, request.weekdays)
 

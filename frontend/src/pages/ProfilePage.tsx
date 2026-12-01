@@ -47,9 +47,11 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
+  const [breakevenEnabled, setBreakevenEnabled] = useState(false);
+  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
+  const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
-  const [trailActivationUsd, setTrailActivationUsd] = useState("15");
-  const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("2");
+  const [trailActivationUsd, setTrailActivationUsd] = useState("20");
   const [trailOffsetUsd, setTrailOffsetUsd] = useState("10");
 
   const [apiKey, setApiKey] = useState("");
@@ -74,9 +76,11 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTakeProfit(defaults.take_profit);
     setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
     setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
+    setBreakevenEnabled(Boolean(profile.data.balance_protection_breakeven_enabled));
+    setBreakevenActivationUsd(profile.data.balance_protection_breakeven_activation_usd || "10");
+    setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "1");
     setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
-    setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "15");
-    setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "2");
+    setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "20");
     setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "10");
   }, [profile.data]);
 
@@ -111,21 +115,25 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       updateProfile({
         balance_protection_enabled: protectionEnabled,
         balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
+        balance_protection_breakeven_enabled: breakevenEnabled,
+        balance_protection_breakeven_activation_usd: breakevenActivationUsd || "10",
+        balance_protection_breakeven_profit_usd: breakevenProfitUsd || "1",
         balance_protection_trailing_enabled: trailingEnabled,
-        balance_protection_trail_activation_usd: trailActivationUsd || "15",
-        balance_protection_breakeven_profit_usd: breakevenProfitUsd || "2",
+        balance_protection_trail_activation_usd: trailActivationUsd || "20",
         balance_protection_trail_offset_usd: trailOffsetUsd || "10",
       }),
     onSuccess: (updated) => {
+      const parts: string[] = [];
+      if (updated.balance_protection_enabled) parts.push(`Max Loss -$${updated.balance_protection_max_loss_usd}`);
+      if (updated.balance_protection_breakeven_enabled) {
+        parts.push(`Breakeven at +$${updated.balance_protection_breakeven_activation_usd} (Fees + $${updated.balance_protection_breakeven_profit_usd})`);
+      }
+      if (updated.balance_protection_trailing_enabled) {
+        parts.push(`Trailing SL at +$${updated.balance_protection_trail_activation_usd} (-$${updated.balance_protection_trail_offset_usd} trail)`);
+      }
       setMsg({
         kind: "success",
-        text: updated.balance_protection_enabled
-          ? `Portfolio Balance Protection enabled at -$${updated.balance_protection_max_loss_usd} combined loss${
-              updated.balance_protection_trailing_enabled
-                ? ` with trailing SL (activates +$${updated.balance_protection_trail_activation_usd}, breakeven +$${updated.balance_protection_breakeven_profit_usd}, trail -$${updated.balance_protection_trail_offset_usd}).`
-                : "."
-            }`
-          : "Portfolio Balance Protection disabled.",
+        text: parts.length ? `Portfolio protection saved: ${parts.join(" · ")}.` : "Portfolio protection rules disabled.",
       });
       refreshAll();
     },
@@ -401,46 +409,82 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
                 <input
                   type="checkbox"
-                  checked={trailingEnabled}
-                  disabled={!p?.delta_configured || isVirtualOperator || !protectionEnabled}
-                  onChange={(e) => setTrailingEnabled(e.target.checked)}
+                  checked={breakevenEnabled}
+                  disabled={!p?.delta_configured || isVirtualOperator}
+                  onChange={(e) => setBreakevenEnabled(e.target.checked)}
                   style={{ width: "18px", height: "18px", margin: 0 }}
                 />
                 <span>
-                  <strong>Enable Portfolio Trailing Stoploss &amp; Breakeven Lock</strong>
+                  <strong>Enable Portfolio Breakeven</strong>
                   <div className="muted" style={{ fontSize: "0.8rem" }}>
-                    Monitors portfolio P&amp;L without modifying Delta Exchange SL/TP orders. Locks breakeven + profit once activated, then trails peak P&amp;L.
+                    Monitors complete portfolio balance. Once combined profit hits activation, sets SL to Open Trade Fees + Profit Buffer (e.g. $2 fees + $1 = +$3).
                   </div>
                 </span>
               </label>
             </div>
 
-            {trailingEnabled && (
-              <div className="fields fields-3">
+            {breakevenEnabled && (
+              <div className="fields fields-2">
                 <label>
-                  Activation Profit (USD)
+                  Breakeven Activation Profit (USD)
                   <input
                     type="number"
                     min="0.5"
                     step="0.5"
                     required
-                    value={trailActivationUsd}
-                    disabled={isVirtualOperator || !protectionEnabled}
-                    onChange={(e) => setTrailActivationUsd(e.target.value)}
-                    placeholder="15"
+                    value={breakevenActivationUsd}
+                    disabled={isVirtualOperator}
+                    onChange={(e) => setBreakevenActivationUsd(e.target.value)}
+                    placeholder="10"
                   />
                 </label>
                 <label>
-                  Breakeven Lock Profit (USD)
+                  Profit Buffer Above Fees (USD)
                   <input
                     type="number"
                     min="0"
                     step="0.5"
                     required
                     value={breakevenProfitUsd}
-                    disabled={isVirtualOperator || !protectionEnabled}
+                    disabled={isVirtualOperator}
                     onChange={(e) => setBreakevenProfitUsd(e.target.value)}
-                    placeholder="2"
+                    placeholder="1"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="fields">
+              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                <input
+                  type="checkbox"
+                  checked={trailingEnabled}
+                  disabled={!p?.delta_configured || isVirtualOperator}
+                  onChange={(e) => setTrailingEnabled(e.target.checked)}
+                  style={{ width: "18px", height: "18px", margin: 0 }}
+                />
+                <span>
+                  <strong>Enable Portfolio Trailing Stop Loss</strong>
+                  <div className="muted" style={{ fontSize: "0.8rem" }}>
+                    Activates once combined portfolio P&amp;L reaches your activation target, then trails peak P&amp;L by the configured offset.
+                  </div>
+                </span>
+              </label>
+            </div>
+
+            {trailingEnabled && (
+              <div className="fields fields-2">
+                <label>
+                  Trailing Activation Profit (USD)
+                  <input
+                    type="number"
+                    min="0.5"
+                    step="0.5"
+                    required
+                    value={trailActivationUsd}
+                    disabled={isVirtualOperator}
+                    onChange={(e) => setTrailActivationUsd(e.target.value)}
+                    placeholder="20"
                   />
                 </label>
                 <label>
@@ -451,7 +495,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                     step="0.5"
                     required
                     value={trailOffsetUsd}
-                    disabled={isVirtualOperator || !protectionEnabled}
+                    disabled={isVirtualOperator}
                     onChange={(e) => setTrailOffsetUsd(e.target.value)}
                     placeholder="10"
                   />
@@ -459,9 +503,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               </div>
             )}
 
-            {protectionEnabled && trailingEnabled && p?.balance_protection_locked_floor_usd != null && (
+            {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
               <Notice kind="info">
-                Trailing Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
+                Profit Lock Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
               </Notice>
             )}
 
@@ -474,7 +518,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
             {!isVirtualOperator && (
               <div className="actions end">
-                <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && protectionEnabled)}>
+                <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled))}>
                   {saveProtection.isPending ? "Saving…" : "Save Protection Settings"}
                 </button>
               </div>

@@ -95,6 +95,12 @@ class StraddleSummaryRequest(StraddleHours, StraddleDateRange, CombinedExitSetti
     rebalance_on_imbalance: bool = False
     fee_bps: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=8, decimal_places=4)
     slippage_points: Decimal = Field(default=Decimal(0), ge=0, le=10000, max_digits=10, decimal_places=4)
+    breakeven_enabled: bool = False
+    breakeven_activation_usd: Decimal = Field(default=Decimal(10), ge=0, le=1_000_000)
+    breakeven_buffer_usd: Decimal = Field(default=Decimal(1), ge=0, le=1_000_000)
+    trailing_sl_enabled: bool = False
+    trailing_activation_usd: Decimal = Field(default=Decimal(20), ge=0, le=1_000_000)
+    trailing_offset_usd: Decimal = Field(default=Decimal(10), gt=0, le=1_000_000)
 
     @field_validator("entry_time", mode="before")
     @classmethod

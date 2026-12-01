@@ -25,6 +25,12 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   rebalance_on_imbalance?: boolean;
   fee_bps?: string;
   slippage_points?: string;
+  breakeven_enabled?: boolean;
+  breakeven_activation_usd?: string;
+  breakeven_buffer_usd?: string;
+  trailing_sl_enabled?: boolean;
+  trailing_activation_usd?: string;
+  trailing_offset_usd?: string;
 }
 
 interface SessionCounts {
@@ -55,7 +61,7 @@ export interface StraddleLegFill {
 
 export interface StraddleTradeRow {
   spot_at_entry?: string;
-  exit_reason?: "scheduled_exit" | "take_profit" | "stop_loss" | "premium_imbalance";
+  exit_reason?: "scheduled_exit" | "take_profit" | "stop_loss" | "breakeven_stop" | "trailing_stop_loss" | "premium_imbalance";
   strike?: string;
   cumulative_pnl_inr?: string;
   cumulative_net_pnl_inr?: string;
@@ -97,6 +103,8 @@ export interface StraddleSummary extends SessionCounts {
   average_holding_minutes?: string;
   stop_loss_exits?: number;
   take_profit_exits?: number;
+  breakeven_exits?: number;
+  trailing_sl_exits?: number;
   scheduled_exits?: number;
   premium_imbalance_exits?: number;
   reentries?: number;

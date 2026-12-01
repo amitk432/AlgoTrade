@@ -27,9 +27,11 @@ class AlgoStrategyPayload(BaseModel):
     combined_take_profit_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     combined_tp_unit: Literal["percent", "points", "usd"] = "percent"
     trailing_sl_enabled: bool = True
-    trailing_sl_activate_usd: float = Field(default=15.0, ge=0.0, le=1_000_000.0)
+    trailing_sl_activate_usd: float = Field(default=20.0, ge=0.0, le=1_000_000.0)
     trailing_sl_offset_usd: float = Field(default=10.0, gt=0.0, le=1_000_000.0)
-    move_sl_to_breakeven_usd: float = Field(default=15.0, ge=0.0, le=1_000_000.0)
+    breakeven_enabled: bool = False
+    move_sl_to_breakeven_usd: float = Field(default=10.0, ge=0.0, le=1_000_000.0)
+    breakeven_buffer_usd: float = Field(default=1.0, ge=0.0, le=1_000_000.0)
 
     @field_validator("name")
     @classmethod

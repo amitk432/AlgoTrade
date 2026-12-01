@@ -835,19 +835,42 @@ async def _reset_protection_trail_state(db, account) -> None:
             await db.flush()
 
 
+def _estimate_positions_roundtrip_fee_usd(positions: list[dict]) -> float:
+    """Estimate round-trip (entry + exit) Delta Exchange India trading fees in USD for open positions."""
+    total_fee = 0.0
+    for p in positions:
+        qty = abs(_num(p.get("size"))) * _num(p.get("contract_value"), 0.001)
+        if qty <= 0:
+            continue
+        entry_px = _num(p.get("entry_price"))
+        mark_px = _num(p.get("mark_price") or entry_px)
+        if _is_option(p.get("contract_type"), p.get("symbol")):
+            spot = _num(p.get("spot_price")) or 60000.0
+            notional_fee = spot * qty * 0.0003
+            entry_fee = min(notional_fee, entry_px * qty * 0.10)
+            exit_fee = min(notional_fee, mark_px * qty * 0.10)
+            total_fee += entry_fee + exit_fee
+        else:
+            total_fee += (entry_px + mark_px) * qty * 0.0005
+    return round(total_fee, 4)
+
+
 async def evaluate_balance_protection(
     db,
     account,
     positions: list[dict],
     client: DeltaClient | None = None,
 ) -> dict | None:
-    """Close all active positions if hard loss limit or portfolio trailing SL / breakeven floor is hit.
+    """Close all active positions if hard loss limit, portfolio breakeven floor, or trailing SL is hit.
 
     Monitors combined unrealized P&L without modifying any SL/TP orders on Delta Exchange.
     """
-    if account is None or not getattr(account, "balance_protection_enabled", False):
+    if account is None or not getattr(account, "delta_key_encrypted", None):
         return None
-    if not getattr(account, "delta_key_encrypted", None):
+    hard_loss_enabled = bool(getattr(account, "balance_protection_enabled", False))
+    breakeven_enabled = bool(getattr(account, "balance_protection_breakeven_enabled", False))
+    trailing_enabled = bool(getattr(account, "balance_protection_trailing_enabled", False))
+    if not (hard_loss_enabled or breakeven_enabled or trailing_enabled):
         return None
     if not positions:
         await _reset_protection_trail_state(db, account)
@@ -858,28 +881,43 @@ async def evaluate_balance_protection(
 
     trigger_kind: str | None = None
     trigger_detail: str = ""
-    if max_loss > 0 and total_upnl <= -max_loss:
+    if hard_loss_enabled and max_loss > 0 and total_upnl <= -max_loss:
         trigger_kind = "max_loss"
         trigger_detail = f"combined P&L ${total_upnl:.2f} (limit -${max_loss:.2f})"
-    elif getattr(account, "balance_protection_trailing_enabled", False):
-        activation = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "15"), 15.0))
-        breakeven_profit = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "2"), 2.0))
-        trail_offset = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
+    elif breakeven_enabled or trailing_enabled:
         prev_peak = getattr(account, "balance_protection_peak_pnl_usd", None)
         prev_floor = getattr(account, "balance_protection_locked_floor_usd", None)
+        new_peak = round(max(float(prev_peak) if prev_peak is not None else total_upnl, total_upnl), 4)
 
-        if (prev_peak is not None and prev_peak >= activation) or total_upnl >= activation:
-            new_peak = round(max(float(prev_peak) if prev_peak is not None else total_upnl, total_upnl), 4)
-            trailing_floor = new_peak - trail_offset
-            new_floor = round(
-                max(breakeven_profit, trailing_floor, float(prev_floor) if prev_floor is not None else breakeven_profit),
-                4,
-            )
+        candidate_floors: list[float] = []
+        floor_notes: list[str] = []
+
+        if breakeven_enabled:
+            be_act = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
+            be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
+            if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
+                est_fees = _estimate_positions_roundtrip_fee_usd(positions)
+                be_floor = round(est_fees + be_buf, 4)
+                candidate_floors.append(be_floor)
+                floor_notes.append(f"BE fees ${est_fees:.2f} + ${be_buf:.2f} = +${be_floor:.2f}")
+
+        if trailing_enabled:
+            trail_act = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
+            trail_offset = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
+            if (prev_peak is not None and prev_peak >= trail_act) or total_upnl >= trail_act:
+                trailing_floor = round(new_peak - trail_offset, 4)
+                candidate_floors.append(trailing_floor)
+                floor_notes.append(f"Trail peak +${new_peak:.2f} - ${trail_offset:.2f}")
+
+        if candidate_floors:
+            if prev_floor is not None:
+                candidate_floors.append(float(prev_floor))
+            new_floor = round(max(candidate_floors), 4)
             if total_upnl <= new_floor:
-                trigger_kind = "trailing_sl"
+                trigger_kind = "trailing_sl" if trailing_enabled else "breakeven_sl"
                 trigger_detail = (
-                    f"Trailing SL / Breakeven Lock at combined P&L ${total_upnl:.2f} "
-                    f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f})"
+                    f"{'Trailing SL' if trailing_enabled else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
+                    f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f}; {', '.join(floor_notes)})"
                 )
             elif prev_peak != new_peak or prev_floor != new_floor:
                 account.balance_protection_peak_pnl_usd = new_peak
@@ -929,8 +967,14 @@ async def evaluate_balance_protection(
 
 
 async def check_account_balance_protection(db, account) -> dict | None:
-    """Lightweight worker check for a single user's active positions against their protection & trailing SL limits."""
-    if account is None or not account.balance_protection_enabled or not account.delta_key_encrypted:
+    """Lightweight worker check for a single user's active positions against their protection, breakeven, and trailing SL limits."""
+    if account is None or not account.delta_key_encrypted:
+        return None
+    if not (
+        getattr(account, "balance_protection_enabled", False)
+        or getattr(account, "balance_protection_breakeven_enabled", False)
+        or getattr(account, "balance_protection_trailing_enabled", False)
+    ):
         return None
     creds = resolve_user_delta_credentials(account)
     if creds is None:

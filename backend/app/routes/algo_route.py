@@ -198,7 +198,9 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         trailing_sl_enabled=payload.trailing_sl_enabled,
         trailing_sl_activate_usd=payload.trailing_sl_activate_usd,
         trailing_sl_offset_usd=payload.trailing_sl_offset_usd,
+        breakeven_enabled=payload.breakeven_enabled,
         move_sl_to_breakeven_usd=payload.move_sl_to_breakeven_usd,
+        breakeven_buffer_usd=payload.breakeven_buffer_usd,
         last_status="saved",
         last_message="Saved. Activate to begin automated execution.",
     )
@@ -234,7 +236,9 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.trailing_sl_enabled = payload.trailing_sl_enabled
     algo.trailing_sl_activate_usd = payload.trailing_sl_activate_usd
     algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd
+    algo.breakeven_enabled = payload.breakeven_enabled
     algo.move_sl_to_breakeven_usd = payload.move_sl_to_breakeven_usd
+    algo.breakeven_buffer_usd = payload.breakeven_buffer_usd
     await db.flush()
     return serialize_algo(algo)
 

@@ -114,6 +114,8 @@ const TRADE_BATCH_SIZE = 30;
 const exitReasons = {
   stop_loss: "Stop loss",
   take_profit: "Take profit",
+  breakeven_stop: "Breakeven SL",
+  trailing_stop_loss: "Trailing SL",
   scheduled_exit: "Scheduled exit",
   premium_imbalance: "3× premium imbalance",
 };
@@ -466,6 +468,12 @@ export default function StraddleBacktest({
   const [costPreset, setCostPreset] = useState("0|0");
   const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? "0");
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
+  const [breakevenEnabled, setBreakevenEnabled] = useState(false);
+  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
+  const [breakevenBufferUsd, setBreakevenBufferUsd] = useState("1");
+  const [trailingEnabled, setTrailingEnabled] = useState(false);
+  const [trailingActivationUsd, setTrailingActivationUsd] = useState("20");
+  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("10");
 
   const usesPercent = stopLoss.unit === "percent" || takeProfit.unit === "percent";
   const entrySelection = {
@@ -546,6 +554,12 @@ export default function StraddleBacktest({
           rebalance_on_imbalance: false,
           fee_bps: value("fee_bps") || "0",
           slippage_points: value("slippage_points") || "0",
+          breakeven_enabled: breakevenEnabled,
+          breakeven_activation_usd: breakevenActivationUsd || "10",
+          breakeven_buffer_usd: breakevenBufferUsd || "1",
+          trailing_sl_enabled: trailingEnabled,
+          trailing_activation_usd: trailingActivationUsd || "20",
+          trailing_offset_usd: trailingOffsetUsd || "10",
         },
         Boolean(forceRerun),
       );
@@ -844,6 +858,58 @@ export default function StraddleBacktest({
             </label>
           </div>
         )}
+
+        <div className="fields" style={{ marginTop: "var(--s2)" }}>
+          <div className="fields fields-2">
+            <div style={{ display: "grid", gap: "var(--s2)" }}>
+              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={breakevenEnabled}
+                  onChange={(e) => setBreakevenEnabled(e.target.checked)}
+                  style={{ width: "16px", height: "16px", margin: 0 }}
+                />
+                <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
+              </label>
+              {breakevenEnabled && (
+                <div className="replay-pair">
+                  <label>
+                    Breakeven Activation (USD)
+                    <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
+                  </label>
+                  <label>
+                    Profit Buffer (+Fees) (USD)
+                    <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gap: "var(--s2)" }}>
+              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={trailingEnabled}
+                  onChange={(e) => setTrailingEnabled(e.target.checked)}
+                  style={{ width: "16px", height: "16px", margin: 0 }}
+                />
+                <span><strong>Enable Trailing Stop Loss</strong></span>
+              </label>
+              {trailingEnabled && (
+                <div className="replay-pair">
+                  <label>
+                    Trailing Activation (USD)
+                    <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
+                  </label>
+                  <label>
+                    Trailing Offset (USD)
+                    <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
 
         <div className="replay-actions">
           <fieldset>

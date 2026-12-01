@@ -58,9 +58,11 @@ const DEFAULT_FORM: AlgoPayload = {
   combined_take_profit_usd: 50,
   combined_tp_unit: "percent",
   trailing_sl_enabled: true,
-  trailing_sl_activate_usd: 15,
+  trailing_sl_activate_usd: 20,
   trailing_sl_offset_usd: 10,
-  move_sl_to_breakeven_usd: 15,
+  breakeven_enabled: false,
+  move_sl_to_breakeven_usd: 10,
+  breakeven_buffer_usd: 1,
 };
 
 function fmtUsd(val: number | null | undefined, signed = false) {
@@ -127,7 +129,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
-    refetchInterval: 10000,
+    refetchInterval: 3000,
   });
 
   function invalidate() {
@@ -205,7 +207,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       trailing_sl_enabled: a.trailing_sl_enabled,
       trailing_sl_activate_usd: a.trailing_sl_activate_usd,
       trailing_sl_offset_usd: a.trailing_sl_offset_usd,
-      move_sl_to_breakeven_usd: a.move_sl_to_breakeven_usd ?? 15,
+      breakeven_enabled: Boolean(a.breakeven_enabled),
+      move_sl_to_breakeven_usd: a.move_sl_to_breakeven_usd ?? 10,
+      breakeven_buffer_usd: a.breakeven_buffer_usd ?? 1,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -814,15 +818,39 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   </small>
                 </label>
                 <label>
-                  Breakeven SL Lock Profit (USD)
+                  Breakeven Activation Profit (USD)
                   <input
                     type="number"
                     min="0"
-                    step="1"
+                    step="0.5"
+                    disabled={!form.breakeven_enabled}
                     value={form.move_sl_to_breakeven_usd}
                     onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
                   />
                 </label>
+                <label>
+                  Breakeven Profit Buffer (+Fees) (USD)
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    disabled={!form.breakeven_enabled}
+                    value={form.breakeven_buffer_usd}
+                    onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
+                  />
+                  <small className="muted">SL locks at Trade Fees + Buffer once activated</small>
+                </label>
+                <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>
+                    <input
+                      type="checkbox"
+                      checked={form.breakeven_enabled}
+                      onChange={(e) => setForm({ ...form, breakeven_enabled: e.target.checked })}
+                      style={{ width: "16px", height: "16px", margin: 0 }}
+                    />
+                    <span>Enable Portfolio Breakeven</span>
+                  </label>
+                </div>
                 <label>
                   Trailing Activation Profit (USD)
                   <input

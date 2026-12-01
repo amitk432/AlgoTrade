@@ -20,7 +20,7 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
     queryKey: ["risk-active"],
     queryFn: getActiveTrades,
     enabled: hasDelta,
-    refetchInterval: 10_000,
+    refetchInterval: 3_000,
   });
 
   const positions = active.data?.positions ?? [];

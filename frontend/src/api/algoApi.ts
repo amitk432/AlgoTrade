@@ -25,7 +25,9 @@ export interface AlgoStrategy {
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
   trailing_sl_offset_usd: number;
+  breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
+  breakeven_buffer_usd: number;
   trailing_peak_pnl_usd: number | null;
   trailing_floor_pnl_usd: number | null;
   last_entered_date_ist: string | null;
@@ -149,7 +151,9 @@ export interface AlgoPayload {
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
   trailing_sl_offset_usd: number;
+  breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
+  breakeven_buffer_usd: number;
 }
 
 export async function listAlgos(): Promise<{

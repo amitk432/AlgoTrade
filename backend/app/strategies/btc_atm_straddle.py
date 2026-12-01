@@ -59,6 +59,14 @@ class StraddleRules(StraddleHours):
     max_exit_points: Decimal | None = Field(default=None, gt=0)
     stop_loss: PremiumThreshold = Field(default_factory=PremiumThreshold)
     take_profit: PremiumThreshold = Field(default_factory=PremiumThreshold)
+    breakeven_enabled: bool = False
+    breakeven_activation_points: Decimal = Field(default=Decimal(0), ge=0)
+    breakeven_buffer_points: Decimal = Field(default=Decimal(0), ge=0)
+    trailing_sl_enabled: bool = False
+    trailing_activation_points: Decimal = Field(default=Decimal(0), ge=0)
+    trailing_offset_points: Decimal = Field(default=Decimal(0), ge=0)
+    fee_bps: Decimal = Field(default=Decimal(0), ge=0)
+    slippage_points: Decimal = Field(default=Decimal(0), ge=0)
 
     @model_validator(mode="after")
     def validate_thresholds(self):
@@ -191,14 +199,20 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
     return short_trade_on_quotes(call_entry, put_entry, exit_at, quotes(), rules)
 
 
-def short_trade_on_quotes(call_entry, put_entry, exit_at, quotes, rules, *, roll_when=None):
+def short_trade_on_quotes(
+    call_entry, put_entry, exit_at, quotes, rules, *, roll_when=None, spot: Decimal = Decimal(0)
+):
     return next(
-        trades_at_exits(call_entry, put_entry, {exit_at}, quotes, rules, roll_when=roll_when),
+        trades_at_exits(
+            call_entry, put_entry, {exit_at}, quotes, rules, roll_when=roll_when, spot=spot
+        ),
         None,
     )
 
 
-def trades_at_exits(call_entry, put_entry, exit_times, quotes, rules, *, roll_when=None):
+def trades_at_exits(
+    call_entry, put_entry, exit_times, quotes, rules, *, roll_when=None, spot: Decimal = Decimal(0)
+):
     credit = call_entry + put_entry
     if credit <= 0:
         return None
@@ -210,8 +224,40 @@ def trades_at_exits(call_entry, put_entry, exit_times, quotes, rules, *, roll_wh
         rules.max_exit_points,
     )
     peak = trough = max_drawdown = Decimal(0)
+    locked_floor: Decimal | None = None
     for stamp, call_exit, put_exit in quotes:
         premium = call_exit + put_exit
+        raw_pnl = credit - premium
+        peak_now = max(peak, raw_pnl)
+
+        be_floor: Decimal | None = None
+        trail_floor: Decimal | None = None
+        if rules.breakeven_enabled and peak_now >= rules.breakeven_activation_points:
+            cost_pts = (
+                straddle_cost_points(
+                    spot,
+                    call_entry,
+                    put_entry,
+                    call_exit,
+                    put_exit,
+                    rules.fee_bps,
+                    rules.slippage_points,
+                )
+                if (rules.fee_bps > 0 or rules.slippage_points > 0) and spot > 0
+                else Decimal(0)
+            )
+            be_floor = cost_pts + rules.breakeven_buffer_points
+        if (
+            rules.trailing_sl_enabled
+            and rules.trailing_offset_points > 0
+            and peak_now >= rules.trailing_activation_points
+        ):
+            trail_floor = peak_now - rules.trailing_offset_points
+
+        candidates = [f for f in (locked_floor, be_floor, trail_floor) if f is not None]
+        if candidates:
+            locked_floor = max(candidates)
+
         reason = None
         fill = premium
         if premium >= stop:
@@ -222,6 +268,13 @@ def trades_at_exits(call_entry, put_entry, exit_times, quotes, rules, *, roll_wh
             reason = "take_profit"
             if rules.max_exit_points is not None:
                 fill = target
+        elif locked_floor is not None and raw_pnl <= locked_floor:
+            reason = (
+                "trailing_stop_loss"
+                if (trail_floor is not None and locked_floor == trail_floor)
+                else "breakeven_stop"
+            )
+            fill = max(Decimal(0), credit - locked_floor)
         elif stamp in exit_times:
             reason = "scheduled_exit"
         elif roll_when is not None and roll_when(call_exit, put_exit):

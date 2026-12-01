@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from app.integrations.delta_exchange.authentication import INDIA_API, IndiaApiAuth
 
 _TICKER_CACHE: dict[str, tuple[float, object]] = {}
-_TICKER_TTL_SECONDS = 4.0
+_TICKER_TTL_SECONDS = 1.0
 
 
 def _extract_error(response: httpx.Response) -> str:

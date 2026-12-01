@@ -255,15 +255,19 @@ export default function App() {
       : []),
     {
       id: "prot-status",
-      title: user?.balance_protection_enabled ? "Portfolio Protection Armed" : "Portfolio Protection Off",
-      detail: user?.balance_protection_enabled
-        ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}${
-            user.balance_protection_trailing_enabled
-              ? ` · Trailing at +$${user.balance_protection_trail_activation_usd || "15"} (lock +$${user.balance_protection_breakeven_profit_usd || "2"})`
-              : ""
-          }`
-        : "Configure hard loss & trailing stop-loss in Settings.",
-      time: "10s monitor",
+      title: user?.balance_protection_enabled || user?.balance_protection_breakeven_enabled || user?.balance_protection_trailing_enabled
+        ? "Portfolio Protection Armed"
+        : "Portfolio Protection Off",
+      detail: user?.balance_protection_enabled || user?.balance_protection_breakeven_enabled || user?.balance_protection_trailing_enabled
+        ? [
+            user?.balance_protection_enabled ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}` : null,
+            user?.balance_protection_breakeven_enabled ? `BE +$${user.balance_protection_breakeven_activation_usd || "10"}` : null,
+            user?.balance_protection_trailing_enabled ? `Trail +$${user.balance_protection_trail_activation_usd || "20"}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "Configure hard loss, breakeven & trailing SL in Settings.",
+      time: "3s monitor",
     },
     {
       id: "delta-conn",

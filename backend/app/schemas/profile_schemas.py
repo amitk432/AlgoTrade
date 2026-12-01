@@ -21,9 +21,11 @@ class ProfileUpdateRequest(BaseModel):
     default_take_profit: PremiumThreshold | None = None
     balance_protection_enabled: bool | None = None
     balance_protection_max_loss_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_breakeven_enabled: bool | None = None
+    balance_protection_breakeven_activation_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_breakeven_profit_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_trailing_enabled: bool | None = None
     balance_protection_trail_activation_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
-    balance_protection_breakeven_profit_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_trail_offset_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
 
     @model_validator(mode="after")
