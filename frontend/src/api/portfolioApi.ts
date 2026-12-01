@@ -102,6 +102,7 @@ export interface IntradayPayload {
     total_balance_usd: number;
     unrealized_pnl_usd: number;
     realized_today_usd?: number;
+    fees_today_usd?: number;
     day_pnl_usd?: number;
     equity_usd: number;
     btc_spot_usd: number | null;

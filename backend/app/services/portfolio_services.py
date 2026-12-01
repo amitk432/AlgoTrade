@@ -557,6 +557,20 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
     gross_realized_day = round(float(daily_snap.gross_realized_pnl_usd), 2) if daily_snap else 0.0
     fees_day = round(float(daily_snap.fees_usd), 2) if daily_snap else 0.0
     net_realized_day = round(float(daily_snap.net_realized_pnl_usd), 2) if daily_snap else 0.0
+    parsed_day_trades: list[tuple[datetime, float, float]] = []
+    if daily_snap is not None:
+        try:
+            for tr in loads(daily_snap.trades_json or "[]"):
+                t_raw = tr.get("time_ist")
+                if not t_raw:
+                    continue
+                t_dt = datetime.fromisoformat(str(t_raw))
+                if t_dt.tzinfo is None:
+                    t_dt = t_dt.replace(tzinfo=IST)
+                parsed_day_trades.append((t_dt, _num(tr.get("net_pnl_usd")), _num(tr.get("fees_usd"))))
+            parsed_day_trades.sort(key=lambda x: x[0])
+        except (ValueError, TypeError):
+            parsed_day_trades = []
 
     minute_samples = {}
     for row in rows:
@@ -566,7 +580,15 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
 
     portfolio_series = []
     trade_series: dict[str, list[dict]] = defaultdict(list)
+    tr_idx = 0
+    cum_realized_at_pt = 0.0
+    cum_fees_at_pt = 0.0
     for r, dt_ist in minute_samples.values():
+        dt_end = dt_ist + timedelta(minutes=1)
+        while tr_idx < len(parsed_day_trades) and parsed_day_trades[tr_idx][0] < dt_end:
+            cum_realized_at_pt += parsed_day_trades[tr_idx][1]
+            cum_fees_at_pt += parsed_day_trades[tr_idx][2]
+            tr_idx += 1
         timestamp = {"time_ist": dt_ist.strftime("%H:%M"), "sampled_at": dt_ist.isoformat()}
         try:
             pos_list = loads(r.positions_json or "[]")
@@ -574,7 +596,8 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
             pos_list = []
         position_pnls = [_snapshot_position_pnl(p) for p in pos_list]
         total_pnl = sum(position_pnls) if len(pos_list) == r.positions_count else r.total_unrealized_pnl_usd
-        realized_today = round(r.realized_today_usd or net_realized_day, 2)
+        realized_today = round(cum_realized_at_pt, 2) if parsed_day_trades else round(r.realized_today_usd or net_realized_day, 2)
+        fees_today = round(cum_fees_at_pt, 2) if parsed_day_trades else fees_day
         day_pnl = round(realized_today + total_pnl, 2)
         active_trades = [
             f"{p.get('symbol')} ({str(p.get('side') or '').upper()} {abs(int(_num(p.get('size'))))})"
@@ -587,6 +610,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
                 "total_balance_usd": round(r.total_balance_usd, 2),
                 "unrealized_pnl_usd": round(total_pnl, 2),
                 "realized_today_usd": realized_today,
+                "fees_today_usd": fees_today,
                 "day_pnl_usd": day_pnl,
                 "equity_usd": round(r.total_balance_usd + total_pnl, 2),
                 "btc_spot_usd": r.btc_spot_usd,

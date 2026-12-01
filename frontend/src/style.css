@@ -3147,7 +3147,7 @@ td.reasons b {
     .sidebar-groups {
       display: grid;
       gap: var(--s4);
-      align-content: start;
+      align-content: safe center;
       flex: 1;
       min-height: 0;
       overflow-y: auto;

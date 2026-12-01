@@ -1066,10 +1066,14 @@ export default function PortfolioPage({
                             equity_usd?: number;
                             day_pnl_usd?: number;
                             realized_today_usd?: number;
+                            fees_today_usd?: number;
                             unrealized_pnl_usd: number;
                             positions_count?: number;
                             active_trades?: string[];
                           };
+                          const ptRealized = pt.realized_today_usd ?? dayNetRealizedUsd;
+                          const ptFees = pt.fees_today_usd ?? dayFeesUsd;
+                          const ptDayPnl = pt.day_pnl_usd ?? (ptRealized + pt.unrealized_pnl_usd);
                           return (
                             <div style={{ background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px", maxWidth: "280px" }}>
                               <div style={{ fontWeight: 700, marginBottom: "4px" }}>{pt.time_ist} IST</div>
@@ -1080,12 +1084,12 @@ export default function PortfolioPage({
                                   </div>
                                   <div style={{ marginTop: "2px" }}>
                                     Day Net P&amp;L (incl. Fees):{" "}
-                                    <strong className={toneClass(pt.day_pnl_usd ?? pt.unrealized_pnl_usd)}>
-                                      {fmtAcct(pt.day_pnl_usd ?? pt.unrealized_pnl_usd, true)}
+                                    <strong className={toneClass(ptDayPnl)}>
+                                      {fmtAcct(ptDayPnl, true)}
                                     </strong>
                                   </div>
                                   <div style={{ color: "var(--muted)", marginTop: "2px" }}>
-                                    Realized {fmtAcct(dayNetRealizedUsd, true)} · Fees {fmtAcct(dayFeesUsd)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
+                                    Realized {fmtAcct(ptRealized, true)} · Fees {fmtAcct(ptFees)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
                                   </div>
                                 </>
                               ) : (
