@@ -5,10 +5,11 @@
 
 ## 1. Backend Verification
 - **`ruff check .`:** Passed (`All checks passed!`, `0` lint errors).
-- **`pytest -q --no-header`:** **`72 passed, 0 failed`** in `2.33s`:
+- **`pytest -q --no-header`:** **`74 passed, 0 failed`** in `1.78s`:
   - `tests/unit/test_finance_and_protection.py`: `option_exit_price`, `mark_pnl`, `to_usd`, `aggregate_greeks`, hard-loss trigger, trailing SL activation, monotonic locked floor, breakeven profit lock, and partial closure retry preservation.
   - `tests/unit/test_option_buying.py`: `OptionBuyingRequest` validation, Sunday–Saturday weekday filtering, `20x+` breakout detection, and 1m BTC spot movement + reason generation.
-  - `tests/unit/test_algo_sl_tp.py`: `resolve_algo_sl_tp_usd` verification for `percent` (`600 + 400 = 1,000 pts` at `50%` and `100` lots = `$50.00`), `points`, and `usd` modes.
+  - `tests/unit/test_algo_sl_tp.py`: `resolve_algo_sl_tp_usd` verification for `percent`, `points`, and `usd` modes.
+  - `tests/unit/test_quant_research.py`: deterministic `run_monte_carlo`, `run_walk_forward`, and `build_parameter_heatmap`.
   - `tests/integration/test_auth_profile_portfolio.py` and existing backtest/algo suites.
 
 ## 2. Frontend Verification

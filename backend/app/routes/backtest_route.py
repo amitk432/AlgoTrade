@@ -7,6 +7,7 @@ from uuid import UUID
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
 from redis import Redis
 
 from app.backtesting.automation import EXPORT_ROOT, automation_dates, automation_plan
@@ -29,6 +30,12 @@ from app.services import backtest_services
 from app.services.automation_exports import finished_artifact
 from app.services.automation_results import AutomationSort, run_page
 from app.services.option_buying import run_option_buying_backtest
+from app.services.quant_research import (
+    build_parameter_heatmap,
+    extract_trade_pnls,
+    run_monte_carlo,
+    run_walk_forward,
+)
 from app.workers.backtest_tasks import (
     backtest_straddle,
     backtest_straddle_automation,
@@ -337,3 +344,58 @@ async def status(job_id: str, db: Database):
             res["backtest_id"] = saved.backtest_code
             return {"status": "SUCCESS", "result": res, "backtest_id": saved.backtest_code}
     return {"status": state}
+
+
+class MonteCarloRequest(BaseModel):
+    backtest_id: str = Field(min_length=2, max_length=120)
+    simulations: int = Field(default=1000, ge=100, le=5000)
+    seed: int = Field(default=42, ge=0, le=1_000_000)
+
+
+class WalkForwardRequest(BaseModel):
+    backtest_id: str = Field(min_length=2, max_length=120)
+    folds: int = Field(default=4, ge=2, le=10)
+    in_sample_ratio: float = Field(default=0.7, ge=0.4, le=0.9)
+
+
+@router.post("/monte-carlo")
+async def monte_carlo_analysis(request: MonteCarloRequest, db: Database, account: Account):
+    del account
+    saved = await backtest_repository.by_code(db, request.backtest_id)
+    if saved is None or not saved.result_json:
+        raise HTTPException(404, "Saved backtest not found.")
+    capital, pnls = extract_trade_pnls(loads(saved.result_json))
+    try:
+        return run_monte_carlo(pnls, capital, request.simulations, request.seed)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/walk-forward")
+async def walk_forward_analysis(request: WalkForwardRequest, db: Database, account: Account):
+    del account
+    saved = await backtest_repository.by_code(db, request.backtest_id)
+    if saved is None or not saved.result_json:
+        raise HTTPException(404, "Saved backtest not found.")
+    capital, pnls = extract_trade_pnls(loads(saved.result_json))
+    try:
+        return run_walk_forward(pnls, capital, request.folds, request.in_sample_ratio)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.get("/automation/{batch_id}/heatmap")
+async def automation_heatmap(
+    batch_id: str,
+    db: Database,
+    account: Account,
+    x_axis: Literal["entry_time", "exit_time", "stop_loss", "take_profit"] = "entry_time",
+    y_axis: Literal["entry_time", "exit_time", "stop_loss", "take_profit"] = "exit_time",
+    metric: Literal["return_pct", "sharpe_ratio", "net_pnl_usd", "max_drawdown_pct"] = "return_pct",
+):
+    del account
+    directory = await _ensure_automation_artifacts(batch_id, db)
+    try:
+        return build_parameter_heatmap(directory / "runs.jsonl.gz", x_axis, y_axis, metric)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc

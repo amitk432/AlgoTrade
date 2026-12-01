@@ -413,3 +413,59 @@ export interface OptionBuyingResponse {
 export async function runOptionBuyingBacktest(payload: OptionBuyingRequest) {
   return (await api.post<OptionBuyingResponse>("/backtests/option-buying", payload)).data;
 }
+
+export interface MonteCarloResponse {
+  simulations: number;
+  seed: number;
+  trades_per_path: number;
+  initial_capital_usd: number;
+  depletion_probability_pct: number;
+  equity_percentiles: { p5: number; p25: number; p50: number; p75: number; p95: number };
+  return_pct_percentiles: { p5: number; p25: number; p50: number; p75: number; p95: number };
+  max_drawdown_pct_percentiles: { p5: number; p50: number; p95: number };
+  histogram: Array<{ range_label: string; count: number }>;
+  sample_paths: number[][];
+  assumptions: string;
+}
+
+export interface WalkForwardResponse {
+  folds: Array<{
+    fold: number;
+    is_trades: number;
+    oos_trades: number;
+    is_return_pct: number;
+    oos_return_pct: number;
+    is_win_rate_pct: number;
+    oos_win_rate_pct: number;
+    is_sharpe: number;
+    oos_sharpe: number;
+  }>;
+  avg_is_return_pct: number;
+  avg_oos_return_pct: number;
+  oos_efficiency_ratio: number;
+  positive_oos_folds: number;
+}
+
+export interface ParameterHeatmapResponse {
+  x_axis: string;
+  y_axis: string;
+  metric: string;
+  x_values: string[];
+  y_values: string[];
+  cells: Array<{ x: string; y: string; value: number | null; count: number }>;
+}
+
+export async function runMonteCarlo(payload: { backtest_id: string; simulations: number; seed: number }) {
+  return (await api.post<MonteCarloResponse>("/backtests/monte-carlo", payload)).data;
+}
+
+export async function runWalkForward(payload: { backtest_id: string; folds: number; in_sample_ratio: number }) {
+  return (await api.post<WalkForwardResponse>("/backtests/walk-forward", payload)).data;
+}
+
+export async function getAutomationHeatmap(
+  batchId: string,
+  params: { x_axis: string; y_axis: string; metric: string },
+) {
+  return (await api.get<ParameterHeatmapResponse>(`/backtests/automation/${batchId}/heatmap`, { params })).data;
+}

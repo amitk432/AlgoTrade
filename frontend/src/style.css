@@ -3414,3 +3414,21 @@ td.reasons b {
   margin-left: auto;
   color: var(--muted);
 }
+
+@media print {
+  .sidebar,
+  .topbar,
+  .no-print {
+    display: none !important;
+  }
+
+  .app-shell {
+    display: block !important;
+  }
+
+  .panel {
+    break-inside: avoid;
+    border-color: #cbd5e1;
+    box-shadow: none;
+  }
+}

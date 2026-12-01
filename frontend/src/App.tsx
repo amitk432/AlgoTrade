@@ -22,6 +22,8 @@ const StrategyComparePage = lazy(() => import("./pages/StrategyComparePage"));
 const PortfolioRiskPage = lazy(() => import("./pages/PortfolioRiskPage"));
 const DataExplorerPage = lazy(() => import("./pages/DataExplorerPage"));
 const OptionBuyingPage = lazy(() => import("./pages/OptionBuyingPage"));
+const QuantLabPage = lazy(() => import("./pages/QuantLabPage"));
+const JournalPage = lazy(() => import("./pages/JournalPage"));
 
 type Theme = "dark" | "light" | "system";
 const themes: Theme[] = ["dark", "light", "system"];
@@ -330,6 +332,10 @@ export default function App() {
                 <Icon name="activity" width="16" height="16" />
                 <span>Strategy Comparison</span>
               </Link>
+              <Link className="sidebar-link" to="/quant-lab" title={sidebarCollapsed ? "Quant Lab" : undefined} aria-current={location.pathname === "/quant-lab" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="sliders" width="16" height="16" />
+                <span>Quant Lab</span>
+              </Link>
               <Link className="sidebar-link" to="/data-explorer" title={sidebarCollapsed ? "Data Explorer" : undefined} aria-current={location.pathname === "/data-explorer" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="database" width="16" height="16" />
                 <span>Data Explorer</span>
@@ -369,6 +375,10 @@ export default function App() {
               <Link className="sidebar-link" to="/risk" title={sidebarCollapsed ? "Risk Center" : undefined} aria-current={location.pathname === "/risk" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
                 <Icon name="shield" width="16" height="16" />
                 <span>Risk Center</span>
+              </Link>
+              <Link className="sidebar-link" to="/journal" title={sidebarCollapsed ? "Trading Journal" : undefined} aria-current={location.pathname === "/journal" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
+                <Icon name="edit" width="16" height="16" />
+                <span>Trading Journal</span>
               </Link>
             </div>
           </div>
@@ -557,8 +567,10 @@ export default function App() {
             <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("keys")} />} />
             <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
             <Route path="/compare" element={<StrategyComparePage />} />
+            <Route path="/quant-lab" element={<QuantLabPage />} />
             <Route path="/data-explorer" element={<DataExplorerPage />} />
             <Route path="/risk" element={<PortfolioRiskPage user={user} />} />
+            <Route path="/journal" element={<JournalPage />} />
             <Route path="/system-health" element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
