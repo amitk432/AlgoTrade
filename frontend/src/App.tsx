@@ -308,21 +308,15 @@ export default function App() {
       )}
 
       <aside className={mobileNavOpen ? "sidebar is-mobile-open" : "sidebar"} aria-label="Primary navigation">
-        <div className="sidebar-head">
-          <Link className="sidebar-brand" to="/" onClick={() => setMobileNavOpen(false)}>
-            <Icon name="brand" width="20" height="20" />
-            <span>Delta Research</span>
-          </Link>
-          <button
-            type="button"
-            className="icon-button sidebar-toggle"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="14" height="14" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="icon-button sidebar-toggle"
+          onClick={toggleSidebar}
+          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+        >
+          <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="14" height="14" />
+        </button>
 
         <nav className="sidebar-groups" aria-label="Workspace modules">
           <div>
@@ -432,10 +426,10 @@ export default function App() {
           <Icon name="menu" width="18" height="18" />
         </button>
 
-        <span className={isLiveExecution ? "mode-badge mode-badge-live" : "mode-badge mode-badge-paper"}>
-          <span className="mode-badge-dot" aria-hidden="true" />
-          {isLiveExecution ? "LIVE READY" : "PAPER MODE"}
-        </span>
+        <Link className="topbar-brand" to="/" onClick={() => setMobileNavOpen(false)}>
+          <Icon name="brand" width="20" height="20" />
+          <span>Delta Research</span>
+        </Link>
 
         <div className="topbar-end">
           <button

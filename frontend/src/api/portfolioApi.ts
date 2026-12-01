@@ -109,6 +109,12 @@ export interface IntradayPayload {
     active_trades?: string[];
   }[];
   portfolio_stats: IntradayStats;
+  day_summary?: {
+    opening_balance_usd: number;
+    gross_realized_usd: number;
+    fees_usd: number;
+    net_realized_usd: number;
+  };
   tracked_symbols: string[];
   selected_symbol: string | null;
   trade_series: {

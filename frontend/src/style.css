@@ -3082,7 +3082,8 @@ td.reasons b {
 
     .sidebar-toggle {
       position: absolute;
-      top: 1.15rem;
+      top: 50%;
+      transform: translateY(-50%);
       right: -0.75rem;
       width: 1.5rem;
       height: 1.5rem;
@@ -3094,6 +3095,22 @@ td.reasons b {
       box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
       color: var(--muted);
       z-index: 30;
+    }
+
+    .topbar-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--s2);
+      color: var(--text);
+      font-weight: 700;
+      font-size: var(--text-md);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+
+    .topbar-brand svg {
+      color: var(--accent);
+      flex: none;
     }
 
     .sidebar-toggle:hover {

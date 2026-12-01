@@ -330,15 +330,20 @@ export default function PortfolioPage({
   const activeSeriesRaw = intradaySymbol
     ? (intraday.data?.trade_series ?? [])
     : (intraday.data?.portfolio_series ?? []);
-  const seriesMetricKey = intradaySymbol ? "unrealized_pnl_usd" : "day_pnl_usd";
+  const seriesMetricKey = intradaySymbol ? "unrealized_pnl_usd" : "equity_usd";
   const pointValue = (pt: (typeof activeSeriesRaw)[number] | undefined) => {
     if (!pt) return 0;
-    if (!intradaySymbol && "day_pnl_usd" in pt && pt.day_pnl_usd != null) return pt.day_pnl_usd;
+    if (!intradaySymbol && "equity_usd" in pt && pt.equity_usd != null) return pt.equity_usd;
     return pt.unrealized_pnl_usd;
   };
   const activeStats = intradaySymbol ? intraday.data?.trade_stats : intraday.data?.portfolio_stats;
   const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => pointValue(p)));
   const latestPortfolioSample = intraday.data?.portfolio_series.at(-1);
+  const daySummary = intraday.data?.day_summary;
+  const openingBalanceUsd = daySummary?.opening_balance_usd ?? intraday.data?.portfolio_series[0]?.total_balance_usd ?? null;
+  const dayFeesUsd = daySummary?.fees_usd ?? 0;
+  const dayGrossRealizedUsd = daySummary?.gross_realized_usd ?? 0;
+  const dayNetRealizedUsd = daySummary?.net_realized_usd ?? latestPortfolioSample?.realized_today_usd ?? 0;
   const totalLiveUnrealizedPnl = useMemo(() => {
     const positions = active.data?.positions ?? [];
     if (intradaySymbol) {
@@ -346,11 +351,8 @@ export default function PortfolioPage({
       return match ? match.unrealized_pnl_usd : (activeSeriesRaw.at(-1)?.unrealized_pnl_usd ?? null);
     }
     const openSum = positions.reduce((sum, p) => sum + p.unrealized_pnl_usd, 0);
-    if (latestPortfolioSample?.realized_today_usd != null) {
-      return latestPortfolioSample.realized_today_usd + openSum;
-    }
-    return positions.length ? openSum : (latestPortfolioSample?.day_pnl_usd ?? latestPortfolioSample?.unrealized_pnl_usd ?? null);
-  }, [active.data?.positions, activeSeriesRaw, intradaySymbol, latestPortfolioSample]);
+    return dayNetRealizedUsd + openSum;
+  }, [active.data?.positions, activeSeriesRaw, intradaySymbol, dayNetRealizedUsd]);
   const portfolioUnrealizedPnl = useMemo(() => {
     const positions = active.data?.positions ?? [];
     if (!positions.length) return null;
@@ -878,8 +880,12 @@ export default function PortfolioPage({
 
             <section className="panel">
               <SectionHeading
-                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Intraday P&L & Active Positions"}
-                description={`Minute-by-minute realized + open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`}
+                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Current Day Portfolio Balance"}
+                description={
+                  intradaySymbol
+                    ? `Minute-by-minute open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
+                    : `Current day portfolio balance with active-trade dots (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
+                }
                 action={
                   <div className="actions">
                     <div className="intraday-select-wrap">
@@ -903,15 +909,13 @@ export default function PortfolioPage({
 
               <dl className="kpis">
                 <div>
-                  <dt>{intradaySymbol ? "Unrealized P&L" : "Intraday P&L"}</dt>
+                  <dt>{intradaySymbol ? "Unrealized P&L" : "Day Net P&L (incl. Fees)"}</dt>
                   <dd className={toneClass(totalLiveUnrealizedPnl)}>
                     {totalLiveUnrealizedPnl != null ? fmtAcct(totalLiveUnrealizedPnl, true) : "—"}
                     <small>
                       {intradaySymbol
                         ? intradaySymbol
-                        : latestPortfolioSample?.realized_today_usd != null
-                          ? `Realized ${fmtAcct(latestPortfolioSample.realized_today_usd, true)} · Open ${fmtAcct(portfolioUnrealizedPnl ?? 0, true)}`
-                          : `${active.data.positions.length} open position${active.data.positions.length === 1 ? "" : "s"}`}
+                        : `Realized ${fmtAcct(dayNetRealizedUsd, true)} (Gross ${fmtAcct(dayGrossRealizedUsd, true)} · Fees ${fmtAcct(dayFeesUsd)}) · Open ${fmtAcct(portfolioUnrealizedPnl ?? 0, true)}`}
                     </small>
                   </dd>
                 </div>
@@ -974,32 +978,53 @@ export default function PortfolioPage({
                           <stop offset={activeIntradayOffset} stopColor="#10b981" stopOpacity={0.34} />
                           <stop offset={activeIntradayOffset} stopColor="#ef4444" stopOpacity={0.32} />
                         </linearGradient>
+                        <linearGradient id="balanceFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#2563eb" stopOpacity={0.28} />
+                          <stop offset="100%" stopColor="#2563eb" stopOpacity={0.02} />
+                        </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                       <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={activeSeriesRaw.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                      <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v), true)} />
-                      <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
+                      <YAxis
+                        domain={intradaySymbol ? ["auto", "auto"] : [(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
+                        tick={{ fontSize: 11, fill: "var(--muted)" }}
+                        tickFormatter={(v) => fmtAcct(Number(v), Boolean(intradaySymbol))}
+                      />
+                      <ReferenceLine y={!intradaySymbol && openingBalanceUsd != null ? openingBalanceUsd : 0} stroke="var(--border-control)" strokeDasharray="3 3" />
                       <Tooltip
                         content={({ active: tipActive, payload }) => {
                           if (!tipActive || !payload?.length) return null;
                           const pt = payload[0].payload as {
                             time_ist?: string;
+                            equity_usd?: number;
                             day_pnl_usd?: number;
                             realized_today_usd?: number;
                             unrealized_pnl_usd: number;
+                            positions_count?: number;
                             active_trades?: string[];
                           };
-                          const mainVal = !intradaySymbol && pt.day_pnl_usd != null ? pt.day_pnl_usd : pt.unrealized_pnl_usd;
                           return (
                             <div style={{ background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px", maxWidth: "280px" }}>
                               <div style={{ fontWeight: 700, marginBottom: "4px" }}>{pt.time_ist} IST</div>
-                              <div>
-                                {intradaySymbol ? `${intradaySymbol}: ` : "Day Progress: "}
-                                <strong className={toneClass(mainVal)}>{fmtAcct(mainVal, true)}</strong>
-                              </div>
-                              {!intradaySymbol && pt.realized_today_usd != null && (
-                                <div style={{ color: "var(--muted)", marginTop: "2px" }}>
-                                  Realized {fmtAcct(pt.realized_today_usd, true)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
+                              {!intradaySymbol && pt.equity_usd != null ? (
+                                <>
+                                  <div>
+                                    Portfolio Balance: <strong>{fmtAcct(pt.equity_usd)}</strong>
+                                  </div>
+                                  <div style={{ marginTop: "2px" }}>
+                                    Day Net P&amp;L (incl. Fees):{" "}
+                                    <strong className={toneClass(pt.day_pnl_usd ?? pt.unrealized_pnl_usd)}>
+                                      {fmtAcct(pt.day_pnl_usd ?? pt.unrealized_pnl_usd, true)}
+                                    </strong>
+                                  </div>
+                                  <div style={{ color: "var(--muted)", marginTop: "2px" }}>
+                                    Realized {fmtAcct(dayNetRealizedUsd, true)} · Fees {fmtAcct(dayFeesUsd)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
+                                  </div>
+                                </>
+                              ) : (
+                                <div>
+                                  {intradaySymbol ? `${intradaySymbol}: ` : "Day Progress: "}
+                                  <strong className={toneClass(pt.unrealized_pnl_usd)}>{fmtAcct(pt.unrealized_pnl_usd, true)}</strong>
                                 </div>
                               )}
                               {!intradaySymbol && (
@@ -1016,10 +1041,27 @@ export default function PortfolioPage({
                       <Area
                         type="monotone"
                         dataKey={seriesMetricKey}
-                        stroke={pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444"}
+                        stroke={!intradaySymbol ? "#2563eb" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444")}
                         strokeWidth={2}
-                        fill="url(#intradaySplit)"
-                        dot={activeSeriesRaw.length < 20}
+                        fill={!intradaySymbol ? "url(#balanceFill)" : "url(#intradaySplit)"}
+                        dot={(props: { cx?: number; cy?: number; index?: number; payload?: { positions_count?: number } }) => {
+                          const { cx, cy, index, payload } = props;
+                          if (cx == null || cy == null) return <g key={index} />;
+                          if (!intradaySymbol && (payload?.positions_count ?? 0) > 0) {
+                            return (
+                              <circle
+                                key={index}
+                                cx={cx}
+                                cy={cy}
+                                r={3.5}
+                                fill="#f59e0b"
+                                stroke="var(--surface)"
+                                strokeWidth={1.5}
+                              />
+                            );
+                          }
+                          return <g key={index} />;
+                        }}
                         isAnimationActive={false}
                       />
                     </AreaChart>

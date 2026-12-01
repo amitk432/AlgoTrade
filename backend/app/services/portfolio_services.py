@@ -477,6 +477,15 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
 
     now_utc = datetime.now(UTC)
     today_ist = now_utc.astimezone(IST).date()
+    daily_snap = await db.scalar(
+        select(PortfolioDailySnapshot)
+        .where(
+            PortfolioDailySnapshot.owner_key == owner_key,
+            PortfolioDailySnapshot.snapshot_date == today_ist,
+        )
+        .limit(1)
+    )
+    realized_today = round(float(daily_snap.net_realized_pnl_usd), 4) if daily_snap else 0.0
     compact_positions = [
         {
             "symbol": p["symbol"],
@@ -500,7 +509,7 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         trade_date_ist=today_ist,
         total_balance_usd=round(total_bal, 4),
         total_unrealized_pnl_usd=round(total_upnl, 4),
-        realized_today_usd=0.0,
+        realized_today_usd=realized_today,
         net_delta=round(net_delta, 6),
         btc_spot_usd=round(spot, 2) if spot else None,
         positions_count=len(positions),
@@ -533,6 +542,22 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         await capture_active_snapshot(db, account, force=True)
         rows = (await db.scalars(stmt)).all()
 
+    daily_snap = (
+        await db.scalar(
+            select(PortfolioDailySnapshot)
+            .where(
+                PortfolioDailySnapshot.owner_key == owner_key,
+                PortfolioDailySnapshot.snapshot_date == day_ist,
+            )
+            .limit(1)
+        )
+        if hasattr(db, "scalar")
+        else None
+    )
+    gross_realized_day = round(float(daily_snap.gross_realized_pnl_usd), 2) if daily_snap else 0.0
+    fees_day = round(float(daily_snap.fees_usd), 2) if daily_snap else 0.0
+    net_realized_day = round(float(daily_snap.net_realized_pnl_usd), 2) if daily_snap else 0.0
+
     minute_samples = {}
     for row in rows:
         sampled_at = row.sampled_at
@@ -549,7 +574,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
             pos_list = []
         position_pnls = [_snapshot_position_pnl(p) for p in pos_list]
         total_pnl = sum(position_pnls) if len(pos_list) == r.positions_count else r.total_unrealized_pnl_usd
-        realized_today = round(r.realized_today_usd or 0.0, 2)
+        realized_today = round(r.realized_today_usd or net_realized_day, 2)
         day_pnl = round(realized_today + total_pnl, 2)
         active_trades = [
             f"{p.get('symbol')} ({str(p.get('side') or '').upper()} {abs(int(_num(p.get('size'))))})"
@@ -606,11 +631,22 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
     chosen_symbol = symbol or next(iter(tracked_symbols), None)
     chosen_pts = trade_series.get(chosen_symbol, []) if chosen_symbol else []
 
+    opening_balance_day = (
+        round(float(daily_snap.opening_balance_usd), 2)
+        if daily_snap is not None
+        else (portfolio_series[0]["total_balance_usd"] if portfolio_series else 0.0)
+    )
     return {
         "date": day_ist.isoformat(),
         "samples_count": len(portfolio_series),
         "portfolio_series": portfolio_series,
         "portfolio_stats": _stats_for(portfolio_series, "day_pnl_usd"),
+        "day_summary": {
+            "opening_balance_usd": opening_balance_day,
+            "gross_realized_usd": gross_realized_day,
+            "fees_usd": fees_day,
+            "net_realized_usd": net_realized_day,
+        },
         "tracked_symbols": tracked_symbols,
         "selected_symbol": chosen_symbol,
         "trade_series": chosen_pts,
