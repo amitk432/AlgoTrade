@@ -309,6 +309,29 @@ async def evaluate_algo_cycle(
     today_ist_str = now_ist.date().isoformat()
     algo.last_run_at = now_utc
 
+    now_mins = now_ist.hour * 60 + now_ist.minute
+    entry_mins = _minutes_of_day(algo.entry_time_ist)
+    try:
+        active_days = set(loads(algo.active_days_json or "[0,1,2,3,4,5,6]"))
+    except ValueError:
+        active_days = set(range(7))
+    in_entry_window = (
+        now_ist.weekday() in active_days
+        and algo.last_entered_date_ist != today_ist_str
+        and 0 <= (now_mins - entry_mins) <= 5
+    )
+    open_cycle = await db.scalar(
+        select(AlgoTradeCycle)
+        .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status == "open")
+        .order_by(desc(AlgoTradeCycle.entry_time_utc))
+        .limit(1)
+    )
+    if not force_check and open_cycle is None and not in_entry_window:
+        algo.last_status = "waiting_window"
+        algo.last_message = f"Waiting for {algo.entry_time_ist} IST entry window."
+        await db.flush()
+        return {"status": "waiting_window", "message": algo.last_message}
+
     creds = resolve_user_delta_credentials(account)
     client = DeltaClient(*creds) if creds is not None else None
 

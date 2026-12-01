@@ -307,6 +307,12 @@ export default function PortfolioPage({
     (tab === "history" && history.isFetching) ||
     (tab === "chain" && chain.isFetching);
 
+  const hasSyncError =
+    (tab === "overview" && overview.isError) ||
+    (tab === "active" && (active.isError || intraday.isError || chain.isError)) ||
+    (tab === "history" && history.isError) ||
+    (tab === "chain" && chain.isError);
+
   function refreshActiveTab() {
     if (tab === "overview") void overview.refetch({ cancelRefetch: true });
     if (tab === "active") {
@@ -522,8 +528,25 @@ export default function PortfolioPage({
             >
               <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
             </button>
-            <button type="button" className="secondary pill-btn" disabled={isRefreshing} onClick={refreshActiveTab}>
-              <Icon name="refresh" width="14" height="14" /> {isRefreshing ? "Refreshing…" : "Refresh"}
+            <button
+              type="button"
+              className="secondary pill-btn"
+              onClick={refreshActiveTab}
+              title={hasSyncError ? "Sync error — click to retry" : isRefreshing ? "Syncing live data…" : "Live data synced — click to refresh"}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "999px",
+                  background: hasSyncError ? "#ef4444" : "#10b981",
+                  boxShadow: isRefreshing && !hasSyncError ? "0 0 0 3px rgba(16, 185, 129, 0.25)" : "none",
+                  display: "inline-block",
+                  flexShrink: 0,
+                }}
+              />
+              <Icon name="refresh" width="14" height="14" /> Refresh
             </button>
             <AiAdvisorControl module={aiModule} getContext={getAiContext} onOpenKeys={onOpenKeys} />
           </div>
