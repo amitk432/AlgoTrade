@@ -18,6 +18,7 @@ from app.services.delta_credentials import decrypt_secret
 from app.services.nvidia_nim import (
     call_nim_with_fallback,
     load_operator_nim,
+    parse_json_object,
     resolve_user_nim_credentials,
 )
 
@@ -214,7 +215,7 @@ async def _generate_email_ai_analysis(
         {"role": "user", "content": f"Analyze this live trading alert and provide BTC analysis and next steps:\n{prompt_ctx}"},
     ]
     try:
-        _, parsed, used_model, _ = await asyncio.wait_for(
+        used_model, _, raw_message, _ = await asyncio.wait_for(
             call_nim_with_fallback(
                 api_key=api_key,
                 primary_model=model,
@@ -225,6 +226,8 @@ async def _generate_email_ai_analysis(
             ),
             timeout=9.0,
         )
+        _, parsed_obj = parse_json_object(raw_message)
+        parsed = parsed_obj or {}
         btc_a = str(parsed.get("btc_price_analysis") or "").strip()
         pos_a = str(parsed.get("position_assessment") or "").strip()
         steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
@@ -772,7 +775,7 @@ async def send_account_digest_email(
             {"role": "user", "content": f"Generate a comprehensive, deep scheduled account digest analysis:\n{digest_ctx}"},
         ]
         try:
-            _, parsed, used_model, _ = await asyncio.wait_for(
+            used_model, _, raw_message, _ = await asyncio.wait_for(
                 call_nim_with_fallback(
                     api_key=api_key,
                     primary_model=_NEMOTRON_ULTRA_MODEL,
@@ -783,6 +786,8 @@ async def send_account_digest_email(
                 ),
                 timeout=35.0,
             )
+            _, parsed_obj = parse_json_object(raw_message)
+            parsed = parsed_obj or {}
             btc_a = str(parsed.get("btc_price_analysis") or "").strip()
             pred_a = str(parsed.get("trade_prediction") or "").strip()
             pos_a = str(parsed.get("position_assessment") or "").strip()
