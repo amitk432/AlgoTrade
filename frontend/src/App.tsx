@@ -263,6 +263,16 @@ export default function App() {
   }
 
   const notifications = [
+    ...(user?.balance_protection_locked_floor_usd != null
+      ? [{
+          id: "prot-floor-lock",
+          title: (user.balance_protection_peak_pnl_usd ?? 0) >= Number(user.balance_protection_trail_activation_usd || 20) && user.balance_protection_trailing_enabled
+            ? "Trailing SL Active"
+            : "Breakeven Floor Locked",
+          detail: `Peak +$${(user.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor +$${user.balance_protection_locked_floor_usd.toFixed(2)}`,
+          time: "Live lock",
+        }]
+      : []),
     ...(user?.balance_protection_last_triggered_at
       ? [{
           id: "prot-trigger",

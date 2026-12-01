@@ -99,3 +99,42 @@ def test_balance_protection_hard_loss_and_trailing_sl():
             assert res_loss is not None and res_loss["trigger_kind"] == "max_loss"
 
     asyncio.run(_run())
+
+
+def test_breakeven_to_trailing_sl_email_transitions():
+    async def _run():
+        acct = SimpleNamespace(
+            id=2,
+            name="Trader",
+            email="t@example.com",
+            delta_key_encrypted="enc",
+            balance_protection_enabled=True,
+            balance_protection_max_loss_usd="50",
+            balance_protection_breakeven_enabled=True,
+            balance_protection_breakeven_activation_usd="12",
+            balance_protection_breakeven_profit_usd="1",
+            balance_protection_trailing_enabled=True,
+            balance_protection_trail_activation_usd="15",
+            balance_protection_trail_offset_usd="4",
+            balance_protection_peak_pnl_usd=None,
+            balance_protection_locked_floor_usd=None,
+            balance_protection_last_triggered_at=None,
+            balance_protection_last_reason=None,
+        )
+        events: list[tuple[str, float]] = []
+
+        def _capture(account, **kwargs):
+            events.append((kwargs["event_type"], float(kwargs["floor_pnl_usd"])))
+
+        with patch("app.services.portfolio_services.fire_action_email", side_effect=_capture):
+            # Step 1: Breakeven activates at $12 -> locks floor at +$1.00 and fires BREAKEVEN LOCKED
+            await evaluate_balance_protection(None, acct, [{"unrealized_pnl_usd": 12.0}], client=object())
+            assert acct.balance_protection_locked_floor_usd == 1.0
+            assert events[-1] == ("BREAKEVEN LOCKED", 1.0)
+
+            # Step 2: Trailing SL activates at $15.04 -> floor jumps to +$11.04 and fires TRAILING SL ACTIVE
+            await evaluate_balance_protection(None, acct, [{"unrealized_pnl_usd": 15.04}], client=object())
+            assert acct.balance_protection_locked_floor_usd == 11.04
+            assert events[-1] == ("TRAILING SL ACTIVE", 11.04)
+
+    asyncio.run(_run())

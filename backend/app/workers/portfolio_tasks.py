@@ -9,7 +9,10 @@ from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
 from app.services.algo_engine import run_active_algos_tick
 from app.services.delta_credentials import env_delta_credentials
-from app.services.email_notifications import send_account_digest_email
+from app.services.email_notifications import (
+    flush_pending_emails,
+    send_account_digest_email,
+)
 from app.services.portfolio_services import (
     capture_active_snapshot,
     check_account_balance_protection,
@@ -72,6 +75,7 @@ async def _check_all_balance_protections() -> int:
                     triggered += 1
             except Exception:
                 logger.warning("Failed balance protection check for user_id=%s", u.id, exc_info=True)
+    await flush_pending_emails()
     return triggered
 
 
@@ -108,7 +112,11 @@ async def _run_scheduled_account_digests() -> int:
 
 @worker.task(name="app.workers.portfolio_tasks.check_balance_protection")
 def check_balance_protection() -> int:
-    triggered = asyncio.run(_check_all_balance_protections())
-    algos_processed = asyncio.run(run_active_algos_tick())
-    digests_sent = asyncio.run(_run_scheduled_account_digests())
-    return triggered + algos_processed + digests_sent
+    async def _run_all() -> int:
+        triggered = await _check_all_balance_protections()
+        algos_processed = await run_active_algos_tick()
+        digests_sent = await _run_scheduled_account_digests()
+        await flush_pending_emails()
+        return triggered + algos_processed + digests_sent
+
+    return asyncio.run(_run_all())

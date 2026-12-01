@@ -987,7 +987,14 @@ async def evaluate_balance_protection(
                 account.balance_protection_locked_floor_usd = new_floor
                 if db is not None:
                     await db.flush()
-                if prev_floor is None and new_floor is not None:
+                newly_locked_be = prev_floor is None and new_floor is not None and not trail_active
+                newly_activated_trail = (
+                    trail_active
+                    and new_floor is not None
+                    and (prev_peak is None or float(prev_peak) < trail_act)
+                    and new_peak >= trail_act
+                )
+                if newly_locked_be or newly_activated_trail:
                     spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
                     fire_action_email(
                         account,

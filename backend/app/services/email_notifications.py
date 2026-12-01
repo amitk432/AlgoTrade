@@ -576,15 +576,28 @@ async def send_action_email(
         return False
 
 
+_PENDING_EMAIL_TASKS: set[asyncio.Task[Any]] = set()
+
+
 def fire_action_email(account, **kwargs) -> None:
     """Schedule non-blocking action email on the running event loop without delaying trade execution."""
     if resolve_user_smtp(account) is None:
         return
     try:
         loop = asyncio.get_running_loop()
-        loop.create_task(send_action_email(account, **kwargs))
+        task = loop.create_task(send_action_email(account, **kwargs))
+        _PENDING_EMAIL_TASKS.add(task)
+        task.add_done_callback(_PENDING_EMAIL_TASKS.discard)
     except RuntimeError:
         pass
+
+
+async def flush_pending_emails() -> None:
+    """Await any pending fire-and-forget email tasks before an asyncio.run() loop exits."""
+    if not _PENDING_EMAIL_TASKS:
+        return
+    pending = list(_PENDING_EMAIL_TASKS)
+    await asyncio.gather(*pending, return_exceptions=True)
 
 
 _NEMOTRON_ULTRA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
