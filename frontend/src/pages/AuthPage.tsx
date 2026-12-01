@@ -314,6 +314,8 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               <div className="mode-tabs auth-tabs" role="tablist" aria-label="Authentication mode">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={mode === "login"}
                   className={mode === "login" ? "tab-pill is-active" : "tab-pill"}
                   onClick={() => { setMode("login"); setError(""); setInfo(""); setDevOtp(""); }}
                 >
@@ -321,6 +323,8 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={mode === "signup"}
                   className={mode === "signup" ? "tab-pill is-active" : "tab-pill"}
                   onClick={() => { setMode("signup"); setError(""); setInfo(""); setDevOtp(""); }}
                 >

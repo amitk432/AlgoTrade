@@ -1,0 +1,48 @@
+name: CI — PR & Main Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  backend-and-api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend & automation deps
+        run: |
+          pip install -r backend/requirements.txt
+          pip install pytest pytest-asyncio aiosqlite hypothesis pyyaml ruff httpx
+      - name: Ruff lint
+        run: cd backend && ruff check .
+      - name: Backend unit & integration tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          API_TOKEN: test-operator-token
+        run: cd backend && pytest -q --no-header
+      - name: API Automation & Matrix Generator Validation (4,032 cases)
+        run: |
+          cd automation-testing/api
+          pytest -m "not backtest_exhaustive and not requires_full_dataset" --junitxml=../reports/api-ci-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: api-ci-reports
+          path: automation-testing/reports/
+
+  frontend-and-ui-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build Frontend
+        run: cd frontend && npm ci && npx tsc --noEmit && npm run build
+      - name: Typecheck Playwright UI Automation
+        run: cd automation-testing/ui && npm ci && npm run typecheck

@@ -250,3 +250,22 @@ Production deployment scripts and compose overrides live under `deploy/oci/`:
 - `deploy/oci/Caddyfile` — Automatic HTTPS reverse proxy (`algotradedelta.duckdns.org`).
 - `deploy/oci/docker-compose.micro.yml` — Memory-tuned compose override for micro instances.
 - `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker`, `frontend`, and `caddy`.
+
+---
+
+## Automation Testing Ecosystem (`automation-testing/`)
+
+An independent UI (Playwright + TypeScript + Axe-core), API (Pytest + HTTPX + Hypothesis), Performance (Locust), and **4,032-case Backtesting Matrix** (`24 × 24 × 7`) automation framework lives in `automation-testing/`:
+
+```bash
+cd automation-testing
+make test-setup          # Install UI & API test dependencies
+make test-smoke          # Fast API + UI smoke suite
+make test-api            # Full API regression (excludes exhaustive matrix)
+make test-ui             # Full Playwright UI suite
+make test-financial      # Independent financial oracle parity & invariants
+make backtest-generate   # Generate 4,032-case matrix catalog (CSV/JSON/HTML)
+make backtest-preview    # Preview 1,932 valid + 2,100 negative matrix counts
+make backtest-day DAY=Monday
+make backtest-exhaustive CONFIRM=1 WORKERS=2
+```

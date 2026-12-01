@@ -1,0 +1,45 @@
+[project]
+name = "delta-research-api-automation"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+  "httpx>=0.27",
+  "pydantic>=2.7",
+  "sqlalchemy>=2.0",
+  "aiosqlite>=0.20",
+  "hypothesis>=6.100",
+  "pyyaml>=6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+  "smoke: Fast critical path checks",
+  "sanity: Targeted sanity verification",
+  "functional: Functional module tests",
+  "boundary: Boundary value analysis tests",
+  "regression: Standard regression suite",
+  "integration: Multi-component integration tests",
+  "contract: OpenAPI contract validation",
+  "security: Auth, IDOR, injection, and trading safety checks",
+  "database: PostgreSQL and DuckDB integrity tests",
+  "reliability: Concurrency, retry, and recovery tests",
+  "financial_accuracy: Independent financial oracle comparisons",
+  "historical_fidelity: DuckDB and look-ahead bias checks",
+  "backtest_pairwise: Pairwise backtest parameter suite",
+  "backtest_matrix: Matrix generator and bounded validation",
+  "backtest_exhaustive: Full 4,032-case historical campaign (opt-in only)",
+  "requires_full_dataset: Needs full options-data DuckDB archives",
+  "requires_real_worker: Needs live Celery + Redis worker",
+  "production_safe: Read-only production health checks",
+  "backtest_monday: Monday matrix slice",
+  "backtest_tuesday: Tuesday matrix slice",
+  "backtest_wednesday: Wednesday matrix slice",
+  "backtest_thursday: Thursday matrix slice",
+  "backtest_friday: Friday matrix slice",
+  "backtest_saturday: Saturday matrix slice",
+  "backtest_sunday: Sunday matrix slice",
+]

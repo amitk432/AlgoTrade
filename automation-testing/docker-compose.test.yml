@@ -1,0 +1,16 @@
+services:
+  redis-test:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6389:6379"]
+
+  backend-test:
+    build: ../backend
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////tmp/delta_test.db
+      API_TOKEN: test-operator-token
+      BACKTEST_DATA_SOURCE: auto
+      DELTA_URL: http://mock-delta:9101
+    volumes:
+      - ../options-data:/srv/options-data:ro
+    ports: ["127.0.0.1:8010:8000"]
+    depends_on: [redis-test]

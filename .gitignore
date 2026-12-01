@@ -24,3 +24,8 @@ backtest-exports/
 *.sqlite-shm
 *.sqlite-wal
 *.csv
+
+# Automation test outputs
+automation-testing/reports/
+automation-testing/ui/test-results/
+automation-testing/ui/playwright-report/

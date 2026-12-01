@@ -1,0 +1,62 @@
+name: Exhaustive Backtest Matrix (4,032 Cases)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Execution mode
+        required: true
+        default: preview
+        type: choice
+        options: [preview, full_matrix, weekday, individual_case, resume, failed_only]
+      weekday:
+        description: Weekday filter (for weekday mode)
+        required: false
+        default: Monday
+      case_id:
+        description: Test case ID (for individual_case mode)
+        required: false
+        default: BT-MATRIX-MON-E0900-X1700
+      workers:
+        description: Parallel workers
+        required: false
+        default: "2"
+      shard_index:
+        description: Shard index (0-based)
+        required: false
+        default: "0"
+      total_shards:
+        description: Total shards
+        required: false
+        default: "1"
+
+jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install httpx pyyaml
+      - name: Execute Matrix Runner
+        env:
+          API_BASE_URL: ${{ secrets.QA_API_BASE_URL }}
+          TEST_OPERATOR_TOKEN: ${{ secrets.QA_OPERATOR_TOKEN }}
+        run: |
+          python automation-testing/backtest-matrix/runners/run_matrix.py \
+            --mode "${{ github.event.inputs.mode }}" \
+            --day "${{ github.event.inputs.weekday }}" \
+            --case-id "${{ github.event.inputs.case_id }}" \
+            --workers "${{ github.event.inputs.workers }}" \
+            --shard-index "${{ github.event.inputs.shard_index }}" \
+            --total-shards "${{ github.event.inputs.total_shards }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backtest-matrix-reports
+          path: |
+            automation-testing/backtest-matrix/manifests/
+            automation-testing/backtest-matrix/reports/
+            automation-testing/backtest-matrix/checkpoints/

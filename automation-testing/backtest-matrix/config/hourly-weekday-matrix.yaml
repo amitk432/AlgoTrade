@@ -1,0 +1,50 @@
+campaign:
+  name: hourly_weekday_full_history
+  version: 1
+  expected_raw_cases: 4032
+  enabled_by_default: false
+
+timezone: Asia/Kolkata
+
+date_range:
+  mode: full_available
+  start_date: "2020-02-04"
+  end_date: "2026-11-28"
+  vary_in_matrix: false
+  freeze_per_campaign: true
+
+matrix:
+  entry_time:
+    start: "00:00"
+    end: "23:00"
+    step_minutes: 60
+    expected_count: 24
+  exit_time:
+    start: "00:00"
+    end: "23:00"
+    step_minutes: 60
+    expected_count: 24
+  weekdays:
+    mode: individual
+    values:
+      - Monday
+      - Tuesday
+      - Wednesday
+      - Thursday
+      - Friday
+      - Saturday
+      - Sunday
+
+fixed_parameters:
+  lot_size: 100
+  initial_capital_usd: 100
+  stop_loss:
+    unit: percent
+    value: 50
+  take_profit:
+    unit: percent
+    value: 50
+  max_exit_usd: 25
+  fee_bps: 0
+  slippage_points: 0
+  rebalance_on_imbalance: false

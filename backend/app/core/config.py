@@ -24,6 +24,7 @@ def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
         else:
             encoded = f"{quote(userinfo, safe='')}@{hostpart}"
     else:
+        hostpart = rest_no_q
         encoded = rest_no_q
     target_scheme = "postgresql+asyncpg" if scheme in ("postgres", "postgresql", "postgresql+asyncpg") else scheme
     connect_args: dict = {}

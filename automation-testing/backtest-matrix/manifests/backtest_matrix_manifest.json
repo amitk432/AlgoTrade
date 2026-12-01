@@ -1,0 +1,69 @@
+{
+  "campaign_id": "hourly_weekday_full_history-v1-ea6f87c383ac",
+  "config_hash": "ea6f87c383ac",
+  "date_range": {
+    "start_date": "2020-02-04",
+    "end_date": "2026-11-28"
+  },
+  "fixed_parameters": {
+    "lot_size": 100,
+    "initial_capital_usd": 100,
+    "stop_loss": {
+      "unit": "percent",
+      "value": 50
+    },
+    "take_profit": {
+      "unit": "percent",
+      "value": 50
+    },
+    "max_exit_usd": 25,
+    "fee_bps": 0,
+    "slippage_points": 0,
+    "rebalance_on_imbalance": false
+  },
+  "counts": {
+    "total_raw": 4032,
+    "valid": 1932,
+    "negative": 2100,
+    "same_day": 1932,
+    "equal_time": 168,
+    "reverse_time": 1932,
+    "by_day": {
+      "Monday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Tuesday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Wednesday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Thursday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Friday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Saturday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      },
+      "Sunday": {
+        "raw": 576,
+        "valid": 276,
+        "negative": 300
+      }
+    }
+  }
+}
