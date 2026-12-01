@@ -8,6 +8,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -344,6 +345,39 @@ export default function PortfolioPage({
   };
   const activeStats = intradaySymbol ? intraday.data?.trade_stats : intraday.data?.portfolio_stats;
   const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => pointValue(p)));
+  const activeTradeSpans = useMemo(() => {
+    if (intradaySymbol) return [] as { start: number; end: number; startIdx: number; endIdx: number }[];
+    const pts = intraday.data?.portfolio_series ?? [];
+    const spans: { start: number; end: number; startIdx: number; endIdx: number }[] = [];
+    let openStart: number | null = null;
+    let openIdx = -1;
+    for (let i = 0; i < pts.length; i++) {
+      const activeNow = (pts[i].positions_count ?? 0) > 0;
+      const t = new Date(pts[i].sampled_at).getTime();
+      if (activeNow && openStart === null) {
+        openStart = t;
+        openIdx = i;
+      } else if (!activeNow && openStart !== null) {
+        const prevT = new Date(pts[i - 1].sampled_at).getTime();
+        spans.push({ start: openStart, end: prevT, startIdx: openIdx, endIdx: i - 1 });
+        openStart = null;
+        openIdx = -1;
+      }
+    }
+    if (openStart !== null && pts.length > 0) {
+      spans.push({ start: openStart, end: new Date(pts[pts.length - 1].sampled_at).getTime(), startIdx: openIdx, endIdx: pts.length - 1 });
+    }
+    return spans;
+  }, [intradaySymbol, intraday.data?.portfolio_series]);
+  const spanBoundarySet = useMemo(() => {
+    const entries = new Set<number>();
+    const exits = new Set<number>();
+    for (const s of activeTradeSpans) {
+      entries.add(s.startIdx);
+      exits.add(s.endIdx);
+    }
+    return { entries, exits };
+  }, [activeTradeSpans]);
   const latestPortfolioSample = intraday.data?.portfolio_series.at(-1);
   const daySummary = intraday.data?.day_summary;
   const openingBalanceUsd = daySummary?.opening_balance_usd ?? intraday.data?.portfolio_series[0]?.total_balance_usd ?? null;
@@ -1002,11 +1036,21 @@ export default function PortfolioPage({
                           <stop offset={activeIntradayOffset} stopColor="#ef4444" stopOpacity={0.32} />
                         </linearGradient>
                         <linearGradient id="balanceFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#2563eb" stopOpacity={0.28} />
-                          <stop offset="100%" stopColor="#2563eb" stopOpacity={0.02} />
+                          <stop offset="0%" stopColor="#0284c7" stopOpacity={0.22} />
+                          <stop offset="100%" stopColor="#0284c7" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                      {!intradaySymbol && activeTradeSpans.map((sp, i) => (
+                        <ReferenceArea
+                          key={i}
+                          x1={sp.start}
+                          x2={sp.end}
+                          fill="#10b981"
+                          fillOpacity={0.13}
+                          strokeOpacity={0}
+                        />
+                      ))}
                       <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={activeSeriesRaw.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
                       <YAxis
                         domain={intradaySymbol ? ["auto", "auto"] : [(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
@@ -1064,24 +1108,17 @@ export default function PortfolioPage({
                       <Area
                         type="monotone"
                         dataKey={seriesMetricKey}
-                        stroke={!intradaySymbol ? "#2563eb" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444")}
-                        strokeWidth={2}
+                        stroke={!intradaySymbol ? "#0284c7" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444")}
+                        strokeWidth={2.2}
                         fill={!intradaySymbol ? "url(#balanceFill)" : "url(#intradaySplit)"}
-                        dot={(props: { cx?: number; cy?: number; index?: number; payload?: { positions_count?: number } }) => {
-                          const { cx, cy, index, payload } = props;
-                          if (cx == null || cy == null) return <g key={index} />;
-                          if (!intradaySymbol && (payload?.positions_count ?? 0) > 0) {
-                            return (
-                              <circle
-                                key={index}
-                                cx={cx}
-                                cy={cy}
-                                r={3.5}
-                                fill="#f59e0b"
-                                stroke="var(--surface)"
-                                strokeWidth={1.5}
-                              />
-                            );
+                        dot={(props: { cx?: number; cy?: number; index?: number }) => {
+                          const { cx, cy, index } = props;
+                          if (cx == null || cy == null || index == null || intradaySymbol) return <g key={index} />;
+                          if (spanBoundarySet.entries.has(index)) {
+                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="#10b981" stroke="var(--surface)" strokeWidth={1.75} />;
+                          }
+                          if (spanBoundarySet.exits.has(index)) {
+                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="#f59e0b" stroke="var(--surface)" strokeWidth={1.75} />;
                           }
                           return <g key={index} />;
                         }}
