@@ -4,7 +4,7 @@ import type { UserProfile } from "../api/authApi";
 import type { CompletenessReport } from "../api/backtestApi";
 import type { AutomationSeed, BacktestMode, ReplaySeed } from "../navigation";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
-import { DataState, Notice } from "../components/ui/Workspace";
+import { DataState, InfoTip, Notice } from "../components/ui/Workspace";
 
 const StraddleBacktest = lazy(() => import("../components/forms/StraddleBacktest"));
 const BacktestAutomations = lazy(() => import("./BacktestAutomations"));
@@ -53,12 +53,16 @@ export default function Backtesting({
     <div className="stack">
       <div className="mode-bar">
         <div>
-          <h1>{mode === "automation" ? "Automation — Multi-Range Strategy Sweep" : "BTC Options Straddle Backtest"}</h1>
-          <p className="hint">
-            {mode === "automation"
-              ? "Run batch backtests across multiple date ranges, entry/exit windows, weekday filters, and risk parameters."
-              : "Replay daily BTC ATM short straddles across combined Deribit USD-converted ticks (2020–2023) and Delta ticks & 1m bars (2023–2026)."}
-          </p>
+          <h1>
+            {mode === "automation" ? "Automation — Multi-Range Strategy Sweep" : "BTC Options Straddle Backtest"}{" "}
+            <InfoTip
+              text={
+                mode === "automation"
+                  ? "Run batch backtests across multiple date ranges, entry/exit windows, weekday filters, and risk parameters."
+                  : "Replay daily BTC ATM short straddles across combined Deribit USD-converted ticks (2020–2023) and Delta ticks & 1m bars (2023–2026)."
+              }
+            />
+          </h1>
         </div>
 
         <div className="mode-actions">

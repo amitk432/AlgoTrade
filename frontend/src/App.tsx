@@ -151,6 +151,24 @@ export default function App() {
     };
   }, [profileMenuOpen]);
 
+  useEffect(() => {
+    if (!notifOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setNotifOpen(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [notifOpen]);
+
   function chooseTheme(value: Theme) {
     setTheme(value);
     document.documentElement.dataset.theme = value;
@@ -297,12 +315,12 @@ export default function App() {
           </Link>
           <button
             type="button"
-            className="icon-button"
+            className="icon-button sidebar-toggle"
             onClick={toggleSidebar}
             aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
-            <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="16" height="16" />
+            <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="14" height="14" />
           </button>
         </div>
 

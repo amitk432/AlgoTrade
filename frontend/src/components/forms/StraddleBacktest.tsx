@@ -8,7 +8,7 @@ import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, profileThresholds, readThreshold } from "./premiumThresholds";
 import { ReplayCalendar } from "./Calendar";
 import { scheduledExitTotals } from "./scheduledExitTotals";
-import { DataState, Notice, SectionHeading, requestError } from "../ui/Workspace";
+import { DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
 import { Icon } from "../ui/Icon";
 import { CustomSelect } from "../ui/CustomSelect";
 import { CustomTimePicker } from "../ui/TimePicker";
@@ -755,8 +755,12 @@ export default function StraddleBacktest({
     <div className="stack">
       <form ref={form} className="panel" onSubmit={onSubmit} aria-label="Straddle replay settings">
         <SectionHeading
-          title="Replay settings"
-          description="Replays microsecond Delta trade ticks bridged seamlessly with 1-minute option and index bars."
+          title={
+            <>
+              Replay settings{" "}
+              <InfoTip text="Replays microsecond Delta trade ticks bridged seamlessly with 1-minute option and index bars." />
+            </>
+          }
           action={
             <div className="header-controls">
               <div className="inline-label">
@@ -1015,7 +1019,10 @@ export default function StraddleBacktest({
 
               {coverageSkipped && coverageSkipped.length > 0 && (
                 <Notice kind="info">
-                  Skipped {coverageSkipped.length} of {result.requested_sessions} sessions with no listed Delta contract coverage ({coverageSkipped.map(displayDate).join(", ")}).
+                  Skipped {coverageSkipped.length} of {result.requested_sessions} sessions with no listed Delta contract coverage{" "}
+                  <InfoTip
+                    text={`Skipped ${coverageSkipped.length} of ${result.requested_sessions} sessions with no listed Delta contract coverage (${coverageSkipped.map(displayDate).join(", ")}).`}
+                  />
                 </Notice>
               )}
 

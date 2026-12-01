@@ -11,8 +11,21 @@ export function Tabs({ label, items, current }: {
   </nav>;
 }
 
+export function InfoTip({ text, label = "More information" }: { text: string; label?: string }) {
+  return (
+    <span className="info-tip-wrap">
+      <button type="button" className="info-tip-btn" aria-label={label}>
+        <Icon name="info" width="13" height="13" />
+      </button>
+      <span className="info-tip-bubble" role="tooltip">
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function SectionHeading({ title, description, action, id }: {
-  title: string; description?: ReactNode; action?: ReactNode; id?: string;
+  title: ReactNode; description?: ReactNode; action?: ReactNode; id?: string;
 }) {
   return <header className="panel-head">
     <div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div>
