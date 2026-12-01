@@ -547,19 +547,7 @@ export default function PortfolioPage({
               />
               <dl className="kpis">
                 <div>
-                  <dt style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span>Total Balance</span>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      onClick={toggleHideBalances}
-                      aria-label={hideBalances ? "Show balances" : "Hide balances"}
-                      title={hideBalances ? "Show balances" : "Hide balances"}
-                      style={{ padding: "2px", width: "22px", height: "22px" }}
-                    >
-                      <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
-                    </button>
-                  </dt>
+                  <dt>Total Balance</dt>
                   <dd>
                     {fmtAcct(overview.data.summary.total_balance_usd)}
                     <small>
