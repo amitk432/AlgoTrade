@@ -466,6 +466,7 @@ progress {
 /* 5. Controls -------------------------------------------------------------- */
 label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s1);
   font-size: var(--text-sm);
   min-width: 0;
@@ -2432,22 +2433,32 @@ td.reasons b {
 }
 
 .input-unit-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 7.25rem;
-  gap: var(--s2);
+  display: flex;
   align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
 }
 
 
-  .input-unit-row input,
+  .input-unit-row input {
+    flex: 1 1 0%;
+    width: 0;
+    min-width: 3.5rem;
+  }
+
+
   .input-unit-row .cselect {
-    width: 100%;
+    flex: 0 0 6.75rem;
+    width: 6.75rem;
+    max-width: 6.75rem;
     min-width: 0;
   }
 
 
     .input-unit-row .cselect-compact .cselect-trigger {
       min-height: var(--control);
+      padding: 0 var(--s2);
     }
 
     @media (max-width: 64rem) {

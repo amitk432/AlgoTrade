@@ -16,7 +16,17 @@ def _extract_error(response: httpx.Response) -> str:
         return response.text[:300] or f"Delta API error ({response.status_code})"
     err = payload.get("error")
     if isinstance(err, dict):
-        return str(err.get("message") or err.get("code") or payload)
+        code = str(err.get("code") or "")
+        if code == "ip_not_whitelisted_for_api_key":
+            context = err.get("context") or {}
+            client_ip = context.get("client_ip") if isinstance(context, dict) else None
+            if client_ip:
+                return (
+                    f"ip_not_whitelisted_for_api_key: Whitelist server IP {client_ip} "
+                    "in Delta Exchange -> API Keys."
+                )
+            return "ip_not_whitelisted_for_api_key: Whitelist the server IP in Delta Exchange -> API Keys."
+        return str(err.get("message") or code or payload)
     if err:
         return str(err)
     return str(payload.get("message") or f"Delta API error ({response.status_code})")
