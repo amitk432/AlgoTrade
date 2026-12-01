@@ -603,41 +603,52 @@ async def send_account_digest_email(
     yesterday_ist = today_ist - timedelta(days=1)
 
     overview: dict[str, Any] = {}
-    active: dict[str, Any] = {}
-    today_detail: dict[str, Any] = {}
-    yesterday_detail: dict[str, Any] = {}
-
     try:
-        overview, active, today_detail, yesterday_detail = await asyncio.gather(
-            portfolio_services.portfolio_overview(account, db=db),
-            portfolio_services.active_trades(account, db=db),
-            portfolio_services.portfolio_day_detail(account, today_ist, db=db),
-            portfolio_services.portfolio_day_detail(account, yesterday_ist, db=db),
-        )
+        overview = await portfolio_services.portfolio_overview(account, db=db)
     except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
-        logger.warning("Digest data gather partial failure for user_id=%s: %s", getattr(account, "id", None), exc)
+        logger.warning("Digest overview fetch failed for user_id=%s: %s", getattr(account, "id", None), exc)
 
-    positions: list[dict[str, Any]] = list(active.get("positions") or [])
-    spot_usd = active.get("btc_spot_usd") or overview.get("btc_spot_usd")
+    summary = overview.get("summary") or {}
+    positions: list[dict[str, Any]] = list(overview.get("positions") or [])
+    spot_usd = overview.get("btc_spot_usd")
     if spot_usd is None:
         try:
             spot_usd = await public_btc_spot()
         except (httpx.HTTPError, ValueError, TypeError):
             spot_usd = None
 
-    wallet_usd = float(overview.get("total_wallet_usd") or 0.0)
-    avail_usd = float(overview.get("available_balance_usd") or 0.0)
-    open_upnl = float(active.get("total_unrealized_pnl_usd") or 0.0)
+    wallet_usd = float(summary.get("total_balance_usd") or 0.0)
+    avail_usd = float(summary.get("available_balance_usd") or 0.0)
+    open_upnl = float(summary.get("unrealized_pnl_usd") or 0.0)
+    if not open_upnl and positions:
+        open_upnl = round(sum(float(p.get("unrealized_pnl_usd") or 0.0) for p in positions), 2)
+
+    ledger_by_date = {
+        str(row.get("date")): row
+        for row in (overview.get("daily_ledger") or [])
+        if row.get("date")
+    }
+
+    async def _fetch_day(day_obj) -> dict[str, Any]:
+        row = ledger_by_date.get(day_obj.isoformat())
+        if row is not None:
+            return row
+        try:
+            return await portfolio_services.portfolio_day_detail(account, day_obj, db=db)
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError):
+            return {}
+
+    today_detail = await _fetch_day(today_ist)
+    yesterday_detail = await _fetch_day(yesterday_ist)
 
     def _day_stats(detail: dict[str, Any]) -> dict[str, Any]:
-        summary = detail.get("summary") or {}
         return {
-            "net_pnl_usd": float(summary.get("net_pnl_usd") or 0.0),
-            "gross_pnl_usd": float(summary.get("gross_pnl_usd") or 0.0),
-            "fees_usd": float(summary.get("fees_usd") or 0.0),
-            "trades_count": int(summary.get("trades_count") or len(detail.get("trades") or [])),
-            "wins": int(summary.get("wins") or 0),
-            "losses": int(summary.get("losses") or 0),
+            "net_pnl_usd": float(detail.get("net_pnl_usd") or detail.get("net_realized_pnl_usd") or 0.0),
+            "gross_pnl_usd": float(detail.get("gross_pnl_usd") or detail.get("gross_realized_pnl_usd") or 0.0),
+            "fees_usd": float(detail.get("fees_usd") or 0.0),
+            "trades_count": int(detail.get("trade_count") or len(detail.get("trades") or [])),
+            "wins": int(detail.get("wins") or 0),
+            "losses": int(detail.get("losses") or 0),
         }
 
     t_stats = _day_stats(today_detail)
@@ -700,7 +711,7 @@ async def send_account_digest_email(
                     max_tokens=700,
                     require_json=True,
                 ),
-                timeout=18.0,
+                timeout=28.0,
             )
             btc_a = str(parsed.get("btc_price_analysis") or "").strip()
             pos_a = str(parsed.get("position_assessment") or "").strip()
@@ -712,8 +723,10 @@ async def send_account_digest_email(
                     "position_assessment": pos_a,
                     "next_steps": steps[:5],
                 }
+            else:
+                logger.warning("Digest NIM parsed JSON missing keys from %s: %s", used_model, list(parsed.keys()))
         except (httpx.HTTPError, HTTPException, TimeoutError, ValueError, TypeError, KeyError) as exc:
-            logger.debug("Digest AI analysis fallback used: %s", exc)
+            logger.warning("Digest AI analysis fallback used: %s", exc)
 
     if ai_analysis is None:
         ai_analysis = {
