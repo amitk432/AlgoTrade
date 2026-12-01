@@ -2354,6 +2354,9 @@ td.reasons b {
 }
 
 .modal-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
   width: min(100%, 40rem);
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
@@ -2406,10 +2409,10 @@ td.reasons b {
 .algo-form-section {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: var(--s4);
+  padding: var(--s3);
   background: var(--surface-alt, rgba(127, 127, 127, 0.03));
   display: grid;
-  gap: var(--s3);
+  gap: var(--s2);
 }
 
 .algo-form-section h3 {
@@ -2428,18 +2431,20 @@ td.reasons b {
 }
 
 .input-unit-row {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7.25rem;
   gap: var(--s2);
+  align-items: center;
 }
 
-.input-unit-row input {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
+.input-unit-row input,
 .input-unit-row .cselect {
-  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+}
+
+.input-unit-row .cselect-compact .cselect-trigger {
+  min-height: var(--control);
 }
 
 @media (max-width: 64rem) {
