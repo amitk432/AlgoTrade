@@ -1,9 +1,11 @@
 """Verify covered historical trade intervals before dispatching a replay."""
 
+import json
 import os
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from fcntl import LOCK_EX, flock
+from time import time as now_epoch
 
 from cryptography.fernet import InvalidToken
 
@@ -154,6 +156,49 @@ def missing_buckets(required, root=None, *, session_ends=None):
     return required - covered
 
 
+def _uncached_missing_dates(cache, candidate_dates: set) -> set:
+    if not candidate_dates:
+        return set()
+    neg_file = cache / "unavailable_dates.json"
+    if not neg_file.exists():
+        return candidate_dates
+    try:
+        cached = json.loads(neg_file.read_text())
+    except (OSError, ValueError):
+        return candidate_dates
+    now = now_epoch()
+    recent_cutoff = (datetime.now(UTC) - timedelta(days=7)).date()
+    needed = set()
+    for day in candidate_dates:
+        ts = cached.get(day.isoformat())
+        ttl = 3600 if day >= recent_cutoff else 604800
+        if not isinstance(ts, (int, float)) or (now - ts) >= ttl:
+            needed.add(day)
+    return needed
+
+
+def _record_unavailable_dates(cache, checked_dates: set, still_missing_dates: set, *, short_ttl: bool = False) -> None:
+    if not checked_dates:
+        return
+    neg_file = cache / "unavailable_dates.json"
+    try:
+        cached = json.loads(neg_file.read_text()) if neg_file.exists() else {}
+    except (OSError, ValueError):
+        cached = {}
+    now = now_epoch()
+    stamp = now - (604800 - 120) if short_ttl else now
+    for day in checked_dates:
+        key = day.isoformat()
+        if day in still_missing_dates:
+            cached[key] = stamp
+        else:
+            cached.pop(key, None)
+    try:
+        neg_file.write_text(json.dumps(cached))
+    except OSError:
+        pass
+
+
 def check_tick_coverage(required, *, root=None, progress=lambda _: None, session_ends=None):
     progress("Checking imported trade coverage")
     if not required:
@@ -177,24 +222,35 @@ def check_tick_coverage(required, *, root=None, progress=lambda _: None, session
                         api_auth = IndiaApiAuth(*credentials)
                 except InvalidToken:
                     note = "Re-enter the Delta key in Workspace Access (Sign In) after changing the operator token."
-            if (authorization or api_auth) and any(
-                point.date() >= option_ticks.DERIBIT_CUTOFF_EXPIRY for point in missing
-            ):
+            candidate_dates = {
+                point.date()
+                for point in missing
+                if point.date() >= option_ticks.DERIBIT_CUTOFF_EXPIRY
+            }
+            uncached_dates = _uncached_missing_dates(cache, candidate_dates)
+            if (authorization or api_auth) and uncached_dates:
                 progress("Checking Delta for missing trade exports")
                 refresh_note = synchronize(
                     cache,
-                    {
-                        point.date()
-                        for point in missing
-                        if point.date() >= option_ticks.DERIBIT_CUTOFF_EXPIRY
-                    },
+                    uncached_dates,
                     authorization,
                     root=root,
                     api_auth=api_auth,
                 )
                 note = " ".join(filter(None, (note, refresh_note)))
                 missing = missing_buckets(required, root, session_ends=session_ends)
-            elif not note:
+                still_missing = {
+                    point.date()
+                    for point in missing
+                    if point.date() >= option_ticks.DERIBIT_CUTOFF_EXPIRY
+                }
+                _record_unavailable_dates(
+                    cache,
+                    uncached_dates,
+                    still_missing,
+                    short_ttl=bool(refresh_note),
+                )
+            elif not note and not candidate_dates:
                 note = "Add a Delta API key in Settings or import exchange CSV/ZIP exports through options-data/inbox."
     return missing, note
 
