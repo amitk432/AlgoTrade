@@ -476,7 +476,7 @@ export function ProfileSettingsModal({
                       />
                     </label>
                     <label>
-                      Profit Buffer Above Fees (USD)
+                      Locked Profit Buffer (USD)
                       <input
                         type="number"
                         min="0"
@@ -537,16 +537,24 @@ export function ProfileSettingsModal({
                     </label>
                   </div>
                 )}
-                {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
-                  <Notice kind="info">
-                    Profit Lock Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
-                  </Notice>
-                )}
-                {p?.balance_protection_last_triggered_at && (
-                  <Notice kind="info">
-                    Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
-                    {p.balance_protection_last_reason}
-                  </Notice>
+                {(((breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null) ||
+                  p?.balance_protection_last_triggered_at) && (
+                  <details className="stack">
+                    <summary className="hint" style={{ cursor: "pointer", fontWeight: 600 }}>
+                      Protection Status &amp; Trigger History
+                    </summary>
+                    {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
+                      <Notice kind="info">
+                        Profit Lock Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
+                      </Notice>
+                    )}
+                    {p?.balance_protection_last_triggered_at && (
+                      <Notice kind="info">
+                        Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
+                        {p.balance_protection_last_reason}
+                      </Notice>
+                    )}
+                  </details>
                 )}
                 {!isVirtualOperator && (
                   <div className="actions end">
