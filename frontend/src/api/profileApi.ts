@@ -74,3 +74,26 @@ export async function linkSupabaseGoogle(access_token: string): Promise<UserProf
 export async function unlinkGoogleAccount(): Promise<UserProfile> {
   return (await api.delete<UserProfile>("/profile/google/link")).data;
 }
+
+export interface SmtpConfigPayload {
+  smtp_enabled: boolean;
+  smtp_host?: string | null;
+  smtp_port?: number;
+  smtp_user?: string | null;
+  smtp_password?: string | null;
+  smtp_from?: string | null;
+  smtp_to?: string | null;
+  smtp_use_tls?: boolean;
+}
+
+export async function saveSmtpConfig(payload: SmtpConfigPayload): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile/smtp", payload)).data;
+}
+
+export async function testSmtpConfig(): Promise<{ status: string; recipient?: string; message?: string }> {
+  return (await api.post<{ status: string; recipient?: string; message?: string }>("/profile/smtp/test")).data;
+}
+
+export async function deleteSmtpConfig(): Promise<UserProfile> {
+  return (await api.delete<UserProfile>("/profile/smtp")).data;
+}

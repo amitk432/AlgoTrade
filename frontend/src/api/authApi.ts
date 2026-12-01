@@ -34,6 +34,15 @@ export interface UserProfile {
   nvidia_nim_configured?: boolean;
   nvidia_nim_key_hint?: string | null;
   nvidia_nim_model?: string | null;
+  smtp_enabled?: boolean;
+  smtp_configured?: boolean;
+  smtp_host?: string | null;
+  smtp_port?: number | null;
+  smtp_user?: string | null;
+  smtp_password_set?: boolean;
+  smtp_from?: string | null;
+  smtp_to?: string | null;
+  smtp_use_tls?: boolean;
   operator_configured: boolean;
   operator_valid: boolean;
   role: string;

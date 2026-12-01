@@ -13,6 +13,7 @@ from app.schemas.portfolio_schemas import (
     PlaceOrderRequest,
 )
 from app.services import portfolio_services
+from app.services.email_notifications import fire_action_email
 
 router = APIRouter(prefix="/portfolio")
 
@@ -90,7 +91,26 @@ async def place_order(payload: PlaceOrderRequest, account: Account):
     }
     if payload.limit_price is not None:
         body["limit_price"] = str(payload.limit_price)
-    return {"order": await client.place_order(body)}
+    order = await client.place_order(body)
+    fire_action_email(
+        account,
+        event_type="TRADE EXECUTED",
+        title=f"Live Order Submitted · {payload.side.upper()}",
+        subtitle=f"{payload.order_type.replace('_', ' ').title()} for {payload.size} contract(s) on product #{payload.product_id}.",
+        mode="LIVE",
+        details={
+            "Product ID": payload.product_id,
+            "Symbol": order.get("product_symbol") or f"#{payload.product_id}",
+            "Side": payload.side.upper(),
+            "Size": payload.size,
+            "Order Type": payload.order_type,
+            "Limit Price": payload.limit_price if payload.limit_price is not None else "Market",
+            "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",
+            "Reduce Only": "Yes" if payload.reduce_only else "No",
+            "Order ID": order.get("id") or "—",
+        },
+    )
+    return {"order": order}
 
 
 @router.put("/orders/{order_id}")
@@ -128,7 +148,23 @@ async def close_position(payload: ClosePositionRequest, account: Account):
     }
     if payload.limit_price is not None:
         body["limit_price"] = str(payload.limit_price)
-    return {"order": await client.place_order(body)}
+    order = await client.place_order(body)
+    fire_action_email(
+        account,
+        event_type="POSITION CLOSED",
+        title=f"Position Closed · Product #{payload.product_id}",
+        subtitle=f"Submitted reduce-only {close_side.upper()} order for {size} contract(s).",
+        mode="LIVE",
+        details={
+            "Product ID": payload.product_id,
+            "Symbol": order.get("product_symbol") or f"#{payload.product_id}",
+            "Close Side": close_side.upper(),
+            "Closed Size": size,
+            "Order Type": payload.order_type,
+            "Order ID": order.get("id") or "—",
+        },
+    )
+    return {"order": order}
 
 
 @router.post("/straddle", status_code=201)
@@ -160,5 +196,22 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     call_order, put_order = await asyncio.gather(
         client.place_order(call_body),
         client.place_order(put_body),
+    )
+    fire_action_email(
+        account,
+        event_type="STRADDLE EXECUTED",
+        title=f"Live Straddle Executed · {payload.side.upper()}",
+        subtitle=f"Submitted Call (#{payload.call_product_id}) and Put (#{payload.put_product_id}) legs for {payload.size} lots each.",
+        mode="LIVE",
+        details={
+            "Call Symbol": call_order.get("product_symbol") or f"#{payload.call_product_id}",
+            "Put Symbol": put_order.get("product_symbol") or f"#{payload.put_product_id}",
+            "Side": payload.side.upper(),
+            "Lots Per Leg": payload.size,
+            "Order Type": payload.order_type,
+            "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",
+            "Call Order ID": call_order.get("id") or "—",
+            "Put Order ID": put_order.get("id") or "—",
+        },
     )
     return {"call_order": call_order, "put_order": put_order}

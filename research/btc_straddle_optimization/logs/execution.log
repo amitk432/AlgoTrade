@@ -1,0 +1,110 @@
+Batch 1/21 done (2.2s, RAM 79.4%)
+Batch 2/21 done (2.3s, RAM 79.4%)
+Batch 3/21 done (2.8s, RAM 79.1%)
+Batch 4/21 done (3.1s, RAM 80.2%)
+Batch 5/21 done (4.2s, RAM 80.0%)
+Batch 6/21 done (4.4s, RAM 80.1%)
+Batch 7/21 done (5.0s, RAM 79.6%)
+Batch 8/21 done (5.8s, RAM 79.0%)
+Batch 9/21 done (6.6s, RAM 79.3%)
+Batch 10/21 done (7.2s, RAM 79.6%)
+Batch 11/21 done (7.8s, RAM 80.1%)
+Batch 12/21 done (10.5s, RAM 81.0%)
+Batch 13/21 done (28.5s, RAM 84.6%)
+Batch 14/21 done (38.1s, RAM 84.8%)
+Batch 15/21 done (57.7s, RAM 83.8%)
+Batch 16/21 done (59.5s, RAM 83.9%)
+Batch 17/21 done (74.6s, RAM 83.9%)
+Batch 18/21 done (130.2s, RAM 83.9%)
+Batch 19/21 done (170.4s, RAM 84.1%)
+Batch 20/21 done (197.5s, RAM 80.2%)
+Batch 21/21 done (209.4s, RAM 78.4%)
+Cached 24 entry hours in 229.2s
+PARITY CHECK: [
+  {
+    "name": "baseline_ui_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 10779.98,
+    "fast_net_usd": 10804.87,
+    "pnl_diff_usd": 24.89,
+    "auth_dd_usd": 350.97,
+    "fast_dd_usd": 327.02
+  },
+  {
+    "name": "baseline_no_prot_gross",
+    "auth_trades": 1861,
+    "fast_trades": 1879,
+    "auth_net_usd": 15307.54,
+    "fast_net_usd": 15336.14,
+    "pnl_diff_usd": 28.6,
+    "auth_dd_usd": 1254.06,
+    "fast_dd_usd": 1232.95
+  },
+  {
+    "name": "baseline_be_only_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 9061.38,
+    "fast_net_usd": 9026.12,
+    "pnl_diff_usd": -35.26,
+    "auth_dd_usd": 466.96,
+    "fast_dd_usd": 453.02
+  },
+  {
+    "name": "baseline_trail_only_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 11688.16,
+    "fast_net_usd": 11696.25,
+    "pnl_diff_usd": 8.09,
+    "auth_dd_usd": 405.81,
+    "fast_dd_usd": 372.44
+  },
+  {
+    "name": "baseline_ui_base_costs",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": -1783.8,
+    "fast_net_usd": -1780.47,
+    "pnl_diff_usd": 3.33,
+    "auth_dd_usd": 3672.2,
+    "fast_dd_usd": 3649.88
+  }
+]
+Time pairs: 300 valid, 300 invalid
+[phase_1_time] 10/24 chunks (1064 scenarios) in 55.8s (RAM 84.5%)
+[phase_1_time] 20/24 chunks (1712 scenarios) in 116.5s (RAM 85.7%)
+[phase_1_time] 24/24 chunks (2400 scenarios) in 155.1s (RAM 85.5%)
+[phase_2_weekdays] 8/8 chunks (1270 scenarios) in 53.4s (RAM 85.6%)
+[phase_3_breakeven] 6/6 chunks (306 scenarios) in 40.7s (RAM 84.3%)
+[phase_4_trailing] 8/8 chunks (1626 scenarios) in 154.4s (RAM 85.7%)
+[phase_5_joint] 10/23 chunks (86 scenarios) in 8.4s (RAM 85.8%)
+[phase_5_joint] 20/23 chunks (164 scenarios) in 14.0s (RAM 85.0%)
+[phase_5_joint] 23/23 chunks (3061 scenarios) in 276.4s (RAM 83.4%)
+[phase_6_sltp] 4/4 chunks (108 scenarios) in 1.8s (RAM 84.7%)
+Batch 1/21 done (2.1s, RAM 83.4%)
+Batch 2/21 done (2.3s, RAM 83.3%)
+Batch 3/21 done (2.7s, RAM 83.8%)
+Batch 4/21 done (3.0s, RAM 84.0%)
+Batch 5/21 done (3.9s, RAM 84.4%)
+Batch 6/21 done (4.0s, RAM 84.7%)
+Batch 7/21 done (4.9s, RAM 85.0%)
+Batch 8/21 done (5.6s, RAM 85.3%)
+Batch 9/21 done (6.5s, RAM 85.2%)
+Batch 10/21 done (6.8s, RAM 85.0%)
+Batch 11/21 done (7.4s, RAM 84.2%)
+Batch 12/21 done (10.1s, RAM 85.2%)
+Batch 13/21 done (27.4s, RAM 85.1%)
+Batch 14/21 done (35.9s, RAM 84.1%)
+Batch 15/21 done (54.0s, RAM 84.6%)
+Batch 16/21 done (54.3s, RAM 83.4%)
+Batch 17/21 done (66.6s, RAM 83.5%)
+Batch 18/21 done (114.3s, RAM 83.4%)
+Batch 19/21 done (152.5s, RAM 84.0%)
+Batch 20/21 done (178.9s, RAM 81.9%)
+Batch 21/21 done (187.0s, RAM 81.3%)
+Cached 13 entry hours in 198.3s
+[phase_7_finetune] 10/14 chunks (13 scenarios) in 1.7s (RAM 83.6%)
+[phase_7_finetune] 14/14 chunks (394 scenarios) in 5.0s (RAM 81.9%)
+ALL PHASES 1-7 COMPLETE! Total unique scenarios: 8881

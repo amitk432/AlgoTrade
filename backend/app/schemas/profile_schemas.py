@@ -71,6 +71,25 @@ class NvidiaNimRequest(BaseModel):
         return cleaned or None
 
 
+class SmtpConfigRequest(BaseModel):
+    smtp_enabled: bool = True
+    smtp_host: str = Field(min_length=2, max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str | None = Field(default=None, max_length=255)
+    smtp_password: SecretStr | None = None
+    smtp_from: str | None = Field(default=None, max_length=255)
+    smtp_to: str | None = Field(default=None, max_length=255)
+    smtp_use_tls: bool = True
+
+    @field_validator("smtp_host", "smtp_user", "smtp_from", "smtp_to")
+    @classmethod
+    def clean_smtp_str(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
 class PasswordChangeRequest(BaseModel):
     current_password: str | None = Field(default=None, max_length=128)
     new_password: str = Field(min_length=8, max_length=128)

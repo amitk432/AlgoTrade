@@ -1,0 +1,52 @@
+[
+  {
+    "name": "baseline_ui_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 10779.98,
+    "fast_net_usd": 10804.87,
+    "pnl_diff_usd": 24.89,
+    "auth_dd_usd": 350.97,
+    "fast_dd_usd": 327.02
+  },
+  {
+    "name": "baseline_no_prot_gross",
+    "auth_trades": 1861,
+    "fast_trades": 1879,
+    "auth_net_usd": 15307.54,
+    "fast_net_usd": 15336.14,
+    "pnl_diff_usd": 28.6,
+    "auth_dd_usd": 1254.06,
+    "fast_dd_usd": 1232.95
+  },
+  {
+    "name": "baseline_be_only_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 9061.38,
+    "fast_net_usd": 9026.12,
+    "pnl_diff_usd": -35.26,
+    "auth_dd_usd": 466.96,
+    "fast_dd_usd": 453.02
+  },
+  {
+    "name": "baseline_trail_only_gross",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": 11688.16,
+    "fast_net_usd": 11696.25,
+    "pnl_diff_usd": 8.09,
+    "auth_dd_usd": 405.81,
+    "fast_dd_usd": 372.44
+  },
+  {
+    "name": "baseline_ui_base_costs",
+    "auth_trades": 1878,
+    "fast_trades": 1879,
+    "auth_net_usd": -1783.8,
+    "fast_net_usd": -1780.47,
+    "pnl_diff_usd": 3.33,
+    "auth_dd_usd": 3672.2,
+    "fast_dd_usd": 3649.88
+  }
+]

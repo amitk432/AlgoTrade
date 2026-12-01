@@ -1,0 +1,9 @@
+machine:
+  cpu_target_pct: 70
+  ram_target_pct: 68
+  max_workers: 5
+  duckdb_threads_per_worker: 1
+  duckdb_memory_limit_per_worker: "768MB"
+  nice_increment: 10
+  min_free_ram_mb: 1200
+  min_free_disk_gb: 2.0

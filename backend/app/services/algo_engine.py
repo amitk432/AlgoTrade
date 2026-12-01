@@ -24,6 +24,7 @@ from app.services.delta_credentials import (
     env_delta_credentials,
     resolve_user_delta_credentials,
 )
+from app.services.email_notifications import fire_action_email
 from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
 from app.services.portfolio_services import (
     IST,
@@ -347,9 +348,20 @@ async def evaluate_algo_cycle(
             ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
             positions = _enrich_positions(positions_raw, ticker_by_symbol)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
+            prev_status = algo.last_status
             algo.last_status = "error"
             algo.last_message = f"Delta positions check failed: {exc}"
             await db.flush()
+            if prev_status != "error":
+                fire_action_email(
+                    account,
+                    event_type="ALGO ERROR",
+                    title=f"{algo.name} · Exchange Check Error",
+                    subtitle=algo.last_message,
+                    mode=algo.execution_mode.upper(),
+                    spot_usd=spot,
+                    details={"Algo": algo.name, "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST"},
+                )
             return {"status": "error", "message": algo.last_message}
 
     # 1. If positions are open, enforce portfolio balance trailing SL / hard SL / TP / exit time
@@ -357,6 +369,7 @@ async def evaluate_algo_cycle(
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
+        prev_floor = algo.trailing_floor_pnl_usd
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=algo.trailing_sl_activate_usd,
@@ -453,7 +466,50 @@ async def evaluate_algo_cycle(
                 combined_pnl_usd=total_upnl,
             )
             await db.flush()
+            exit_event_map = {
+                "close_sl": "STOP LOSS HIT",
+                "close_tp": "TAKE PROFIT HIT",
+                "close_trailing_sl": "TRAILING SL HIT",
+                "close_time": "SCHEDULED EXIT",
+            }
+            fire_action_email(
+                account,
+                event_type=exit_event_map.get(action, "POSITION CLOSED"),
+                title=f"{algo.name} · {exit_event_map.get(action, action).title()}",
+                subtitle=algo.last_message,
+                mode=algo.execution_mode.upper(),
+                pnl_usd=total_upnl,
+                fees_usd=est_fees_usd,
+                peak_pnl_usd=decision["peak_pnl_usd"],
+                floor_pnl_usd=decision["floor_pnl_usd"],
+                spot_usd=spot,
+                details={
+                    "Algo": algo.name,
+                    "Closed Positions": f"{len(closed)}/{len(positions)}",
+                    "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
+                    "Reason": decision["reason"],
+                },
+            )
             return {"status": action, "message": algo.last_message}
+
+        if prev_floor is None and decision["floor_pnl_usd"] is not None:
+            fire_action_email(
+                account,
+                event_type="TRAILING SL ACTIVE" if algo.trailing_sl_enabled else "BREAKEVEN LOCKED",
+                title=f"{algo.name} · Profit Floor Locked",
+                subtitle=f"Open P&L reached +${total_upnl:.2f}, locking protective floor at +${decision['floor_pnl_usd']:.2f}.",
+                mode=algo.execution_mode.upper(),
+                pnl_usd=total_upnl,
+                fees_usd=est_fees_usd,
+                peak_pnl_usd=decision["peak_pnl_usd"],
+                floor_pnl_usd=decision["floor_pnl_usd"],
+                spot_usd=spot,
+                details={
+                    "Algo": algo.name,
+                    "Open Positions": len(positions),
+                    "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
+                },
+            )
 
         algo.last_status = "monitoring"
         algo.last_message = (
@@ -598,6 +654,24 @@ async def evaluate_algo_cycle(
     )
     await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
     await db.flush()
+    fire_action_email(
+        account,
+        event_type="STRADDLE EXECUTED",
+        title=f"{algo.name} · ATM Straddle Entered",
+        subtitle=algo.last_message,
+        mode=algo.execution_mode.upper(),
+        spot_usd=spot,
+        details={
+            "Algo": algo.name,
+            "Call Leg": call_t["symbol"],
+            "Put Leg": put_t["symbol"],
+            "Lots Per Leg": algo.lots_per_leg,
+            "Leverage": f"{getattr(algo, 'leverage', 100)}x",
+            "Combined Premium": f"${combined_prem:.2f}",
+            "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
+            "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
+        },
+    )
     return {"status": "entered", "message": algo.last_message}
 
 

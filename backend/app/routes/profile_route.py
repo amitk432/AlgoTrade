@@ -10,6 +10,7 @@ from app.schemas.profile_schemas import (
     OperatorTokenRequest,
     PasswordChangeRequest,
     ProfileUpdateRequest,
+    SmtpConfigRequest,
 )
 from app.services import auth_service
 from app.services.delta_credentials import (
@@ -18,6 +19,7 @@ from app.services.delta_credentials import (
     remove_credentials,
     save_credentials,
 )
+from app.services.email_notifications import send_action_email
 from app.services.nvidia_nim import (
     load_operator_nim,
     remove_operator_nim,
@@ -243,5 +245,77 @@ async def unlink_google(account: Account, db: Database):
         raise HTTPException(400, "Set an email password before unlinking Google sign-in.")
     account.google_sub = None
     account.supabase_uid = None
+    await db.flush()
+    return auth_service.user_summary(account)
+
+
+@router.put("/smtp")
+async def save_smtp_config(payload: SmtpConfigRequest, account: Account, db: Database):
+    if account is None:
+        raise HTTPException(400, "Sign in with a user account to configure SMTP notifications.")
+    account.smtp_enabled = payload.smtp_enabled
+    account.smtp_host = payload.smtp_host
+    account.smtp_port = payload.smtp_port
+    account.smtp_user = payload.smtp_user
+    account.smtp_from = payload.smtp_from
+    account.smtp_to = payload.smtp_to
+    account.smtp_use_tls = payload.smtp_use_tls
+    if payload.smtp_password is not None:
+        raw_pw = payload.smtp_password.get_secret_value().strip()
+        if raw_pw:
+            account.smtp_password_encrypted = encrypt_secret(raw_pw)
+    await db.flush()
+    return auth_service.user_summary(account)
+
+
+@router.post("/smtp/test")
+async def test_smtp_config(account: Account):
+    if account is None:
+        raise HTTPException(400, "Sign in with a user account to test SMTP notifications.")
+    if not getattr(account, "smtp_host", None):
+        raise HTTPException(400, "Save your SMTP host and credentials before sending a test email.")
+    was_enabled = bool(account.smtp_enabled)
+    account.smtp_enabled = True
+    try:
+        sent = await send_action_email(
+            account,
+            event_type="TEST NOTIFICATION",
+            title="SMTP Email Alerts Connected",
+            subtitle="Your Delta Research account is configured to receive rich HTML alerts for trades, stop-loss, take-profit, breakeven, trailing SL, and balance protection events.",
+            mode="LIVE",
+            pnl_usd=18.50,
+            fees_usd=1.65,
+            peak_pnl_usd=22.40,
+            floor_pnl_usd=12.40,
+            spot_usd=95250.0,
+            details={
+                "Recipient": account.smtp_to or account.email,
+                "SMTP Server": f"{account.smtp_host}:{account.smtp_port}",
+                "TLS": "Enabled" if account.smtp_use_tls else "Disabled",
+                "Alerts": "Trade Entry, SL/TP, Breakeven Lock, Trailing SL, Balance Protection, Errors",
+            },
+            raise_on_error=True,
+        )
+    except Exception as exc:
+        raise HTTPException(502, f"SMTP test failed: {exc}") from exc
+    finally:
+        account.smtp_enabled = was_enabled
+    if not sent:
+        raise HTTPException(400, "SMTP configuration is incomplete.")
+    return {"status": "sent", "to": account.smtp_to or account.email}
+
+
+@router.delete("/smtp")
+async def delete_smtp_config(account: Account, db: Database):
+    if account is None:
+        raise HTTPException(400, "Sign in with a user account.")
+    account.smtp_enabled = False
+    account.smtp_host = None
+    account.smtp_port = 587
+    account.smtp_user = None
+    account.smtp_password_encrypted = None
+    account.smtp_from = None
+    account.smtp_to = None
+    account.smtp_use_tls = True
     await db.flush()
     return auth_service.user_summary(account)

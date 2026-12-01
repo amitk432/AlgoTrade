@@ -12,6 +12,7 @@ import {
   updateProfile,
 } from "../api/profileApi";
 import { NvidiaNimConfig } from "../components/forms/NvidiaNimConfig";
+import { SmtpConfigForm } from "../components/forms/SmtpConfigForm";
 import { PremiumField } from "../components/forms/PremiumField";
 import { profileThresholds } from "../components/forms/premiumThresholds";
 import { CustomSelect } from "../components/ui/CustomSelect";
@@ -532,6 +533,14 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             description="Powers the AI Advisor across Manual Backtest, Automation, and Portfolio &amp; Trading (build.nvidia.com/models)."
           />
           <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
+        </section>
+
+        <section className="panel">
+          <SectionHeading
+            title="Email Notifications &amp; SMTP Configuration"
+            description="Send rich HTML trade alerts for every live/algo execution, breakeven lock, trailing SL, stop loss, and emergency stop."
+          />
+          <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
         </section>
 
         <section className="panel">

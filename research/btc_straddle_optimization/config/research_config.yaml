@@ -1,0 +1,54 @@
+research_name: "BTC ATM Short Straddle Optimization & Strategy Discovery"
+fixed_strategy:
+  underlying: "BTC"
+  strategy: "btc_atm_straddle"
+  call_leg: "sell_atm_ce"
+  put_leg: "sell_atm_pe"
+  initial_capital_usd: 100.0
+  lots_per_leg: 100
+  btc_per_lot: 0.001
+  currency: "USD"
+  timezone: "Asia/Kolkata"
+  position_sizing: "fixed"
+  compounding: false
+  breakeven_buffer_usd: 1.0
+  primary_stop_loss_pct: 50.0
+  primary_take_profit_pct: 50.0
+historical_period:
+  start_date: "2020-02-04"
+  end_date: "2026-11-28"
+  deribit_cutoff_expiry: "2023-12-29"
+  deribit_expiry_ist: "13:30"
+  delta_expiry_ist: "17:30"
+  train_split: 0.60
+  validation_split: 0.20
+  test_split: 0.20
+cost_models:
+  zero_cost:
+    name: "zero_cost"
+    fee_bps: 0.0
+    slippage_points: 0.0
+  base_case:
+    name: "base_case"
+    fee_bps: 3.0
+    slippage_points: 10.0
+  moderate_friction:
+    name: "moderate_friction"
+    fee_bps: 5.0
+    slippage_points: 20.0
+  high_friction:
+    name: "high_friction"
+    fee_bps: 8.0
+    slippage_points: 35.0
+baseline:
+  entry_time_ist: "22:00"
+  exit_time_ist: "17:30"
+  stop_loss_pct: 50.0
+  take_profit_pct: 50.0
+  breakeven_enabled: true
+  breakeven_activation_usd: 12.0
+  breakeven_buffer_usd: 1.0
+  trailing_sl_enabled: true
+  trailing_activation_usd: 15.0
+  trailing_offset_usd: 4.0
+  weekdays: [0, 1, 2, 3, 4, 5, 6]

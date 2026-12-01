@@ -1,0 +1,128 @@
+{
+  "audited_at_utc": "2026-12-01T14:01:53.136164+00:00",
+  "hardware": {
+    "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.13.5",
+    "physical_cores": 8,
+    "logical_cores": 8,
+    "total_ram_gb": 8.0,
+    "available_ram_gb": 1.23,
+    "free_disk_gb": 18.45
+  },
+  "archives": {
+    "delta_trades": {
+      "present": true,
+      "file": "options-data/trades.duckdb",
+      "size_mb": 1007.26,
+      "tables": [
+        "archive_buckets",
+        "contracts",
+        "source_files",
+        "ticks"
+      ],
+      "total_ticks": "64818827",
+      "span_utc": [
+        "2024-04-01 00:04:34.371953",
+        "2026-11-28 07:17:59"
+      ],
+      "distinct_expiries": [
+        "955",
+        "2024-04-01",
+        "2027-01-29"
+      ],
+      "distinct_contracts": "86319",
+      "nonpositive_prices": "0"
+    },
+    "delta_candles_1m": {
+      "present": true,
+      "file": "options-data/delta_candles_1m.duckdb",
+      "size_mb": 780.51,
+      "tables": [
+        "candle_coverage",
+        "candles_1m",
+        "index_1m"
+      ],
+      "option_bars": [
+        "32114713",
+        "2023-12-29 07:43:00",
+        "2026-11-28 08:27:00"
+      ],
+      "index_bars": [
+        "1549379",
+        "2023-12-18 09:47:00",
+        "2026-11-28 08:45:00"
+      ],
+      "distinct_expiries": [
+        "289",
+        "2023-12-29",
+        "2026-11-28"
+      ],
+      "nonpositive_option_bars": "4687"
+    },
+    "deribit_raw": {
+      "present": true,
+      "file": "options-data/deribit.duckdb",
+      "size_mb": 614.01,
+      "tables": [
+        "archive_buckets",
+        "contracts",
+        "source_files",
+        "ticks"
+      ],
+      "total_ticks": [
+        "25172584",
+        "2016-11-29 08:23:13.249000",
+        "2026-11-28 07:32:03.307000"
+      ],
+      "distinct_expiries": [
+        "2647",
+        "2017-02-17",
+        "2027-09-24"
+      ],
+      "daily_usd_start_check": [
+        "2020-02-04",
+        "2502"
+      ]
+    },
+    "deribit_daily_usd": {
+      "present": true,
+      "file": "options-data/deribit_daily_usd.duckdb",
+      "size_mb": 229.76,
+      "tables": [
+        "archive_buckets",
+        "contracts",
+        "index_1m",
+        "source_files",
+        "ticks"
+      ],
+      "total_ticks": [
+        "10243074",
+        "2019-08-21 12:30:09.256000",
+        "2023-12-28 07:48:23.216000"
+      ],
+      "distinct_expiries": [
+        "1424",
+        "2020-02-04",
+        "2023-12-28"
+      ],
+      "index_bars": [
+        "1498426",
+        "2019-08-21 12:30:00",
+        "2023-12-28 07:48:00"
+      ],
+      "nonpositive_prices": "0"
+    }
+  },
+  "completeness_report_summary": {
+    "generated_at_utc": "2026-11-28T08:52:55.587291+00:00",
+    "total_real_option_ticks": 89991411,
+    "total_1m_bars": 33664092,
+    "delta_full_missing_days_count": 41,
+    "delta_partial_days_count": 62
+  },
+  "start_date_rationale": "deribit.duckdb begins 2016-11-29 with weekly/monthly expiries only; deribit_daily_usd.duckdb (daily 0DTE/1DTE USD-converted straddle ticks + index_1m) begins 2020-02-04 when daily BTC options became consistently listed.",
+  "frozen_period": {
+    "start_date": "2020-02-04",
+    "end_date": "2026-11-28"
+  }
+}

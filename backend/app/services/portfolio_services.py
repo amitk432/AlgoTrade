@@ -16,6 +16,7 @@ from app.integrations.delta_exchange.client import (
 )
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
+from app.services.email_notifications import fire_action_email
 from app.services.finance_math import (
     INR_PER_USD,
 )
@@ -984,6 +985,22 @@ async def evaluate_balance_protection(
                 account.balance_protection_locked_floor_usd = new_floor
                 if db is not None:
                     await db.flush()
+                if prev_floor is None and new_floor is not None:
+                    fire_action_email(
+                        account,
+                        event_type="TRAILING SL ACTIVE" if trailing_enabled else "BREAKEVEN LOCKED",
+                        title="Portfolio Profit Floor Locked",
+                        subtitle=f"Combined unrealized P&L reached +${total_upnl:.2f}, locking a protective floor at +${new_floor:.2f}.",
+                        mode="LIVE",
+                        pnl_usd=total_upnl,
+                        peak_pnl_usd=new_peak,
+                        floor_pnl_usd=new_floor,
+                        details={
+                            "Protection Mode": "Trailing SL" if trailing_enabled else "Breakeven Lock",
+                            "Open Positions": len(positions),
+                            "Floor Notes": "; ".join(floor_notes),
+                        },
+                    )
 
     if trigger_kind is None:
         return None
@@ -1015,6 +1032,25 @@ async def evaluate_balance_protection(
         if db is not None:
             await db.flush()
         logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
+        event_map = {
+            "max_loss": "STOP LOSS HIT",
+            "breakeven_sl": "BREAKEVEN SL HIT",
+            "trailing_sl": "TRAILING SL HIT",
+        }
+        fire_action_email(
+            account,
+            event_type=event_map.get(trigger_kind, "BALANCE PROTECTION"),
+            title="Portfolio Balance Protection Triggered",
+            subtitle=reason,
+            mode="LIVE",
+            pnl_usd=total_upnl,
+            details={
+                "Trigger": trigger_kind,
+                "Closed Positions": f"{len(closed)}/{len(positions)}",
+                "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
+                "Max Loss Limit": f"-${max_loss:.2f}",
+            },
+        )
         return {
             "triggered": True,
             "trigger_kind": trigger_kind,

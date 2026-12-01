@@ -13,6 +13,7 @@ from app.services.algo_engine import (
     serialize_cycle,
 )
 from app.services.delta_credentials import resolve_user_delta_credentials
+from app.services.email_notifications import fire_action_email
 from app.services.portfolio_services import owner_key_for
 
 router = APIRouter(prefix="/algos")
@@ -304,6 +305,18 @@ async def emergency_stop_all(account: Account, db: Database):
             )
         )
     await db.flush()
+    if active_algos:
+        fire_action_email(
+            account,
+            event_type="EMERGENCY STOP",
+            title=f"Emergency Stop Activated ({len(active_algos)} Algo{'s' if len(active_algos) != 1 else ''})",
+            subtitle="All active algos were immediately paused. Existing exchange positions were left untouched.",
+            mode="LIVE",
+            details={
+                "Paused Algos": ", ".join(a.name for a in active_algos),
+                "Paused Count": len(active_algos),
+            },
+        )
     return {"paused_count": len(active_algos)}
 
 

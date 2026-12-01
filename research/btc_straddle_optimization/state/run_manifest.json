@@ -1,0 +1,33 @@
+{
+  "run_id": "RUN-20261201-142734",
+  "git_commit": "d36b33e3c612064b205cf62d6556fa7c06078dc7",
+  "generated_at_utc": "2026-12-01T14:27:34.726811+00:00",
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.13.5",
+  "historical_period": {
+    "start_date": "2020-02-04",
+    "end_date": "2026-11-28"
+  },
+  "total_unique_scenarios": 8881,
+  "base_case_scenarios": 7546,
+  "phases": {
+    "Phase1_TimeDiscovery": 2400,
+    "Phase2_Weekdays": 1260,
+    "Phase3_Breakeven": 270,
+    "Phase4_TrailingSL": 1614,
+    "Phase5_Joint": 2862,
+    "Phase5_JointRandom": 199,
+    "Phase6_SLTP": 96,
+    "Phase7_FineParams": 161,
+    "Phase7_FineTime": 19
+  },
+  "hardware": {
+    "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.13.5",
+    "physical_cores": 8,
+    "logical_cores": 8,
+    "total_ram_gb": 8.0,
+    "available_ram_gb": 1.23,
+    "free_disk_gb": 18.45
+  }
+}

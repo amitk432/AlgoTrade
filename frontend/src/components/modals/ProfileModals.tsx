@@ -12,6 +12,7 @@ import {
   updateProfile,
 } from "../../api/profileApi";
 import { NvidiaNimConfig } from "../forms/NvidiaNimConfig";
+import { SmtpConfigForm } from "../forms/SmtpConfigForm";
 import { PremiumField } from "../forms/PremiumField";
 import { profileThresholds } from "../forms/premiumThresholds";
 import { CustomSelect } from "../ui/CustomSelect";
@@ -621,6 +622,14 @@ export function ProfileSettingsModal({
                 to power AI suggestions on every module.
               </p>
               <NvidiaNimConfig profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
+            </div>
+
+            <div className="modal-sep stack">
+              <h3>Email Notifications &amp; SMTP</h3>
+              <p className="hint">
+                Receive formatted HTML email reports whenever an order executes, breakeven/trailing SL locks, or a stop loss / exit triggers.
+              </p>
+              <SmtpConfigForm profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
             </div>
 
             <div className="modal-sep stack">

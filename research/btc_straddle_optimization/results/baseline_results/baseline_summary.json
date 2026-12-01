@@ -1,0 +1,117 @@
+[
+  {
+    "name": "baseline_ui_gross",
+    "elapsed_sec": 28.25,
+    "requested_sessions": 2490,
+    "traded_sessions": 1878,
+    "excluded_count": 8,
+    "gross_pnl_usd": 10779.98,
+    "net_pnl_usd": 10779.98,
+    "max_drawdown_usd": 350.97,
+    "capital_return_pct": 10779.98,
+    "sharpe_ratio": 4.57,
+    "stop_loss_exits": 260,
+    "take_profit_exits": 170,
+    "breakeven_exits": 340,
+    "trailing_sl_exits": 1047,
+    "scheduled_exits": 61,
+    "data_sources": {
+      "ticks": 790,
+      "hybrid": 109,
+      "candles_1m": 157,
+      "deribit_ticks": 822
+    }
+  },
+  {
+    "name": "baseline_no_prot_gross",
+    "elapsed_sec": 28.61,
+    "requested_sessions": 2490,
+    "traded_sessions": 1861,
+    "excluded_count": 8,
+    "gross_pnl_usd": 15307.54,
+    "net_pnl_usd": 15307.54,
+    "max_drawdown_usd": 1254.06,
+    "capital_return_pct": 15307.54,
+    "sharpe_ratio": 2.63,
+    "stop_loss_exits": 647,
+    "take_profit_exits": 1005,
+    "breakeven_exits": 0,
+    "trailing_sl_exits": 0,
+    "scheduled_exits": 209,
+    "data_sources": {
+      "ticks": 764,
+      "hybrid": 131,
+      "candles_1m": 144,
+      "deribit_ticks": 822
+    }
+  },
+  {
+    "name": "baseline_be_only_gross",
+    "elapsed_sec": 26.94,
+    "requested_sessions": 2490,
+    "traded_sessions": 1878,
+    "excluded_count": 8,
+    "gross_pnl_usd": 9061.38,
+    "net_pnl_usd": 9061.38,
+    "max_drawdown_usd": 466.96,
+    "capital_return_pct": 9061.38,
+    "sharpe_ratio": 2.89,
+    "stop_loss_exits": 268,
+    "take_profit_exits": 488,
+    "breakeven_exits": 1049,
+    "trailing_sl_exits": 0,
+    "scheduled_exits": 73,
+    "data_sources": {
+      "ticks": 788,
+      "hybrid": 114,
+      "candles_1m": 154,
+      "deribit_ticks": 822
+    }
+  },
+  {
+    "name": "baseline_trail_only_gross",
+    "elapsed_sec": 27.16,
+    "requested_sessions": 2490,
+    "traded_sessions": 1878,
+    "excluded_count": 8,
+    "gross_pnl_usd": 11688.16,
+    "net_pnl_usd": 11688.16,
+    "max_drawdown_usd": 405.81,
+    "capital_return_pct": 11688.16,
+    "sharpe_ratio": 4.42,
+    "stop_loss_exits": 317,
+    "take_profit_exits": 178,
+    "breakeven_exits": 0,
+    "trailing_sl_exits": 1313,
+    "scheduled_exits": 70,
+    "data_sources": {
+      "ticks": 787,
+      "hybrid": 112,
+      "candles_1m": 157,
+      "deribit_ticks": 822
+    }
+  },
+  {
+    "name": "baseline_ui_base_costs",
+    "elapsed_sec": 27.14,
+    "requested_sessions": 2490,
+    "traded_sessions": 1878,
+    "excluded_count": 8,
+    "gross_pnl_usd": 12986.6,
+    "net_pnl_usd": -1783.8,
+    "max_drawdown_usd": 3672.2,
+    "capital_return_pct": -1783.8,
+    "sharpe_ratio": -0.77,
+    "stop_loss_exits": 260,
+    "take_profit_exits": 164,
+    "breakeven_exits": 848,
+    "trailing_sl_exits": 546,
+    "scheduled_exits": 60,
+    "data_sources": {
+      "ticks": 792,
+      "hybrid": 107,
+      "candles_1m": 157,
+      "deribit_ticks": 822
+    }
+  }
+]

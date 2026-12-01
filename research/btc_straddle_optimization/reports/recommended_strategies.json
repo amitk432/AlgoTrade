@@ -1,0 +1,606 @@
+{
+  "A_Best_Overall_Balanced": {
+    "scenario_id": "SCN-353B0001E696",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "16:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        1,
+        3,
+        4
+      ],
+      "weekdays_label": "Tue,Thu,Fri",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "40.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "40.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 5170.39,
+      "gross_pnl_usd": 11705.19,
+      "roi_pct": 5170.39,
+      "total_trades": 906,
+      "win_rate_pct": 71.85,
+      "profit_factor": 1.359,
+      "max_drawdown_usd": 1530.91,
+      "sharpe_ratio": 2.435,
+      "sortino_ratio": 1.619,
+      "profitable_months_pct": 69.51,
+      "composite_score": 90.93,
+      "val_net_pnl": 2475.93,
+      "oos_net_pnl": -271.67,
+      "oos_sharpe": -0.504,
+      "delta_era_net_pnl": 2131.82
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 2827.04,
+      "p50_net_pnl": 5282.5,
+      "p95_net_pnl": 7597.9,
+      "prob_profitable_pct": 100.0,
+      "p50_max_dd": 678.28,
+      "p95_max_dd": 1158.01,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  },
+  "B_Maximum_Profit": {
+    "scenario_id": "SCN-F38F0FDFD90B",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "17:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "weekdays_label": "Mon-Fri",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "40.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "45.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 5544.52,
+      "gross_pnl_usd": 16250.49,
+      "roi_pct": 5544.52,
+      "total_trades": 1474,
+      "win_rate_pct": 70.56,
+      "profit_factor": 1.212,
+      "max_drawdown_usd": 1726.28,
+      "sharpe_ratio": 1.467,
+      "sortino_ratio": 0.984,
+      "profitable_months_pct": 70.73,
+      "composite_score": 84.86,
+      "val_net_pnl": 3232.87,
+      "oos_net_pnl": -171.95,
+      "oos_sharpe": -0.186,
+      "delta_era_net_pnl": 2747.63
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 2730.6,
+      "p50_net_pnl": 5699.4,
+      "p95_net_pnl": 8783.54,
+      "prob_profitable_pct": 99.9,
+      "p50_max_dd": 1003.2,
+      "p95_max_dd": 1716.18,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  },
+  "C_Capital_Preservation": {
+    "scenario_id": "SCN-FFA584110444",
+    "ui_parameters": {
+      "entry_time": "21:15",
+      "exit_time": null,
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        3
+      ],
+      "weekdays_label": "Thu",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "3.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "40.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 443.18,
+      "gross_pnl_usd": 2880.62,
+      "roi_pct": 443.18,
+      "total_trades": 331,
+      "win_rate_pct": 97.58,
+      "profit_factor": 2.563,
+      "max_drawdown_usd": 77.25,
+      "sharpe_ratio": 2.739,
+      "sortino_ratio": 0.623,
+      "profitable_months_pct": 92.68,
+      "composite_score": 85.56,
+      "val_net_pnl": 77.88,
+      "oos_net_pnl": 35.62,
+      "oos_sharpe": 2.282,
+      "delta_era_net_pnl": 103.62
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 229.5,
+      "p50_net_pnl": 448.44,
+      "p95_net_pnl": 698.65,
+      "prob_profitable_pct": 99.9,
+      "p50_max_dd": 77.25,
+      "p95_max_dd": 123.45,
+      "prob_dd_gt_100_pct": 17.1
+    }
+  },
+  "D_Consistent_Income": {
+    "scenario_id": "SCN-FFA584110444",
+    "ui_parameters": {
+      "entry_time": "21:15",
+      "exit_time": null,
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        3
+      ],
+      "weekdays_label": "Thu",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "3.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "40.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 443.18,
+      "gross_pnl_usd": 2880.62,
+      "roi_pct": 443.18,
+      "total_trades": 331,
+      "win_rate_pct": 97.58,
+      "profit_factor": 2.563,
+      "max_drawdown_usd": 77.25,
+      "sharpe_ratio": 2.739,
+      "sortino_ratio": 0.623,
+      "profitable_months_pct": 92.68,
+      "composite_score": 85.56,
+      "val_net_pnl": 77.88,
+      "oos_net_pnl": 35.62,
+      "oos_sharpe": 2.282,
+      "delta_era_net_pnl": 103.62
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 229.5,
+      "p50_net_pnl": 448.44,
+      "p95_net_pnl": 698.65,
+      "prob_profitable_pct": 99.9,
+      "p50_max_dd": 77.25,
+      "p95_max_dd": 123.45,
+      "prob_dd_gt_100_pct": 17.1
+    }
+  },
+  "E_Best_Risk_Adjusted": {
+    "scenario_id": "SCN-5CB69C3829C1",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "16:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        3
+      ],
+      "weekdays_label": "Thu",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "40.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "15.0",
+      "trailing_offset_usd": "4.0"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 602.4,
+      "gross_pnl_usd": 3017.69,
+      "roi_pct": 602.4,
+      "total_trades": 336,
+      "win_rate_pct": 77.38,
+      "profit_factor": 1.311,
+      "max_drawdown_usd": 601.97,
+      "sharpe_ratio": 1.615,
+      "sortino_ratio": 0.892,
+      "profitable_months_pct": 70.73,
+      "composite_score": 89.52,
+      "val_net_pnl": 304.69,
+      "oos_net_pnl": -544.58,
+      "oos_sharpe": -5.08,
+      "delta_era_net_pnl": -269.08
+    },
+    "monte_carlo": {
+      "p5_net_pnl": -391.52,
+      "p50_net_pnl": 632.65,
+      "p95_net_pnl": 1447.34,
+      "prob_profitable_pct": 86.5,
+      "p50_max_dd": 432.72,
+      "p95_max_dd": 908.15,
+      "prob_dd_gt_100_pct": 99.5
+    }
+  },
+  "F_Best_Overnight": {
+    "scenario_id": "SCN-353B0001E696",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "16:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        1,
+        3,
+        4
+      ],
+      "weekdays_label": "Tue,Thu,Fri",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "40.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "40.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 5170.39,
+      "gross_pnl_usd": 11705.19,
+      "roi_pct": 5170.39,
+      "total_trades": 906,
+      "win_rate_pct": 71.85,
+      "profit_factor": 1.359,
+      "max_drawdown_usd": 1530.91,
+      "sharpe_ratio": 2.435,
+      "sortino_ratio": 1.619,
+      "profitable_months_pct": 69.51,
+      "composite_score": 90.93,
+      "val_net_pnl": 2475.93,
+      "oos_net_pnl": -271.67,
+      "oos_sharpe": -0.504,
+      "delta_era_net_pnl": 2131.82
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 2827.04,
+      "p50_net_pnl": 5282.5,
+      "p95_net_pnl": 7597.9,
+      "prob_profitable_pct": 100.0,
+      "p50_max_dd": 678.28,
+      "p95_max_dd": 1158.01,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  },
+  "G_Best_Intraday": {
+    "scenario_id": "SCN-20772DB48617",
+    "ui_parameters": {
+      "entry_time": "00:00",
+      "exit_time": "17:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        3,
+        5,
+        6
+      ],
+      "weekdays_label": "Thu,Sat,Sun",
+      "breakeven_enabled": false,
+      "breakeven_activation_usd": "0.0",
+      "breakeven_buffer_usd": "0.0",
+      "trailing_sl_enabled": false,
+      "trailing_activation_usd": "0.0",
+      "trailing_offset_usd": "0.0"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 2514.03,
+      "gross_pnl_usd": 7544.86,
+      "roi_pct": 2514.03,
+      "total_trades": 678,
+      "win_rate_pct": 64.31,
+      "profit_factor": 1.205,
+      "max_drawdown_usd": 1009.37,
+      "sharpe_ratio": 1.493,
+      "sortino_ratio": 1.221,
+      "profitable_months_pct": 63.41,
+      "composite_score": 79.88,
+      "val_net_pnl": 819.79,
+      "oos_net_pnl": -284.07,
+      "oos_sharpe": -0.547,
+      "delta_era_net_pnl": 479.35
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 161.1,
+      "p50_net_pnl": 2592.69,
+      "p95_net_pnl": 4776.93,
+      "prob_profitable_pct": 95.9,
+      "p50_max_dd": 903.2,
+      "p95_max_dd": 1746.11,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  },
+  "H_Best_Expiry": {
+    "scenario_id": "SCN-1C8A35DDDD63",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": null,
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        3
+      ],
+      "weekdays_label": "Thu",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "12.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "15.0",
+      "trailing_offset_usd": "4.0"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 407.43,
+      "gross_pnl_usd": 2830.89,
+      "roi_pct": 407.43,
+      "total_trades": 336,
+      "win_rate_pct": 87.2,
+      "profit_factor": 1.255,
+      "max_drawdown_usd": 468.22,
+      "sharpe_ratio": 1.239,
+      "sortino_ratio": 0.513,
+      "profitable_months_pct": 74.39,
+      "composite_score": 89.22,
+      "val_net_pnl": 216.77,
+      "oos_net_pnl": -432.15,
+      "oos_sharpe": -4.645,
+      "delta_era_net_pnl": -243.37
+    },
+    "monte_carlo": {
+      "p5_net_pnl": -363.62,
+      "p50_net_pnl": 413.27,
+      "p95_net_pnl": 1066.88,
+      "prob_profitable_pct": 81.7,
+      "p50_max_dd": 322.47,
+      "p95_max_dd": 721.97,
+      "prob_dd_gt_100_pct": 99.4
+    }
+  },
+  "I_Best_Weekend": {
+    "scenario_id": "SCN-91E90D72D55B",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "13:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        5,
+        6
+      ],
+      "weekdays_label": "Sat-Sun",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "3.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "15.0",
+      "trailing_offset_usd": "4.0"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 317.73,
+      "gross_pnl_usd": 4188.98,
+      "roi_pct": 317.73,
+      "total_trades": 454,
+      "win_rate_pct": 94.27,
+      "profit_factor": 1.419,
+      "max_drawdown_usd": 338.54,
+      "sharpe_ratio": 1.101,
+      "sortino_ratio": 0.37,
+      "profitable_months_pct": 74.68,
+      "composite_score": 80.8,
+      "val_net_pnl": 64.84,
+      "oos_net_pnl": -151.58,
+      "oos_sharpe": -1.893,
+      "delta_era_net_pnl": -139.03
+    },
+    "monte_carlo": {
+      "p5_net_pnl": -200.47,
+      "p50_net_pnl": 328.62,
+      "p95_net_pnl": 1000.89,
+      "prob_profitable_pct": 83.6,
+      "p50_max_dd": 211.52,
+      "p95_max_dd": 457.74,
+      "prob_dd_gt_100_pct": 96.6
+    }
+  },
+  "J_Best_Weekday": {
+    "scenario_id": "SCN-4A59B4FCD686",
+    "ui_parameters": {
+      "entry_time": "21:00",
+      "exit_time": "11:00",
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "weekdays_label": "Mon-Fri",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "40.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "40.0",
+      "trailing_offset_usd": "0.5"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": 5279.16,
+      "gross_pnl_usd": 16078.91,
+      "roi_pct": 5279.16,
+      "total_trades": 1474,
+      "win_rate_pct": 69.67,
+      "profit_factor": 1.216,
+      "max_drawdown_usd": 1844.65,
+      "sharpe_ratio": 1.496,
+      "sortino_ratio": 1.007,
+      "profitable_months_pct": 70.73,
+      "composite_score": 85.71,
+      "val_net_pnl": 3076.7,
+      "oos_net_pnl": -280.03,
+      "oos_sharpe": -0.318,
+      "delta_era_net_pnl": 2548.79
+    },
+    "monte_carlo": {
+      "p5_net_pnl": 2529.19,
+      "p50_net_pnl": 5433.28,
+      "p95_net_pnl": 8443.7,
+      "prob_profitable_pct": 100.0,
+      "p50_max_dd": 965.09,
+      "p95_max_dd": 1617.43,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  },
+  "Baseline_UI_Current": {
+    "scenario_id": "SCN-17923A4FAB9C",
+    "ui_parameters": {
+      "entry_time": "22:00",
+      "exit_time": null,
+      "initial_capital_usd": "100",
+      "lot_size": 100,
+      "stop_loss": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "take_profit": {
+        "unit": "percent",
+        "value": 50.0
+      },
+      "weekdays": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "weekdays_label": "All 7 Days",
+      "breakeven_enabled": true,
+      "breakeven_activation_usd": "12.0",
+      "breakeven_buffer_usd": "1.0",
+      "trailing_sl_enabled": true,
+      "trailing_activation_usd": "15.0",
+      "trailing_offset_usd": "4.0"
+    },
+    "metrics_base_case": {
+      "net_pnl_usd": -1780.47,
+      "gross_pnl_usd": 13016.68,
+      "roi_pct": -1780.47,
+      "total_trades": 1879,
+      "win_rate_pct": 84.94,
+      "profit_factor": 0.855,
+      "max_drawdown_usd": 3649.88,
+      "sharpe_ratio": -0.767,
+      "sortino_ratio": -0.33,
+      "profitable_months_pct": 52.44,
+      "composite_score": 21.38,
+      "val_net_pnl": -943.42,
+      "oos_net_pnl": -2099.34,
+      "oos_sharpe": -4.086,
+      "delta_era_net_pnl": -3128.29
+    },
+    "monte_carlo": {
+      "p5_net_pnl": -3374.05,
+      "p50_net_pnl": -1639.9,
+      "p95_net_pnl": 8.09,
+      "prob_profitable_pct": 5.3,
+      "p50_max_dd": 2157.44,
+      "p95_max_dd": 3698.36,
+      "prob_dd_gt_100_pct": 100.0
+    }
+  }
+}
