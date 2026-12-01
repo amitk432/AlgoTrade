@@ -1,18 +1,20 @@
 # Test & Verification Report — Delta Research
 
-**Date:** 2026-11-30  
-**Environment:** Local macOS host (`backend/.venv` Python 3.13 + Node/Vite) & Docker Compose (`backend`, `worker`, `frontend`, `redis`).
+**Date:** 2026-12-01  
+**Environment:** Local macOS host (`backend/.venv` Python 3.13 + Node 22 / Vite 6.4.6) & Docker Compose (`backend`, `worker`, `frontend`, `redis`).
 
 ## 1. Backend Verification
-- **`ruff check .`:** Passed (`All checks passed!`, 0 errors — fixed 13 baseline lint issues across `client.py`, `algo_engine.py`, `dashboard_service.py`, `algo_route.py`, `portfolio_tasks.py`).
-- **`pytest -q --no-header`:** **`68 passed, 0 failed`** in `1.72s` (up from `65 passed, 1 failed` baseline):
-  - Fixed `test_portfolio_overview_and_option_chain_aggregation` (`5.8` USD short option UPNL using realizable `best_ask = 192`).
-  - Added `tests/unit/test_finance_and_protection.py` covering `option_exit_price`, `mark_pnl`, `to_usd`, `aggregate_greeks`, hard-loss trigger, trailing SL activation, monotonic locked floor, breakeven profit lock, and partial closure retry preservation.
+- **`ruff check .`:** Passed (`All checks passed!`, `0` lint errors).
+- **`pytest -q --no-header`:** **`72 passed, 0 failed`** in `2.33s`:
+  - `tests/unit/test_finance_and_protection.py`: `option_exit_price`, `mark_pnl`, `to_usd`, `aggregate_greeks`, hard-loss trigger, trailing SL activation, monotonic locked floor, breakeven profit lock, and partial closure retry preservation.
+  - `tests/unit/test_option_buying.py`: `OptionBuyingRequest` validation, Sunday–Saturday weekday filtering, `20x+` breakout detection, and 1m BTC spot movement + reason generation.
+  - `tests/unit/test_algo_sl_tp.py`: `resolve_algo_sl_tp_usd` verification for `percent` (`600 + 400 = 1,000 pts` at `50%` and `100` lots = `$50.00`), `points`, and `usd` modes.
+  - `tests/integration/test_auth_profile_portfolio.py` and existing backtest/algo suites.
 
 ## 2. Frontend Verification
 - **`npx tsc --noEmit`:** Passed (`0` TypeScript errors).
-- **`npm run build`:** Passed in `1.53s` (584 modules, route-level lazy chunks for `DashboardPage`, `Backtesting`, `AlgoTradePage`, `PortfolioPage`, `ProfilePage`, `StrategyComparePage`, `SystemHealthPage`).
+- **`npm run build`:** Passed in `1.51s` (`588` modules, route-level lazy chunks).
 
-## 3. Known Environment Limitations
-- **Automated Chrome DevTools MCP:** Blocked locally by macOS `EPERM` on `Chrome/DevToolsActivePort`; responsive CSS constraints (`minmax(0, 1fr)`, `overflow-x: clip`, wrapping toolbars, mobile drawer `<= 64rem`) were verified in code and production build.
-- **Live Order Execution:** No live orders or real portfolio liquidations were triggered during testing; exchange clients were mocked in unit tests and verified read-only against `/api/portfolio/active`.
+## 3. Live & Safety Boundaries
+- **No Real Orders / Liquidations:** All exchange and protection tests use deterministic fixtures and mocked exchange clients; no real orders or live portfolio liquidations were executed during testing.
+- **Production Health:** Verified `HTTP/2 200` on `https://algotradedelta.duckdns.org` and `HTTP 200` on `http://127.0.0.1:8000/health` and `http://localhost:8080`.

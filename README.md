@@ -50,27 +50,23 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **AI Account Coach & Trade Advisor (NVIDIA NIM)**: Analyzes saved PostgreSQL trade history, open positions (`HOLD` / `CLOSE` decisions), historical mistakes, and account growth recommendations inside an interactive modal.
 - **Saved Trade History**: Automatically synced order & fill ledger with balance visibility masking (`eye` toggle).
 
-### 2. Manual Backtest (`/backtesting`)
-- **Hybrid BTC ATM Short Straddle Engine** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
+### 2. Research & Backtesting (`/backtesting`, `/option-buying`, `/automation`, `/compare`, `/data-explorer`)
+- **Strategy Backtest (`/backtesting`)** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
   - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb` and `deribit.duckdb`.
   - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) to select the nearest traded ATM strike, falling back to put-call parity median when index history is unavailable.
   - Bridges pre-archive expiries, missing 15-minute buckets, and silent legs (`>= 2m` tick lull) using strictly causal 1-minute option candles (`open` at minute boundary or closed bar `<= t`, preferring `trade` bars over `mark`), tagging every trade as `ticks`, `hybrid`, or `candles_1m`.
-- **Execution Costs & Risk Controls**:
-  - Supports **percentage (%)** (default) or **points** Stop Loss and Take Profit, combined max USD exit cap, scheduled exits (`17:30 IST` expiry), weekday filters, `fee_bps` + `slippage_points`, and 3× premium imbalance rebalancing.
-  - Outputs Gross & Net P&L (`USD` / `INR`), ROI %, Sharpe ratio, win rate, profit factor, max drawdown, monthly breakdowns, equity curve, and leg-level fill ledgers.
-- **AI Advisor Integration**: Pop-up AI review of backtest parameters and results.
+  - Supports **percentage (%)** (default) or **points** Stop Loss and Take Profit, combined max USD exit cap, scheduled exits (`17:30 IST` expiry), weekday filters, `fee_bps` + `slippage_points`, 3× premium imbalance rebalancing, individual saved backtest deletion, and AI Advisor review.
+- **Option Buying (`/option-buying`)** (`backend/app/services/option_buying.py`, `frontend/src/pages/OptionBuyingPage.tsx`):
+  - Scans historical option ticks/bars across selectable **Sunday–Saturday** days for low-cost premiums (`$2–$10`) after `14:30 IST` that surge `20x+` before expiry, with 1m BTC spot movement & move-reason analysis, multi-column sorting, and CSV export.
+- **Parameter Optimization (`/automation`)**: Multi-range sweeps (`Split yearly`, `Last 4 quarters`, custom ranges), ranked by Net Return %, Net P&L, Sharpe, or Drawdown with `.csv.gz` export and one-click `Replay →`.
+- **Strategy Comparison (`/compare`) & Historical Data Explorer (`/data-explorer`)**: Side-by-side comparison of up to 4 saved backtests and dynamic DuckDB archive coverage inspection.
 
-### 3. Backtest Automation (`/automation`)
-- **Multi-Range Strategy Sweep** (`frontend/src/pages/BacktestAutomations.tsx`):
-  - Sweeps combinations of entry times, exit times, stop losses, and take profits across **multiple distinct date periods** (`date_ranges`, with one-click `Split yearly`, `Last 4 quarters`, and custom range rows).
-  - Ranks all runs by Net Return %, Net P&L, Sharpe, or Drawdown with async `.csv.gz` export, seamless handoff from Manual Backtest (`Automate Across Time Ranges →`), and one-click `Replay →` back to Manual Backtest.
-
-### 4. Algo Trade Engine (`/algo-trade`)
-- **Strategy Builder**: Configure and save hedged BTC ATM short straddle strategies with:
-  - Execution Mode (`Paper` dry-run or `Live` Delta execution)
+### 3. Algo Trading (`/algo-trade`)
+- **Strategy Builder Modal & Compact Table**: Configure and save hedged BTC ATM short straddle strategies with:
+  - Execution Mode (`Paper` dry-run default or `Live` Delta execution)
   - Expiry Cycle (`Daily 0DTE`, etc.), IST Entry/Exit windows (including next-day exit), weekday toggles
   - Position sizing (`Lots per Leg`), `Leverage (1x–200x)`, `Margin Mode` (`Portfolio` / `Cross` / `Isolated`)
-  - Sideways BTC filter (`Max BTC Move %`), Combined Hard Stop Loss, Combined Take Profit, Breakeven SL Lock Profit, Trailing SL Activation & Offset, and Minimum Combined Premium
+  - Sideways BTC filter (`Max BTC Move %`), Combined Hard Stop Loss & Combined Take Profit (**`% Entry`**, **`Points`**, or **`USD ($)`**), Breakeven SL Lock Profit, Trailing SL Activation & Offset, Minimum Combined Premium, and **Emergency Stop** (`POST /api/algos/emergency-stop`).
 - **Performance & History**:
   - Per-strategy equity/performance chart on the main page and full strategy detail pop-up with graphs & P&L statements.
   - Persisted PostgreSQL **Algo Trade Cycles** (`algo_trade_cycles`) tracking starting/ending capital, return %, and placed orders with a `View` pop-up for full cycle breakdown, plus chronological execution audit logs and AI Advisor pop-up.
@@ -113,7 +109,7 @@ Configured in **Profile & Trading Defaults** (`/profile` or header modal):
 ```
 ├── backend/
 │   ├── alembic/
-│   │   └── versions/             # Migrations 001–012 (users, portfolio, backtests, NIM AI, protection, algo)
+│   │   └── versions/             # Migrations 001–013 (users, portfolio, backtests, NIM AI, protection, algo)
 │   ├── app/
 │   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, reports
 │   │   ├── core/                 # Config, security, encryption, logging, exceptions

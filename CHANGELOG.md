@@ -1,5 +1,16 @@
 # Changelog — Delta Research
 
+## 2026-12-01 — Option Buying Scanner, Risk Center, Data Explorer & Algo %/Points SL/TP
+### Added
+- **Option Buying Backtest Module (`/option-buying`)**: Added `POST /api/backtests/option-buying` (`option_buying.py`, `OptionBuyingPage.tsx`) scanning historical `$2–$10` premiums after `14:30 IST` across selectable Sunday–Saturday days for `20x+` breakouts, with sorting, CSV export, and 1m BTC spot movement & move-reason analysis.
+- **Algo Trading `% Entry` / `Points` SL & TP** (`013_algo_sl_tp_units.py`, `algo_engine.py`, `AlgoTradePage.tsx`): Combined Stop Loss and Take Profit now support Percentage of entry premium (`600 + 400 = 1,000 pts` at `50%` = `$50.00` for `100` lots), Points, or USD, plus modal Create/Edit dialog and icon-based row actions.
+- **Portfolio Risk Center (`/risk`)**, **Historical Data Explorer (`/data-explorer`)**, **Global Command Palette (`⌘K` / `Ctrl+K`)**, and **Saved Backtests Individual Delete** (`DELETE /api/backtests/saved/{backtest_id}`).
+- **Worker & Docs**: Added `worker_prefetch_multiplier = 1` & `task_acks_late = True` in `worker.py`; added `docs/PERFORMANCE_REPORT.md` and `docs/FEATURE_ENHANCEMENTS.md`.
+
+### Fixed
+- **Collapsed Sidebar Expand Icon**: Stacked `.sidebar-head` vertically when `.app-shell.is-collapsed` so the `>` expand button and brand mark are never clipped, and added hover tooltips on collapsed links.
+- **Option Chain**: Added ITM strike shading, live `5s poll` indicator, and fixed `"Backtest ATM Straddle →"` navigation to `/backtesting`.
+
 ## 2026-11-30 — Master Audit, Financial Parity, Design System & Enhancements
 ### Added
 - **Portfolio Protection Trailing Stop-Loss & Breakeven Profit Lock** (`012_balance_protection_trailing.py`, `portfolio_services.py`, `ProfileModals.tsx`, `ProfilePage.tsx`, `DashboardPage.tsx`).

@@ -9,6 +9,8 @@ worker = Celery(
     include=["app.workers.backtest_tasks", "app.workers.portfolio_tasks"],
 )
 worker.conf.result_expires = 86400
+worker.conf.worker_prefetch_multiplier = 1
+worker.conf.task_acks_late = True
 worker.conf.beat_schedule = {
     "track-active-portfolio-1m": {
         "task": "app.workers.portfolio_tasks.track_active_portfolios",
