@@ -32,10 +32,13 @@ const CURRENCY_OPTS = [
   { value: "INR", label: "INR (₹)" },
 ];
 
+type ProfileTab = "account" | "delta" | "protection" | "ai" | "smtp" | "security";
+
 export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
   const qc = useQueryClient();
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
   const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
+  const [activeTab, setActiveTab] = useState<ProfileTab>("account");
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -238,7 +241,29 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
 
-      <div className="profile-grid">
+      <nav className="mode-tabs" aria-label="Profile settings sections">
+        <button type="button" className={activeTab === "account" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("account")}>
+          <Icon name="user" width="14" height="14" /> Account &amp; Defaults
+        </button>
+        <button type="button" className={activeTab === "delta" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("delta")}>
+          <Icon name="key" width="14" height="14" /> Delta Exchange API
+        </button>
+        <button type="button" className={activeTab === "protection" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("protection")}>
+          <Icon name="shield" width="14" height="14" /> Balance Protection
+        </button>
+        <button type="button" className={activeTab === "ai" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("ai")}>
+          <Icon name="sparkles" width="14" height="14" /> AI API Configs
+        </button>
+        <button type="button" className={activeTab === "smtp" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("smtp")}>
+          <Icon name="bell" width="14" height="14" /> SMTP Configs
+        </button>
+        <button type="button" className={activeTab === "security" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("security")}>
+          <Icon name="lock" width="14" height="14" /> Security &amp; Operator
+        </button>
+      </nav>
+
+      <div className="stack">
+        {activeTab === "account" && (
         <section className="panel">
           <SectionHeading
             title="Account &amp; Trading Defaults"
@@ -302,7 +327,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             )}
           </form>
         </section>
+        )}
 
+        {activeTab === "delta" && (
         <section className="panel">
           <SectionHeading
             title="Delta Exchange India API Key"
@@ -349,7 +376,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             </div>
           </form>
         </section>
+        )}
 
+        {activeTab === "protection" && (
         <section className="panel">
           <SectionHeading
             title="Portfolio Balance Protection"
@@ -526,7 +555,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             )}
           </form>
         </section>
+        )}
 
+        {activeTab === "ai" && (
         <section className="panel">
           <SectionHeading
             title="NVIDIA NIM AI Key &amp; Model"
@@ -534,7 +565,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           />
           <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
         </section>
+        )}
 
+        {activeTab === "smtp" && (
         <section className="panel">
           <SectionHeading
             title="Email Notifications &amp; SMTP Configuration"
@@ -542,7 +575,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           />
           <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
         </section>
+        )}
 
+        {activeTab === "security" && (
+        <>
         <section className="panel">
           <SectionHeading
             title="Workspace Operator Token"
@@ -637,6 +673,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               </form>
             </div>
           </section>
+        )}
+        </>
         )}
       </div>
     </div>
