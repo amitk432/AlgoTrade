@@ -80,6 +80,8 @@ class SmtpConfigRequest(BaseModel):
     smtp_from: str | None = Field(default=None, max_length=255)
     smtp_to: str | None = Field(default=None, max_length=255)
     smtp_use_tls: bool = True
+    digest_email_enabled: bool = False
+    digest_interval_minutes: int = Field(default=60, ge=5, le=10080)
 
     @field_validator("smtp_host", "smtp_user", "smtp_from", "smtp_to")
     @classmethod

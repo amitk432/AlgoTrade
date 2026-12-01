@@ -34,6 +34,7 @@ _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
     "SCHEDULED EXIT": ("#475569", "#f1f5f9", "#334155"),
     "ALGO ERROR": ("#dc2626", "#fee2e2", "#b91c1c"),
     "EMERGENCY STOP": ("#dc2626", "#fee2e2", "#b91c1c"),
+    "ACCOUNT DIGEST": ("#2563eb", "#dbeafe", "#1d4ed8"),
     "TEST NOTIFICATION": ("#2563eb", "#dbeafe", "#1d4ed8"),
 }
 
@@ -579,3 +580,201 @@ def fire_action_email(account, **kwargs) -> None:
         loop.create_task(send_action_email(account, **kwargs))
     except RuntimeError:
         pass
+
+
+_NEMOTRON_ULTRA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+
+
+async def send_account_digest_email(
+    db,
+    account,
+    *,
+    raise_on_error: bool = False,
+) -> bool:
+    """Send a deep AI account digest covering active trades, today vs yesterday, and BTC outlook."""
+    from app.services import portfolio_services
+
+    cfg = resolve_user_smtp(account)
+    if cfg is None:
+        return False
+
+    now_ist = datetime.now(UTC).astimezone(IST)
+    today_ist = now_ist.date()
+    yesterday_ist = today_ist - timedelta(days=1)
+
+    overview: dict[str, Any] = {}
+    active: dict[str, Any] = {}
+    today_detail: dict[str, Any] = {}
+    yesterday_detail: dict[str, Any] = {}
+
+    try:
+        overview, active, today_detail, yesterday_detail = await asyncio.gather(
+            portfolio_services.portfolio_overview(account, db=db),
+            portfolio_services.active_trades(account, db=db),
+            portfolio_services.portfolio_day_detail(account, today_ist, db=db),
+            portfolio_services.portfolio_day_detail(account, yesterday_ist, db=db),
+        )
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
+        logger.warning("Digest data gather partial failure for user_id=%s: %s", getattr(account, "id", None), exc)
+
+    positions: list[dict[str, Any]] = list(active.get("positions") or [])
+    spot_usd = active.get("btc_spot_usd") or overview.get("btc_spot_usd")
+    if spot_usd is None:
+        try:
+            spot_usd = await public_btc_spot()
+        except (httpx.HTTPError, ValueError, TypeError):
+            spot_usd = None
+
+    wallet_usd = float(overview.get("total_wallet_usd") or 0.0)
+    avail_usd = float(overview.get("available_balance_usd") or 0.0)
+    open_upnl = float(active.get("total_unrealized_pnl_usd") or 0.0)
+
+    def _day_stats(detail: dict[str, Any]) -> dict[str, Any]:
+        summary = detail.get("summary") or {}
+        return {
+            "net_pnl_usd": float(summary.get("net_pnl_usd") or 0.0),
+            "gross_pnl_usd": float(summary.get("gross_pnl_usd") or 0.0),
+            "fees_usd": float(summary.get("fees_usd") or 0.0),
+            "trades_count": int(summary.get("trades_count") or len(detail.get("trades") or [])),
+            "wins": int(summary.get("wins") or 0),
+            "losses": int(summary.get("losses") or 0),
+        }
+
+    t_stats = _day_stats(today_detail)
+    y_stats = _day_stats(yesterday_detail)
+
+    api_key, _ = resolve_user_nim_credentials(account) if account is not None else (None, "")
+    ai_analysis: dict[str, Any] | None = None
+    if api_key:
+        pos_compact = [
+            {
+                "symbol": p.get("symbol"),
+                "size": p.get("size"),
+                "entry": p.get("entry_price"),
+                "mark": p.get("mark_price"),
+                "upnl": p.get("unrealized_pnl_usd"),
+            }
+            for p in positions[:8]
+        ]
+        digest_ctx = {
+            "timestamp_ist": now_ist.isoformat(),
+            "wallet_balance_usd": round(wallet_usd, 2),
+            "available_balance_usd": round(avail_usd, 2),
+            "btc_spot_usd": spot_usd,
+            "active_positions_count": len(positions),
+            "active_unrealized_pnl_usd": round(open_upnl, 2),
+            "active_positions": pos_compact,
+            "current_day_ist": str(today_ist),
+            "current_day": t_stats,
+            "past_day_ist": str(yesterday_ist),
+            "past_day": y_stats,
+            "protection": {
+                "enabled": bool(getattr(account, "balance_protection_enabled", False)),
+                "max_loss_usd": getattr(account, "balance_protection_max_loss_usd", "50"),
+                "breakeven_enabled": bool(getattr(account, "balance_protection_breakeven_enabled", False)),
+                "trailing_enabled": bool(getattr(account, "balance_protection_trailing_enabled", False)),
+                "locked_floor_usd": getattr(account, "balance_protection_locked_floor_usd", None),
+            },
+        }
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a senior institutional BTC options & portfolio strategist for Delta Exchange India. "
+                    "Analyze the account's active trades, current day vs past day performance, and BTC spot price. "
+                    "Return ONLY valid JSON with keys: "
+                    '"btc_price_analysis" (2-3 sentences on current BTC price & volatility/strike risk), '
+                    '"position_assessment" (3-4 sentences covering active trades, current day vs past day P&L/fees comparison, and wallet health), '
+                    '"next_steps" (array of 4 concise, actionable bullet strings).'
+                ),
+            },
+            {"role": "user", "content": f"Generate a deep scheduled account digest analysis:\n{digest_ctx}"},
+        ]
+        try:
+            _, parsed, used_model, _ = await asyncio.wait_for(
+                call_nim_with_fallback(
+                    api_key=api_key,
+                    primary_model=_NEMOTRON_ULTRA_MODEL,
+                    messages=messages,
+                    temperature=0.2,
+                    max_tokens=700,
+                    require_json=True,
+                ),
+                timeout=18.0,
+            )
+            btc_a = str(parsed.get("btc_price_analysis") or "").strip()
+            pos_a = str(parsed.get("position_assessment") or "").strip()
+            steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
+            if btc_a and pos_a and steps:
+                ai_analysis = {
+                    "source": f"NVIDIA NIM ({used_model})",
+                    "btc_price_analysis": btc_a,
+                    "position_assessment": pos_a,
+                    "next_steps": steps[:5],
+                }
+        except (httpx.HTTPError, HTTPException, TimeoutError, ValueError, TypeError, KeyError) as exc:
+            logger.debug("Digest AI analysis fallback used: %s", exc)
+
+    if ai_analysis is None:
+        ai_analysis = {
+            "source": "Quantitative Account Engine",
+            "btc_price_analysis": (
+                f"BTC spot is at ${spot_usd:,.2f}. " if spot_usd else "BTC spot is updating. "
+            )
+            + "Monitor ±1% intraday moves around active option strikes for gamma expansion.",
+            "position_assessment": (
+                f"Wallet Balance is ${wallet_usd:,.2f} (Available ${avail_usd:,.2f}) with {len(positions)} active position(s) "
+                f"at {_fmt_money(open_upnl, signed=True)} unrealized P&L. "
+                f"Today ({today_ist}) Net P&L is {_fmt_money(t_stats['net_pnl_usd'], signed=True)} ({t_stats['trades_count']} trades, fees ${t_stats['fees_usd']:.2f}) "
+                f"vs Yesterday ({yesterday_ist}) {_fmt_money(y_stats['net_pnl_usd'], signed=True)} ({y_stats['trades_count']} trades, fees ${y_stats['fees_usd']:.2f})."
+            ),
+            "next_steps": [
+                "Review active positions against your Portfolio Balance Protection & Trailing SL settings.",
+                f"Compare today's fee drag (${t_stats['fees_usd']:.2f}) vs yesterday (${y_stats['fees_usd']:.2f}) to optimize order timing.",
+                "Ensure Delta Exchange API IP whitelist and margin buffer remain healthy before the next scheduled algo window.",
+            ],
+        }
+
+    details = {
+        "Wallet Balance": f"${wallet_usd:,.2f} (Available ${avail_usd:,.2f})",
+        "Active Positions": f"{len(positions)} open ({_fmt_money(open_upnl, signed=True)} unrealized)",
+        f"Current Day ({today_ist})": (
+            f"Net {_fmt_money(t_stats['net_pnl_usd'], signed=True)} · Gross {_fmt_money(t_stats['gross_pnl_usd'], signed=True)} "
+            f"· Fees ${t_stats['fees_usd']:.2f} · {t_stats['trades_count']} trades ({t_stats['wins']}W/{t_stats['losses']}L)"
+        ),
+        f"Past Day ({yesterday_ist})": (
+            f"Net {_fmt_money(y_stats['net_pnl_usd'], signed=True)} · Gross {_fmt_money(y_stats['gross_pnl_usd'], signed=True)} "
+            f"· Fees ${y_stats['fees_usd']:.2f} · {y_stats['trades_count']} trades ({y_stats['wins']}W/{y_stats['losses']}L)"
+        ),
+        "Digest Schedule": f"Every {getattr(account, 'digest_interval_minutes', 60)} minutes",
+    }
+
+    subject, plain, html_body = build_action_email(
+        event_type="ACCOUNT DIGEST",
+        title=f"Scheduled Account & AI Performance Brief ({today_ist})",
+        subtitle=(
+            f"Wallet ${wallet_usd:,.2f} · Open P&L {_fmt_money(open_upnl, signed=True)} · "
+            f"Today {_fmt_money(t_stats['net_pnl_usd'], signed=True)} vs Yesterday {_fmt_money(y_stats['net_pnl_usd'], signed=True)}"
+        ),
+        mode="LIVE" if getattr(account, "delta_key_encrypted", None) else "PAPER",
+        pnl_usd=open_upnl if positions else t_stats["net_pnl_usd"],
+        fees_usd=t_stats["fees_usd"],
+        floor_pnl_usd=getattr(account, "balance_protection_locked_floor_usd", None),
+        peak_pnl_usd=getattr(account, "balance_protection_peak_pnl_usd", None),
+        spot_usd=spot_usd,
+        details=details,
+        positions=positions,
+        ai_analysis=ai_analysis,
+        account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
+    )
+    try:
+        await asyncio.to_thread(_send_email_sync, cfg, subject, plain, html_body)
+        account.digest_last_sent_at = datetime.now(UTC)
+        if db is not None:
+            await db.flush()
+        return True
+    except Exception as exc:
+        logger.warning("Account digest email failed for user_id=%s: %s", getattr(account, "id", None), exc)
+        if raise_on_error:
+            raise
+        return False

@@ -84,6 +84,8 @@ export interface SmtpConfigPayload {
   smtp_from?: string | null;
   smtp_to?: string | null;
   smtp_use_tls?: boolean;
+  digest_email_enabled?: boolean;
+  digest_interval_minutes?: number;
 }
 
 export async function saveSmtpConfig(payload: SmtpConfigPayload): Promise<UserProfile> {
@@ -92,6 +94,10 @@ export async function saveSmtpConfig(payload: SmtpConfigPayload): Promise<UserPr
 
 export async function testSmtpConfig(): Promise<{ status: string; recipient?: string; message?: string }> {
   return (await api.post<{ status: string; recipient?: string; message?: string }>("/profile/smtp/test")).data;
+}
+
+export async function sendDigestNow(): Promise<{ status: string; recipient?: string; message?: string }> {
+  return (await api.post<{ status: string; recipient?: string; message?: string }>("/profile/smtp/digest-now")).data;
 }
 
 export async function deleteSmtpConfig(): Promise<UserProfile> {

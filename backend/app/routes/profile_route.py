@@ -19,7 +19,10 @@ from app.services.delta_credentials import (
     remove_credentials,
     save_credentials,
 )
-from app.services.email_notifications import send_action_email
+from app.services.email_notifications import (
+    send_account_digest_email,
+    send_action_email,
+)
 from app.services.nvidia_nim import (
     load_operator_nim,
     remove_operator_nim,
@@ -260,6 +263,8 @@ async def save_smtp_config(payload: SmtpConfigRequest, account: Account, db: Dat
     account.smtp_from = payload.smtp_from
     account.smtp_to = payload.smtp_to
     account.smtp_use_tls = payload.smtp_use_tls
+    account.digest_email_enabled = payload.digest_email_enabled
+    account.digest_interval_minutes = payload.digest_interval_minutes
     if payload.smtp_password is not None:
         raw_pw = payload.smtp_password.get_secret_value().strip()
         if raw_pw:
@@ -306,6 +311,26 @@ async def test_smtp_config(account: Account):
     return {"status": "sent", "to": recipient, "recipient": recipient}
 
 
+@router.post("/smtp/digest-now")
+async def send_digest_now(account: Account, db: Database):
+    if account is None:
+        raise HTTPException(400, "Sign in with a user account to send an account digest.")
+    if not getattr(account, "smtp_host", None):
+        raise HTTPException(400, "Save your SMTP host and credentials before sending an account digest.")
+    was_enabled = bool(account.smtp_enabled)
+    account.smtp_enabled = True
+    try:
+        sent = await send_account_digest_email(db, account, raise_on_error=True)
+    except Exception as exc:
+        raise HTTPException(502, f"Account digest email failed: {exc}") from exc
+    finally:
+        account.smtp_enabled = was_enabled
+    if not sent:
+        raise HTTPException(400, "SMTP configuration is incomplete.")
+    recipient = account.smtp_to or account.email
+    return {"status": "sent", "to": recipient, "recipient": recipient}
+
+
 @router.delete("/smtp")
 async def delete_smtp_config(account: Account, db: Database):
     if account is None:
@@ -318,5 +343,7 @@ async def delete_smtp_config(account: Account, db: Database):
     account.smtp_from = None
     account.smtp_to = None
     account.smtp_use_tls = True
+    account.digest_email_enabled = False
+    account.digest_interval_minutes = 60
     await db.flush()
     return auth_service.user_summary(account)

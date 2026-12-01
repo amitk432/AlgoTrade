@@ -43,6 +43,9 @@ export interface UserProfile {
   smtp_from?: string | null;
   smtp_to?: string | null;
   smtp_use_tls?: boolean;
+  digest_email_enabled?: boolean;
+  digest_interval_minutes?: number;
+  digest_last_sent_at?: string | null;
   operator_configured: boolean;
   operator_valid: boolean;
   role: string;

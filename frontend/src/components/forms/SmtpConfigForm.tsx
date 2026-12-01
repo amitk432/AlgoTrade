@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { UserProfile } from "../../api/authApi";
-import { deleteSmtpConfig, saveSmtpConfig, testSmtpConfig } from "../../api/profileApi";
+import { deleteSmtpConfig, saveSmtpConfig, sendDigestNow, testSmtpConfig } from "../../api/profileApi";
 import { Icon } from "../ui/Icon";
 import { requestError } from "../ui/Workspace";
 
@@ -21,6 +21,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
   const [fromAddr, setFromAddr] = useState("");
   const [toAddr, setToAddr] = useState("");
   const [useTls, setUseTls] = useState(true);
+  const [digestEnabled, setDigestEnabled] = useState(false);
+  const [digestInterval, setDigestInterval] = useState("60");
 
   useEffect(() => {
     if (!profile) return;
@@ -31,6 +33,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
     setFromAddr(profile.smtp_from ?? "");
     setToAddr(profile.smtp_to ?? profile.email ?? "");
     setUseTls(profile.smtp_use_tls ?? true);
+    setDigestEnabled(Boolean(profile.digest_email_enabled));
+    setDigestInterval(String(profile.digest_interval_minutes ?? 60));
   }, [profile]);
 
   const saveMut = useMutation({
@@ -44,6 +48,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
         smtp_from: fromAddr.trim() || null,
         smtp_to: toAddr.trim() || null,
         smtp_use_tls: useTls,
+        digest_email_enabled: digestEnabled,
+        digest_interval_minutes: Math.max(5, Number(digestInterval) || 60),
       }),
     onSuccess: async () => {
       setPassword("");
@@ -62,6 +68,18 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
       });
     },
     onError: (err) => onMessage({ kind: "error", text: requestError(err, "Could not send test email") }),
+  });
+
+  const digestMut = useMutation({
+    mutationFn: () => sendDigestNow(),
+    onSuccess: async (res) => {
+      await onUpdated();
+      onMessage({
+        kind: "success",
+        text: res.message || `AI Account Digest sent to ${res.recipient || "your recipient"}.`,
+      });
+    },
+    onError: (err) => onMessage({ kind: "error", text: requestError(err, "Could not send AI account digest") }),
   });
 
   const clearMut = useMutation({
@@ -167,8 +185,43 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
         Use STARTTLS (recommended for port 587; uncheck for SSL port 465 or plain port 25)
       </label>
 
+      <div className="modal-sep stack" style={{ paddingTop: "12px" }}>
+        <div className="actions spread">
+          <label className="check" style={{ fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              checked={digestEnabled}
+              onChange={(e) => setDigestEnabled(e.target.checked)}
+            />
+            Scheduled AI Account Digest (Active Trades + Today vs Yesterday · Nemotron Ultra)
+          </label>
+        </div>
+        <div className="fields fields-2">
+          <label>
+            Digest Interval
+            <select value={digestInterval} onChange={(e) => setDigestInterval(e.target.value)}>
+              <option value="15">Every 15 minutes</option>
+              <option value="30">Every 30 minutes</option>
+              <option value="60">Every 1 hour</option>
+              <option value="120">Every 2 hours</option>
+              <option value="240">Every 4 hours</option>
+              <option value="360">Every 6 hours</option>
+              <option value="720">Every 12 hours</option>
+              <option value="1440">Daily (24 hours)</option>
+            </select>
+          </label>
+          <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
+            <span className="hint" style={{ margin: 0 }}>
+              {profile?.digest_last_sent_at
+                ? `Last digest sent: ${new Date(profile.digest_last_sent_at).toLocaleString()}`
+                : "Uses nvidia/nemotron-3-ultra-550b-a55b with automatic model fallback."}
+            </span>
+          </div>
+        </div>
+      </div>
+
       <p className="hint">
-        Triggers rich HTML emails on manual orders, straddles, position closes, algo entries, breakeven/trailing SL locks, stop-loss/take-profit exits, balance protection, and emergency stops.
+        Triggers rich HTML emails on manual orders, straddles, position closes, algo entries, breakeven/trailing SL locks, stop-loss/take-profit exits, balance protection, and scheduled AI account digests.
       </p>
 
       <div className="actions end">
@@ -190,6 +243,15 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
           title={!profile?.smtp_configured ? "Save and enable SMTP settings first" : "Send a sample action email"}
         >
           {testMut.isPending ? "Sending…" : "Send Test Email"}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={digestMut.isPending || !profile?.smtp_configured}
+          onClick={() => digestMut.mutate()}
+          title={!profile?.smtp_configured ? "Save SMTP settings first" : "Generate & send AI Account Digest now"}
+        >
+          {digestMut.isPending ? "Analyzing…" : "Send AI Digest Now"}
         </button>
         <button type="submit" disabled={saveMut.isPending}>
           <Icon name="check" width="15" height="15" />{" "}

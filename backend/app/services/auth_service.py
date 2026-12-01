@@ -281,6 +281,13 @@ def user_summary(user) -> dict | None:
         "smtp_from": getattr(user, "smtp_from", None) or "",
         "smtp_to": getattr(user, "smtp_to", None) or user.email or "",
         "smtp_use_tls": bool(getattr(user, "smtp_use_tls", True)),
+        "digest_email_enabled": bool(getattr(user, "digest_email_enabled", False)),
+        "digest_interval_minutes": int(getattr(user, "digest_interval_minutes", 60) or 60),
+        "digest_last_sent_at": (
+            user.digest_last_sent_at.isoformat()
+            if getattr(user, "digest_last_sent_at", None)
+            else None
+        ),
         "operator_configured": bool(user.operator_token_encrypted),
         "operator_valid": user_has_valid_operator_token(user),
         "role": user.role,
