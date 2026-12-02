@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listSavedBacktests } from "../api/backtestApi";
+import { displayDate } from "../components/forms/backtestDate";
 import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
 import { formatMoney } from "../utils/finance";
 
@@ -131,7 +132,7 @@ export default function StrategyComparePage() {
                     <td>Created</td>
                     {compared.map((c) => (
                       <td key={c.backtest_id} className="num mono">
-                        {new Date(c.created_at).toLocaleDateString()}
+                        {displayDate(c.created_at)}
                       </td>
                     ))}
                   </tr>

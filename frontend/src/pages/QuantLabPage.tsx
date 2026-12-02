@@ -12,6 +12,7 @@ import {
   type WalkForwardResponse,
 } from "../api/backtestApi";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
 import { formatMoney } from "../utils/finance";
 
@@ -62,6 +63,20 @@ export default function QuantLabPage() {
   const hmMut = useMutation({
     mutationFn: () => getAutomationHeatmap(selectedBatch, { x_axis: xAxis, y_axis: yAxis, metric }),
     onSuccess: setHeatmap,
+  });
+
+  const wfTable = useTableData(wfResult?.folds ?? [], {
+    defaultSort: { key: "fold", dir: "asc" },
+    accessors: {
+      fold: (f) => f.fold,
+      is_trades: (f) => f.is_trades,
+      is_return: (f) => f.is_return_pct,
+      is_win: (f) => f.is_win_rate_pct,
+      oos_trades: (f) => f.oos_trades,
+      oos_return: (f) => f.oos_return_pct,
+      oos_win: (f) => f.oos_win_rate_pct,
+      oos_sharpe: (f) => f.oos_sharpe,
+    },
   });
 
   const cellMap = new Map<string, number | null>();
@@ -162,7 +177,7 @@ export default function QuantLabPage() {
           <dl className="kpis">
             <div>
               <dt>Median Return (P50)</dt>
-              <dd className={mcResult.return_pct_percentiles.p50 >= 0 ? "pos" : "neg"}>
+              <dd className={mcResult.return_pct_percentiles.p50 >= 0 ? "gain" : "loss"}>
                 {mcResult.return_pct_percentiles.p50.toFixed(2)}%
                 <small>Median Equity {formatMoney(mcResult.equity_percentiles.p50, "USD")}</small>
               </dd>
@@ -175,13 +190,13 @@ export default function QuantLabPage() {
             </div>
             <div>
               <dt>Median / 95th Max DD</dt>
-              <dd className="neg">
+              <dd className="loss">
                 {mcResult.max_drawdown_pct_percentiles.p50.toFixed(1)}% / {mcResult.max_drawdown_pct_percentiles.p95.toFixed(1)}%
               </dd>
             </div>
             <div>
               <dt>Capital Depletion Prob.</dt>
-              <dd className={mcResult.depletion_probability_pct > 5 ? "neg" : "pos"}>
+              <dd className={mcResult.depletion_probability_pct > 5 ? "loss" : "gain"}>
                 {mcResult.depletion_probability_pct.toFixed(2)}%
               </dd>
             </div>
@@ -210,25 +225,25 @@ export default function QuantLabPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Fold</th>
-                  <th className="num">IS Trades</th>
-                  <th className="num">IS Return %</th>
-                  <th className="num">IS Win %</th>
-                  <th className="num">OOS Trades</th>
-                  <th className="num">OOS Return %</th>
-                  <th className="num">OOS Win %</th>
-                  <th className="num">OOS Sharpe</th>
+                  <SortTh label="Fold" sortKey="fold" sort={wfTable.sort} onSort={wfTable.toggleSort} />
+                  <SortTh label="IS Trades" sortKey="is_trades" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="IS Return %" sortKey="is_return" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="IS Win %" sortKey="is_win" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="OOS Trades" sortKey="oos_trades" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="OOS Return %" sortKey="oos_return" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="OOS Win %" sortKey="oos_win" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
+                  <SortTh label="OOS Sharpe" sortKey="oos_sharpe" sort={wfTable.sort} onSort={wfTable.toggleSort} num />
                 </tr>
               </thead>
               <tbody>
-                {wfResult.folds.map((f) => (
+                {wfTable.pagedRows.map((f) => (
                   <tr key={f.fold}>
                     <td><strong>Fold {f.fold}</strong></td>
                     <td className="num">{f.is_trades}</td>
-                    <td className={`num ${f.is_return_pct >= 0 ? "pos" : "neg"}`}>{f.is_return_pct}%</td>
+                    <td className={`num ${f.is_return_pct >= 0 ? "gain" : "loss"}`}>{f.is_return_pct}%</td>
                     <td className="num">{f.is_win_rate_pct}%</td>
                     <td className="num">{f.oos_trades}</td>
-                    <td className={`num ${f.oos_return_pct >= 0 ? "pos" : "neg"}`}>{f.oos_return_pct}%</td>
+                    <td className={`num ${f.oos_return_pct >= 0 ? "gain" : "loss"}`}>{f.oos_return_pct}%</td>
                     <td className="num">{f.oos_win_rate_pct}%</td>
                     <td className="num">{f.oos_sharpe}</td>
                   </tr>
@@ -236,6 +251,14 @@ export default function QuantLabPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={wfTable.page}
+            totalPages={wfTable.totalPages}
+            totalRows={wfTable.totalRows}
+            pageSize={wfTable.pageSize}
+            onPageChange={wfTable.setPage}
+            onPageSizeChange={wfTable.setPageSize}
+          />
         </section>
       )}
 

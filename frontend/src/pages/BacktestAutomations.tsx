@@ -22,6 +22,7 @@ import type { UserProfile } from "../api/authApi";
 import type { AutomationSeed, ReplaySeed } from "../navigation";
 import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 import { Icon } from "../components/ui/Icon";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { CustomTimePicker } from "../components/ui/TimePicker";
 import { PremiumField } from "../components/forms/PremiumField";
@@ -166,6 +167,19 @@ export default function BacktestAutomations({
     queryKey: ["saved-backtests", "automation"],
     queryFn: () => listSavedBacktests("automation"),
     enabled: operator,
+  });
+
+  const savedSweepsTable = useTableData(savedList.data ?? [], {
+    defaultSort: { key: "created_at", dir: "desc" },
+    accessors: {
+      id: (item) => compactBacktestId(item.backtest_id),
+      title: (item) => item.title || "",
+      configs: (item) => item.trades_count,
+      pnl: (item) => item.net_pnl_usd ?? null,
+      return_pct: (item) => item.return_pct,
+      drawdown_pct: (item) => item.drawdown_pct,
+      created_at: (item) => item.created_at,
+    },
   });
 
   useEffect(() => {
@@ -829,18 +843,18 @@ export default function BacktestAutomations({
               <table>
                 <thead>
                   <tr>
-                    <th>Backtest ID</th>
-                    <th>Summary</th>
-                    <th className="num">Configs</th>
-                    <th className="num">Best Net P&amp;L</th>
-                    <th className="num">Return %</th>
-                    <th className="num">Max DD %</th>
-                    <th>Saved (IST)</th>
+                    <SortTh label="Backtest ID" sortKey="id" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} />
+                    <SortTh label="Summary" sortKey="title" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} />
+                    <SortTh label="Configs" sortKey="configs" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} num />
+                    <SortTh label="Best Net P&L" sortKey="pnl" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} num />
+                    <SortTh label="Return %" sortKey="return_pct" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} num />
+                    <SortTh label="Max DD %" sortKey="drawdown_pct" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} num />
+                    <SortTh label="Saved (IST)" sortKey="created_at" sort={savedSweepsTable.sort} onSort={savedSweepsTable.toggleSort} />
                     <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {savedList.data.map((item) => (
+                  {savedSweepsTable.pagedRows.map((item) => (
                     <tr
                       key={item.backtest_id}
                       className={batchKey === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
@@ -889,6 +903,14 @@ export default function BacktestAutomations({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={savedSweepsTable.page}
+              totalPages={savedSweepsTable.totalPages}
+              totalRows={savedSweepsTable.totalRows}
+              pageSize={savedSweepsTable.pageSize}
+              onPageChange={savedSweepsTable.setPage}
+              onPageSizeChange={savedSweepsTable.setPageSize}
+            />
           </section>
         )}
       </div>

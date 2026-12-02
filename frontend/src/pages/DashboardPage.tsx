@@ -7,6 +7,7 @@ import {
   type DashboardAiInsights,
 } from "../api/dashboardApi";
 import { Icon } from "../components/ui/Icon";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 function fmtUsd(val: number | null | undefined, signed = false, masked = false): string {
@@ -72,6 +73,19 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
     onSuccess: (data) => {
       setInsights(data);
       setAiModalOpen(true);
+    },
+  });
+
+  const recentTradesTable = useTableData(summary.data?.trade_stats.recent_trades ?? [], {
+    defaultSort: { key: "date", dir: "desc" },
+    accessors: {
+      date: (t) => t.trade_date_ist ?? "",
+      symbol: (t) => t.symbol,
+      side: (t) => t.side,
+      size: (t) => t.size,
+      gross: (t) => t.gross_pnl_usd,
+      fees: (t) => t.fees_usd,
+      net: (t) => t.net_pnl_usd,
     },
   });
 
@@ -474,21 +488,22 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             detail="Once your Delta Exchange API key is active and synced, all historical fills and P&L are stored here."
           />
         ) : (
+          <>
           <div className="scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Date (IST)</th>
-                  <th>Symbol</th>
-                  <th>Side</th>
-                  <th className="num">Size</th>
-                  <th className="num">Gross P&amp;L</th>
-                  <th className="num">Fees</th>
-                  <th className="num">Net P&amp;L</th>
+                  <SortTh label="Date (IST)" sortKey="date" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
+                  <SortTh label="Symbol" sortKey="symbol" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
+                  <SortTh label="Side" sortKey="side" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
+                  <SortTh label="Size" sortKey="size" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
+                  <SortTh label="Gross P&L" sortKey="gross" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
+                  <SortTh label="Fees" sortKey="fees" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
+                  <SortTh label="Net P&L" sortKey="net" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
                 </tr>
               </thead>
               <tbody>
-                {stats.recent_trades.map((t, i) => (
+                {recentTradesTable.pagedRows.map((t, i) => (
                   <tr key={`${t.symbol}-${i}`}>
                     <td>{t.trade_date_ist || "—"}</td>
                     <td><strong>{t.symbol}</strong></td>
@@ -504,6 +519,15 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={recentTradesTable.page}
+            totalPages={recentTradesTable.totalPages}
+            totalRows={recentTradesTable.totalRows}
+            pageSize={recentTradesTable.pageSize}
+            onPageChange={recentTradesTable.setPage}
+            onPageSizeChange={recentTradesTable.setPageSize}
+          />
+          </>
         )}
       </CollapsiblePanel>
     </div>

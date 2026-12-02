@@ -11,6 +11,7 @@ import {
 import { displayDate } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
 import { downloadCsv } from "../utils/csv";
 import { formatMoney } from "../utils/finance";
@@ -60,6 +61,17 @@ export default function JournalPage() {
     if (mistakeFilter === "all") return entries;
     return entries.filter((e) => e.mistake_tag === mistakeFilter);
   }, [entries, mistakeFilter]);
+
+  const journalTable = useTableData(filtered, {
+    defaultSort: { key: "date", dir: "desc" },
+    accessors: {
+      date: (e) => e.trade_date,
+      symbol: (e) => e.symbol,
+      strategy: (e) => e.strategy_tag,
+      mistake: (e) => e.mistake_tag,
+      pnl: (e) => e.pnl_usd ?? null,
+    },
+  });
 
   const totalLoggedPnl = useMemo(
     () => entries.reduce((sum, e) => sum + (e.pnl_usd ?? 0), 0),
@@ -138,11 +150,11 @@ export default function JournalPage() {
           </div>
           <div>
             <dt>Tagged Mistakes</dt>
-            <dd className={mistakeCount > 0 ? "neg" : ""}>{mistakeCount}</dd>
+            <dd className={mistakeCount > 0 ? "loss" : ""}>{mistakeCount}</dd>
           </div>
           <div>
             <dt>Logged P&amp;L</dt>
-            <dd className={totalLoggedPnl >= 0 ? "pos" : "neg"}>{formatMoney(totalLoggedPnl, "USD")}</dd>
+            <dd className={totalLoggedPnl >= 0 ? "gain" : "loss"}>{formatMoney(totalLoggedPnl, "USD")}</dd>
           </div>
         </dl>
       </section>
@@ -176,21 +188,22 @@ export default function JournalPage() {
         ) : filtered.length === 0 ? (
           <DataState kind="empty" title="No journal entries yet" detail="Click '+ New Journal Entry' to log your first trade review." />
         ) : (
+          <>
           <div className="scroll">
             <table className="data-table mobile-cards">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Symbol</th>
-                  <th>Strategy</th>
-                  <th>Mistake Tag</th>
-                  <th className="num">P&amp;L</th>
+                  <SortTh label="Date" sortKey="date" sort={journalTable.sort} onSort={journalTable.toggleSort} />
+                  <SortTh label="Symbol" sortKey="symbol" sort={journalTable.sort} onSort={journalTable.toggleSort} />
+                  <SortTh label="Strategy" sortKey="strategy" sort={journalTable.sort} onSort={journalTable.toggleSort} />
+                  <SortTh label="Mistake Tag" sortKey="mistake" sort={journalTable.sort} onSort={journalTable.toggleSort} />
+                  <SortTh label="P&L" sortKey="pnl" sort={journalTable.sort} onSort={journalTable.toggleSort} num />
                   <th>Lessons Learned</th>
                   <th className="num">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((e) => (
+                {journalTable.pagedRows.map((e) => (
                   <tr key={e.id}>
                     <td data-label="Date">{displayDate(e.trade_date)}</td>
                     <td data-label="Symbol"><strong>{e.symbol}</strong> <small>({e.direction})</small></td>
@@ -200,7 +213,7 @@ export default function JournalPage() {
                         {e.mistake_tag}
                       </span>
                     </td>
-                    <td data-label="P&L" className={`num ${(e.pnl_usd ?? 0) >= 0 ? "pos" : "neg"}`}>
+                    <td data-label="P&L" className={`num ${(e.pnl_usd ?? 0) >= 0 ? "gain" : "loss"}`}>
                       {e.pnl_usd != null ? formatMoney(e.pnl_usd, "USD") : "—"}
                     </td>
                     <td data-label="Lessons Learned" className="mobile-span-2" style={{ maxWidth: "22rem", whiteSpace: "normal" }}>{e.lessons_learned || e.entry_rationale || "—"}</td>
@@ -227,6 +240,15 @@ export default function JournalPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={journalTable.page}
+            totalPages={journalTable.totalPages}
+            totalRows={journalTable.totalRows}
+            pageSize={journalTable.pageSize}
+            onPageChange={journalTable.setPage}
+            onPageSizeChange={journalTable.setPageSize}
+          />
+          </>
         )}
       </section>
 

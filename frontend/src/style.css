@@ -2182,7 +2182,8 @@ td.reasons b {
   text-decoration: none;
 }
 
-.pill {
+.pill,
+.status-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
@@ -2197,13 +2198,15 @@ td.reasons b {
   color: var(--muted);
 }
 
-.pill-gain {
+.pill-gain,
+.status-pill.is-ok {
   background: var(--gain-soft);
   border-color: transparent;
   color: var(--gain);
 }
 
-.pill-loss {
+.pill-loss,
+.status-pill.is-warn {
   background: var(--loss-soft);
   border-color: transparent;
   color: var(--loss);

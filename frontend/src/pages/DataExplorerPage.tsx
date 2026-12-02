@@ -4,6 +4,7 @@ import { archiveCompleteness } from "../api/backtestApi";
 import type { DayCoverageStatus } from "../components/forms/Calendar";
 import { displayDate } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
 
 const STATUS_LABELS: Record<DayCoverageStatus, string> = {
@@ -17,8 +18,6 @@ const STATUS_LABELS: Record<DayCoverageStatus, string> = {
 export default function DataExplorerPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [searchDate, setSearchDate] = useState("");
-  const [page, setPage] = useState(0);
-  const pageSize = 30;
 
   const completeness = useQuery({
     queryKey: ["data-explorer-completeness"],
@@ -39,8 +38,15 @@ export default function DataExplorerPage() {
     });
   }, [completeness.data, statusFilter, searchDate]);
 
-  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const pagedRows = rows.slice(page * pageSize, (page + 1) * pageSize);
+  const explorerTable = useTableData(rows, {
+    defaultSort: { key: "date", dir: "desc" },
+    accessors: {
+      date: (r) => r.date,
+      status: (r) => r.status,
+      label: (r) => STATUS_LABELS[r.status] ?? r.status,
+    },
+    initialPageSize: 25,
+  });
 
   const d = completeness.data;
   const totalDays = d?.total_covered_days || 1;
@@ -123,14 +129,14 @@ export default function DataExplorerPage() {
                     type="search"
                     placeholder="Filter date (e.g. 2025-11)"
                     value={searchDate}
-                    onChange={(e) => { setSearchDate(e.target.value); setPage(0); }}
+                    onChange={(e) => { setSearchDate(e.target.value); explorerTable.setPage(1); }}
                     style={{ width: "12rem" }}
                   />
                   <CustomSelect
                     compact
                     ariaLabel="Filter coverage status"
                     value={statusFilter}
-                    onChange={(v) => { setStatusFilter(v); setPage(0); }}
+                    onChange={(v) => { setStatusFilter(v); explorerTable.setPage(1); }}
                     options={[
                       { value: "all", label: "All Sources" },
                       { value: "ticks", label: "Full Ticks (Delta)" },
@@ -148,13 +154,13 @@ export default function DataExplorerPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Date (IST)</th>
-                    <th>Source Quality</th>
-                    <th>Archive Classification</th>
+                    <SortTh label="Date (IST)" sortKey="date" sort={explorerTable.sort} onSort={explorerTable.toggleSort} />
+                    <SortTh label="Source Quality" sortKey="status" sort={explorerTable.sort} onSort={explorerTable.toggleSort} />
+                    <SortTh label="Archive Classification" sortKey="label" sort={explorerTable.sort} onSort={explorerTable.toggleSort} />
                   </tr>
                 </thead>
                 <tbody>
-                  {pagedRows.map((r) => (
+                  {explorerTable.pagedRows.map((r) => (
                     <tr key={r.date}>
                       <td><strong>{displayDate(r.date)}</strong> <small>({r.date})</small></td>
                       <td>
@@ -169,17 +175,14 @@ export default function DataExplorerPage() {
               </table>
             </div>
 
-            {totalPages > 1 && (
-              <div className="actions end" style={{ marginTop: "var(--s3)" }}>
-                <button type="button" className="secondary" disabled={page === 0} onClick={() => setPage((p) => Math.max(0, p - 1))}>
-                  Previous
-                </button>
-                <span className="status-pill">Page {page + 1} of {totalPages}</span>
-                <button type="button" className="secondary" disabled={page + 1 >= totalPages} onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}>
-                  Next
-                </button>
-              </div>
-            )}
+            <TablePagination
+              page={explorerTable.page}
+              totalPages={explorerTable.totalPages}
+              totalRows={explorerTable.totalRows}
+              pageSize={explorerTable.pageSize}
+              onPageChange={explorerTable.setPage}
+              onPageSizeChange={explorerTable.setPageSize}
+            />
           </section>
         </>
       )}

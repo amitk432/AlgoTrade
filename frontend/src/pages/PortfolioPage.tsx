@@ -36,6 +36,7 @@ import { ReplayCalendar } from "../components/forms/Calendar";
 import { displayDate, displayDateTime } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import type { AiModule } from "../api/aiApi";
 import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
@@ -338,6 +339,88 @@ export default function PortfolioPage({
     : undefined;
   const modalDay = dayDetail.data ?? fallbackDayRow;
 
+  const ledgerRows = overview.data?.daily_ledger ?? [];
+  const ledgerTable = useTableData(ledgerRows, {
+    defaultSort: { key: "date", dir: "desc" },
+    accessors: {
+      date: (d) => d.date,
+      opening: (d) => d.opening_balance_usd,
+      deposits: (d) => d.deposits_usd,
+      withdrawals: (d) => d.withdrawals_usd,
+      gross: (d) => d.gross_pnl_usd,
+      fees: (d) => d.fees_usd,
+      net: (d) => d.net_pnl_usd,
+      closing: (d) => d.closing_balance_usd,
+      trades: (d) => d.trade_count,
+    },
+  });
+
+  const positionRows = active.data?.positions ?? [];
+  const positionsTable = useTableData(positionRows, {
+    defaultSort: { key: "pnl", dir: "desc" },
+    accessors: {
+      symbol: (p) => p.symbol,
+      side: (p) => p.side,
+      size: (p) => p.abs_size,
+      entry: (p) => p.entry_price,
+      mark: (p) => p.mark_price,
+      pnl: (p) => p.unrealized_pnl_usd,
+      margin: (p) => p.margin_usd,
+      executed: (p) => p.entry_time_ist ?? "",
+      entry_btc: (p) => p.entry_spot_usd ?? null,
+      expiry: (p) => p.minutes_to_expiry ?? null,
+    },
+  });
+
+  const fillRows = history.data?.fills ?? [];
+  const fillsTable = useTableData(fillRows, {
+    defaultSort: { key: "time", dir: "desc" },
+    accessors: {
+      time: (f) => f.created_at,
+      symbol: (f) => f.symbol,
+      side: (f) => f.side,
+      size: (f) => f.size,
+      price: (f) => f.price,
+      role: (f) => f.role || f.fill_type || "",
+      fee: (f) => f.fee_usd,
+    },
+  });
+
+  const orderRows = history.data?.orders ?? [];
+  const ordersTable = useTableData(orderRows, {
+    defaultSort: { key: "time", dir: "desc" },
+    accessors: {
+      time: (o) => o.created_at,
+      symbol: (o) => o.symbol,
+      side: (o) => o.side ?? "",
+      source: (o) => o.source || o.order_type,
+      state: (o) => o.state,
+      size: (o) => o.size,
+      price: (o) => o.average_fill_price ?? o.limit_price ?? null,
+      cashflow: (o) => o.cashflow_usd ?? null,
+      gross: (o) => o.gross_pnl_usd ?? null,
+      fees: (o) => o.fees_usd ?? null,
+      net: (o) => o.net_pnl_usd ?? null,
+    },
+  });
+
+  const dayTradeRows = modalDay?.trades ?? [];
+  const dayTradesTable = useTableData(dayTradeRows, {
+    defaultSort: { key: "time", dir: "desc" },
+    accessors: {
+      time: (t) => t.time_ist,
+      symbol: (t) => t.symbol,
+      side: (t) => t.side,
+      source: (t) => t.source || t.order_type,
+      size: (t) => t.size ?? null,
+      price: (t) => t.fill_price,
+      cashflow: (t) => t.cashflow_usd,
+      gross: (t) => t.gross_pnl_usd,
+      fees: (t) => t.fees_usd,
+      net: (t) => t.net_pnl_usd,
+    },
+  });
+
   const activeSeriesRaw = intradaySymbol
     ? (intraday.data?.trade_series ?? [])
     : (intraday.data?.portfolio_series ?? []);
@@ -578,8 +661,8 @@ export default function PortfolioPage({
                   width: "8px",
                   height: "8px",
                   borderRadius: "999px",
-                  background: hasSyncError ? "#ef4444" : "#10b981",
-                  boxShadow: isRefreshing && !hasSyncError ? "0 0 0 3px rgba(16, 185, 129, 0.25)" : "none",
+                  background: hasSyncError ? "var(--loss)" : "var(--gain)",
+                  boxShadow: isRefreshing && !hasSyncError ? "0 0 0 3px var(--gain-soft)" : "none",
                   display: "inline-block",
                   flexShrink: 0,
                 }}
@@ -740,24 +823,25 @@ export default function PortfolioPage({
               {overview.data.daily_ledger.length === 0 ? (
                 <DataState title="No daily records yet" />
               ) : (
+                <>
                 <div className="scroll compact">
                   <table>
                     <thead>
                       <tr>
-                        <th>Date (IST)</th>
-                        <th className="num">Opening Bal</th>
-                        <th className="num">Deposits</th>
-                        <th className="num">Withdrawals</th>
-                        <th className="num">Gross Trade P&amp;L</th>
-                        <th className="num">Fees</th>
-                        <th className="num">Net P&amp;L</th>
-                        <th className="num">Closing Bal</th>
-                        <th className="num">Trades (W/L)</th>
+                        <SortTh label="Date (IST)" sortKey="date" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} />
+                        <SortTh label="Opening Bal" sortKey="opening" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Deposits" sortKey="deposits" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Withdrawals" sortKey="withdrawals" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Gross Trade P&L" sortKey="gross" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Fees" sortKey="fees" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Net P&L" sortKey="net" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Closing Bal" sortKey="closing" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                        <SortTh label="Trades (W/L)" sortKey="trades" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {overview.data.daily_ledger.map((d) => (
+                      {ledgerTable.pagedRows.map((d) => (
                         <tr
                           key={d.date}
                           className="clickable-row"
@@ -798,6 +882,15 @@ export default function PortfolioPage({
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={ledgerTable.page}
+                  totalPages={ledgerTable.totalPages}
+                  totalRows={ledgerTable.totalRows}
+                  pageSize={ledgerTable.pageSize}
+                  onPageChange={ledgerTable.setPage}
+                  onPageSizeChange={ledgerTable.setPageSize}
+                />
+                </>
               )}
             </CollapsiblePanel>
 
@@ -866,26 +959,27 @@ export default function PortfolioPage({
               {active.data.positions.length === 0 ? (
                 <DataState title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
               ) : (
+                <>
                 <div className="scroll">
                   <table className="mobile-cards">
                     <thead>
                       <tr>
-                        <th>Symbol</th>
-                        <th>Side</th>
-                        <th className="num">Size</th>
-                        <th className="num">Entry</th>
-                        <th className="num">Mark</th>
-                        <th className="num">Unrealized P&amp;L</th>
-                        <th className="num">Margin</th>
-                        <th>Executed (IST)</th>
-                        <th className="num">Entry BTC</th>
-                        <th>Expiry Left</th>
+                        <SortTh label="Symbol" sortKey="symbol" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                        <SortTh label="Side" sortKey="side" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                        <SortTh label="Size" sortKey="size" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Entry" sortKey="entry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Mark" sortKey="mark" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Unrealized P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Margin" sortKey="margin" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                        <SortTh label="Entry BTC" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Expiry Left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
                         <th>Greeks (Δ / Θ / ν)</th>
                         <th />
                       </tr>
                     </thead>
                     <tbody>
-                      {active.data.positions.map((pos) => (
+                      {positionsTable.pagedRows.map((pos) => (
                         <tr
                           key={pos.symbol}
                           className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
@@ -942,6 +1036,15 @@ export default function PortfolioPage({
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={positionsTable.page}
+                  totalPages={positionsTable.totalPages}
+                  totalRows={positionsTable.totalRows}
+                  pageSize={positionsTable.pageSize}
+                  onPageChange={positionsTable.setPage}
+                  onPageSizeChange={positionsTable.setPageSize}
+                />
+                </>
               )}
             </section>
 
@@ -1362,21 +1465,22 @@ export default function PortfolioPage({
                   </div>
 
                   {histTab === "fills" ? (
+                    <>
                     <div className="scroll">
                       <table>
                         <thead>
                           <tr>
-                            <th>Time (IST)</th>
-                            <th>Symbol</th>
-                            <th>Side</th>
-                            <th className="num">Size</th>
-                            <th className="num">Price</th>
-                            <th>Role</th>
-                            <th className="num">Commission Fee</th>
+                            <SortTh label="Time (IST)" sortKey="time" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                            <SortTh label="Symbol" sortKey="symbol" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                            <SortTh label="Side" sortKey="side" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                            <SortTh label="Size" sortKey="size" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
+                            <SortTh label="Price" sortKey="price" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
+                            <SortTh label="Role" sortKey="role" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                            <SortTh label="Commission Fee" sortKey="fee" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                           </tr>
                         </thead>
                         <tbody>
-                          {history.data.fills.map((f) => (
+                          {fillsTable.pagedRows.map((f) => (
                             <tr key={f.id}>
                               <td>{displayDateTime(f.created_at)}</td>
                               <td><strong>{f.symbol}</strong></td>
@@ -1390,26 +1494,36 @@ export default function PortfolioPage({
                         </tbody>
                       </table>
                     </div>
+                    <TablePagination
+                      page={fillsTable.page}
+                      totalPages={fillsTable.totalPages}
+                      totalRows={fillsTable.totalRows}
+                      pageSize={fillsTable.pageSize}
+                      onPageChange={fillsTable.setPage}
+                      onPageSizeChange={fillsTable.setPageSize}
+                    />
+                    </>
                   ) : (
+                    <>
                     <div className="scroll">
                       <table>
                         <thead>
                           <tr>
-                            <th>Time (IST)</th>
-                            <th>Symbol</th>
-                            <th>Side</th>
-                            <th>Source</th>
-                            <th>State</th>
-                            <th className="num">Size</th>
-                            <th className="num">Fill / Limit</th>
-                            <th className="num">Cashflow</th>
-                            <th className="num">Gross P&amp;L</th>
-                            <th className="num">Fees</th>
-                            <th className="num">Net P&amp;L</th>
+                            <SortTh label="Time (IST)" sortKey="time" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                            <SortTh label="Symbol" sortKey="symbol" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                            <SortTh label="Side" sortKey="side" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                            <SortTh label="Source" sortKey="source" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                            <SortTh label="State" sortKey="state" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                            <SortTh label="Size" sortKey="size" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                            <SortTh label="Fill / Limit" sortKey="price" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                            <SortTh label="Cashflow" sortKey="cashflow" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                            <SortTh label="Gross P&L" sortKey="gross" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                            <SortTh label="Fees" sortKey="fees" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                            <SortTh label="Net P&L" sortKey="net" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
                           </tr>
                         </thead>
                         <tbody>
-                          {history.data.orders.map((o) => (
+                          {ordersTable.pagedRows.map((o) => (
                             <tr key={o.id}>
                               <td>{displayDateTime(o.created_at)}</td>
                               <td><strong>{o.symbol}</strong></td>
@@ -1435,6 +1549,15 @@ export default function PortfolioPage({
                         </tbody>
                       </table>
                     </div>
+                    <TablePagination
+                      page={ordersTable.page}
+                      totalPages={ordersTable.totalPages}
+                      totalRows={ordersTable.totalRows}
+                      pageSize={ordersTable.pageSize}
+                      onPageChange={ordersTable.setPage}
+                      onPageSizeChange={ordersTable.setPageSize}
+                    />
+                    </>
                   )}
                 </div>
               )}
@@ -1850,24 +1973,25 @@ export default function PortfolioPage({
               {modalDay.trades.length === 0 ? (
                 <DataState title="No closed orders recorded on this day" detail="Wallet balance changed via settlement, funding, or deposit/withdrawal transfer." />
               ) : (
+                <>
                 <div className="scroll compact">
                   <table>
                     <thead>
                       <tr>
-                        <th>Time (IST)</th>
-                        <th>Symbol</th>
-                        <th>Side</th>
-                        <th>Source</th>
-                        <th className="num">Size</th>
-                        <th className="num">Fill Price</th>
-                        <th className="num">Cashflow</th>
-                        <th className="num">Gross P&amp;L</th>
-                        <th className="num">Fees</th>
-                        <th className="num">Net P&amp;L</th>
+                        <SortTh label="Time (IST)" sortKey="time" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
+                        <SortTh label="Symbol" sortKey="symbol" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
+                        <SortTh label="Side" sortKey="side" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
+                        <SortTh label="Source" sortKey="source" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
+                        <SortTh label="Size" sortKey="size" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Fill Price" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Cashflow" sortKey="cashflow" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Gross P&L" sortKey="gross" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Fees" sortKey="fees" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Net P&L" sortKey="net" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                       </tr>
                     </thead>
                     <tbody>
-                      {modalDay.trades.map((t, idx) => (
+                      {dayTradesTable.pagedRows.map((t, idx) => (
                         <tr key={`${t.id ?? idx}`}>
                           <td>{t.time_ist.slice(11, 19)}</td>
                           <td><strong>{t.symbol}</strong></td>
@@ -1886,6 +2010,15 @@ export default function PortfolioPage({
                     </tbody>
                   </table>
                 </div>
+                <TablePagination
+                  page={dayTradesTable.page}
+                  totalPages={dayTradesTable.totalPages}
+                  totalRows={dayTradesTable.totalRows}
+                  pageSize={dayTradesTable.pageSize}
+                  onPageChange={dayTradesTable.setPage}
+                  onPageSizeChange={dayTradesTable.setPageSize}
+                />
+                </>
               )}
             </div>
           </section>

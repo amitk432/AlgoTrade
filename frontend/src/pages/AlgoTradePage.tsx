@@ -25,6 +25,7 @@ import {
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
+import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 const WEEKDAYS = [
@@ -271,6 +272,41 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
   const perf = algosQuery.data?.performance;
   const logs = algosQuery.data?.logs ?? [];
 
+  const algosTable = useTableData(algos, {
+    defaultSort: { key: "net_pnl", dir: "desc" },
+    accessors: {
+      name: (a) => a.name,
+      status: (a) => (a.is_active ? 1 : 0),
+      window: (a) => a.entry_time_ist,
+      size: (a) => a.lots_per_leg,
+      net_pnl: (a) => a.stats?.net_pnl_usd ?? 0,
+      activity: (a) => a.last_status || "saved",
+    },
+  });
+
+  const cyclesTable = useTableData(cycles, {
+    defaultSort: { key: "entry", dir: "desc" },
+    accessors: {
+      entry: (c) => c.entry_time_utc,
+      algo: (c) => c.algo_name,
+      status: (c) => c.status,
+      legs: (c) => c.call_symbol,
+      capital: (c) => c.ending_capital_usd ?? c.starting_capital_usd ?? 0,
+      net_pnl: (c) => c.net_pnl_usd,
+    },
+  });
+
+  const logsTable = useTableData(logs, {
+    defaultSort: { key: "time", dir: "desc" },
+    accessors: {
+      time: (l) => l.created_at,
+      event: (l) => l.event_type,
+      mode: (l) => l.mode,
+      spot: (l) => l.btc_spot_usd ?? null,
+      pnl: (l) => l.combined_pnl_usd ?? null,
+    },
+  });
+
   // Keep selectedAlgo synced with latest query data
   const activeModalAlgo = useMemo(
     () => (selectedAlgo ? algos.find((a) => a.id === selectedAlgo.id) ?? selectedAlgo : null),
@@ -488,21 +524,22 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             detail="Click Create Algo to configure your first BTC sideways ATM straddle strategy."
           />
         ) : (
+          <>
           <div className="scroll">
             <table className="mobile-cards">
               <thead>
                 <tr>
-                  <th>Strategy</th>
-                  <th>Status</th>
-                  <th>Window (IST)</th>
-                  <th>Size</th>
-                  <th className="num">Net P&amp;L</th>
-                  <th>Activity</th>
+                  <SortTh label="Strategy" sortKey="name" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Status" sortKey="status" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Window (IST)" sortKey="window" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Size" sortKey="size" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Net P&L" sortKey="net_pnl" sort={algosTable.sort} onSort={algosTable.toggleSort} num />
+                  <SortTh label="Activity" sortKey="activity" sort={algosTable.sort} onSort={algosTable.toggleSort} />
                   <th className="num">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {algos.map((a) => {
+                {algosTable.pagedRows.map((a) => {
                   const st = a.stats;
                   const configTooltip = [
                     `Name: ${a.name}`,
@@ -612,6 +649,15 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={algosTable.page}
+            totalPages={algosTable.totalPages}
+            totalRows={algosTable.totalRows}
+            pageSize={algosTable.pageSize}
+            onPageChange={algosTable.setPage}
+            onPageSizeChange={algosTable.setPageSize}
+          />
+        </>
         )}
       </section>
 
@@ -965,21 +1011,22 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         {cycles.length === 0 ? (
           <DataState title="No algo trade cycles recorded yet" detail="Entries and exits from your algos are saved here automatically." />
         ) : (
+          <>
           <div className="scroll">
             <table className="mobile-cards">
               <thead>
                 <tr>
-                  <th>Entry (IST)</th>
-                  <th>Algo</th>
-                  <th>Status</th>
-                  <th>Straddle Legs</th>
-                  <th className="num">Capital Start → End</th>
-                  <th className="num">Net P&amp;L</th>
+                  <SortTh label="Entry (IST)" sortKey="entry" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Status" sortKey="status" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Straddle Legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Capital Start → End" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
+                  <SortTh label="Net P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {cycles.map((c) => (
+                {cyclesTable.pagedRows.map((c) => (
                   <tr key={c.id}>
                     <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc)}</td>
                     <td data-label="Algo">
@@ -1010,6 +1057,15 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={cyclesTable.page}
+            totalPages={cyclesTable.totalPages}
+            totalRows={cyclesTable.totalRows}
+            pageSize={cyclesTable.pageSize}
+            onPageChange={cyclesTable.setPage}
+            onPageSizeChange={cyclesTable.setPageSize}
+          />
+        </>
         )}
       </CollapsiblePanel>
 
@@ -1021,32 +1077,42 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         {logs.length === 0 ? (
           <DataState title="No execution logs yet" detail="Logs appear once an algo is activated or checked." />
         ) : (
+          <>
           <div className="scroll">
             <table className="mobile-cards">
               <thead>
                 <tr>
-                  <th>Time (IST)</th>
-                  <th>Event</th>
-                  <th>Mode</th>
-                  <th className="num">BTC Spot</th>
-                  <th className="num">Combined P&amp;L</th>
+                  <SortTh label="Time (IST)" sortKey="time" sort={logsTable.sort} onSort={logsTable.toggleSort} />
+                  <SortTh label="Event" sortKey="event" sort={logsTable.sort} onSort={logsTable.toggleSort} />
+                  <SortTh label="Mode" sortKey="mode" sort={logsTable.sort} onSort={logsTable.toggleSort} />
+                  <SortTh label="BTC Spot" sortKey="spot" sort={logsTable.sort} onSort={logsTable.toggleSort} num />
+                  <SortTh label="Combined P&L" sortKey="pnl" sort={logsTable.sort} onSort={logsTable.toggleSort} num />
                   <th>Details</th>
                 </tr>
               </thead>
               <tbody>
-                {logs.map((l) => (
+                {logsTable.pagedRows.map((l) => (
                   <tr key={l.id}>
                     <td>{fmtIstDateTime(l.created_at)}</td>
                     <td><span className="pill">{l.event_type}</span></td>
                     <td>{l.mode.toUpperCase()}</td>
-                    <td className="num">{l.btc_spot_usd != null ? `$${l.btc_spot_usd.toLocaleString()}` : "—"}</td>
-                    <td className="num">{l.combined_pnl_usd != null ? `$${l.combined_pnl_usd.toFixed(2)}` : "—"}</td>
+                    <td className="num mono">{l.btc_spot_usd != null ? `$${l.btc_spot_usd.toLocaleString()}` : "—"}</td>
+                    <td className="num mono">{l.combined_pnl_usd != null ? `$${l.combined_pnl_usd.toFixed(2)}` : "—"}</td>
                     <td>{l.details}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={logsTable.page}
+            totalPages={logsTable.totalPages}
+            totalRows={logsTable.totalRows}
+            pageSize={logsTable.pageSize}
+            onPageChange={logsTable.setPage}
+            onPageSizeChange={logsTable.setPageSize}
+          />
+        </>
         )}
       </CollapsiblePanel>
 

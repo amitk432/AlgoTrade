@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { runOptionBuyingBacktest, type OptionBuyingResponse } from "../api/backtestApi";
 import { displayDate } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { TablePagination } from "../components/ui/TableControls";
 import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
 import { downloadCsv } from "../utils/csv";
 import { formatMoney } from "../utils/finance";
@@ -65,6 +66,9 @@ export default function OptionBuyingPage() {
     });
   }
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
   const displayedTrades = useMemo(() => {
     const rows = (result?.trades ?? []).filter((r) => (filterMode === "hits" ? r.hit_target : true));
     const mult = sortDir === "asc" ? 1 : -1;
@@ -78,7 +82,15 @@ export default function OptionBuyingPage() {
     });
   }, [result, filterMode, sortKey, sortDir]);
 
+  const totalPages = Math.max(1, Math.ceil(displayedTrades.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pagedTrades = useMemo(
+    () => displayedTrades.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [displayedTrades, safePage, pageSize],
+  );
+
   function toggleSort(key: typeof sortKey) {
+    setPage(1);
     if (sortKey === key) {
       setSortDir((d) => (d === "desc" ? "asc" : "desc"));
     } else {
@@ -248,21 +260,21 @@ export default function OptionBuyingPage() {
               </div>
               <div>
                 <dt>{minMultiplier}x+ Winners</dt>
-                <dd className={s.target_hits_count > 0 ? "pos" : ""}>
+                <dd className={s.target_hits_count > 0 ? "gain" : ""}>
                   {s.target_hits_count.toLocaleString()}
                   <small>{s.hit_rate_pct}% hit rate</small>
                 </dd>
               </div>
               <div>
                 <dt>Best Multiplier</dt>
-                <dd className="pos">
+                <dd className="gain">
                   {s.best_multiple.toFixed(2)}x
                   <small>Avg peak {s.avg_peak_multiple.toFixed(2)}x</small>
                 </dd>
               </div>
               <div>
                 <dt>Target-Exit Net P&amp;L</dt>
-                <dd className={s.target_exit_net_pnl_usd >= 0 ? "pos" : "neg"}>
+                <dd className={s.target_exit_net_pnl_usd >= 0 ? "gain" : "loss"}>
                   {formatMoney(s.target_exit_net_pnl_usd, "USD")}
                   <small>Peak P&amp;L {formatMoney(s.peak_net_pnl_usd, "USD")}</small>
                 </dd>
@@ -330,26 +342,43 @@ export default function OptionBuyingPage() {
                 detail="Try expanding the date range, widening the premium band, or switching to All Qualifying."
               />
             ) : (
+              <>
               <div className="scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("trade_date")}>Date{sortIndicator("trade_date")}</th>
-                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("symbol")}>Contract{sortIndicator("symbol")}</th>
-                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("option_type")}>Type{sortIndicator("option_type")}</th>
-                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("entry_time_ist")}>Entry (IST){sortIndicator("entry_time_ist")}</th>
-                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("entry_price_usd")}>Entry ${sortIndicator("entry_price_usd")}</th>
-                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_price_usd")}>Peak ${sortIndicator("peak_price_usd")}</th>
-                      <th style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_time_ist")}>Peak (IST){sortIndicator("peak_time_ist")}</th>
-                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("peak_multiple")}>Multiple{sortIndicator("peak_multiple")}</th>
-                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("btc_move_pts")}>BTC Move{sortIndicator("btc_move_pts")}</th>
+                      {(
+                        [
+                          ["trade_date", "Date", false],
+                          ["symbol", "Contract", false],
+                          ["option_type", "Type", false],
+                          ["entry_time_ist", "Entry (IST)", false],
+                          ["entry_price_usd", "Entry $", true],
+                          ["peak_price_usd", "Peak $", true],
+                          ["peak_time_ist", "Peak (IST)", false],
+                          ["peak_multiple", "Multiple", true],
+                          ["btc_move_pts", "BTC Move", true],
+                        ] as const
+                      ).map(([k, label, isNum]) => (
+                        <th key={k} scope="col" className={isNum ? "num" : undefined} aria-sort={sortKey === k ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                          <button type="button" className="sort" onClick={() => toggleSort(k)}>
+                            {label}
+                            <span aria-hidden="true">{sortKey === k ? (sortDir === "asc" ? "↑" : "↓") : "↕"}</span>
+                          </button>
+                        </th>
+                      ))}
                       <th>Reason</th>
                       <th>{minMultiplier}x+</th>
-                      <th className="num" style={{ cursor: "pointer" }} onClick={() => toggleSort("target_exit_pnl_usd")}>Target-Exit P&amp;L{sortIndicator("target_exit_pnl_usd")}</th>
+                      <th scope="col" className="num" aria-sort={sortKey === "target_exit_pnl_usd" ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+                        <button type="button" className="sort" onClick={() => toggleSort("target_exit_pnl_usd")}>
+                          Target-Exit P&amp;L
+                          <span aria-hidden="true">{sortKey === "target_exit_pnl_usd" ? (sortDir === "asc" ? "↑" : "↓") : "↕"}</span>
+                        </button>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {displayedTrades.map((t, idx) => (
+                    {pagedTrades.map((t, idx) => (
                       <tr key={`${t.trade_date}-${t.symbol}-${idx}`}>
                         <td>{displayDate(t.trade_date)}</td>
                         <td><strong>{t.symbol}</strong></td>
@@ -362,10 +391,10 @@ export default function OptionBuyingPage() {
                         <td className="num">{formatMoney(t.entry_price_usd, "USD")}</td>
                         <td className="num">{formatMoney(t.peak_price_usd, "USD")}</td>
                         <td>{t.peak_time_ist ? t.peak_time_ist.slice(11, 16) : "—"}</td>
-                        <td className={`num ${t.hit_target ? "pos" : ""}`}>
+                        <td className={`num ${t.hit_target ? "gain" : ""}`}>
                           <strong>{t.peak_multiple.toFixed(2)}x</strong>
                         </td>
-                        <td className={`num ${(t.btc_move_pts ?? 0) > 0 ? "pos" : (t.btc_move_pts ?? 0) < 0 ? "neg" : ""}`}>
+                        <td className={`num ${(t.btc_move_pts ?? 0) > 0 ? "gain" : (t.btc_move_pts ?? 0) < 0 ? "loss" : ""}`}>
                           {t.btc_move_pts != null ? (
                             <>
                               {t.btc_move_pts > 0 ? "+" : ""}{t.btc_move_pts.toLocaleString()} pts
@@ -385,7 +414,7 @@ export default function OptionBuyingPage() {
                             <span className="status-pill">No</span>
                           )}
                         </td>
-                        <td className={`num ${t.target_exit_pnl_usd >= 0 ? "pos" : "neg"}`}>
+                        <td className={`num ${t.target_exit_pnl_usd >= 0 ? "gain" : "loss"}`}>
                           {formatMoney(t.target_exit_pnl_usd, "USD")}
                         </td>
                       </tr>
@@ -393,6 +422,18 @@ export default function OptionBuyingPage() {
                   </tbody>
                 </table>
               </div>
+              <TablePagination
+                page={safePage}
+                totalPages={totalPages}
+                totalRows={displayedTrades.length}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(s) => {
+                  setPageSize(s);
+                  setPage(1);
+                }}
+              />
+              </>
             )}
           </section>
         </>
