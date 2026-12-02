@@ -857,6 +857,10 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
     chosen_symbol = symbol or next(iter(tracked_symbols), None)
     chosen_pts = trade_series.get(chosen_symbol, []) if chosen_symbol else []
 
+    opening_eq = portfolio_series[0]["equity_usd"] if portfolio_series else 0.0
+    for pt in portfolio_series:
+        pt["equity_pnl_usd"] = round(pt["equity_usd"] - opening_eq, 2)
+
     opening_balance_day = (
         round(float(daily_snap.opening_balance_usd), 2)
         if daily_snap is not None
@@ -867,6 +871,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         "samples_count": len(portfolio_series),
         "portfolio_series": portfolio_series,
         "portfolio_stats": _stats_for(portfolio_series, "day_pnl_usd"),
+        "equity_stats": _stats_for(portfolio_series, "equity_pnl_usd"),
         "day_summary": {
             "opening_balance_usd": opening_balance_day,
             "gross_realized_usd": gross_realized_day,

@@ -192,7 +192,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-active"],
     queryFn: getActiveTrades,
     enabled: hasDelta && tab === "active",
-    refetchInterval: 5_000,
+    refetchInterval: 2_000,
     refetchIntervalInBackground: false,
     retry: false,
   });
@@ -442,7 +442,9 @@ export default function PortfolioPage({
     if (!intradaySymbol && "equity_usd" in pt && pt.equity_usd != null) return pt.equity_usd;
     return pt.unrealized_pnl_usd;
   };
-  const activeStats = intradaySymbol ? intraday.data?.trade_stats : intraday.data?.portfolio_stats;
+  const activeStats = intradaySymbol
+    ? intraday.data?.trade_stats
+    : (intraday.data?.equity_stats ?? intraday.data?.portfolio_stats);
   const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => pointValue(p)));
   const activeTradeSpans = useMemo(() => {
     if (intradaySymbol) return [] as { start: number; end: number; startIdx: number; endIdx: number }[];

@@ -114,6 +114,7 @@ export interface IntradayPayload {
     active_trades?: string[];
   }[];
   portfolio_stats: IntradayStats;
+  equity_stats?: IntradayStats;
   day_summary?: {
     opening_balance_usd: number;
     gross_realized_usd: number;
