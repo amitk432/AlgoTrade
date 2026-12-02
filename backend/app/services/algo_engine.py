@@ -656,20 +656,51 @@ async def evaluate_algo_cycle(
     )
     await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
     await db.flush()
+
+    entry_ist_str = now_ist.strftime("%d-%b-%Y %H:%M IST")
+    raw_entry_positions = [
+        {
+            "product_id": t.get("product_id"),
+            "product_symbol": t["symbol"],
+            "size": -abs(int(algo.lots_per_leg)),
+            "entry_price": _num(t.get("mark_price")),
+            "mark_price": _num(t.get("mark_price")),
+            "contract_value": _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
+        }
+        for t in (call_t, put_t)
+    ]
+    entry_positions = _enrich_positions(
+        raw_entry_positions,
+        {call_t["symbol"]: call_t, put_t["symbol"]: put_t},
+    )
+    for ep in entry_positions:
+        ep["entry_time_ist"] = entry_ist_str
+        ep["entry_spot_usd"] = round(spot, 2) if spot else None
+        ep["unrealized_pnl_usd"] = 0.0
+    est_fees = _estimate_positions_roundtrip_fee_usd(entry_positions)
+    hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, entry_positions)
+    combined_credit_usd = round(combined_prem * algo.lots_per_leg * DEFAULT_BTC_OPTION_CONTRACT_VALUE, 2)
+
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
         title=f"{algo.name} · ATM Straddle Entered",
         subtitle=algo.last_message,
         mode=algo.execution_mode.upper(),
+        pnl_usd=0.0,
+        fees_usd=est_fees,
+        peak_pnl_usd=0.0,
+        floor_pnl_usd=-abs(hard_sl_usd) if hard_sl_usd else None,
         spot_usd=spot,
+        positions=entry_positions,
         details={
             "Algo": algo.name,
             "Call Leg": call_t["symbol"],
             "Put Leg": put_t["symbol"],
             "Lots Per Leg": algo.lots_per_leg,
             "Leverage": f"{getattr(algo, 'leverage', 100)}x",
-            "Combined Premium": f"${combined_prem:.2f}",
+            "Combined Credit": f"${combined_credit_usd:,.2f} ({combined_prem:.2f} pts)",
+            "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
             "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
             "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
         },
