@@ -27,6 +27,7 @@ export interface AlgoStrategy {
   trailing_sl_offset_usd: number;
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
+  breakeven_unit?: "usd" | "percent";
   breakeven_buffer_usd: number;
   trailing_peak_pnl_usd: number | null;
   trailing_floor_pnl_usd: number | null;
@@ -153,6 +154,7 @@ export interface AlgoPayload {
   trailing_sl_offset_usd: number;
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
+  breakeven_unit?: "usd" | "percent";
   breakeven_buffer_usd: number;
 }
 

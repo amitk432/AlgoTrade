@@ -1160,7 +1160,9 @@ async def evaluate_balance_protection(
         trail_active = False
 
         if breakeven_enabled:
-            be_act = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
+            be_raw = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
+            be_unit = getattr(account, "balance_protection_breakeven_unit", "usd") or "usd"
+            be_act = round(max_loss * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
             if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
                 be_floor = round(be_buf, 4)

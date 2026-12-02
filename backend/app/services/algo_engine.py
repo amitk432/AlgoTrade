@@ -176,6 +176,7 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "trailing_sl_offset_usd": algo.trailing_sl_offset_usd,
         "breakeven_enabled": bool(getattr(algo, "breakeven_enabled", False)),
         "move_sl_to_breakeven_usd": getattr(algo, "move_sl_to_breakeven_usd", 10.0),
+        "breakeven_unit": getattr(algo, "breakeven_unit", "usd") or "usd",
         "breakeven_buffer_usd": getattr(algo, "breakeven_buffer_usd", 1.0),
         "trailing_peak_pnl_usd": algo.trailing_peak_pnl_usd,
         "trailing_floor_pnl_usd": algo.trailing_floor_pnl_usd,
@@ -370,6 +371,9 @@ async def evaluate_algo_cycle(
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
         prev_floor = algo.trailing_floor_pnl_usd
+        be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
+        be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
+        be_act_usd = round(hard_sl_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=algo.trailing_sl_activate_usd,
@@ -379,7 +383,7 @@ async def evaluate_algo_cycle(
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
             current_pnl_usd=total_upnl,
             breakeven_enabled=bool(getattr(algo, "breakeven_enabled", False)),
-            breakeven_activate_usd=getattr(algo, "move_sl_to_breakeven_usd", 10.0),
+            breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=getattr(algo, "breakeven_buffer_usd", 1.0),
             estimated_fees_usd=est_fees_usd,
         )

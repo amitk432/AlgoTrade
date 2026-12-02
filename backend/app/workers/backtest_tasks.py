@@ -121,8 +121,15 @@ def backtest_straddle_summary(
         breakeven_enabled=request.breakeven_enabled,
         breakeven_activation_points=(
             exit_limit_points(request.lot_size, request.breakeven_activation_usd)
-            if request.breakeven_enabled and request.breakeven_activation_usd > 0
+            if request.breakeven_enabled
+            and request.breakeven_activation_unit != "percent"
+            and request.breakeven_activation_usd > 0
             else Decimal(0)
+        ),
+        breakeven_activation_pct_of_sl=(
+            request.breakeven_activation_usd
+            if request.breakeven_enabled and request.breakeven_activation_unit == "percent"
+            else None
         ),
         breakeven_buffer_points=(
             exit_limit_points(request.lot_size, request.breakeven_buffer_usd)

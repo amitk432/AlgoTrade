@@ -41,6 +41,7 @@ class AlgoStrategy(Base):
     trailing_sl_offset_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
     breakeven_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     move_sl_to_breakeven_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
+    breakeven_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     breakeven_buffer_usd: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
     trailing_peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     trailing_floor_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)

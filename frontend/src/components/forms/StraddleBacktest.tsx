@@ -470,6 +470,7 @@ export default function StraddleBacktest({
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("usd");
   const [breakevenBufferUsd, setBreakevenBufferUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailingActivationUsd, setTrailingActivationUsd] = useState("20");
@@ -556,6 +557,7 @@ export default function StraddleBacktest({
           slippage_points: value("slippage_points") || "0",
           breakeven_enabled: breakevenEnabled,
           breakeven_activation_usd: breakevenActivationUsd || "10",
+          breakeven_activation_unit: breakevenUnit,
           breakeven_buffer_usd: breakevenBufferUsd || "1",
           trailing_sl_enabled: trailingEnabled,
           trailing_activation_usd: trailingActivationUsd || "20",
@@ -873,16 +875,27 @@ export default function StraddleBacktest({
                   onChange={(e) => setBreakevenEnabled(e.target.checked)}
                   style={{ width: "16px", height: "16px", margin: 0 }}
                 />
-                <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
+                <span><strong>Enable Breakeven SL</strong> (Profit Buffer)</span>
               </label>
               {breakevenEnabled && (
                 <div className="replay-pair">
                   <label>
-                    Breakeven Activation (USD)
-                    <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
+                    Breakeven Activation ({breakevenUnit === "percent" ? "% of SL" : "USD"})
+                    <div style={{ display: "flex", gap: "var(--s2)" }}>
+                      <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
+                      <select
+                        aria-label="Breakeven activation unit"
+                        value={breakevenUnit}
+                        onChange={(e) => setBreakevenUnit(e.target.value as "usd" | "percent")}
+                        style={{ width: "auto", minWidth: "6.5rem" }}
+                      >
+                        <option value="usd">USD ($)</option>
+                        <option value="percent">% of SL</option>
+                      </select>
+                    </div>
                   </label>
                   <label>
-                    Profit Buffer (+Fees) (USD)
+                    Profit Buffer (USD)
                     <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
                   </label>
                 </div>

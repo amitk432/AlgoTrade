@@ -63,6 +63,7 @@ const DEFAULT_FORM: AlgoPayload = {
   trailing_sl_offset_usd: 10,
   breakeven_enabled: false,
   move_sl_to_breakeven_usd: 10,
+  breakeven_unit: "usd",
   breakeven_buffer_usd: 1,
 };
 
@@ -253,6 +254,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       trailing_sl_offset_usd: a.trailing_sl_offset_usd,
       breakeven_enabled: Boolean(a.breakeven_enabled),
       move_sl_to_breakeven_usd: a.move_sl_to_breakeven_usd ?? 10,
+      breakeven_unit: a.breakeven_unit ?? "usd",
       breakeven_buffer_usd: a.breakeven_buffer_usd ?? 1,
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -911,18 +913,30 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   </small>
                 </label>
                 <label>
-                  Breakeven Activation Profit (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    disabled={!form.breakeven_enabled}
-                    value={form.move_sl_to_breakeven_usd}
-                    onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
-                  />
+                  Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of SL" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      disabled={!form.breakeven_enabled}
+                      value={form.move_sl_to_breakeven_usd}
+                      onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
+                    />
+                    <select
+                      aria-label="Algo breakeven unit"
+                      disabled={!form.breakeven_enabled}
+                      value={form.breakeven_unit ?? "usd"}
+                      onChange={(e) => setForm({ ...form, breakeven_unit: e.target.value as "usd" | "percent" })}
+                      style={{ width: "auto", minWidth: "6.5rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of SL</option>
+                    </select>
+                  </div>
                 </label>
                 <label>
-                  Breakeven Profit Buffer (+Fees) (USD)
+                  Breakeven Profit Buffer (USD)
                   <input
                     type="number"
                     min="0"
@@ -931,7 +945,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     value={form.breakeven_buffer_usd}
                     onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
                   />
-                  <small className="muted">SL locks at Trade Fees + Buffer once activated</small>
+                  <small className="muted">SL locks at Profit Buffer once activated</small>
                 </label>
                 <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>

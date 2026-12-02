@@ -53,6 +53,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("usd");
   const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailActivationUsd, setTrailActivationUsd] = useState("20");
@@ -82,6 +83,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
     setBreakevenEnabled(Boolean(profile.data.balance_protection_breakeven_enabled));
     setBreakevenActivationUsd(profile.data.balance_protection_breakeven_activation_usd || "10");
+    setBreakevenUnit(profile.data.balance_protection_breakeven_unit || "usd");
     setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "1");
     setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
     setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "20");
@@ -121,6 +123,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
         balance_protection_breakeven_enabled: breakevenEnabled,
         balance_protection_breakeven_activation_usd: breakevenActivationUsd || "10",
+        balance_protection_breakeven_unit: breakevenUnit,
         balance_protection_breakeven_profit_usd: breakevenProfitUsd || "1",
         balance_protection_trailing_enabled: trailingEnabled,
         balance_protection_trail_activation_usd: trailActivationUsd || "20",
@@ -456,17 +459,29 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             {breakevenEnabled && (
               <div className="fields fields-2">
                 <label>
-                  Breakeven Activation Profit (USD)
-                  <input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    required
-                    value={breakevenActivationUsd}
-                    disabled={isVirtualOperator}
-                    onChange={(e) => setBreakevenActivationUsd(e.target.value)}
-                    placeholder="10"
-                  />
+                  Breakeven Activation ({breakevenUnit === "percent" ? "% of Max Loss" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.5"
+                      required
+                      value={breakevenActivationUsd}
+                      disabled={isVirtualOperator}
+                      onChange={(e) => setBreakevenActivationUsd(e.target.value)}
+                      placeholder="10"
+                    />
+                    <select
+                      aria-label="Profile breakeven unit"
+                      disabled={isVirtualOperator}
+                      value={breakevenUnit}
+                      onChange={(e) => setBreakevenUnit(e.target.value as "usd" | "percent")}
+                      style={{ width: "auto", minWidth: "7rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of SL</option>
+                    </select>
+                  </div>
                 </label>
                 <label>
                   Locked Profit Buffer (USD)

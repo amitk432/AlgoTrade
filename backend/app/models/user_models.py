@@ -37,6 +37,7 @@ class User(Base):
     balance_protection_max_loss_usd: Mapped[str] = mapped_column(String(32), default="50", nullable=False)
     balance_protection_breakeven_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     balance_protection_breakeven_activation_usd: Mapped[str] = mapped_column(String(32), default="10", nullable=False)
+    balance_protection_breakeven_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     balance_protection_breakeven_profit_usd: Mapped[str] = mapped_column(String(32), default="1", nullable=False)
     balance_protection_trailing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     balance_protection_trail_activation_usd: Mapped[str] = mapped_column(String(32), default="20", nullable=False)

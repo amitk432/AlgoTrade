@@ -76,6 +76,8 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.balance_protection_max_loss_usd = str(payload.balance_protection_max_loss_usd)
     if payload.balance_protection_breakeven_activation_usd is not None:
         account.balance_protection_breakeven_activation_usd = str(payload.balance_protection_breakeven_activation_usd)
+    if payload.balance_protection_breakeven_unit is not None:
+        account.balance_protection_breakeven_unit = payload.balance_protection_breakeven_unit
     if payload.balance_protection_breakeven_profit_usd is not None:
         account.balance_protection_breakeven_profit_usd = str(payload.balance_protection_breakeven_profit_usd)
     if payload.balance_protection_trail_activation_usd is not None:

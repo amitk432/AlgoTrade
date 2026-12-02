@@ -27,6 +27,7 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   slippage_points?: string;
   breakeven_enabled?: boolean;
   breakeven_activation_usd?: string;
+  breakeven_activation_unit?: "usd" | "percent";
   breakeven_buffer_usd?: string;
   trailing_sl_enabled?: boolean;
   trailing_activation_usd?: string;

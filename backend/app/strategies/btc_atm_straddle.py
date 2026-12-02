@@ -61,6 +61,7 @@ class StraddleRules(StraddleHours):
     take_profit: PremiumThreshold = Field(default_factory=PremiumThreshold)
     breakeven_enabled: bool = False
     breakeven_activation_points: Decimal = Field(default=Decimal(0), ge=0)
+    breakeven_activation_pct_of_sl: Decimal | None = Field(default=None, ge=0, le=100)
     breakeven_buffer_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_sl_enabled: bool = False
     trailing_activation_points: Decimal = Field(default=Decimal(0), ge=0)
@@ -223,6 +224,12 @@ def trades_at_exits(
         rules.take_profit.premium_change(credit),
         rules.max_exit_points,
     )
+    sl_points = (stop - credit) if stop is not None else Decimal(0)
+    be_activation_pts = (
+        (sl_points * rules.breakeven_activation_pct_of_sl / Decimal(100))
+        if (rules.breakeven_activation_pct_of_sl is not None and sl_points > 0)
+        else rules.breakeven_activation_points
+    )
     peak = trough = max_drawdown = Decimal(0)
     locked_floor: Decimal | None = None
     for stamp, call_exit, put_exit in quotes:
@@ -232,21 +239,8 @@ def trades_at_exits(
 
         be_floor: Decimal | None = None
         trail_floor: Decimal | None = None
-        if rules.breakeven_enabled and peak_now >= rules.breakeven_activation_points:
-            cost_pts = (
-                straddle_cost_points(
-                    spot,
-                    call_entry,
-                    put_entry,
-                    call_exit,
-                    put_exit,
-                    rules.fee_bps,
-                    rules.slippage_points,
-                )
-                if (rules.fee_bps > 0 or rules.slippage_points > 0) and spot > 0
-                else Decimal(0)
-            )
-            be_floor = cost_pts + rules.breakeven_buffer_points
+        if rules.breakeven_enabled and peak_now >= be_activation_pts:
+            be_floor = rules.breakeven_buffer_points
         if (
             rules.trailing_sl_enabled
             and rules.trailing_offset_points > 0
