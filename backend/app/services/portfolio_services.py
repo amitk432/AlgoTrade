@@ -603,8 +603,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
     cum_realized_at_pt = 0.0
     cum_fees_at_pt = 0.0
     for r, dt_ist in minute_samples.values():
-        dt_end = dt_ist + timedelta(minutes=1)
-        while tr_idx < len(parsed_day_trades) and parsed_day_trades[tr_idx][0] < dt_end:
+        while tr_idx < len(parsed_day_trades) and parsed_day_trades[tr_idx][0] <= dt_ist:
             cum_realized_at_pt += parsed_day_trades[tr_idx][1]
             cum_fees_at_pt += parsed_day_trades[tr_idx][2]
             tr_idx += 1
