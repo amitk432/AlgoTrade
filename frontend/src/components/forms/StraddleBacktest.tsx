@@ -875,7 +875,7 @@ export default function StraddleBacktest({
                   onChange={(e) => setBreakevenEnabled(e.target.checked)}
                   style={{ width: "16px", height: "16px", margin: 0 }}
                 />
-                <span><strong>Enable Breakeven SL</strong> (Profit Buffer)</span>
+                <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
               </label>
               {breakevenEnabled && (
                 <div className="replay-pair">
@@ -895,7 +895,7 @@ export default function StraddleBacktest({
                     </div>
                   </label>
                   <label>
-                    Profit Buffer (USD)
+                    Profit Buffer (+Fees) (USD)
                     <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
                   </label>
                 </div>

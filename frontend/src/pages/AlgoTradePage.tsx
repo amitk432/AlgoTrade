@@ -936,7 +936,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   </div>
                 </label>
                 <label>
-                  Breakeven Profit Buffer (USD)
+                  Breakeven Profit Buffer (+Fees) (USD)
                   <input
                     type="number"
                     min="0"
@@ -945,7 +945,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     value={form.breakeven_buffer_usd}
                     onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
                   />
-                  <small className="muted">SL locks at Profit Buffer once activated</small>
+                  <small className="muted">SL locks at Trade Fees + Buffer once activated</small>
                 </label>
                 <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>

@@ -240,7 +240,20 @@ def trades_at_exits(
         be_floor: Decimal | None = None
         trail_floor: Decimal | None = None
         if rules.breakeven_enabled and peak_now >= be_activation_pts:
-            be_floor = rules.breakeven_buffer_points
+            cost_pts = (
+                straddle_cost_points(
+                    spot,
+                    call_entry,
+                    put_entry,
+                    call_exit,
+                    put_exit,
+                    rules.fee_bps,
+                    rules.slippage_points,
+                )
+                if (rules.fee_bps > 0 or rules.slippage_points > 0) and spot > 0
+                else Decimal(0)
+            )
+            be_floor = cost_pts + rules.breakeven_buffer_points
         if (
             rules.trailing_sl_enabled
             and rules.trailing_offset_points > 0
