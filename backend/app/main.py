@@ -45,5 +45,6 @@ app.include_router(auth_route.router, prefix="/api")
 
 
 @app.get("/health")
+@app.get("/api/health")
 def health():
     return {"status": "ok"}
