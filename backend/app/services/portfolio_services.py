@@ -1146,6 +1146,8 @@ async def evaluate_balance_protection(
 
     trigger_kind: str | None = None
     trigger_detail: str = ""
+    new_peak: float | None = None
+    new_floor: float | None = None
     if hard_loss_enabled and max_loss > 0 and total_upnl <= -max_loss:
         trigger_kind = "max_loss"
         trigger_detail = f"combined P&L ${total_upnl:.2f} (limit -${max_loss:.2f})"
@@ -1249,6 +1251,30 @@ async def evaluate_balance_protection(
         if len(closed) >= len(positions):
             account.balance_protection_peak_pnl_usd = None
             account.balance_protection_locked_floor_usd = None
+        est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
+        if db is not None and hasattr(db, "scalars") and len(closed) >= len(positions):
+            from app.models.algo_models import AlgoTradeCycle
+
+            owner_key = owner_key_for(account)
+            open_cycles = (
+                await db.scalars(
+                    select(AlgoTradeCycle).where(
+                        AlgoTradeCycle.owner_key == owner_key,
+                        AlgoTradeCycle.status == "open",
+                    )
+                )
+            ).all()
+            for cyc in open_cycles:
+                cyc.status = "closed"
+                cyc.exit_time_utc = now_utc
+                cyc.gross_pnl_usd = round(total_upnl, 2)
+                cyc.fees_usd = round(est_fees_val, 2)
+                cyc.net_pnl_usd = round(total_upnl - est_fees_val, 2)
+                cyc.close_reason = reason[:500]
+                if cyc.starting_capital_usd is not None:
+                    cyc.ending_capital_usd = round(float(cyc.starting_capital_usd) + cyc.net_pnl_usd, 2)
+                    if cyc.starting_capital_usd > 0:
+                        cyc.capital_return_pct = round((cyc.net_pnl_usd / float(cyc.starting_capital_usd)) * 100.0, 2)
         if db is not None:
             await db.flush()
         logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)
@@ -1258,7 +1284,6 @@ async def evaluate_balance_protection(
             "trailing_sl": "TRAILING SL HIT",
         }
         spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
-        est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
         fire_action_email(
             account,
             event_type=event_map.get(trigger_kind, "BALANCE PROTECTION"),
@@ -1267,6 +1292,8 @@ async def evaluate_balance_protection(
             mode="LIVE",
             pnl_usd=total_upnl,
             fees_usd=est_fees_val,
+            peak_pnl_usd=new_peak if trigger_kind in {"breakeven_sl", "trailing_sl"} else None,
+            floor_pnl_usd=new_floor if trigger_kind in {"breakeven_sl", "trailing_sl"} else (-abs(max_loss) if hard_loss_enabled else None),
             spot_usd=spot_val,
             positions=positions,
             details={
