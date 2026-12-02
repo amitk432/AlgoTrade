@@ -181,7 +181,8 @@ export default function PortfolioPage({
     queryKey: ["portfolio-overview"],
     queryFn: getPortfolioOverview,
     enabled: hasDelta && tab === "overview",
-    refetchInterval: 10000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
@@ -189,7 +190,8 @@ export default function PortfolioPage({
     queryKey: ["portfolio-active"],
     queryFn: getActiveTrades,
     enabled: hasDelta && tab === "active",
-    refetchInterval: 2000,
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
@@ -197,7 +199,8 @@ export default function PortfolioPage({
     queryKey: ["portfolio-intraday", intradayDate, intradaySymbol],
     queryFn: () => getPortfolioIntraday(intradayDate || undefined, intradaySymbol || undefined),
     enabled: hasDelta && tab === "active",
-    refetchInterval: 2500,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
     retry: false,
   });
 
@@ -246,7 +249,8 @@ export default function PortfolioPage({
     queryKey: ["portfolio-option-chain", selectedExpiry],
     queryFn: () => getOptionChain(selectedExpiry || undefined),
     enabled: tab === "chain" || tab === "active",
-    refetchInterval: tab === "chain" ? 2000 : false,
+    refetchInterval: tab === "chain" ? 5_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   function invalidatePortfolio() {

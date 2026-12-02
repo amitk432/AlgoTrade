@@ -129,7 +129,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
-    refetchInterval: 3000,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   });
 
   function invalidate() {

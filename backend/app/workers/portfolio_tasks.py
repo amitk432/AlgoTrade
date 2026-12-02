@@ -42,7 +42,7 @@ async def _track_all_accounts() -> int:
                     captured += 1
             except Exception:
                 logger.warning("Failed 1m portfolio capture for operator account", exc_info=True)
-        cutoff = datetime.now(UTC) - timedelta(days=45)
+        cutoff = datetime.now(UTC) - timedelta(days=7)
         await db.execute(
             delete(ActiveTradeSnapshot).where(ActiveTradeSnapshot.sampled_at < cutoff)
         )

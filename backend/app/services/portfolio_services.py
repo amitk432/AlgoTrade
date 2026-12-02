@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time as time_mod
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from json import dumps, loads
@@ -441,6 +442,11 @@ async def _persist_daily_snapshots(db, owner_key: str, user_id: int | None, dail
         await db.execute(stmt)
 
 
+_LAST_SNAP_TS: dict[str, datetime] = {}
+_INTRADAY_CACHE: dict[tuple[str, str, str | None], tuple[float, dict]] = {}
+_INTRADAY_TTL_SEC = 30.0
+
+
 async def capture_active_snapshot(db, account=None, *, force: bool = False) -> dict | None:
     """Capture a 1-minute portfolio & active-position MTM snapshot for intraday tracking."""
     creds = resolve_user_delta_credentials(account)
@@ -451,6 +457,9 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
     client = DeltaClient(*creds)
 
     if not force:
+        mem_last = _LAST_SNAP_TS.get(owner_key)
+        if mem_last is not None and (datetime.now(UTC) - mem_last).total_seconds() < 50:
+            return None
         last_snap = await db.scalar(
             select(ActiveTradeSnapshot)
             .where(ActiveTradeSnapshot.owner_key == owner_key)
@@ -459,6 +468,7 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         )
         if last_snap is not None:
             last_ts = last_snap.sampled_at if last_snap.sampled_at.tzinfo else last_snap.sampled_at.replace(tzinfo=UTC)
+            _LAST_SNAP_TS[owner_key] = last_ts
             if (datetime.now(UTC) - last_ts).total_seconds() < 50:
                 return None
 
@@ -518,6 +528,10 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
     )
     db.add(row)
     await db.flush()
+    _LAST_SNAP_TS[owner_key] = now_utc
+    day_key = today_ist.isoformat()
+    for k in [k for k in _INTRADAY_CACHE if k[0] == owner_key and k[1] == day_key]:
+        _INTRADAY_CACHE.pop(k, None)
     return {
         "sampled_at": now_utc.astimezone(IST).isoformat(),
         "total_balance_usd": row.total_balance_usd,
@@ -529,6 +543,10 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
 async def intraday_tracking(db, account, *, target_date: date | None = None, symbol: str | None = None) -> dict:
     owner_key = owner_key_for(account)
     day_ist = target_date or datetime.now(UTC).astimezone(IST).date()
+    cache_key = (owner_key, day_ist.isoformat(), symbol)
+    cached = _INTRADAY_CACHE.get(cache_key)
+    if cached is not None and (time_mod.monotonic() - cached[0]) < _INTRADAY_TTL_SEC:
+        return cached[1]
     stmt = (
         select(ActiveTradeSnapshot)
         .where(
@@ -661,7 +679,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         if daily_snap is not None
         else (portfolio_series[0]["total_balance_usd"] if portfolio_series else 0.0)
     )
-    return {
+    result = {
         "date": day_ist.isoformat(),
         "samples_count": len(portfolio_series),
         "portfolio_series": portfolio_series,
@@ -677,6 +695,8 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         "trade_series": chosen_pts,
         "trade_stats": _stats_for(chosen_pts, "unrealized_pnl_usd"),
     }
+    _INTRADAY_CACHE[cache_key] = (time_mod.monotonic(), result)
+    return result
 
 
 async def portfolio_overview(account, db=None) -> dict:

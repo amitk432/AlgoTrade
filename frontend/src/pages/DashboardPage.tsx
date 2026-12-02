@@ -62,7 +62,8 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
     queryFn: getDashboardSummary,
-    refetchInterval: 5000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 

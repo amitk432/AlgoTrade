@@ -17,10 +17,10 @@ worker.conf.beat_schedule = {
         "schedule": 60.0,
         "options": {"expires": 50.0},
     },
-    "check-balance-protection-3s": {
+    "check-balance-protection-10s": {
         "task": "app.workers.portfolio_tasks.check_balance_protection",
-        "schedule": 3.0,
-        "options": {"expires": 2.5},
+        "schedule": 10.0,
+        "options": {"expires": 8.0},
     },
 }
 worker.set_default()
