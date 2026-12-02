@@ -98,6 +98,33 @@ function zeroSplitOffset(values: number[]): number {
   return max / (max - min);
 }
 
+function formatTimeUntilNextEntry(entryTimeIst: string, activeDays: number[], nowMs: number): string {
+  const [hhStr, mmStr] = (entryTimeIst || "21:30").split(":");
+  const entryH = Number(hhStr) || 0;
+  const entryM = Number(mmStr) || 0;
+  const istOffsetMs = 330 * 60_000;
+  const nowIst = new Date(nowMs + istOffsetMs);
+  const daysSet = new Set(activeDays?.length ? activeDays : [0, 1, 2, 3, 4, 5, 6]);
+
+  for (let d = 0; d <= 7; d++) {
+    const candidate = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + d, entryH, entryM, 0));
+    const pyWeekday = (candidate.getUTCDay() + 6) % 7;
+    if (!daysSet.has(pyWeekday)) continue;
+    const diffMs = candidate.getTime() - nowIst.getTime();
+    if (diffMs <= 0) continue;
+    const totalMins = Math.ceil(diffMs / 60_000);
+    if (totalMins <= 1) return "Executes in <1m";
+    if (totalMins < 60) return `Executes in ${totalMins}m`;
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hrs < 24) return mins > 0 ? `Executes in ${hrs}h ${mins}m` : `Executes in ${hrs}h`;
+    const days = Math.floor(hrs / 24);
+    const remHrs = hrs % 24;
+    return remHrs > 0 ? `Executes in ${days}d ${remHrs}h` : `Executes in ${days}d`;
+  }
+  return "waiting_window";
+}
+
 export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void }) {
   const qc = useQueryClient();
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
@@ -107,6 +134,12 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const [viewCycle, setViewCycle] = useState<AlgoTradeCycle | null>(null);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -504,7 +537,11 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         <strong>{fmtUsd(st?.net_pnl_usd ?? 0, true)}</strong>
                       </td>
                       <td data-label="Activity" title={a.last_message || a.last_status || "saved"}>
-                        <span className="pill">{a.last_status || "saved"}</span>
+                        <span className="pill">
+                          {a.is_active && a.last_status === "waiting_window"
+                            ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick)
+                            : a.last_status || "saved"}
+                        </span>
                       </td>
                       <td className="num actions-cell" onClick={(e) => e.stopPropagation()}>
                         <div className="actions" style={{ justifyContent: "flex-end", gap: "4px", flexWrap: "nowrap" }}>
