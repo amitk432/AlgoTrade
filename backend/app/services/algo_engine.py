@@ -375,7 +375,7 @@ async def evaluate_algo_cycle(
         prev_floor = algo.trailing_floor_pnl_usd
         be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
         be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
-        be_act_usd = round(hard_sl_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+        be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
         tr_act_raw = float(algo.trailing_sl_activate_usd or 0.0)
         tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
         tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw

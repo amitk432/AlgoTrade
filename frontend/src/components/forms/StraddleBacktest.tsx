@@ -884,7 +884,7 @@ export default function StraddleBacktest({
               {breakevenEnabled && (
                 <div className="replay-pair">
                   <label>
-                    Breakeven Activation ({breakevenUnit === "percent" ? "% of SL" : "USD"})
+                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
                     <div style={{ display: "flex", gap: "var(--s2)" }}>
                       <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
                       <select
@@ -894,7 +894,7 @@ export default function StraddleBacktest({
                         style={{ width: "auto", minWidth: "6.5rem" }}
                       >
                         <option value="usd">USD ($)</option>
-                        <option value="percent">% of SL</option>
+                        <option value="percent">% of TP</option>
                       </select>
                     </div>
                   </label>

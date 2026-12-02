@@ -226,11 +226,10 @@ def trades_at_exits(
         rules.take_profit.premium_change(credit),
         rules.max_exit_points,
     )
-    sl_points = (stop - credit) if stop is not None else Decimal(0)
     tp_points = (credit - target) if target is not None else Decimal(0)
     be_activation_pts = (
-        (sl_points * rules.breakeven_activation_pct_of_sl / Decimal(100))
-        if (rules.breakeven_activation_pct_of_sl is not None and sl_points > 0)
+        (tp_points * rules.breakeven_activation_pct_of_sl / Decimal(100))
+        if (rules.breakeven_activation_pct_of_sl is not None and tp_points > 0)
         else rules.breakeven_activation_points
     )
     trail_activation_pts = (

@@ -1166,11 +1166,28 @@ async def evaluate_balance_protection(
         est_fees_val: float | None = None
         trail_active = False
 
+        def _resolve_tp_ref() -> float:
+            tp_cfg = getattr(account, "default_take_profit", None)
+            if isinstance(tp_cfg, dict) and tp_cfg.get("value") is not None:
+                tp_val = _num(tp_cfg.get("value"), 0.0)
+                tp_unit = str(tp_cfg.get("unit") or "percent")
+                if tp_unit == "percent" and tp_val > 0:
+                    credit_usd = sum(
+                        _num(p.get("entry_price")) * (_num(p.get("abs_size")) or abs(_num(p.get("size")))) * _num(p.get("contract_value"), 0.001)
+                        for p in positions
+                        if _num(p.get("size")) < 0
+                    )
+                    if credit_usd > 0:
+                        return credit_usd * (tp_val / 100.0)
+                elif tp_unit == "usd" and tp_val > 0:
+                    return tp_val
+            return max_loss
+
         if breakeven_enabled:
             est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
             be_raw = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
             be_unit = getattr(account, "balance_protection_breakeven_unit", "usd") or "usd"
-            be_act = round(max_loss * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+            be_act = round(_resolve_tp_ref() * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
             if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
                 be_floor = round(est_fees_val + be_buf, 4)
@@ -1180,25 +1197,7 @@ async def evaluate_balance_protection(
         if trailing_enabled:
             trail_act_raw = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
             trail_act_unit = getattr(account, "balance_protection_trail_activate_unit", "usd") or "usd"
-            if trail_act_unit == "percent":
-                tp_cfg = getattr(account, "default_take_profit", None)
-                tp_ref = max_loss
-                if isinstance(tp_cfg, dict) and tp_cfg.get("value") is not None:
-                    tp_val = _num(tp_cfg.get("value"), 0.0)
-                    tp_unit = str(tp_cfg.get("unit") or "percent")
-                    if tp_unit == "percent" and tp_val > 0:
-                        credit_usd = sum(
-                            _num(p.get("entry_price")) * (_num(p.get("abs_size")) or abs(_num(p.get("size")))) * _num(p.get("contract_value"), 0.001)
-                            for p in positions
-                            if _num(p.get("size")) < 0
-                        )
-                        if credit_usd > 0:
-                            tp_ref = credit_usd * (tp_val / 100.0)
-                    elif tp_unit == "usd" and tp_val > 0:
-                        tp_ref = tp_val
-                trail_act = round(tp_ref * (trail_act_raw / 100.0), 4)
-            else:
-                trail_act = trail_act_raw
+            trail_act = round(_resolve_tp_ref() * (trail_act_raw / 100.0), 4) if trail_act_unit == "percent" else trail_act_raw
 
             trail_off_raw = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
             trail_off_unit = getattr(account, "balance_protection_trail_offset_unit", "usd") or "usd"

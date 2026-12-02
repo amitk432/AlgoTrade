@@ -917,7 +917,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   </small>
                 </label>
                 <label>
-                  Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of SL" : "USD"})
+                  Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
                   <div style={{ display: "flex", gap: "var(--s2)" }}>
                     <input
                       type="number"
@@ -935,7 +935,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       style={{ width: "auto", minWidth: "6.5rem" }}
                     >
                       <option value="usd">USD ($)</option>
-                      <option value="percent">% of SL</option>
+                      <option value="percent">% of TP</option>
                     </select>
                   </div>
                 </label>

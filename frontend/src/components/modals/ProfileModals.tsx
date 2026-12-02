@@ -182,10 +182,19 @@ export function ProfileSettingsModal({
       const parts: string[] = [];
       if (updated.balance_protection_enabled) parts.push(`Max Loss -$${updated.balance_protection_max_loss_usd}`);
       if (updated.balance_protection_breakeven_enabled) {
-        parts.push(`Breakeven at +$${updated.balance_protection_breakeven_activation_usd} (Fees + $${updated.balance_protection_breakeven_profit_usd})`);
+        const beTxt = updated.balance_protection_breakeven_unit === "percent"
+          ? `${updated.balance_protection_breakeven_activation_usd}% of TP`
+          : `+$${updated.balance_protection_breakeven_activation_usd}`;
+        parts.push(`Breakeven at ${beTxt} (Fees + $${updated.balance_protection_breakeven_profit_usd})`);
       }
       if (updated.balance_protection_trailing_enabled) {
-        parts.push(`Trailing SL at +$${updated.balance_protection_trail_activation_usd} (-$${updated.balance_protection_trail_offset_usd} trail)`);
+        const trActTxt = updated.balance_protection_trail_activate_unit === "percent"
+          ? `${updated.balance_protection_trail_activation_usd}% of TP`
+          : `+$${updated.balance_protection_trail_activation_usd}`;
+        const trOffTxt = updated.balance_protection_trail_offset_unit === "percent"
+          ? `${updated.balance_protection_trail_offset_usd}% of Peak`
+          : `$${updated.balance_protection_trail_offset_usd}`;
+        parts.push(`Trailing SL at ${trActTxt} (-${trOffTxt} trail)`);
       }
       setMsg({
         kind: "success",
@@ -472,7 +481,7 @@ export function ProfileSettingsModal({
                 {breakevenEnabled && (
                   <div className="fields fields-2">
                     <label>
-                      Breakeven Activation ({breakevenUnit === "percent" ? "% of Max Loss" : "USD"})
+                      Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
                       <div style={{ display: "flex", gap: "var(--s2)" }}>
                         <input
                           type="number"
@@ -492,7 +501,7 @@ export function ProfileSettingsModal({
                           style={{ width: "auto", minWidth: "7rem" }}
                         >
                           <option value="usd">USD ($)</option>
-                          <option value="percent">% of SL</option>
+                          <option value="percent">% of TP</option>
                         </select>
                       </div>
                     </label>
