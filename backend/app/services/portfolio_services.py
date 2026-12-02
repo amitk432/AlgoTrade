@@ -442,6 +442,24 @@ async def _persist_daily_snapshots(db, owner_key: str, user_id: int | None, dail
         await db.execute(stmt)
 
 
+def _snapshot_net_equity_usd(total_balance_usd: float, pos_list: list[dict], fallback_upnl: float) -> float:
+    """Compute true account equity by deducting short-option premium credit / adding long-option mark value."""
+    if not pos_list:
+        return round(total_balance_usd + fallback_upnl, 2)
+    option_mtm = 0.0
+    futures_upnl = 0.0
+    for p in pos_list:
+        if _is_option(p.get("contract_type"), p.get("symbol")):
+            qty = abs(_num(p.get("size"))) * _num(p.get("contract_value"), 0.001)
+            mark_px = _num(p.get("mark_price") or p.get("entry_price"))
+            side_str = str(p.get("side") or "").lower()
+            is_long = side_str in ("long", "buy") if side_str else (_num(p.get("size")) > 0)
+            option_mtm += (qty * mark_px) if is_long else -(qty * mark_px)
+        else:
+            futures_upnl += _snapshot_position_pnl(p)
+    return round(total_balance_usd + option_mtm + futures_upnl, 2)
+
+
 _LAST_SNAP_TS: dict[str, datetime] = {}
 _INTRADAY_CACHE: dict[tuple[str, str, str | None], tuple[float, dict]] = {}
 _INTRADAY_TTL_SEC = 30.0
@@ -617,6 +635,7 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         realized_today = round(cum_realized_at_pt, 2) if parsed_day_trades else round(r.realized_today_usd or net_realized_day, 2)
         fees_today = round(cum_fees_at_pt, 2) if parsed_day_trades else fees_day
         day_pnl = round(realized_today + total_pnl, 2)
+        net_equity = _snapshot_net_equity_usd(r.total_balance_usd, pos_list, total_pnl)
         active_trades = [
             f"{p.get('symbol')} ({str(p.get('side') or '').upper()} {abs(int(_num(p.get('size'))))})"
             for p in pos_list
@@ -625,12 +644,12 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         portfolio_series.append(
             {
                 **timestamp,
-                "total_balance_usd": round(r.total_balance_usd, 2),
+                "total_balance_usd": net_equity,
                 "unrealized_pnl_usd": round(total_pnl, 2),
                 "realized_today_usd": realized_today,
                 "fees_today_usd": fees_today,
                 "day_pnl_usd": day_pnl,
-                "equity_usd": round(r.total_balance_usd + total_pnl, 2),
+                "equity_usd": net_equity,
                 "btc_spot_usd": r.btc_spot_usd,
                 "positions_count": r.positions_count,
                 "active_trades": active_trades,
