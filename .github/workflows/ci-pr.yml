@@ -9,6 +9,20 @@ on:
 jobs:
   backend-and-api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,12 +34,20 @@ jobs:
           pip install pytest pytest-asyncio aiosqlite hypothesis pyyaml ruff httpx
       - name: Ruff lint
         run: cd backend && ruff check .
+      - name: Run database migrations
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          API_TOKEN: test-token
+        run: cd backend && alembic upgrade head
       - name: Backend unit & integration tests
         env:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
-          API_TOKEN: test-operator-token
+          API_TOKEN: test-token
         run: cd backend && pytest -q --no-header
       - name: API Automation & Matrix Generator Validation (4,032 cases)
+        env:
+          DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test
+          API_TOKEN: test-token
         run: |
           cd automation-testing/api
           pytest -m "not backtest_exhaustive and not requires_full_dataset" --junitxml=../reports/api-ci-junit.xml
