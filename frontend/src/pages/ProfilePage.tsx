@@ -57,7 +57,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailActivationUsd, setTrailActivationUsd] = useState("20");
+  const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent">("usd");
   const [trailOffsetUsd, setTrailOffsetUsd] = useState("10");
+  const [trailOffsetUnit, setTrailOffsetUnit] = useState<"usd" | "percent">("usd");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -87,7 +89,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "1");
     setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
     setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "20");
+    setTrailActivateUnit(profile.data.balance_protection_trail_activate_unit || "usd");
     setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "10");
+    setTrailOffsetUnit(profile.data.balance_protection_trail_offset_unit || "usd");
   }, [profile.data]);
 
   function refreshAll() {
@@ -127,7 +131,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         balance_protection_breakeven_profit_usd: breakevenProfitUsd || "1",
         balance_protection_trailing_enabled: trailingEnabled,
         balance_protection_trail_activation_usd: trailActivationUsd || "20",
+        balance_protection_trail_activate_unit: trailActivateUnit,
         balance_protection_trail_offset_usd: trailOffsetUsd || "10",
+        balance_protection_trail_offset_unit: trailOffsetUnit,
       }),
     onSuccess: (updated) => {
       const parts: string[] = [];
@@ -520,30 +526,54 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             {trailingEnabled && (
               <div className="fields fields-2">
                 <label>
-                  Trailing Activation Profit (USD)
-                  <input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    required
-                    value={trailActivationUsd}
-                    disabled={isVirtualOperator}
-                    onChange={(e) => setTrailActivationUsd(e.target.value)}
-                    placeholder="20"
-                  />
+                  Trailing Activation Profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.5"
+                      required
+                      value={trailActivationUsd}
+                      disabled={isVirtualOperator}
+                      onChange={(e) => setTrailActivationUsd(e.target.value)}
+                      placeholder="20"
+                    />
+                    <select
+                      aria-label="Profile trailing activation unit"
+                      disabled={isVirtualOperator}
+                      value={trailActivateUnit}
+                      onChange={(e) => setTrailActivateUnit(e.target.value as "usd" | "percent")}
+                      style={{ width: "auto", minWidth: "7rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of TP</option>
+                    </select>
+                  </div>
                 </label>
                 <label>
-                  Trailing Offset from Peak (USD)
-                  <input
-                    type="number"
-                    min="0.5"
-                    step="0.5"
-                    required
-                    value={trailOffsetUsd}
-                    disabled={isVirtualOperator}
-                    onChange={(e) => setTrailOffsetUsd(e.target.value)}
-                    placeholder="10"
-                  />
+                  Trailing Offset from Peak ({trailOffsetUnit === "percent" ? "% of Peak" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="0.5"
+                      step="0.5"
+                      required
+                      value={trailOffsetUsd}
+                      disabled={isVirtualOperator}
+                      onChange={(e) => setTrailOffsetUsd(e.target.value)}
+                      placeholder="10"
+                    />
+                    <select
+                      aria-label="Profile trailing offset unit"
+                      disabled={isVirtualOperator}
+                      value={trailOffsetUnit}
+                      onChange={(e) => setTrailOffsetUnit(e.target.value as "usd" | "percent")}
+                      style={{ width: "auto", minWidth: "7rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of Peak</option>
+                    </select>
+                  </div>
                 </label>
               </div>
             )}

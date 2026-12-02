@@ -198,7 +198,9 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         combined_tp_unit=payload.combined_tp_unit,
         trailing_sl_enabled=payload.trailing_sl_enabled,
         trailing_sl_activate_usd=payload.trailing_sl_activate_usd,
+        trailing_activate_unit=payload.trailing_activate_unit,
         trailing_sl_offset_usd=payload.trailing_sl_offset_usd,
+        trailing_offset_unit=payload.trailing_offset_unit,
         breakeven_enabled=payload.breakeven_enabled,
         move_sl_to_breakeven_usd=payload.move_sl_to_breakeven_usd,
         breakeven_unit=payload.breakeven_unit,
@@ -237,7 +239,9 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.combined_tp_unit = payload.combined_tp_unit
     algo.trailing_sl_enabled = payload.trailing_sl_enabled
     algo.trailing_sl_activate_usd = payload.trailing_sl_activate_usd
+    algo.trailing_activate_unit = payload.trailing_activate_unit
     algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd
+    algo.trailing_offset_unit = payload.trailing_offset_unit
     algo.breakeven_enabled = payload.breakeven_enabled
     algo.move_sl_to_breakeven_usd = payload.move_sl_to_breakeven_usd
     algo.breakeven_unit = payload.breakeven_unit

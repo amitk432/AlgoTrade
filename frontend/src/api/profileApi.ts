@@ -24,7 +24,9 @@ export async function updateProfile(payload: {
   balance_protection_breakeven_profit_usd?: string;
   balance_protection_trailing_enabled?: boolean;
   balance_protection_trail_activation_usd?: string;
+  balance_protection_trail_activate_unit?: "usd" | "percent";
   balance_protection_trail_offset_usd?: string;
+  balance_protection_trail_offset_unit?: "usd" | "percent";
 }): Promise<UserProfile> {
   return (await api.put<UserProfile>("/profile", payload)).data;
 }

@@ -82,8 +82,12 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.balance_protection_breakeven_profit_usd = str(payload.balance_protection_breakeven_profit_usd)
     if payload.balance_protection_trail_activation_usd is not None:
         account.balance_protection_trail_activation_usd = str(payload.balance_protection_trail_activation_usd)
+    if payload.balance_protection_trail_activate_unit is not None:
+        account.balance_protection_trail_activate_unit = payload.balance_protection_trail_activate_unit
     if payload.balance_protection_trail_offset_usd is not None:
         account.balance_protection_trail_offset_usd = str(payload.balance_protection_trail_offset_usd)
+    if payload.balance_protection_trail_offset_unit is not None:
+        account.balance_protection_trail_offset_unit = payload.balance_protection_trail_offset_unit
     if payload.balance_protection_breakeven_enabled is not None:
         if payload.balance_protection_breakeven_enabled and not account.delta_key_encrypted:
             raise HTTPException(

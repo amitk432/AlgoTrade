@@ -60,7 +60,9 @@ const DEFAULT_FORM: AlgoPayload = {
   combined_tp_unit: "percent",
   trailing_sl_enabled: true,
   trailing_sl_activate_usd: 20,
+  trailing_activate_unit: "usd",
   trailing_sl_offset_usd: 10,
+  trailing_offset_unit: "usd",
   breakeven_enabled: false,
   move_sl_to_breakeven_usd: 10,
   breakeven_unit: "usd",
@@ -251,7 +253,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       combined_tp_unit: a.combined_tp_unit ?? "usd",
       trailing_sl_enabled: a.trailing_sl_enabled,
       trailing_sl_activate_usd: a.trailing_sl_activate_usd,
+      trailing_activate_unit: a.trailing_activate_unit ?? "usd",
       trailing_sl_offset_usd: a.trailing_sl_offset_usd,
+      trailing_offset_unit: a.trailing_offset_unit ?? "usd",
       breakeven_enabled: Boolean(a.breakeven_enabled),
       move_sl_to_breakeven_usd: a.move_sl_to_breakeven_usd ?? 10,
       breakeven_unit: a.breakeven_unit ?? "usd",
@@ -959,26 +963,50 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   </label>
                 </div>
                 <label>
-                  Trailing Activation Profit (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    disabled={!form.trailing_sl_enabled}
-                    value={form.trailing_sl_activate_usd}
-                    onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: Number(e.target.value) || 0 })}
-                  />
+                  Trailing Activation Profit ({(form.trailing_activate_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      disabled={!form.trailing_sl_enabled}
+                      value={form.trailing_sl_activate_usd}
+                      onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: Number(e.target.value) || 0 })}
+                    />
+                    <select
+                      aria-label="Algo trailing activation unit"
+                      disabled={!form.trailing_sl_enabled}
+                      value={form.trailing_activate_unit ?? "usd"}
+                      onChange={(e) => setForm({ ...form, trailing_activate_unit: e.target.value as "usd" | "percent" })}
+                      style={{ width: "auto", minWidth: "6.5rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of TP</option>
+                    </select>
+                  </div>
                 </label>
                 <label>
-                  Trailing Offset from Peak (USD)
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    disabled={!form.trailing_sl_enabled}
-                    value={form.trailing_sl_offset_usd}
-                    onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: Number(e.target.value) || 10 })}
-                  />
+                  Trailing Offset from Peak ({(form.trailing_offset_unit ?? "usd") === "percent" ? "% of Peak" : "USD"})
+                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      disabled={!form.trailing_sl_enabled}
+                      value={form.trailing_sl_offset_usd}
+                      onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: Number(e.target.value) || 10 })}
+                    />
+                    <select
+                      aria-label="Algo trailing offset unit"
+                      disabled={!form.trailing_sl_enabled}
+                      value={form.trailing_offset_unit ?? "usd"}
+                      onChange={(e) => setForm({ ...form, trailing_offset_unit: e.target.value as "usd" | "percent" })}
+                      style={{ width: "auto", minWidth: "6.5rem" }}
+                    >
+                      <option value="usd">USD ($)</option>
+                      <option value="percent">% of Peak</option>
+                    </select>
+                  </div>
                 </label>
                 <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
                   <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>

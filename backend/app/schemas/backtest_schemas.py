@@ -101,7 +101,9 @@ class StraddleSummaryRequest(StraddleHours, StraddleDateRange, CombinedExitSetti
     breakeven_buffer_usd: Decimal = Field(default=Decimal(1), ge=0, le=1_000_000)
     trailing_sl_enabled: bool = False
     trailing_activation_usd: Decimal = Field(default=Decimal(20), ge=0, le=1_000_000)
+    trailing_activation_unit: Literal["usd", "percent"] = "usd"
     trailing_offset_usd: Decimal = Field(default=Decimal(10), gt=0, le=1_000_000)
+    trailing_offset_unit: Literal["usd", "percent"] = "usd"
 
     @field_validator("entry_time", mode="before")
     @classmethod

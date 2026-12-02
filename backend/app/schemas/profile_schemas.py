@@ -27,7 +27,9 @@ class ProfileUpdateRequest(BaseModel):
     balance_protection_breakeven_profit_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_trailing_enabled: bool | None = None
     balance_protection_trail_activation_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_trail_activate_unit: Literal["usd", "percent"] | None = None
     balance_protection_trail_offset_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_trail_offset_unit: Literal["usd", "percent"] | None = None
 
     @model_validator(mode="after")
     def validate_default_exits(self):

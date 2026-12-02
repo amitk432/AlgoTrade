@@ -139,13 +139,27 @@ def backtest_straddle_summary(
         trailing_sl_enabled=request.trailing_sl_enabled,
         trailing_activation_points=(
             exit_limit_points(request.lot_size, request.trailing_activation_usd)
-            if request.trailing_sl_enabled and request.trailing_activation_usd > 0
+            if request.trailing_sl_enabled
+            and request.trailing_activation_unit != "percent"
+            and request.trailing_activation_usd > 0
             else Decimal(0)
+        ),
+        trailing_activation_pct_of_tp=(
+            request.trailing_activation_usd
+            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent"
+            else None
         ),
         trailing_offset_points=(
             exit_limit_points(request.lot_size, request.trailing_offset_usd)
-            if request.trailing_sl_enabled and request.trailing_offset_usd > 0
+            if request.trailing_sl_enabled
+            and request.trailing_offset_unit != "percent"
+            and request.trailing_offset_usd > 0
             else Decimal(0)
+        ),
+        trailing_offset_pct_of_peak=(
+            request.trailing_offset_usd
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
+            else None
         ),
         fee_bps=request.fee_bps,
         slippage_points=request.slippage_points,

@@ -27,7 +27,9 @@ export interface UserProfile {
   balance_protection_breakeven_profit_usd?: string;
   balance_protection_trailing_enabled?: boolean;
   balance_protection_trail_activation_usd?: string;
+  balance_protection_trail_activate_unit?: "usd" | "percent";
   balance_protection_trail_offset_usd?: string;
+  balance_protection_trail_offset_unit?: "usd" | "percent";
   balance_protection_peak_pnl_usd?: number | null;
   balance_protection_locked_floor_usd?: number | null;
   balance_protection_last_triggered_at?: string | null;

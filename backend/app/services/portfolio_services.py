@@ -1178,8 +1178,32 @@ async def evaluate_balance_protection(
                 floor_notes.append(f"BE fees ${est_fees_val:.2f} + buffer +${be_buf:.2f}")
 
         if trailing_enabled:
-            trail_act = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
-            trail_offset = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
+            trail_act_raw = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
+            trail_act_unit = getattr(account, "balance_protection_trail_activate_unit", "usd") or "usd"
+            if trail_act_unit == "percent":
+                tp_cfg = getattr(account, "default_take_profit", None)
+                tp_ref = max_loss
+                if isinstance(tp_cfg, dict) and tp_cfg.get("value") is not None:
+                    tp_val = _num(tp_cfg.get("value"), 0.0)
+                    tp_unit = str(tp_cfg.get("unit") or "percent")
+                    if tp_unit == "percent" and tp_val > 0:
+                        credit_usd = sum(
+                            _num(p.get("entry_price")) * (_num(p.get("abs_size")) or abs(_num(p.get("size")))) * _num(p.get("contract_value"), 0.001)
+                            for p in positions
+                            if _num(p.get("size")) < 0
+                        )
+                        if credit_usd > 0:
+                            tp_ref = credit_usd * (tp_val / 100.0)
+                    elif tp_unit == "usd" and tp_val > 0:
+                        tp_ref = tp_val
+                trail_act = round(tp_ref * (trail_act_raw / 100.0), 4)
+            else:
+                trail_act = trail_act_raw
+
+            trail_off_raw = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
+            trail_off_unit = getattr(account, "balance_protection_trail_offset_unit", "usd") or "usd"
+            trail_offset = round(max(0.0, new_peak) * (trail_off_raw / 100.0), 4) if trail_off_unit == "percent" else trail_off_raw
+
             if (prev_peak is not None and prev_peak >= trail_act) or total_upnl >= trail_act:
                 trail_active = True
                 trailing_floor = round(new_peak - trail_offset, 4)

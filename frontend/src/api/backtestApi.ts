@@ -31,7 +31,9 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   breakeven_buffer_usd?: string;
   trailing_sl_enabled?: boolean;
   trailing_activation_usd?: string;
+  trailing_activation_unit?: "usd" | "percent";
   trailing_offset_usd?: string;
+  trailing_offset_unit?: "usd" | "percent";
 }
 
 interface SessionCounts {

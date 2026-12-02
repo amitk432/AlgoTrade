@@ -173,7 +173,9 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "combined_tp_unit": getattr(algo, "combined_tp_unit", "usd"),
         "trailing_sl_enabled": algo.trailing_sl_enabled,
         "trailing_sl_activate_usd": algo.trailing_sl_activate_usd,
+        "trailing_activate_unit": getattr(algo, "trailing_activate_unit", "usd") or "usd",
         "trailing_sl_offset_usd": algo.trailing_sl_offset_usd,
+        "trailing_offset_unit": getattr(algo, "trailing_offset_unit", "usd") or "usd",
         "breakeven_enabled": bool(getattr(algo, "breakeven_enabled", False)),
         "move_sl_to_breakeven_usd": getattr(algo, "move_sl_to_breakeven_usd", 10.0),
         "breakeven_unit": getattr(algo, "breakeven_unit", "usd") or "usd",
@@ -374,10 +376,17 @@ async def evaluate_algo_cycle(
         be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
         be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
         be_act_usd = round(hard_sl_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+        tr_act_raw = float(algo.trailing_sl_activate_usd or 0.0)
+        tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
+        tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
+        tr_off_raw = float(algo.trailing_sl_offset_usd or 0.0)
+        tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
+        peak_for_off = max(float(algo.trailing_peak_pnl_usd) if algo.trailing_peak_pnl_usd is not None else total_upnl, total_upnl)
+        tr_off_usd = round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4) if tr_off_unit == "percent" else tr_off_raw
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
-            activate_usd=algo.trailing_sl_activate_usd,
-            offset_usd=algo.trailing_sl_offset_usd,
+            activate_usd=tr_act_usd,
+            offset_usd=tr_off_usd,
             hard_sl_usd=hard_sl_usd,
             hard_tp_usd=hard_tp_usd,
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
