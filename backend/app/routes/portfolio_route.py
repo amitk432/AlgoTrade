@@ -33,6 +33,11 @@ async def get_active(account: Account, db: Database):
     return await portfolio_services.active_trades(account, db=db)
 
 
+@router.post("/active/send-ai-email")
+async def send_active_ai_email(account: Account, db: Database):
+    return await portfolio_services.send_active_trade_ai_email(account, db=db)
+
+
 @router.get("/intraday")
 async def get_intraday(
     account: Account,

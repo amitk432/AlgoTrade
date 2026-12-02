@@ -1569,3 +1569,45 @@ async def live_option_chain(expiry: date | None = None) -> dict:
         "atm_straddle": atm_straddle,
         "rows": rows,
     }
+
+
+async def send_active_trade_ai_email(account, db) -> dict:
+    """Manually trigger an AI-enriched analysis email for the account's currently open Delta positions."""
+    from app.services.email_notifications import send_action_email
+
+    data = await active_trades(account, db=db)
+    positions = data.get("positions") or []
+    if not positions:
+        raise HTTPException(status_code=400, detail="No open active positions found to analyze.")
+    upnl = round(sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions), 2)
+    fees = _estimate_positions_roundtrip_fee_usd(positions)
+    spot = data.get("btc_spot_usd")
+    bp_on = bool(getattr(account, "balance_protection_enabled", False))
+    bp_loss = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+    sent = await send_action_email(
+        account,
+        event_type="ACTIVE TRADE ENTERED",
+        title=f"Active Trade AI Brief · {', '.join(p['symbol'] for p in positions[:2])}",
+        subtitle=f"On-demand AI analysis for {len(positions)} active position(s) on Delta Exchange India.",
+        mode="LIVE",
+        pnl_usd=upnl,
+        fees_usd=fees,
+        peak_pnl_usd=round(max(0.0, upnl), 2),
+        floor_pnl_usd=-abs(bp_loss) if (bp_on and bp_loss > 0) else None,
+        spot_usd=spot,
+        positions=positions,
+        details={
+            "Open Legs": ", ".join(p["symbol"] for p in positions),
+            "Entry Spot": f"${positions[0].get('entry_spot_usd'):,.2f}" if positions[0].get("entry_spot_usd") else "—",
+            "Expiry Left": positions[0].get("expiry_remaining") or "—",
+            "Executed (IST)": positions[0].get("entry_time_ist") or "—",
+        },
+        raise_on_error=True,
+    )
+    if not sent:
+        raise HTTPException(status_code=400, detail="SMTP email is not configured in Profile Settings.")
+    return {
+        "sent": True,
+        "positions_count": len(positions),
+        "unrealized_pnl_usd": upnl,
+    }

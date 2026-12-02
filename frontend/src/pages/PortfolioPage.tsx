@@ -25,6 +25,7 @@ import {
   getTradeHistory,
   placeLiveOrder,
   placeLiveStraddle,
+  sendActiveTradeEmail,
   type DailyLedgerRow,
   type LivePosition,
   type OptionQuote,
@@ -289,6 +290,17 @@ export default function PortfolioPage({
       invalidatePortfolio();
     },
     onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not place ATM straddle.") }),
+  });
+
+  const sendAiEmailMut = useMutation({
+    mutationFn: sendActiveTradeEmail,
+    onSuccess: (res) => {
+      setActionNotice({
+        kind: "success",
+        text: `Active trade AI analysis email sent (${res.positions_count} open position${res.positions_count === 1 ? "" : "s"}).`,
+      });
+    },
+    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not send active trade AI email.") }),
   });
 
   const chainContractOptions = useMemo(() => {
@@ -949,11 +961,25 @@ export default function PortfolioPage({
                 title={`Active Positions (${active.data.positions.length})`}
                 description="Click any open trade row (or 1m Graph) to inspect its dedicated minute-by-minute profit & loss curve."
                 action={
-                  portfolioUnrealizedPnl != null ? (
-                    <span className={`pill ${portfolioUnrealizedPnl > 0 ? "pill-gain" : portfolioUnrealizedPnl < 0 ? "pill-loss" : ""}`}>
-                      Current P&amp;L: {fmtAcct(portfolioUnrealizedPnl, true)}
-                    </span>
-                  ) : undefined
+                  <div className="actions" style={{ gap: "var(--s2)", alignItems: "center" }}>
+                    {active.data.positions.length > 0 && (
+                      <button
+                        type="button"
+                        className="secondary pill-btn"
+                        disabled={sendAiEmailMut.isPending}
+                        onClick={() => sendAiEmailMut.mutate()}
+                        title="Send latest AI trade prediction, P&L behavior & TP/SL email"
+                      >
+                        <Icon name="info" width="14" height="14" />{" "}
+                        {sendAiEmailMut.isPending ? "Sending AI Email…" : "Send AI Email"}
+                      </button>
+                    )}
+                    {portfolioUnrealizedPnl != null && (
+                      <span className={`pill ${portfolioUnrealizedPnl > 0 ? "pill-gain" : portfolioUnrealizedPnl < 0 ? "pill-loss" : ""}`}>
+                        Current P&amp;L: {fmtAcct(portfolioUnrealizedPnl, true)}
+                      </span>
+                    )}
+                  </div>
                 }
               />
               {active.data.positions.length === 0 ? (

@@ -360,3 +360,7 @@ export async function placeLiveStraddle(payload: {
 }) {
   return (await api.post("/portfolio/straddle", payload)).data;
 }
+
+export async function sendActiveTradeEmail(): Promise<{ sent: boolean; positions_count: number; unrealized_pnl_usd: number }> {
+  return (await api.post("/portfolio/active/send-ai-email")).data;
+}

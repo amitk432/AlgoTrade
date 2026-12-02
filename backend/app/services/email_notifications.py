@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import smtplib
 from datetime import UTC, datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -89,6 +90,128 @@ def _fmt_money(val: float | None, *, signed: bool = False) -> str:
     return f"${val:,.2f}"
 
 
+def _compute_pnl_behavior_and_confidence(
+    positions: list[dict[str, Any]] | None,
+    spot_usd: float | None,
+) -> dict[str, Any]:
+    """Compute P&L behavior across BTC spot shocks & time horizons, confidence %, and exact TP/SL bounds."""
+    if not positions or not spot_usd or spot_usd <= 0:
+        return {
+            "rows": [],
+            "confidence_pct": 62,
+            "confidence_label": "Moderate",
+            "spot_breakeven": None,
+            "tp_sl_summary": "Hard SL -$50.00 · Breakeven Lock +$10.00 · Trailing SL +$15.00 / -$5.00 · Take Profit +$40.00.",
+            "behavior_summary": "Short option P&L rises steadily as time to expiry shrinks (theta decay) while BTC stays near the ATM strike, but accelerates into losses if BTC breaks ±1.5%–2.0% beyond the breakeven band.",
+        }
+
+    total_upnl = sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions)
+    net_delta = sum(float((p.get("greeks") or {}).get("delta") or 0) for p in positions)
+    total_credit = sum(
+        float(p.get("entry_price") or 0) * abs(float(p.get("size") or 0)) * float(p.get("contract_value") or 0.001)
+        for p in positions
+        if float(p.get("size") or 0) < 0
+    )
+
+    parsed_legs: list[tuple[str, float, float, float, float]] = []
+    for p in positions:
+        sym = str(p.get("symbol") or "")
+        m = re.match(r"^([CP])-BTC-(\d+)-", sym.upper())
+        if not m:
+            continue
+        opt_type = m.group(1)
+        strike = float(m.group(2))
+        sz = float(p.get("size") or 0)
+        entry_px = float(p.get("entry_price") or 0)
+        cv = float(p.get("contract_value") or 0.001)
+        parsed_legs.append((opt_type, strike, sz, entry_px, cv))
+
+    rows: list[dict[str, Any]] = []
+    for pct in (-2.0, -1.0, 0.0, 1.0, 2.0):
+        shock_spot = round(spot_usd * (1.0 + pct / 100.0), 2)
+        ds = shock_spot - spot_usd
+        now_pnl = round(total_upnl + net_delta * ds, 2)
+        if parsed_legs:
+            exp_pnl_val = 0.0
+            for opt_type, strike, sz, entry_px, cv in parsed_legs:
+                intrinsic = max(0.0, shock_spot - strike) if opt_type == "C" else max(0.0, strike - shock_spot)
+                if sz < 0:
+                    exp_pnl_val += (entry_px - intrinsic) * abs(sz) * cv
+                else:
+                    exp_pnl_val += (intrinsic - entry_px) * abs(sz) * cv
+            exp_pnl = round(exp_pnl_val, 2)
+            mid_pnl = round((now_pnl + exp_pnl) / 2.0, 2)
+        else:
+            exp_pnl = now_pnl
+            mid_pnl = now_pnl
+        rows.append(
+            {
+                "pct": pct,
+                "label": f"{pct:+.0f}%" if pct != 0 else "0% (Flat)",
+                "spot_usd": shock_spot,
+                "now_pnl": now_pnl,
+                "mid_pnl": mid_pnl,
+                "expiry_pnl": exp_pnl,
+            }
+        )
+
+    # Quantitative confidence score (40% - 88%)
+    conf = 68
+    if total_credit > 0:
+        pnl_ratio = total_upnl / total_credit
+        if pnl_ratio >= 0.2:
+            conf += 10
+        elif pnl_ratio <= -0.3:
+            conf -= 14
+        elif pnl_ratio < 0:
+            conf -= 6
+    if parsed_legs:
+        avg_strike = sum(leg[1] for leg in parsed_legs) / len(parsed_legs)
+        dist_pct = abs(spot_usd - avg_strike) / avg_strike * 100.0 if avg_strike > 0 else 0.0
+        if dist_pct <= 0.6:
+            conf += 8
+        elif dist_pct >= 1.5:
+            conf -= 12
+    conf = max(35, min(88, conf))
+    conf_label = "High" if conf >= 75 else ("Moderate-High" if conf >= 65 else ("Moderate" if conf >= 50 else "Low / Cautious"))
+
+    spot_be = None
+    if parsed_legs and total_credit > 0:
+        avg_strike = sum(leg[1] for leg in parsed_legs) / len(parsed_legs)
+        total_btc_qty = sum(abs(leg[2]) * leg[4] for leg in parsed_legs) / max(1, len(parsed_legs))
+        pts_cushion = (total_credit / total_btc_qty) if total_btc_qty > 0 else 0.0
+        if pts_cushion > 0:
+            spot_be = f"${avg_strike - pts_cushion:,.0f} – ${avg_strike + pts_cushion:,.0f}"
+
+    if total_credit > 0:
+        tp_rec = round(max(20.0, total_credit * 0.70), 2)
+        hard_sl = round(max(25.0, total_credit * 0.90), 2)
+        be_act = round(max(8.0, total_credit * 0.18), 2)
+        trail_act = round(max(10.0, total_credit * 0.25), 2)
+        trail_off = round(max(4.0, total_credit * 0.10), 2)
+        tp_sl_summary = (
+            f"Exact Take Profit: +${tp_rec:.2f} (70% credit) · Hard Stop Loss: -${hard_sl:.2f} · "
+            f"Breakeven Lock: +${be_act:.2f} (+$1.00 floor) · Trailing SL: +${trail_act:.2f} / -${trail_off:.2f} trail"
+            f"{f' · Spot Breakevens: {spot_be}' if spot_be else ''}."
+        )
+    else:
+        tp_sl_summary = "Hard SL -$50.00 · Breakeven Lock +$10.00 · Trailing SL +$15.00 / -$5.00 · Take Profit +$40.00."
+
+    exp_rem = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+    behavior_summary = (
+        f"As time passes toward {exp_rem}, theta decay pushes P&L higher as long as BTC holds near strike"
+        f"{f' ({spot_be})' if spot_be else ''}; a ±1% move keeps P&L near breakeven mid-session, while a ±2% breakout turns gamma negative."
+    )
+    return {
+        "rows": rows,
+        "confidence_pct": conf,
+        "confidence_label": conf_label,
+        "spot_breakeven": spot_be,
+        "tp_sl_summary": tp_sl_summary,
+        "behavior_summary": behavior_summary,
+    }
+
+
 def _fallback_ai_analysis(
     *,
     event_type: str,
@@ -98,6 +221,7 @@ def _fallback_ai_analysis(
     floor_pnl_usd: float | None,
     spot_usd: float | None,
     positions: list[dict[str, Any]] | None,
+    configured_model: str | None = None,
 ) -> dict[str, Any]:
     spot_txt = f"${spot_usd:,.2f}" if spot_usd else "unavailable"
     net_after_fees = (pnl_usd - fees_usd) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
@@ -156,39 +280,32 @@ def _fallback_ai_analysis(
         if total_credit_est > 0:
             exp_low = round(total_credit_est * 0.25, 2)
             exp_high = round(total_credit_est * 0.65, 2)
-            trail_act = round(max(10.0, total_credit_est * 0.25), 2)
-            trail_off = round(max(4.0, total_credit_est * 0.10), 2)
-            be_act = round(max(8.0, total_credit_est * 0.18), 2)
-            hard_sl = round(max(25.0, total_credit_est * 0.90), 2)
-            tp_rec = round(max(20.0, total_credit_est * 0.70), 2)
             trade_prediction = (
                 f"Verdict: HOLD & TRAIL. Expected theta capture over {exp_str} is +${exp_low:.2f} to +${exp_high:.2f} "
                 f"(~25%–65% of ${total_credit_est:.2f} short credit) if BTC stays within ±1.0% of entry spot ({spot_txt})."
-            )
-            recommended_risk_config = (
-                f"Breakeven Lock at +${be_act:.2f} (+$1.00 buffer) · Trailing SL activate at +${trail_act:.2f} with ${trail_off:.2f} trail offset · "
-                f"Hard SL -${hard_sl:.2f} · Target Take Profit +${tp_rec:.2f}."
             )
         else:
             trade_prediction = (
                 f"Verdict: HOLD with active protection. Monitor BTC spot ({spot_txt}) vs strike levels over {exp_str}."
             )
-            recommended_risk_config = (
-                "Breakeven Lock at +$10.00 (+$1.00 buffer) · Trailing SL activate +$15.00 / offset $5.00 · Hard SL -$50.00 · Take Profit +$40.00."
-            )
     else:
         trade_prediction = (
             f"No open positions at this moment; monitor BTC spot ({spot_txt}) for the next sideways entry window."
         )
-        recommended_risk_config = (
-            "Default Straddle Guard: Breakeven +$10.00 · Trailing SL +$15.00 / -$5.00 · Hard SL -$50.00."
-        )
+
+    quant = _compute_pnl_behavior_and_confidence(positions, spot_usd)
+    model_label = configured_model or "nvidia/nemotron-3.5-bolt-e4b"
 
     return {
-        "source": "Quantitative Risk Engine",
+        "source": f"Quantitative Risk Engine (Fallback · {model_label})",
+        "model": f"Quantitative Risk Engine (Configured Model: {model_label})",
+        "confidence_pct": quant["confidence_pct"],
+        "confidence_label": quant["confidence_label"],
         "btc_price_analysis": btc_analysis,
+        "pnl_behavior_analysis": quant["behavior_summary"],
+        "pnl_matrix": quant["rows"],
         "trade_prediction": trade_prediction,
-        "recommended_risk_config": recommended_risk_config,
+        "recommended_risk_config": quant["tp_sl_summary"],
         "position_assessment": pos_assessment,
         "next_steps": steps,
     }
@@ -210,6 +327,7 @@ async def _generate_email_ai_analysis(
     positions: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     api_key, model = resolve_user_nim_credentials(account) if account is not None else (None, "")
+    quant = _compute_pnl_behavior_and_confidence(positions, spot_usd)
     if not api_key:
         return _fallback_ai_analysis(
             event_type=event_type,
@@ -219,6 +337,7 @@ async def _generate_email_ai_analysis(
             floor_pnl_usd=floor_pnl_usd,
             spot_usd=spot_usd,
             positions=positions,
+            configured_model=model,
         )
     pos_summary = [
         {
@@ -260,6 +379,9 @@ async def _generate_email_ai_analysis(
         "peak_pnl_usd": peak_pnl_usd,
         "locked_floor_usd": floor_pnl_usd,
         "account_risk_settings": acct_risk,
+        "quant_pnl_matrix": quant["rows"],
+        "quant_confidence_pct": quant["confidence_pct"],
+        "quant_spot_breakeven": quant["spot_breakeven"],
         "details": details or {},
         "positions": pos_summary,
     }
@@ -268,16 +390,19 @@ async def _generate_email_ai_analysis(
             "role": "system",
             "content": (
                 "You are an institutional BTC options & portfolio risk analyst for Delta Exchange India. "
-                "Analyze the active/executed trade, BTC spot, strike prices, expiry remaining, Greeks, and fees. "
+                "Analyze the active/executed trade, BTC spot, strike prices, expiry remaining, Greeks, fees, and quant_pnl_matrix. "
                 "Return ONLY valid JSON with keys: "
+                '"confidence_pct" (integer 0-100 representing trade win/hold confidence), '
+                '"confidence_label" (short string e.g. "High", "Moderate-High", "Moderate", "Cautious"), '
                 '"btc_price_analysis" (2 concise sentences on current BTC spot price, strike distance & volatility/gamma risk), '
-                '"trade_prediction" (2-3 sentences stating expected P&L range in USD, theta decay outlook, and an explicit verdict: HOLD, CLOSE, or TRAIL), '
-                '"recommended_risk_config" (1-2 concise sentences giving exact recommended Trailing SL activation & offset in USD, Breakeven Lock level, Hard Stop Loss, and Take Profit target), '
+                '"pnl_behavior_analysis" (2 sentences explaining how P&L behaves over remaining time/theta decay and across BTC spot moves), '
+                '"trade_prediction" (2-3 sentences stating expected P&L range in USD and an explicit verdict: HOLD, CLOSE, or TRAIL), '
+                '"recommended_risk_config" (1-2 concise sentences giving exact predicted Take Profit $, Hard Stop Loss $, Breakeven Lock $, Trailing SL activate/offset $, and BTC spot breakevens), '
                 '"position_assessment" (2 concise sentences interpreting current P&L, fees, locked floor, and margin), '
                 '"next_steps" (array of 3-4 short actionable bullet strings).'
             ),
         },
-        {"role": "user", "content": f"Analyze this live trading alert/position and provide full prediction, hold/close/trail verdict, and recommended SL/TP/trail settings:\n{prompt_ctx}"},
+        {"role": "user", "content": f"Analyze this live trading alert/position and provide confidence %, P&L behavior vs time & BTC spot, exact TP/SL predictions, and hold/close/trail verdict:\n{prompt_ctx}"},
     ]
     try:
         used_model, _, raw_message, _ = await asyncio.wait_for(
@@ -286,22 +411,33 @@ async def _generate_email_ai_analysis(
                 primary_model=model,
                 messages=messages,
                 temperature=0.2,
-                max_tokens=700,
+                max_tokens=850,
                 require_json=True,
             ),
-            timeout=12.0,
+            timeout=20.0,
         )
         _, parsed_obj = parse_json_object(raw_message)
         parsed = parsed_obj or {}
         btc_a = str(parsed.get("btc_price_analysis") or "").strip()
+        beh_a = str(parsed.get("pnl_behavior_analysis") or "").strip() or quant["behavior_summary"]
         pred_a = str(parsed.get("trade_prediction") or "").strip()
-        risk_a = str(parsed.get("recommended_risk_config") or "").strip()
+        risk_a = str(parsed.get("recommended_risk_config") or "").strip() or quant["tp_sl_summary"]
         pos_a = str(parsed.get("position_assessment") or "").strip()
         steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
+        try:
+            conf_pct = max(5, min(99, int(parsed.get("confidence_pct") or quant["confidence_pct"])))
+        except (TypeError, ValueError):
+            conf_pct = quant["confidence_pct"]
+        conf_lbl = str(parsed.get("confidence_label") or quant["confidence_label"]).strip()
         if btc_a and pos_a and steps:
             return {
                 "source": f"NVIDIA NIM ({used_model})",
+                "model": f"NVIDIA NIM · {used_model}",
+                "confidence_pct": conf_pct,
+                "confidence_label": conf_lbl,
                 "btc_price_analysis": btc_a,
+                "pnl_behavior_analysis": beh_a,
+                "pnl_matrix": quant["rows"],
                 "trade_prediction": pred_a,
                 "recommended_risk_config": risk_a,
                 "position_assessment": pos_a,
@@ -317,6 +453,7 @@ async def _generate_email_ai_analysis(
         floor_pnl_usd=floor_pnl_usd,
         spot_usd=spot_usd,
         positions=positions,
+        configured_model=model,
     )
 
 
@@ -379,9 +516,12 @@ def build_action_email(
     text_lines.extend([
         "",
         f"AI & Market Analysis ({ai.get('source', 'Risk Engine')}):",
+        f"- Analysis Model: {ai.get('model') or ai.get('source', 'Risk Engine')}",
+        f"- Trade Confidence: {ai.get('confidence_pct', 62)}% ({ai.get('confidence_label', 'Moderate')})",
         f"- BTC Price Analysis: {ai.get('btc_price_analysis', '')}",
+        *([f"- P&L vs Time & BTC Spot: {ai.get('pnl_behavior_analysis', '')}"] if ai.get("pnl_behavior_analysis") else []),
         *([f"- AI Prediction & Verdict: {ai.get('trade_prediction', '')}"] if ai.get("trade_prediction") else []),
-        *([f"- Recommended Trail / SL / TP: {ai.get('recommended_risk_config', '')}"] if ai.get("recommended_risk_config") else []),
+        *([f"- Exact TP / SL & Trail Prediction: {ai.get('recommended_risk_config', '')}"] if ai.get("recommended_risk_config") else []),
         f"- Position Assessment: {ai.get('position_assessment', '')}",
         "- Next Steps:",
         *[f"  * {step}" for step in (ai.get("next_steps") or [])],
@@ -470,6 +610,43 @@ def build_action_email(
         </tr>
         """
 
+    pnl_matrix_html = ""
+    matrix_rows = ai.get("pnl_matrix") or []
+    if matrix_rows:
+        m_rows_html = "".join(
+            f"""
+            <tr>
+              <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#0f172a;">{html.escape(str(mr["label"]))} (${mr["spot_usd"]:,.0f})</td>
+              <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{'#10b981' if mr['now_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["now_pnl"], signed=True)}</td>
+              <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{'#10b981' if mr['mid_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["mid_pnl"], signed=True)}</td>
+              <td style="padding:6px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{'#10b981' if mr['expiry_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["expiry_pnl"], signed=True)}</td>
+            </tr>
+            """
+            for mr in matrix_rows
+        )
+        pnl_matrix_html = f"""
+        <div style="margin:10px 0 10px 0;">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#475569;margin-bottom:6px;">
+            Estimated P&amp;L vs. BTC Spot &amp; Time Decay
+          </div>
+          <table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;border-collapse:collapse;">
+            <tr style="background:#f1f5f9;">
+              <th align="left" style="padding:6px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">BTC Move (Spot)</th>
+              <th align="right" style="padding:6px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Now</th>
+              <th align="right" style="padding:6px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Mid-Session</th>
+              <th align="right" style="padding:6px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">At Expiry</th>
+            </tr>
+            {m_rows_html}
+          </table>
+        </div>
+        """
+
+    conf_pct = ai.get("confidence_pct", 62)
+    conf_label = ai.get("confidence_label", "Moderate")
+    conf_bg = "#d1fae5" if conf_pct >= 70 else ("#fef3c7" if conf_pct >= 50 else "#fee2e2")
+    conf_fg = "#047857" if conf_pct >= 70 else ("#b45309" if conf_pct >= 50 else "#b91c1c")
+    model_used = str(ai.get("model") or ai.get("source") or "Quantitative Risk Engine")
+
     next_steps_html = "".join(
         f'<li style="margin:4px 0;color:#1e293b;font-size:13px;line-height:1.5;">{html.escape(str(step))}</li>'
         for step in (ai.get("next_steps") or [])
@@ -480,14 +657,28 @@ def build_action_email(
         <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:10px;">
           <tr>
             <td style="padding:14px 18px;">
-              <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;margin-bottom:8px;">
-                AI Market &amp; Risk Analysis · {html.escape(str(ai.get("source", "Risk Engine")))}
+              <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:8px;">
+                <tr>
+                  <td style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#1d4ed8;">
+                    AI Market &amp; Risk Analysis · {html.escape(str(ai.get("source", "Risk Engine")))}
+                  </td>
+                  <td align="right">
+                    <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{conf_bg};color:{conf_fg};font-size:11px;font-weight:700;">
+                      {conf_pct}% CONFIDENCE ({html.escape(str(conf_label).upper())})
+                    </span>
+                  </td>
+                </tr>
+              </table>
+              <div style="font-size:12px;color:#475569;margin-bottom:8px;">
+                <strong>Analysis Model:</strong> <code style="background:#e2e8f0;padding:1px 6px;border-radius:4px;color:#0f172a;">{html.escape(model_used)}</code>
               </div>
               <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
                 <strong>Current BTC Price Analysis:</strong> {html.escape(str(ai.get("btc_price_analysis", "")))}
               </div>
+              {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>P&amp;L vs. Time &amp; BTC Spot:</strong> {html.escape(str(ai.get("pnl_behavior_analysis", "")))}</div>' if ai.get("pnl_behavior_analysis") else ""}
+              {pnl_matrix_html}
               {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Active Trade Trajectory &amp; AI Prediction:</strong> {html.escape(str(ai.get("trade_prediction", "")))}</div>' if ai.get("trade_prediction") else ""}
-              {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Recommended Trail / SL / TP:</strong> {html.escape(str(ai.get("recommended_risk_config", "")))}</div>' if ai.get("recommended_risk_config") else ""}
+              {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Exact TP / SL &amp; Trail Prediction:</strong> {html.escape(str(ai.get("recommended_risk_config", "")))}</div>' if ai.get("recommended_risk_config") else ""}
               <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
                 <strong>Position &amp; Risk Assessment:</strong> {html.escape(str(ai.get("position_assessment", "")))}
               </div>
