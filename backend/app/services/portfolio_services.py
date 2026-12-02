@@ -566,6 +566,7 @@ async def _attach_position_entry_meta(db, account, positions: list[dict], client
 
 
 _LAST_SNAP_TS: dict[str, datetime] = {}
+_LAST_SEEN_POSITION_SYMS: dict[str, set[str]] = {}
 _INTRADAY_CACHE: dict[tuple[str, str, str | None], tuple[float, dict]] = {}
 _INTRADAY_TTL_SEC = 30.0
 
@@ -650,6 +651,64 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         positions_count=len(positions),
         positions_json=dumps(compact_positions),
     )
+
+    # Detect newly opened active positions (e.g. manual / external Delta trades) and send AI trade brief email
+    current_syms = {p["symbol"] for p in positions if p.get("symbol")}
+    prev_syms = _LAST_SEEN_POSITION_SYMS.get(owner_key)
+    if prev_syms is None:
+        prev_snap = await db.scalar(
+            select(ActiveTradeSnapshot)
+            .where(ActiveTradeSnapshot.owner_key == owner_key)
+            .order_by(ActiveTradeSnapshot.sampled_at.desc())
+            .limit(1)
+        )
+        if prev_snap and prev_snap.positions_json:
+            try:
+                prev_syms = {str(x.get("symbol")) for x in loads(prev_snap.positions_json) if x.get("symbol")}
+            except ValueError:
+                prev_syms = set()
+        else:
+            prev_syms = set()
+    _LAST_SEEN_POSITION_SYMS[owner_key] = current_syms
+    new_syms = current_syms - prev_syms
+    if new_syms and account is not None:
+        from app.models.algo_models import AlgoTradeCycle
+
+        recent_algo = await db.scalar(
+            select(AlgoTradeCycle)
+            .where(
+                AlgoTradeCycle.owner_key == owner_key,
+                AlgoTradeCycle.status == "open",
+                AlgoTradeCycle.entry_time_utc >= now_utc - timedelta(minutes=3),
+            )
+            .order_by(AlgoTradeCycle.entry_time_utc.desc())
+            .limit(1)
+        )
+        algo_syms = {recent_algo.call_symbol, recent_algo.put_symbol} if recent_algo else set()
+        if not new_syms.issubset(algo_syms):
+            est_fees = _estimate_positions_roundtrip_fee_usd(positions)
+            bp_enabled = bool(getattr(account, "balance_protection_enabled", False))
+            bp_loss = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+            fire_action_email(
+                account,
+                event_type="ACTIVE TRADE ENTERED",
+                title=f"New Active Trade · {', '.join(sorted(new_syms)[:3])}",
+                subtitle=f"Detected {len(new_syms)} new open position(s) on Delta Exchange ({len(positions)} total active).",
+                mode="LIVE",
+                pnl_usd=round(total_upnl, 2),
+                fees_usd=est_fees,
+                peak_pnl_usd=round(max(0.0, total_upnl), 2),
+                floor_pnl_usd=-abs(bp_loss) if (bp_enabled and bp_loss > 0) else None,
+                spot_usd=spot,
+                positions=positions,
+                details={
+                    "New Positions": ", ".join(sorted(new_syms)),
+                    "Total Open Legs": len(positions),
+                    "Wallet Balance": f"${total_bal:,.2f}",
+                    "Net Delta": f"{net_delta:+.4f}",
+                },
+            )
+
     db.add(row)
     await db.flush()
     _LAST_SNAP_TS[owner_key] = now_utc

@@ -28,6 +28,7 @@ IST = timezone(timedelta(hours=5, minutes=30), "IST")
 _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
     "TRADE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
     "STRADDLE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
+    "ACTIVE TRADE ENTERED": ("#0284c7", "#e0f2fe", "#0369a1"),
     "TAKE PROFIT HIT": ("#10b981", "#d1fae5", "#047857"),
     "BREAKEVEN LOCKED": ("#0ea5e9", "#e0f2fe", "#0369a1"),
     "TRAILING SL ACTIVE": ("#6366f1", "#e0e7ff", "#4338ca"),
@@ -144,9 +145,50 @@ def _fallback_ai_analysis(
             "Review trade execution fees and slippage in Trade History.",
             "Prepare parameters for the next scheduled IST trading window.",
         ]
+
+    if positions:
+        total_credit_est = sum(
+            float(p.get("entry_price") or 0) * abs(float(p.get("size") or 0)) * float(p.get("contract_value") or 0.001)
+            for p in positions
+            if float(p.get("size") or 0) < 0
+        )
+        exp_str = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+        if total_credit_est > 0:
+            exp_low = round(total_credit_est * 0.25, 2)
+            exp_high = round(total_credit_est * 0.65, 2)
+            trail_act = round(max(10.0, total_credit_est * 0.25), 2)
+            trail_off = round(max(4.0, total_credit_est * 0.10), 2)
+            be_act = round(max(8.0, total_credit_est * 0.18), 2)
+            hard_sl = round(max(25.0, total_credit_est * 0.90), 2)
+            tp_rec = round(max(20.0, total_credit_est * 0.70), 2)
+            trade_prediction = (
+                f"Verdict: HOLD & TRAIL. Expected theta capture over {exp_str} is +${exp_low:.2f} to +${exp_high:.2f} "
+                f"(~25%–65% of ${total_credit_est:.2f} short credit) if BTC stays within ±1.0% of entry spot ({spot_txt})."
+            )
+            recommended_risk_config = (
+                f"Breakeven Lock at +${be_act:.2f} (+$1.00 buffer) · Trailing SL activate at +${trail_act:.2f} with ${trail_off:.2f} trail offset · "
+                f"Hard SL -${hard_sl:.2f} · Target Take Profit +${tp_rec:.2f}."
+            )
+        else:
+            trade_prediction = (
+                f"Verdict: HOLD with active protection. Monitor BTC spot ({spot_txt}) vs strike levels over {exp_str}."
+            )
+            recommended_risk_config = (
+                "Breakeven Lock at +$10.00 (+$1.00 buffer) · Trailing SL activate +$15.00 / offset $5.00 · Hard SL -$50.00 · Take Profit +$40.00."
+            )
+    else:
+        trade_prediction = (
+            f"No open positions at this moment; monitor BTC spot ({spot_txt}) for the next sideways entry window."
+        )
+        recommended_risk_config = (
+            "Default Straddle Guard: Breakeven +$10.00 · Trailing SL +$15.00 / -$5.00 · Hard SL -$50.00."
+        )
+
     return {
         "source": "Quantitative Risk Engine",
         "btc_price_analysis": btc_analysis,
+        "trade_prediction": trade_prediction,
+        "recommended_risk_config": recommended_risk_config,
         "position_assessment": pos_assessment,
         "next_steps": steps,
     }
@@ -181,13 +223,32 @@ async def _generate_email_ai_analysis(
     pos_summary = [
         {
             "symbol": p.get("symbol"),
+            "side": p.get("side") or ("short" if float(p.get("size") or 0) < 0 else "long"),
             "size": p.get("size"),
-            "entry": p.get("entry_price"),
-            "mark": p.get("mark_price"),
-            "upnl": p.get("unrealized_pnl_usd"),
+            "entry_price": p.get("entry_price"),
+            "mark_price": p.get("mark_price"),
+            "unrealized_pnl_usd": p.get("unrealized_pnl_usd"),
+            "entry_time_ist": p.get("entry_time_ist"),
+            "entry_spot_usd": p.get("entry_spot_usd"),
+            "expiry_date": p.get("expiry_date"),
+            "expiry_remaining": p.get("expiry_remaining"),
+            "margin_usd": p.get("margin_usd"),
+            "contract_value": p.get("contract_value"),
+            "greeks": p.get("greeks"),
         }
         for p in (positions or [])[:6]
     ]
+    acct_risk = {}
+    if account is not None:
+        acct_risk = {
+            "balance_protection_enabled": getattr(account, "balance_protection_enabled", None),
+            "max_loss_usd": getattr(account, "balance_protection_max_loss_usd", None),
+            "trailing_enabled": getattr(account, "balance_protection_trailing_enabled", None),
+            "trail_activation_usd": getattr(account, "balance_protection_trail_activation_usd", None),
+            "trail_offset_usd": getattr(account, "balance_protection_trail_offset_usd", None),
+            "breakeven_enabled": getattr(account, "balance_protection_breakeven_enabled", None),
+            "breakeven_activation_usd": getattr(account, "balance_protection_breakeven_activation_usd", None),
+        }
     prompt_ctx = {
         "event_type": event_type,
         "title": title,
@@ -198,6 +259,7 @@ async def _generate_email_ai_analysis(
         "est_roundtrip_fees_usd": fees_usd,
         "peak_pnl_usd": peak_pnl_usd,
         "locked_floor_usd": floor_pnl_usd,
+        "account_risk_settings": acct_risk,
         "details": details or {},
         "positions": pos_summary,
     }
@@ -206,13 +268,16 @@ async def _generate_email_ai_analysis(
             "role": "system",
             "content": (
                 "You are an institutional BTC options & portfolio risk analyst for Delta Exchange India. "
+                "Analyze the active/executed trade, BTC spot, strike prices, expiry remaining, Greeks, and fees. "
                 "Return ONLY valid JSON with keys: "
-                '"btc_price_analysis" (2 concise sentences on current BTC spot price & volatility/strike risk), '
-                '"position_assessment" (2 concise sentences interpreting this trade/risk event, fees, and floor), '
-                '"next_steps" (array of 3 short actionable bullet strings).'
+                '"btc_price_analysis" (2 concise sentences on current BTC spot price, strike distance & volatility/gamma risk), '
+                '"trade_prediction" (2-3 sentences stating expected P&L range in USD, theta decay outlook, and an explicit verdict: HOLD, CLOSE, or TRAIL), '
+                '"recommended_risk_config" (1-2 concise sentences giving exact recommended Trailing SL activation & offset in USD, Breakeven Lock level, Hard Stop Loss, and Take Profit target), '
+                '"position_assessment" (2 concise sentences interpreting current P&L, fees, locked floor, and margin), '
+                '"next_steps" (array of 3-4 short actionable bullet strings).'
             ),
         },
-        {"role": "user", "content": f"Analyze this live trading alert and provide BTC analysis and next steps:\n{prompt_ctx}"},
+        {"role": "user", "content": f"Analyze this live trading alert/position and provide full prediction, hold/close/trail verdict, and recommended SL/TP/trail settings:\n{prompt_ctx}"},
     ]
     try:
         used_model, _, raw_message, _ = await asyncio.wait_for(
@@ -221,20 +286,24 @@ async def _generate_email_ai_analysis(
                 primary_model=model,
                 messages=messages,
                 temperature=0.2,
-                max_tokens=500,
+                max_tokens=700,
                 require_json=True,
             ),
-            timeout=9.0,
+            timeout=12.0,
         )
         _, parsed_obj = parse_json_object(raw_message)
         parsed = parsed_obj or {}
         btc_a = str(parsed.get("btc_price_analysis") or "").strip()
+        pred_a = str(parsed.get("trade_prediction") or "").strip()
+        risk_a = str(parsed.get("recommended_risk_config") or "").strip()
         pos_a = str(parsed.get("position_assessment") or "").strip()
         steps = [str(s).strip() for s in (parsed.get("next_steps") or []) if str(s).strip()]
         if btc_a and pos_a and steps:
             return {
                 "source": f"NVIDIA NIM ({used_model})",
                 "btc_price_analysis": btc_a,
+                "trade_prediction": pred_a,
+                "recommended_risk_config": risk_a,
                 "position_assessment": pos_a,
                 "next_steps": steps[:4],
             }
@@ -311,6 +380,8 @@ def build_action_email(
         "",
         f"AI & Market Analysis ({ai.get('source', 'Risk Engine')}):",
         f"- BTC Price Analysis: {ai.get('btc_price_analysis', '')}",
+        *([f"- AI Prediction & Verdict: {ai.get('trade_prediction', '')}"] if ai.get("trade_prediction") else []),
+        *([f"- Recommended Trail / SL / TP: {ai.get('recommended_risk_config', '')}"] if ai.get("recommended_risk_config") else []),
         f"- Position Assessment: {ai.get('position_assessment', '')}",
         "- Next Steps:",
         *[f"  * {step}" for step in (ai.get("next_steps") or [])],
@@ -416,6 +487,7 @@ def build_action_email(
                 <strong>Current BTC Price Analysis:</strong> {html.escape(str(ai.get("btc_price_analysis", "")))}
               </div>
               {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Active Trade Trajectory &amp; AI Prediction:</strong> {html.escape(str(ai.get("trade_prediction", "")))}</div>' if ai.get("trade_prediction") else ""}
+              {f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;"><strong>Recommended Trail / SL / TP:</strong> {html.escape(str(ai.get("recommended_risk_config", "")))}</div>' if ai.get("recommended_risk_config") else ""}
               <div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">
                 <strong>Position &amp; Risk Assessment:</strong> {html.escape(str(ai.get("position_assessment", "")))}
               </div>
