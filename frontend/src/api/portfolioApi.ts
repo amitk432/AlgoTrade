@@ -27,6 +27,10 @@ export interface LivePosition {
   contract_value: number;
   expiry_date: string | null;
   minutes_to_expiry: number | null;
+  expiry_remaining?: string | null;
+  entry_time_utc?: string | null;
+  entry_time_ist?: string | null;
+  entry_spot_usd?: number | null;
   greeks: { delta: number; gamma: number; theta: number; vega: number } | null;
 }
 

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { Icon, type IconName } from "./Icon";
@@ -31,6 +31,62 @@ export function SectionHeading({ title, description, action, id }: {
     <div><h2 id={id}>{title}</h2>{description && <p>{description}</p>}</div>
     {action && <div className="actions">{action}</div>}
   </header>;
+}
+
+export function CollapsiblePanel({
+  title,
+  description,
+  action,
+  defaultOpen = false,
+  children,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="panel">
+      <header
+        className="panel-head"
+        style={{ cursor: "pointer", userSelect: "none", marginBottom: open ? undefined : 0 }}
+        onClick={() => setOpen((prev) => !prev)}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            setOpen((prev) => !prev);
+          }
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}>
+          <span style={{ marginTop: "3px", color: "var(--muted)" }}>
+            <Icon name={open ? "chevronDown" : "chevronRight"} width="16" height="16" />
+          </span>
+          <div>
+            <h2>{title}</h2>
+            {description && <p>{description}</p>}
+          </div>
+        </div>
+        <div className="actions" onClick={(e) => e.stopPropagation()}>
+          {action}
+          <button
+            type="button"
+            className="secondary"
+            style={{ padding: "4px 10px", fontSize: "0.78rem" }}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            {open ? "Hide" : "Show"}
+          </button>
+        </div>
+      </header>
+      {open && children}
+    </section>
+  );
 }
 
 export function Notice({ kind, children }: { kind: "error" | "success" | "info"; children: ReactNode }) {

@@ -354,6 +354,9 @@ def build_action_email(
             side_col = "#047857" if sz > 0 else "#b91c1c"
             entry_px = p.get("entry_price")
             mark_px = p.get("mark_price")
+            entry_ist = html.escape(str(p.get("entry_time_ist") or "—"))
+            entry_spot = p.get("entry_spot_usd")
+            exp_rem = html.escape(str(p.get("expiry_remaining") or "—"))
             upnl = p.get("unrealized_pnl_usd")
             upnl_val = float(upnl) if upnl is not None else 0.0
             upnl_col = "#10b981" if upnl_val > 0 else ("#ef4444" if upnl_val < 0 else "#64748b")
@@ -365,6 +368,9 @@ def build_action_email(
                   <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#0f172a;">{abs(sz):g}</td>
                   <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#475569;">{"$" + f"{float(entry_px):,.2f}" if entry_px else "—"}</td>
                   <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;color:#475569;">{"$" + f"{float(mark_px):,.2f}" if mark_px else "—"}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;">{entry_ist}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;">{"$" + f"{float(entry_spot):,.2f}" if entry_spot else "—"}</td>
+                  <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;">{exp_rem}</td>
                   <td style="padding:9px 12px;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:{upnl_col};text-align:right;">{_fmt_money(upnl_val, signed=True)}</td>
                 </tr>
                 """
@@ -382,6 +388,9 @@ def build_action_email(
                 <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Lots</th>
                 <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Entry</th>
                 <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Mark</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Executed (IST)</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Entry BTC</th>
+                <th align="left" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Expiry Left</th>
                 <th align="right" style="padding:8px 12px;font-size:11px;color:#64748b;text-transform:uppercase;border-bottom:1px solid #e2e8f0;">Unrealized P&amp;L</th>
               </tr>
               {"".join(pos_rows)}

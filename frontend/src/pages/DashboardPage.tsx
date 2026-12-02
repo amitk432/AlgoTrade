@@ -7,7 +7,7 @@ import {
   type DashboardAiInsights,
 } from "../api/dashboardApi";
 import { Icon } from "../components/ui/Icon";
-import { DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 function fmtUsd(val: number | null | undefined, signed = false, masked = false): string {
   if (masked) return "••••••";
@@ -463,11 +463,11 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
         </div>
       )}
 
-      <section className="panel">
-        <SectionHeading
-          title={`Saved Trade History in DB (${stats.total_saved_trades})`}
-          description="Automatically synced from Delta Exchange into PostgreSQL and passed to your AI Coach."
-        />
+      <CollapsiblePanel
+        title={`Saved Trade History in DB (${stats.total_saved_trades})`}
+        description="Automatically synced from Delta Exchange into PostgreSQL and passed to your AI Coach."
+        defaultOpen={false}
+      >
         {stats.recent_trades.length === 0 ? (
           <DataState
             title="No trades saved yet"
@@ -505,7 +505,7 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             </table>
           </div>
         )}
-      </section>
+      </CollapsiblePanel>
     </div>
   );
 }

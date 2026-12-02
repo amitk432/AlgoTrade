@@ -128,6 +128,16 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
         exp_date = _parse_symbol_expiry(symbol)
         expiry_utc = datetime.combine(exp_date, time(12, 0), UTC) if exp_date else None
         mins_left = int((expiry_utc - now_utc).total_seconds() // 60) if expiry_utc else None
+        if mins_left is None:
+            exp_rem = None
+        elif mins_left <= 0:
+            exp_rem = "Expired"
+        elif mins_left < 60:
+            exp_rem = f"{mins_left}m"
+        elif mins_left < 1440:
+            exp_rem = f"{mins_left // 60}h {mins_left % 60}m"
+        else:
+            exp_rem = f"{mins_left // 1440}d {(mins_left % 1440) // 60}h"
         enriched.append(
             {
                 "product_id": pos.get("product_id") or product.get("id") or ticker.get("product_id"),
@@ -147,6 +157,10 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
                 "settlement_asset": asset,
                 "expiry_date": exp_date.isoformat() if exp_date else None,
                 "minutes_to_expiry": mins_left,
+                "expiry_remaining": exp_rem,
+                "entry_time_utc": None,
+                "entry_time_ist": None,
+                "entry_spot_usd": None,
                 "greeks": {
                     "delta": round(_num(greeks.get("delta")) * size * contract_val, 6),
                     "gamma": round(_num(greeks.get("gamma")) * size * contract_val, 6),
@@ -460,6 +474,97 @@ def _snapshot_net_equity_usd(total_balance_usd: float, pos_list: list[dict], fal
     return round(total_balance_usd + option_mtm + futures_upnl, 2)
 
 
+_POS_ENTRY_META_CACHE: dict[tuple[str, str, float, float], dict] = {}
+
+
+async def _attach_position_entry_meta(db, account, positions: list[dict], client: DeltaClient | None = None) -> None:
+    """Populate entry_time_utc, entry_time_ist, and entry_spot_usd for open positions (cached)."""
+    if not positions:
+        return
+    ok = owner_key_for(account)
+    missing: list[dict] = []
+    for p in positions:
+        ckey = (ok, str(p.get("symbol") or ""), float(p.get("size") or 0), float(p.get("entry_price") or 0))
+        cached = _POS_ENTRY_META_CACHE.get(ckey)
+        if cached is not None:
+            p.update(cached)
+        else:
+            missing.append(p)
+    if not missing:
+        return
+
+    algo_by_sym: dict[str, tuple[datetime | None, float | None]] = {}
+    if db is not None:
+        try:
+            from app.models.algo_models import AlgoTradeCycle
+
+            cycles = (
+                await db.scalars(
+                    select(AlgoTradeCycle)
+                    .where(AlgoTradeCycle.owner_key == ok, AlgoTradeCycle.status == "open")
+                    .order_by(AlgoTradeCycle.entry_time_utc.desc())
+                )
+            ).all()
+            for c in cycles:
+                if c.call_symbol and c.call_symbol not in algo_by_sym:
+                    algo_by_sym[c.call_symbol] = (c.entry_time_utc, c.entry_spot_usd)
+                if c.put_symbol and c.put_symbol not in algo_by_sym:
+                    algo_by_sym[c.put_symbol] = (c.entry_time_utc, c.entry_spot_usd)
+        except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+            logger.debug("Algo cycle entry meta lookup skipped: %s", exc)
+
+    fills_by_sym: dict[str, datetime] = {}
+    if client is not None and any(p.get("symbol") not in algo_by_sym for p in missing):
+        try:
+            fills_raw = await client.all_recent_fills(max_pages=2)
+            for f in fills_raw:
+                prod = f.get("product") or {}
+                fsym = str(f.get("product_symbol") or prod.get("symbol") or "")
+                dt = _parse_iso_dt(f.get("created_at"))
+                if fsym and dt is not None and fsym not in fills_by_sym:
+                    fills_by_sym[fsym] = dt
+        except (HTTPException, ValueError, TypeError, KeyError, OSError) as exc:
+            logger.debug("Fills entry time lookup skipped: %s", exc)
+
+    for p in missing:
+        sym = str(p.get("symbol") or "")
+        entry_dt, entry_spot = algo_by_sym.get(sym, (None, None))
+        if entry_dt is None:
+            entry_dt = fills_by_sym.get(sym)
+        if entry_dt is not None and entry_spot is None and db is not None:
+            try:
+                dt_utc = entry_dt if entry_dt.tzinfo else entry_dt.replace(tzinfo=UTC)
+                snap = await db.scalar(
+                    select(ActiveTradeSnapshot)
+                    .where(
+                        ActiveTradeSnapshot.owner_key == ok,
+                        ActiveTradeSnapshot.sampled_at >= dt_utc - timedelta(minutes=2),
+                    )
+                    .order_by(ActiveTradeSnapshot.sampled_at.asc())
+                    .limit(1)
+                )
+                if snap is not None and snap.btc_spot_usd:
+                    entry_spot = round(float(snap.btc_spot_usd), 2)
+            except (ValueError, TypeError, KeyError, RuntimeError) as exc:
+                logger.debug("Snapshot entry spot lookup skipped: %s", exc)
+
+        entry_utc_iso: str | None = None
+        entry_ist_str: str | None = None
+        if entry_dt is not None:
+            dt_utc = entry_dt if entry_dt.tzinfo else entry_dt.replace(tzinfo=UTC)
+            entry_utc_iso = dt_utc.isoformat()
+            entry_ist_str = dt_utc.astimezone(IST).strftime("%d %b, %I:%M:%S %p IST")
+
+        meta = {
+            "entry_time_utc": entry_utc_iso,
+            "entry_time_ist": entry_ist_str,
+            "entry_spot_usd": round(float(entry_spot), 2) if entry_spot is not None else None,
+        }
+        p.update(meta)
+        ckey = (ok, sym, float(p.get("size") or 0), float(p.get("entry_price") or 0))
+        _POS_ENTRY_META_CACHE[ckey] = meta
+
+
 _LAST_SNAP_TS: dict[str, datetime] = {}
 _INTRADAY_CACHE: dict[tuple[str, str, str | None], tuple[float, dict]] = {}
 _INTRADAY_TTL_SEC = 30.0
@@ -497,6 +602,7 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
     )
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    await _attach_position_entry_meta(db, account, positions, client)
     total_bal = sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in balances_raw)
     total_upnl = sum(p["unrealized_pnl_usd"] for p in positions)
     net_delta = sum(_num((p.get("greeks") or {}).get("delta")) for p in positions)
@@ -736,6 +842,7 @@ async def portfolio_overview(account, db=None) -> dict:
     )
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    await _attach_position_entry_meta(db, account, positions, client)
 
     total_bal_usd = avail_usd = blocked_usd = 0.0
     balances = []
@@ -1141,6 +1248,7 @@ async def check_account_balance_protection(db, account) -> dict | None:
     tickers = await public_btc_option_tickers()
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    await _attach_position_entry_meta(db, account, positions, client)
     return await evaluate_balance_protection(db, account, positions, client)
 
 
@@ -1154,6 +1262,7 @@ async def active_trades(account, db=None) -> dict:
     )
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    await _attach_position_entry_meta(db, account, positions, client)
     protection_event = await evaluate_balance_protection(db, account, positions, client)
     if db is not None and positions:
         await capture_active_snapshot(db, account)

@@ -38,7 +38,7 @@ import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import type { AiModule } from "../api/aiApi";
-import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 import type { PortfolioTab, ReplaySeed } from "../navigation";
 import { downloadCsv } from "../utils/csv";
 
@@ -732,11 +732,11 @@ export default function PortfolioPage({
               </section>
             )}
 
-            <section className="panel">
-              <SectionHeading
-                title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
-                description="Daily opening/closing wallet balances reconciled with deposits, settlements, order P&L, and fees. Click any date to inspect that day's trades and 1-minute equity timeline."
-              />
+            <CollapsiblePanel
+              title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
+              description="Daily opening/closing wallet balances reconciled with deposits, settlements, order P&L, and fees. Click any date to inspect that day's trades and 1-minute equity timeline."
+              defaultOpen={false}
+            >
               {overview.data.daily_ledger.length === 0 ? (
                 <DataState title="No daily records yet" />
               ) : (
@@ -799,7 +799,7 @@ export default function PortfolioPage({
                   </table>
                 </div>
               )}
-            </section>
+            </CollapsiblePanel>
 
             <section className="panel">
               <SectionHeading
@@ -877,7 +877,9 @@ export default function PortfolioPage({
                         <th className="num">Mark</th>
                         <th className="num">Unrealized P&amp;L</th>
                         <th className="num">Margin</th>
-                        <th>Expiry</th>
+                        <th>Executed (IST)</th>
+                        <th className="num">Entry BTC</th>
+                        <th>Expiry Left</th>
                         <th>Greeks (Δ / Θ / ν)</th>
                         <th />
                       </tr>
@@ -898,7 +900,11 @@ export default function PortfolioPage({
                             {fmtAcct(pos.unrealized_pnl_usd, true)}
                           </td>
                           <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
-                          <td data-label="Expiry">{expiryCountdown(pos.minutes_to_expiry)}</td>
+                          <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist || "—"}</td>
+                          <td data-label="Entry BTC" className="num mono">
+                            {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                          </td>
+                          <td data-label="Expiry Left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
                           <td data-label="Greeks" className="mobile-span-2">
                             {pos.greeks
                               ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`

@@ -230,6 +230,47 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
           )}
         </section>
       </div>
+
+      {positions.length > 0 && (
+        <section className="panel">
+          <SectionHeading
+            title={`Active Positions & Entry Context (${positions.length})`}
+            description="Execution timestamp (IST), BTC spot at entry, and remaining time to contract expiry."
+          />
+          <div className="scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Contract</th>
+                  <th>Side</th>
+                  <th className="num">Lots</th>
+                  <th>Executed (IST)</th>
+                  <th className="num">Entry BTC</th>
+                  <th>Expiry Left</th>
+                  <th className="num">Unrealized P&amp;L</th>
+                </tr>
+              </thead>
+              <tbody>
+                {positions.map((pos) => (
+                  <tr key={pos.symbol}>
+                    <td><strong>{pos.symbol}</strong></td>
+                    <td><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
+                    <td className="num">{pos.abs_size}</td>
+                    <td className="mono">{pos.entry_time_ist || "—"}</td>
+                    <td className="num mono">
+                      {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                    </td>
+                    <td>{pos.expiry_remaining || (pos.minutes_to_expiry != null ? `${pos.minutes_to_expiry}m` : "—")}</td>
+                    <td className={`num ${pos.unrealized_pnl_usd >= 0 ? "pos" : "neg"}`}>
+                      {formatMoney(pos.unrealized_pnl_usd, "USD")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

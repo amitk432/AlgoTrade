@@ -25,7 +25,7 @@ import {
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
-import { DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 const WEEKDAYS = [
   { idx: 0, label: "Mon" },
@@ -76,17 +76,26 @@ function fmtUsd(val: number | null | undefined, signed = false) {
   }).format(val);
 }
 
-function fmtShortTime(iso: string) {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function fmtIstDateTime(iso?: string | null, withYear = true): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-IN", {
-    timeZone: "Asia/Kolkata",
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const ist = new Date(d.getTime() + 330 * 60_000);
+  const dd = String(ist.getUTCDate()).padStart(2, "0");
+  const mmm = MONTHS[ist.getUTCMonth()];
+  const yyyy = ist.getUTCFullYear();
+  const hh24 = ist.getUTCHours();
+  const ampm = hh24 >= 12 ? "PM" : "AM";
+  const hh12 = String(hh24 % 12 || 12).padStart(2, "0");
+  const mm = String(ist.getUTCMinutes()).padStart(2, "0");
+  const ss = String(ist.getUTCSeconds()).padStart(2, "0");
+  return withYear ? `${dd}-${mmm}-${yyyy}, ${hh12}:${mm}:${ss} ${ampm}` : `${dd}-${mmm}, ${hh12}:${mm} ${ampm}`;
+}
+
+function fmtShortTime(iso: string) {
+  return fmtIstDateTime(iso, false);
 }
 
 function zeroSplitOffset(values: number[]): number {
@@ -948,11 +957,11 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       )}
 
       {/* SAVED ALGO TRADE HISTORY */}
-      <section className="panel">
-        <SectionHeading
-          title={`Saved Algo Trade History (${cycles.length})`}
-          description="Persisted algo cycles in PostgreSQL showing capital performance and orders placed. Click View for full breakdown."
-        />
+      <CollapsiblePanel
+        title={`Saved Algo Trade History (${cycles.length})`}
+        description="Persisted algo cycles in PostgreSQL showing capital performance and orders placed. Click View for full breakdown."
+        defaultOpen={false}
+      >
         {cycles.length === 0 ? (
           <DataState title="No algo trade cycles recorded yet" detail="Entries and exits from your algos are saved here automatically." />
         ) : (
@@ -972,7 +981,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <tbody>
                 {cycles.map((c) => (
                   <tr key={c.id}>
-                    <td data-label="Entry (IST)">{c.entry_time_utc ? new Date(c.entry_time_utc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                    <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc)}</td>
                     <td data-label="Algo">
                       <strong>{c.algo_name}</strong>
                       <div className="hint" style={{ margin: 0 }}>{c.mode.toUpperCase()} · {c.leverage}x · {c.lots_per_leg} lots</div>
@@ -1002,13 +1011,13 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             </table>
           </div>
         )}
-      </section>
+      </CollapsiblePanel>
 
-      <section className="panel">
-        <SectionHeading
-          title={`Algo Execution Logs (${logs.length})`}
-          description="Chronological audit trail of sideways checks, entries, and trailing stop-loss triggers."
-        />
+      <CollapsiblePanel
+        title={`Algo Execution Logs (${logs.length})`}
+        description="Chronological audit trail of sideways checks, entries, and trailing stop-loss triggers."
+        defaultOpen={false}
+      >
         {logs.length === 0 ? (
           <DataState title="No execution logs yet" detail="Logs appear once an algo is activated or checked." />
         ) : (
@@ -1027,7 +1036,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <tbody>
                 {logs.map((l) => (
                   <tr key={l.id}>
-                    <td>{l.created_at ? new Date(l.created_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                    <td>{fmtIstDateTime(l.created_at)}</td>
                     <td><span className="pill">{l.event_type}</span></td>
                     <td>{l.mode.toUpperCase()}</td>
                     <td className="num">{l.btc_spot_usd != null ? `$${l.btc_spot_usd.toLocaleString()}` : "—"}</td>
@@ -1039,7 +1048,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             </table>
           </div>
         )}
-      </section>
+      </CollapsiblePanel>
 
       {/* POPUP 1: CLICKED ALGO STRATEGY DETAILS, P&L STATEMENT & EQUITY GRAPH */}
       {activeModalAlgo && (
@@ -1240,7 +1249,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         <td className="num">{o.size ?? "—"}</td>
                         <td className="num">{o.price != null ? fmtUsd(o.price) : "—"}</td>
                         <td><code>{String(o.order_id ?? "—")}</code></td>
-                        <td>{o.time_utc ? new Date(o.time_utc).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"}</td>
+                        <td>{fmtIstDateTime(o.time_utc)}</td>
                       </tr>
                     ))}
                   </tbody>
