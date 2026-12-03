@@ -1,6 +1,8 @@
 from json import dumps
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import desc, select
 
 from app.core.security import Account
@@ -275,6 +277,34 @@ async def toggle_algo(algo_id: int, account: Account, db: Database):
         )
     )
     await db.flush()
+    return serialize_algo(algo)
+
+
+class AlgoModePayload(BaseModel):
+    execution_mode: Literal["paper", "live"]
+
+
+@router.patch("/{algo_id}/mode")
+async def set_algo_mode(algo_id: int, payload: AlgoModePayload, account: Account, db: Database):
+    algo = await _get_owned_algo(db, account, algo_id)
+    if payload.execution_mode == "live" and algo.is_active and resolve_user_delta_credentials(account) is None:
+        raise HTTPException(
+            400,
+            "Add and verify your Delta Exchange India API key in Profile before switching an active algo to Live.",
+        )
+    if algo.execution_mode != payload.execution_mode:
+        algo.execution_mode = payload.execution_mode
+        algo.last_message = f"Switched execution mode to {payload.execution_mode.upper()}."
+        db.add(
+            AlgoExecutionLog(
+                algo_id=algo.id,
+                owner_key=algo.owner_key,
+                event_type="mode_changed",
+                mode=payload.execution_mode,
+                details=algo.last_message,
+            )
+        )
+        await db.flush()
     return serialize_algo(algo)
 
 

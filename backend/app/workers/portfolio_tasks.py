@@ -2,7 +2,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, or_, select, update
 
 from app.db.database import sessions
 from app.models.portfolio_models import ActiveTradeSnapshot
@@ -46,6 +46,7 @@ async def _track_all_accounts() -> int:
         await db.execute(
             delete(ActiveTradeSnapshot).where(ActiveTradeSnapshot.sampled_at < cutoff)
         )
+    await flush_pending_emails()
     return captured
 
 
@@ -83,30 +84,49 @@ async def _run_scheduled_account_digests() -> int:
     """Send periodic AI account digest emails for users whose configured interval has elapsed."""
     sent_count = 0
     now_utc = datetime.now(UTC)
-    async with sessions.begin() as db:
-        users = (
-            await db.scalars(
-                select(User).where(
+    async with sessions() as db:
+        candidates = (
+            await db.execute(
+                select(User.id, User.digest_interval_minutes, User.digest_last_sent_at).where(
                     User.smtp_enabled.is_(True),
                     User.smtp_host.is_not(None),
                     User.digest_email_enabled.is_(True),
                 )
             )
         ).all()
-        for u in users:
-            interval_mins = max(5, int(getattr(u, "digest_interval_minutes", 60) or 60))
-            last_sent = getattr(u, "digest_last_sent_at", None)
-            if last_sent is not None:
-                last_ts = last_sent if last_sent.tzinfo else last_sent.replace(tzinfo=UTC)
-                if (now_utc - last_ts) < timedelta(minutes=interval_mins):
-                    continue
-            u.digest_last_sent_at = now_utc
-            await db.flush()
+    for uid, raw_interval, last_sent in candidates:
+        interval_mins = max(5, int(raw_interval or 60))
+        if last_sent is not None:
+            last_ts = last_sent if last_sent.tzinfo else last_sent.replace(tzinfo=UTC)
+            if (now_utc - last_ts) < timedelta(minutes=interval_mins):
+                continue
+        cutoff = now_utc - timedelta(minutes=interval_mins)
+        async with sessions.begin() as claim_db:
+            claimed = (
+                await claim_db.execute(
+                    update(User)
+                    .where(
+                        User.id == uid,
+                        or_(
+                            User.digest_last_sent_at.is_(None),
+                            User.digest_last_sent_at <= cutoff,
+                        ),
+                    )
+                    .values(digest_last_sent_at=now_utc)
+                    .returning(User.id)
+                )
+            ).first()
+        if claimed is None:
+            continue
+        async with sessions.begin() as send_db:
+            user_obj = await send_db.scalar(select(User).where(User.id == uid))
+            if user_obj is None:
+                continue
             try:
-                if await send_account_digest_email(db, u):
+                if await send_account_digest_email(send_db, user_obj):
                     sent_count += 1
             except Exception:
-                logger.warning("Scheduled digest email failed for user_id=%s", u.id, exc_info=True)
+                logger.warning("Scheduled digest email failed for user_id=%s", uid, exc_info=True)
     return sent_count
 
 

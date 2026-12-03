@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 
 export interface SelectOption {
@@ -30,14 +31,56 @@ export function CustomSelect({
 }) {
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const selected = options.find((opt) => opt.value === value);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    function updatePosition() {
+      const el = triggerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const gap = 6;
+      const estHeight = Math.min(256, options.length * 40 + 12);
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < estHeight && rect.top > estHeight;
+      const minW = Math.max(rect.width, compact ? 112 : 168);
+      const style: CSSProperties = {
+        position: "fixed",
+        zIndex: 400,
+        minWidth: `${minW}px`,
+        top: openUp ? "auto" : `${rect.bottom + gap}px`,
+        bottom: openUp ? `${window.innerHeight - rect.top + gap}px` : "auto",
+      };
+      if (align === "right") {
+        style.right = `${Math.max(8, window.innerWidth - rect.right)}px`;
+        style.left = "auto";
+      } else {
+        style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - minW - 8))}px`;
+        style.right = "auto";
+      }
+      setMenuStyle(style);
+    }
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open, align, compact, options.length]);
 
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+        setOpen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -66,6 +109,7 @@ export function CustomSelect({
     <div ref={rootRef} className={`cselect${compact ? " cselect-compact" : ""}${open ? " is-open" : ""}`}>
       {name && <input type="hidden" name={name} value={value} />}
       <button
+        ref={triggerRef}
         type="button"
         className="cselect-trigger secondary"
         aria-haspopup="listbox"
@@ -93,8 +137,16 @@ export function CustomSelect({
         <span className="cselect-label">{selected?.label ?? placeholder}</span>
         <Icon name="chevronDown" width="15" height="15" className="cselect-chevron" />
       </button>
-      {open && (
-        <div className={`cselect-menu${align === "right" ? " is-right" : ""}`} id={listId} role="listbox" aria-label={ariaLabel}>
+      {open && menuStyle && createPortal(
+        <div
+          ref={menuRef}
+          className={`cselect-menu cselect-portal${align === "right" ? " is-right" : ""}`}
+          style={menuStyle}
+          id={listId}
+          role="listbox"
+          aria-label={ariaLabel}
+          onClick={(e) => e.stopPropagation()}
+        >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;
             return (
@@ -115,7 +167,8 @@ export function CustomSelect({
               </button>
             );
           })}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

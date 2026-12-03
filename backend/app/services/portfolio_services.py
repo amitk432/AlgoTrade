@@ -4,6 +4,7 @@ import time as time_mod
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from json import dumps, loads
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -1165,6 +1166,7 @@ async def evaluate_balance_protection(
         floor_notes: list[str] = []
         est_fees_val: float | None = None
         trail_active = False
+        trail_calc_summary: str | None = None
 
         def _resolve_tp_ref() -> float:
             tp_cfg = getattr(account, "default_take_profit", None)
@@ -1183,11 +1185,37 @@ async def evaluate_balance_protection(
                     return tp_val
             return max_loss
 
+        def _resolve_sl_ref() -> float:
+            if max_loss > 0:
+                return max_loss
+            sl_cfg = getattr(account, "default_stop_loss", None)
+            if isinstance(sl_cfg, dict) and sl_cfg.get("value") is not None:
+                sl_val = _num(sl_cfg.get("value"), 0.0)
+                sl_unit = str(sl_cfg.get("unit") or "percent")
+                if sl_unit == "percent" and sl_val > 0:
+                    credit_usd = sum(
+                        _num(p.get("entry_price")) * (_num(p.get("abs_size")) or abs(_num(p.get("size")))) * _num(p.get("contract_value"), 0.001)
+                        for p in positions
+                        if _num(p.get("size")) < 0
+                    )
+                    if credit_usd > 0:
+                        return credit_usd * (sl_val / 100.0)
+                elif sl_unit == "usd" and sl_val > 0:
+                    return sl_val
+            return 50.0
+
+        def _resolve_act_value(raw: float, unit: str) -> float:
+            if unit == "percent":
+                return round(_resolve_tp_ref() * (raw / 100.0), 4)
+            if unit == "percent_sl":
+                return round(_resolve_sl_ref() * (raw / 100.0), 4)
+            return raw
+
         if breakeven_enabled:
             est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
             be_raw = max(0.0, _num(getattr(account, "balance_protection_breakeven_activation_usd", "10"), 10.0))
             be_unit = getattr(account, "balance_protection_breakeven_unit", "usd") or "usd"
-            be_act = round(_resolve_tp_ref() * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+            be_act = _resolve_act_value(be_raw, be_unit)
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
             if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
                 be_floor = round(est_fees_val + be_buf, 4)
@@ -1197,17 +1225,37 @@ async def evaluate_balance_protection(
         if trailing_enabled:
             trail_act_raw = max(0.0, _num(getattr(account, "balance_protection_trail_activation_usd", "20"), 20.0))
             trail_act_unit = getattr(account, "balance_protection_trail_activate_unit", "usd") or "usd"
-            trail_act = round(_resolve_tp_ref() * (trail_act_raw / 100.0), 4) if trail_act_unit == "percent" else trail_act_raw
+            trail_act = _resolve_act_value(trail_act_raw, trail_act_unit)
 
             trail_off_raw = max(0.0, _num(getattr(account, "balance_protection_trail_offset_usd", "10"), 10.0))
             trail_off_unit = getattr(account, "balance_protection_trail_offset_unit", "usd") or "usd"
-            trail_offset = round(max(0.0, new_peak) * (trail_off_raw / 100.0), 4) if trail_off_unit == "percent" else trail_off_raw
+            if trail_off_unit == "percent":
+                trail_offset = round(max(0.0, new_peak) * (trail_off_raw / 100.0), 4)
+            elif trail_off_unit == "percent_sl":
+                trail_offset = round(_resolve_sl_ref() * (trail_off_raw / 100.0), 4)
+            else:
+                trail_offset = trail_off_raw
 
             if (prev_peak is not None and prev_peak >= trail_act) or total_upnl >= trail_act:
                 trail_active = True
                 trailing_floor = round(new_peak - trail_offset, 4)
                 candidate_floors.append(trailing_floor)
                 floor_notes.append(f"Trail peak +${new_peak:.2f} - ${trail_offset:.2f}")
+                act_desc = (
+                    f"{trail_act_raw:g}% of TP (+${trail_act:.2f})"
+                    if trail_act_unit == "percent"
+                    else f"{trail_act_raw:g}% of SL (+${trail_act:.2f})"
+                    if trail_act_unit == "percent_sl"
+                    else f"+${trail_act:.2f}"
+                )
+                off_desc = (
+                    f"{trail_off_raw:g}% of Peak (-${trail_offset:.2f})"
+                    if trail_off_unit == "percent"
+                    else f"{trail_off_raw:g}% of SL (-${trail_offset:.2f})"
+                    if trail_off_unit == "percent_sl"
+                    else f"-${trail_offset:.2f}"
+                )
+                trail_calc_summary = f"Peak +${new_peak:.2f} {off_desc} = +${trailing_floor:.2f} (Activated at {act_desc})"
 
         if candidate_floors:
             if prev_floor is not None:
@@ -1313,6 +1361,23 @@ async def evaluate_balance_protection(
             "trailing_sl": "TRAILING SL HIT",
         }
         spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
+        combined_entry_px = round(sum(_num(p.get("entry_price")) for p in positions), 2)
+        combined_mark_px = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+        hit_details: dict[str, Any] = {
+            "Trigger": trigger_kind,
+            "Closed Positions": f"{len(closed)}/{len(positions)}",
+            "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
+            "Current P&L at Hit": f"{'+' if total_upnl >= 0 else '-'}${abs(total_upnl):.2f}",
+            "Max Loss Limit": f"-${max_loss:.2f}",
+        }
+        if new_peak is not None:
+            hit_details["Peak P&L"] = f"{'+' if new_peak >= 0 else '-'}${abs(new_peak):.2f}"
+        if new_floor is not None:
+            hit_details["Locked Floor"] = f"{'+' if new_floor >= 0 else '-'}${abs(new_floor):.2f}"
+        if trigger_kind == "trailing_sl" and "trail_calc_summary" in locals() and trail_calc_summary:
+            hit_details["Trailing SL Calculation"] = trail_calc_summary
+        if combined_entry_px > 0:
+            hit_details["Price at Hit"] = f"Combined Entry ${combined_entry_px:,.2f} → Mark at Hit ${combined_mark_px:,.2f}"
         fire_action_email(
             account,
             event_type=event_map.get(trigger_kind, "BALANCE PROTECTION"),
@@ -1325,12 +1390,7 @@ async def evaluate_balance_protection(
             floor_pnl_usd=new_floor if trigger_kind in {"breakeven_sl", "trailing_sl"} else (-abs(max_loss) if hard_loss_enabled else None),
             spot_usd=spot_val,
             positions=positions,
-            details={
-                "Trigger": trigger_kind,
-                "Closed Positions": f"{len(closed)}/{len(positions)}",
-                "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
-                "Max Loss Limit": f"-${max_loss:.2f}",
-            },
+            details=hit_details,
         )
         return {
             "triggered": True,

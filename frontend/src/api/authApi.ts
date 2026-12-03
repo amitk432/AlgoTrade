@@ -23,13 +23,13 @@ export interface UserProfile {
   balance_protection_max_loss_usd?: string;
   balance_protection_breakeven_enabled?: boolean;
   balance_protection_breakeven_activation_usd?: string;
-  balance_protection_breakeven_unit?: "usd" | "percent";
+  balance_protection_breakeven_unit?: "usd" | "percent" | "percent_sl";
   balance_protection_breakeven_profit_usd?: string;
   balance_protection_trailing_enabled?: boolean;
   balance_protection_trail_activation_usd?: string;
-  balance_protection_trail_activate_unit?: "usd" | "percent";
+  balance_protection_trail_activate_unit?: "usd" | "percent" | "percent_sl";
   balance_protection_trail_offset_usd?: string;
-  balance_protection_trail_offset_unit?: "usd" | "percent";
+  balance_protection_trail_offset_unit?: "usd" | "percent" | "percent_sl";
   balance_protection_peak_pnl_usd?: number | null;
   balance_protection_locked_floor_usd?: number | null;
   balance_protection_last_triggered_at?: string | null;
@@ -133,7 +133,7 @@ export async function logoutSession() {
 
 export async function getGoogleAuthorizeUrl(redirectUri?: string, mode: "login" | "link" = "login") {
   return (
-    await api.get<{ url: string }>("/auth/google/url", {
+    await api.get<{ url: string; code_verifier?: string }>("/auth/google/url", {
       params: { redirect_uri: redirectUri, mode },
     })
   ).data;
@@ -149,4 +149,8 @@ export async function completeGoogleCallback(payload: {
 
 export async function supabaseCallback(access_token: string) {
   return (await api.post<AuthTokenResponse>("/auth/supabase/callback", { access_token })).data;
+}
+
+export async function supabasePkceCallback(payload: { code: string; code_verifier: string }) {
+  return (await api.post<AuthTokenResponse>("/auth/supabase/pkce", payload)).data;
 }

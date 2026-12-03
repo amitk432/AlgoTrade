@@ -20,13 +20,13 @@ export async function updateProfile(payload: {
   balance_protection_max_loss_usd?: string;
   balance_protection_breakeven_enabled?: boolean;
   balance_protection_breakeven_activation_usd?: string;
-  balance_protection_breakeven_unit?: "usd" | "percent";
+  balance_protection_breakeven_unit?: "usd" | "percent" | "percent_sl";
   balance_protection_breakeven_profit_usd?: string;
   balance_protection_trailing_enabled?: boolean;
   balance_protection_trail_activation_usd?: string;
-  balance_protection_trail_activate_unit?: "usd" | "percent";
+  balance_protection_trail_activate_unit?: "usd" | "percent" | "percent_sl";
   balance_protection_trail_offset_usd?: string;
-  balance_protection_trail_offset_unit?: "usd" | "percent";
+  balance_protection_trail_offset_unit?: "usd" | "percent" | "percent_sl";
 }): Promise<UserProfile> {
   return (await api.put<UserProfile>("/profile", payload)).data;
 }
@@ -72,6 +72,13 @@ export async function linkGoogleAccount(payload: {
 
 export async function linkSupabaseGoogle(access_token: string): Promise<UserProfile> {
   return (await api.post<UserProfile>("/profile/supabase/link", { access_token })).data;
+}
+
+export async function linkSupabasePkceGoogle(payload: {
+  code: string;
+  code_verifier: string;
+}): Promise<UserProfile> {
+  return (await api.post<UserProfile>("/profile/supabase/pkce-link", payload)).data;
 }
 
 export async function unlinkGoogleAccount(): Promise<UserProfile> {

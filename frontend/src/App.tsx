@@ -71,7 +71,10 @@ export default function App() {
   const isBacktestRoute = location.pathname === "/backtesting" || isAutomationRoute;
   const isPortfolioRoute = location.pathname.startsWith("/portfolio");
   const isProfileRoute = location.pathname === "/profile";
-  const isGoogleCallback = location.pathname === "/auth/google/callback";
+  const isGoogleCallback =
+    location.pathname === "/auth/google/callback" ||
+    new URLSearchParams(location.search).has("code") ||
+    /(?:^|[#&])(?:access_token|error)=/.test(location.hash);
   const activeMode: BacktestMode = isAutomationRoute ? "automation" : "manual";
 
   const portfolioTab =
@@ -289,8 +292,24 @@ export default function App() {
       detail: user?.balance_protection_enabled || user?.balance_protection_breakeven_enabled || user?.balance_protection_trailing_enabled
         ? [
             user?.balance_protection_enabled ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}` : null,
-            user?.balance_protection_breakeven_enabled ? `BE +$${user.balance_protection_breakeven_activation_usd || "10"}` : null,
-            user?.balance_protection_trailing_enabled ? `Trail +$${user.balance_protection_trail_activation_usd || "20"}` : null,
+            user?.balance_protection_breakeven_enabled
+              ? `BE ${
+                  user?.balance_protection_breakeven_unit === "percent"
+                    ? `${user.balance_protection_breakeven_activation_usd || "10"}% of TP`
+                    : user?.balance_protection_breakeven_unit === "percent_sl"
+                      ? `${user.balance_protection_breakeven_activation_usd || "10"}% of SL`
+                      : `+$${user.balance_protection_breakeven_activation_usd || "10"}`
+                }`
+              : null,
+            user?.balance_protection_trailing_enabled
+              ? `Trail ${
+                  user?.balance_protection_trail_activate_unit === "percent"
+                    ? `${user.balance_protection_trail_activation_usd || "20"}% of TP`
+                    : user?.balance_protection_trail_activate_unit === "percent_sl"
+                      ? `${user.balance_protection_trail_activation_usd || "20"}% of SL`
+                      : `+$${user.balance_protection_trail_activation_usd || "20"}`
+                }`
+              : null,
           ]
             .filter(Boolean)
             .join(" · ")

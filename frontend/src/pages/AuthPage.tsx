@@ -10,11 +10,12 @@ import {
   resetPassword,
   signupWithEmail,
   supabaseCallback,
+  supabasePkceCallback,
   verifyEmailOtp,
   type AuthProviders,
 } from "../api/authApi";
 import { saveAuthToken } from "../api/axios";
-import { linkGoogleAccount, linkSupabaseGoogle } from "../api/profileApi";
+import { linkGoogleAccount, linkSupabaseGoogle, linkSupabasePkceGoogle } from "../api/profileApi";
 import { Icon } from "../components/ui/Icon";
 import { Notice, requestError } from "../components/ui/Workspace";
 
@@ -33,6 +34,9 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
     const state = params.get("state");
     const oauthError = params.get("error") || hashParams.get("error");
     const oauthErrDesc = params.get("error_description") || hashParams.get("error_description");
+    if (location.search || location.hash) {
+      window.history.replaceState(null, "", location.pathname || "/");
+    }
     if (oauthError) {
       setError(`Google sign-in declined: ${oauthErrDesc || oauthError}`);
       return;
@@ -41,6 +45,7 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
     if (supaToken) {
       const mode = params.get("mode") || sessionStorage.getItem("google_oauth_mode") || "login";
       sessionStorage.removeItem("google_oauth_mode");
+      sessionStorage.removeItem("supa_pkce_verifier");
       if (mode === "link") {
         linkSupabaseGoogle(supaToken)
           .then(() => {
@@ -50,6 +55,34 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
           .catch((err) => setError(requestError(err, "Could not link Google account via Supabase.")));
       } else {
         supabaseCallback(supaToken)
+          .then((res) => {
+            saveAuthToken(res.access_token, true);
+            onAuthenticated();
+            navigate("/", { replace: true });
+          })
+          .catch((err) => setError(requestError(err, "Could not complete Supabase Google sign-in.")));
+      }
+      return;
+    }
+
+    if (code && !state) {
+      const mode = params.get("mode") || sessionStorage.getItem("google_oauth_mode") || "login";
+      const codeVerifier = sessionStorage.getItem("supa_pkce_verifier") || "";
+      sessionStorage.removeItem("google_oauth_mode");
+      sessionStorage.removeItem("supa_pkce_verifier");
+      if (!codeVerifier) {
+        setError("Missing PKCE verification state. Please return to sign in and try again.");
+        return;
+      }
+      if (mode === "link") {
+        linkSupabasePkceGoogle({ code, code_verifier: codeVerifier })
+          .then(() => {
+            onAuthenticated();
+            navigate("/portfolio", { replace: true });
+          })
+          .catch((err) => setError(requestError(err, "Could not link Google account via Supabase.")));
+      } else {
+        supabasePkceCallback({ code, code_verifier: codeVerifier })
           .then((res) => {
             saveAuthToken(res.access_token, true);
             onAuthenticated();
@@ -230,10 +263,16 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
     setError("");
     try {
       sessionStorage.setItem("google_oauth_mode", "login");
-      const { url } = await getGoogleAuthorizeUrl(`${window.location.origin}/auth/google/callback`, "login");
+      const { url, code_verifier } = await getGoogleAuthorizeUrl(`${window.location.origin}/auth/google/callback`, "login");
+      if (code_verifier) {
+        sessionStorage.setItem("supa_pkce_verifier", code_verifier);
+      } else {
+        sessionStorage.removeItem("supa_pkce_verifier");
+      }
       window.location.assign(url);
     } catch (err) {
       sessionStorage.removeItem("google_oauth_mode");
+      sessionStorage.removeItem("supa_pkce_verifier");
       setError(requestError(err, "Google OAuth is not configured yet. Enable Google provider in Supabase Dashboard."));
       setBusy(false);
     }

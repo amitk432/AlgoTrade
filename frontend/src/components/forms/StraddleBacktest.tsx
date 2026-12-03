@@ -470,13 +470,13 @@ export default function StraddleBacktest({
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
-  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("usd");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
   const [breakevenBufferUsd, setBreakevenBufferUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailingActivationUsd, setTrailingActivationUsd] = useState("20");
-  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("usd");
+  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
   const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("10");
-  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("usd");
+  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
 
   const usesPercent = stopLoss.unit === "percent" || takeProfit.unit === "percent";
   const entrySelection = {
@@ -884,18 +884,21 @@ export default function StraddleBacktest({
               {breakevenEnabled && (
                 <div className="replay-pair">
                   <label>
-                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
-                    <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : breakevenUnit === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
                       <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
-                      <select
-                        aria-label="Breakeven activation unit"
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Breakeven activation unit"
                         value={breakevenUnit}
-                        onChange={(e) => setBreakevenUnit(e.target.value as "usd" | "percent")}
-                        style={{ width: "auto", minWidth: "6.5rem" }}
-                      >
-                        <option value="usd">USD ($)</option>
-                        <option value="percent">% of TP</option>
-                      </select>
+                        onChange={(v) => setBreakevenUnit(v as "usd" | "percent" | "percent_sl")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of TP" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
                     </div>
                   </label>
                   <label>
@@ -919,33 +922,39 @@ export default function StraddleBacktest({
               {trailingEnabled && (
                 <div className="replay-pair">
                   <label>
-                    Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
-                    <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : trailingActivationUnit === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
                       <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
-                      <select
-                        aria-label="Trailing activation unit"
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Trailing activation unit"
                         value={trailingActivationUnit}
-                        onChange={(e) => setTrailingActivationUnit(e.target.value as "usd" | "percent")}
-                        style={{ width: "auto", minWidth: "6.5rem" }}
-                      >
-                        <option value="usd">USD ($)</option>
-                        <option value="percent">% of TP</option>
-                      </select>
+                        onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent" | "percent_sl")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of TP" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
                     </div>
                   </label>
                   <label>
-                    Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                    <div style={{ display: "flex", gap: "var(--s2)" }}>
+                    Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : trailingOffsetUnit === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
                       <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
-                      <select
-                        aria-label="Trailing offset unit"
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Trailing offset unit"
                         value={trailingOffsetUnit}
-                        onChange={(e) => setTrailingOffsetUnit(e.target.value as "usd" | "percent")}
-                        style={{ width: "auto", minWidth: "6.5rem" }}
-                      >
-                        <option value="usd">USD ($)</option>
-                        <option value="percent">% of Peak</option>
-                      </select>
+                        onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent" | "percent_sl")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of Peak" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
                     </div>
                   </label>
                 </div>

@@ -1,4 +1,7 @@
-from app.services.algo_engine import evaluate_trailing_stop_loss
+from json import dumps
+from types import SimpleNamespace
+
+from app.services.algo_engine import _build_paper_positions, evaluate_trailing_stop_loss
 
 
 def test_trailing_sl_tracks_peak_and_triggers_on_pullback():
@@ -66,3 +69,26 @@ def test_hard_sl_and_take_profit_triggers():
         current_pnl_usd=60.0,
     )
     assert tp["action"] == "close_tp"
+
+
+def test_build_paper_positions_calculates_live_mtm_pnl():
+    cycle = SimpleNamespace(
+        call_symbol="C-BTC-60000-041226",
+        put_symbol="P-BTC-60000-041226",
+        lots_per_leg=100,
+        entry_combined_premium_usd=1000.0,
+        orders_json=dumps([
+            {"action": "ENTRY", "leg": "CALL", "symbol": "C-BTC-60000-041226", "size": 100, "price": 520.0},
+            {"action": "ENTRY", "leg": "PUT", "symbol": "P-BTC-60000-041226", "size": 100, "price": 480.0},
+        ]),
+    )
+    tickers = {
+        "C-BTC-60000-041226": {"symbol": "C-BTC-60000-041226", "product_id": 1, "mark_price": 400.0, "contract_value": "0.001", "contract_type": "call_options"},
+        "P-BTC-60000-041226": {"symbol": "P-BTC-60000-041226", "product_id": 2, "mark_price": 450.0, "contract_value": "0.001", "contract_type": "put_options"},
+    }
+    positions, expired = _build_paper_positions(cycle, tickers)
+    assert len(positions) == 2
+    assert expired is False
+    total_pnl = round(sum(p["unrealized_pnl_usd"] for p in positions), 2)
+    # Short 100 lots * 0.001 = 0.1 BTC per leg: CE +$12.00 + PE +$3.00 = +$15.00
+    assert total_pnl == 15.0

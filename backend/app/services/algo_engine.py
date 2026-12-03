@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from json import dumps, loads
 from typing import Any
 
@@ -295,6 +295,44 @@ async def _recent_spot_move_pct(db, owner_key: str, live_spot: float | None) -> 
     return round(((max(valid) - min(valid)) / avg) * 100.0, 3) if avg > 0 else 0.0
 
 
+def _build_paper_positions(cycle: AlgoTradeCycle, ticker_by_symbol: dict[str, dict]) -> tuple[list[dict], bool]:
+    """Reconstruct simulated short option legs for an open paper cycle using live option tickers."""
+    try:
+        orders = loads(cycle.orders_json or "[]")
+    except ValueError:
+        orders = []
+    entry_legs = [o for o in orders if str(o.get("action") or "").upper() == "ENTRY" and o.get("symbol")]
+    if not entry_legs:
+        half_prem = round((cycle.entry_combined_premium_usd or 0.0) / 2.0, 2)
+        entry_legs = [
+            {"symbol": cycle.call_symbol, "size": cycle.lots_per_leg, "price": half_prem},
+            {"symbol": cycle.put_symbol, "size": cycle.lots_per_leg, "price": half_prem},
+        ]
+    raw_positions = []
+    any_missing_ticker = False
+    for leg in entry_legs:
+        sym = str(leg.get("symbol") or "")
+        if not sym:
+            continue
+        t = ticker_by_symbol.get(sym)
+        if t is None:
+            any_missing_ticker = True
+        entry_px = _num(leg.get("price"))
+        raw_positions.append(
+            {
+                "product_id": (t or {}).get("product_id"),
+                "product_symbol": sym,
+                "size": -abs(int(leg.get("size") or cycle.lots_per_leg or 100)),
+                "entry_price": entry_px,
+                "mark_price": _num((t or {}).get("mark_price") or entry_px),
+                "contract_value": _num((t or {}).get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
+            }
+        )
+    enriched = _enrich_positions(raw_positions, ticker_by_symbol)
+    all_expired = bool(enriched) and all(p.get("expiry_remaining") == "Expired" for p in enriched)
+    return enriched, (any_missing_ticker or all_expired)
+
+
 def _minutes_of_day(hhmm: str) -> int:
     hh, mm = map(int, hhmm.split(":"))
     return hh * 60 + mm
@@ -326,7 +364,7 @@ async def evaluate_algo_cycle(
     )
     open_cycle = await db.scalar(
         select(AlgoTradeCycle)
-        .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status == "open")
+        .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status.in_(("open", "paper")))
         .order_by(desc(AlgoTradeCycle.entry_time_utc))
         .limit(1)
     )
@@ -336,19 +374,24 @@ async def evaluate_algo_cycle(
         await db.flush()
         return {"status": "waiting_window", "message": algo.last_message}
 
-    creds = resolve_user_delta_credentials(account)
+    active_mode = open_cycle.mode if open_cycle is not None else algo.execution_mode
+    creds = resolve_user_delta_credentials(account) if active_mode == "live" else None
     client = DeltaClient(*creds) if creds is not None else None
 
     tickers = await public_btc_option_tickers()
+    ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
     if spot is None:
         spot = await public_btc_spot()
 
     positions: list[dict] = []
-    if client is not None:
+    paper_expired = False
+    if active_mode == "paper":
+        if open_cycle is not None:
+            positions, paper_expired = _build_paper_positions(open_cycle, ticker_by_symbol)
+    elif client is not None:
         try:
             positions_raw = await client.margined_positions()
-            ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
             positions = _enrich_positions(positions_raw, ticker_by_symbol)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
             prev_status = algo.last_status
@@ -361,7 +404,7 @@ async def evaluate_algo_cycle(
                     event_type="ALGO ERROR",
                     title=f"{algo.name} · Exchange Check Error",
                     subtitle=algo.last_message,
-                    mode=algo.execution_mode.upper(),
+                    mode=active_mode.upper(),
                     spot_usd=spot,
                     details={"Algo": algo.name, "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST"},
                 )
@@ -375,14 +418,32 @@ async def evaluate_algo_cycle(
         prev_floor = algo.trailing_floor_pnl_usd
         be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
         be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
-        be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+        be_act_usd = (
+            round(hard_tp_usd * (be_raw / 100.0), 4)
+            if be_unit == "percent"
+            else round(hard_sl_usd * (be_raw / 100.0), 4)
+            if be_unit == "percent_sl"
+            else be_raw
+        )
         tr_act_raw = float(algo.trailing_sl_activate_usd or 0.0)
         tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
-        tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
+        tr_act_usd = (
+            round(hard_tp_usd * (tr_act_raw / 100.0), 4)
+            if tr_act_unit == "percent"
+            else round(hard_sl_usd * (tr_act_raw / 100.0), 4)
+            if tr_act_unit == "percent_sl"
+            else tr_act_raw
+        )
         tr_off_raw = float(algo.trailing_sl_offset_usd or 0.0)
         tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
         peak_for_off = max(float(algo.trailing_peak_pnl_usd) if algo.trailing_peak_pnl_usd is not None else total_upnl, total_upnl)
-        tr_off_usd = round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4) if tr_off_unit == "percent" else tr_off_raw
+        tr_off_usd = (
+            round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4)
+            if tr_off_unit == "percent"
+            else round(hard_sl_usd * (abs(tr_off_raw) / 100.0), 4)
+            if tr_off_unit == "percent_sl"
+            else tr_off_raw
+        )
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=tr_act_usd,
@@ -399,40 +460,65 @@ async def evaluate_algo_cycle(
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]
 
-        now_mins = now_ist.hour * 60 + now_ist.minute
         exit_mins = _minutes_of_day(algo.exit_time_ist)
         entry_mins = _minutes_of_day(algo.entry_time_ist)
-        past_exit = (
-            (now_mins >= exit_mins and now_mins <= exit_mins + 5)
-            if (not algo.exit_next_day or algo.last_entered_date_ist != today_ist_str)
-            else False
-        )
-        # If same-day window, allow exit once now_mins >= exit_mins > entry_mins
-        if not algo.exit_next_day and exit_mins > entry_mins and now_mins >= exit_mins:
-            past_exit = True
+        if open_cycle is not None and open_cycle.entry_time_utc is not None:
+            entry_dt = open_cycle.entry_time_utc
+            entry_ist = (entry_dt if entry_dt.tzinfo else entry_dt.replace(tzinfo=UTC)).astimezone(IST)
+            exit_date = entry_ist.date() + timedelta(days=1 if (algo.exit_next_day or exit_mins <= entry_mins) else 0)
+            scheduled_exit_ist = datetime.combine(exit_date, time(exit_mins // 60, exit_mins % 60), IST)
+            past_exit = now_ist >= scheduled_exit_ist
+        else:
+            past_exit = (
+                (now_mins >= exit_mins and now_mins <= exit_mins + 5)
+                if (not algo.exit_next_day or algo.last_entered_date_ist != today_ist_str)
+                else False
+            )
+            if not algo.exit_next_day and exit_mins > entry_mins and now_mins >= exit_mins:
+                past_exit = True
 
         action = decision["action"]
-        if action == "hold" and past_exit:
+        if action == "hold" and (past_exit or paper_expired):
             action = "close_time"
-            decision["reason"] = f"Scheduled exit window {algo.exit_time_ist} IST reached at P&L ${total_upnl:.2f}"
+            if paper_expired:
+                decision["reason"] = f"Option contract expired/settled for paper cycle at P&L ${total_upnl:.2f}"
+            else:
+                decision["reason"] = f"Scheduled exit window {algo.exit_time_ist} IST reached at P&L ${total_upnl:.2f}"
 
-        if action != "hold" and algo.execution_mode == "live" and client is not None:
-            closed = await close_all_active_positions(client, positions)
+        if action != "hold" and (active_mode == "paper" or (active_mode == "live" and client is not None)):
             end_bal: float | None = None
-            try:
-                bals = await client.wallet_balances()
-                end_bal = round(
-                    sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in bals),
-                    2,
+            if active_mode == "live" and client is not None:
+                closed = await close_all_active_positions(client, positions)
+                try:
+                    bals = await client.wallet_balances()
+                    end_bal = round(
+                        sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in bals),
+                        2,
+                    )
+                except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+                    logger.debug("Could not fetch ending balance after algo exit: %s", exc)
+            else:
+                closed = [
+                    {
+                        "symbol": p.get("symbol"),
+                        "order": {
+                            "id": f"PAPER-EXIT-{idx + 1}",
+                            "side": "buy" if _num(p.get("size")) < 0 else "sell",
+                            "size": abs(int(_num(p.get("size")))),
+                            "price": round(_num(p.get("mark_price")), 2),
+                            "state": "closed",
+                        },
+                    }
+                    for idx, p in enumerate(positions)
+                ]
+            if open_cycle is None:
+                open_cycle = await db.scalar(
+                    select(AlgoTradeCycle)
+                    .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status.in_(("open", "paper")))
+                    .order_by(desc(AlgoTradeCycle.entry_time_utc))
+                    .limit(1)
                 )
-            except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
-                logger.debug("Could not fetch ending balance after algo exit: %s", exc)
-            open_cycle = await db.scalar(
-                select(AlgoTradeCycle)
-                .where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status == "open")
-                .order_by(desc(AlgoTradeCycle.entry_time_utc))
-                .limit(1)
-            )
+            net_pnl_val = round(total_upnl - est_fees_usd, 2) if active_mode == "paper" else round(total_upnl, 2)
             if open_cycle is not None:
                 try:
                     existing_orders = loads(open_cycle.orders_json or "[]")
@@ -447,6 +533,7 @@ async def evaluate_algo_cycle(
                             "order_id": ord_obj.get("id"),
                             "side": ord_obj.get("side"),
                             "size": ord_obj.get("size"),
+                            "price": ord_obj.get("price"),
                             "status": ord_obj.get("state") or "closed",
                             "time_utc": now_utc.isoformat(),
                         }
@@ -454,22 +541,27 @@ async def evaluate_algo_cycle(
                 open_cycle.status = "closed"
                 open_cycle.exit_time_utc = now_utc
                 open_cycle.exit_spot_usd = round(spot, 2) if spot else None
+                open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("mark_price")) for p in positions), 2)
                 open_cycle.gross_pnl_usd = round(total_upnl, 2)
-                open_cycle.net_pnl_usd = round(total_upnl, 2)
+                open_cycle.fees_usd = round(est_fees_usd, 2)
+                open_cycle.net_pnl_usd = net_pnl_val
                 open_cycle.peak_pnl_usd = decision["peak_pnl_usd"]
                 open_cycle.close_reason = decision["reason"][:256]
                 open_cycle.orders_json = dumps(existing_orders, default=str)
                 start_cap = open_cycle.starting_capital_usd
+                if active_mode == "paper" and start_cap is None:
+                    start_cap = 100.0
+                    open_cycle.starting_capital_usd = start_cap
                 open_cycle.ending_capital_usd = end_bal if end_bal is not None else (
-                    round(start_cap + total_upnl, 2) if start_cap is not None else None
+                    round(start_cap + net_pnl_val, 2) if start_cap is not None else None
                 )
                 if start_cap and start_cap > 0:
-                    open_cycle.capital_return_pct = round((total_upnl / start_cap) * 100.0, 2)
+                    open_cycle.capital_return_pct = round((net_pnl_val / start_cap) * 100.0, 2)
             algo.trailing_peak_pnl_usd = None
             algo.trailing_floor_pnl_usd = None
-            algo.total_pnl_usd = round(algo.total_pnl_usd + total_upnl, 2)
+            algo.total_pnl_usd = round(algo.total_pnl_usd + net_pnl_val, 2)
             algo.last_status = action
-            algo.last_message = f"{decision['reason']} — closed {len(closed)}/{len(positions)} positions."
+            algo.last_message = f"[{active_mode.upper()}] {decision['reason']} — closed {len(closed)}/{len(positions)} positions."
             await _add_log(
                 db,
                 algo,
@@ -485,24 +577,54 @@ async def evaluate_algo_cycle(
                 "close_trailing_sl": "TRAILING SL HIT",
                 "close_time": "SCHEDULED EXIT",
             }
+            combined_entry_px = round(sum(_num(p.get("entry_price")) for p in positions), 2)
+            combined_mark_px = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+            exit_details = {
+                "Algo": algo.name,
+                "Closed Positions": f"{len(closed)}/{len(positions)}",
+                "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
+                "Current P&L at Hit": f"{'+' if total_upnl >= 0 else '-'}${abs(total_upnl):.2f}",
+                "Reason": decision["reason"],
+            }
+            if decision["peak_pnl_usd"] is not None:
+                pk = float(decision["peak_pnl_usd"])
+                exit_details["Peak P&L"] = f"{'+' if pk >= 0 else '-'}${abs(pk):.2f}"
+            if decision["floor_pnl_usd"] is not None:
+                fl = float(decision["floor_pnl_usd"])
+                exit_details["Locked Floor"] = f"{'+' if fl >= 0 else '-'}${abs(fl):.2f}"
+            if action == "close_trailing_sl" and decision["peak_pnl_usd"] is not None:
+                act_desc = (
+                    f"{tr_act_raw:g}% of TP (+${tr_act_usd:.2f})"
+                    if tr_act_unit == "percent"
+                    else f"{tr_act_raw:g}% of SL (+${tr_act_usd:.2f})"
+                    if tr_act_unit == "percent_sl"
+                    else f"+${tr_act_usd:.2f}"
+                )
+                off_desc = (
+                    f"{tr_off_raw:g}% of Peak (-${tr_off_usd:.2f})"
+                    if tr_off_unit == "percent"
+                    else f"{tr_off_raw:g}% of SL (-${tr_off_usd:.2f})"
+                    if tr_off_unit == "percent_sl"
+                    else f"-${tr_off_usd:.2f}"
+                )
+                pk = float(decision["peak_pnl_usd"])
+                fl = float(decision["floor_pnl_usd"] or 0.0)
+                exit_details["Trailing SL Calculation"] = f"Peak +${pk:.2f} {off_desc} = +${fl:.2f} (Activated at {act_desc})"
+            if combined_entry_px > 0:
+                exit_details["Price at Hit"] = f"Combined Entry ${combined_entry_px:,.2f} → Mark at Hit ${combined_mark_px:,.2f}"
             fire_action_email(
                 account,
                 event_type=exit_event_map.get(action, "POSITION CLOSED"),
                 title=f"{algo.name} · {exit_event_map.get(action, action).title()}",
                 subtitle=algo.last_message,
-                mode=algo.execution_mode.upper(),
+                mode=active_mode.upper(),
                 pnl_usd=total_upnl,
                 fees_usd=est_fees_usd,
                 peak_pnl_usd=decision["peak_pnl_usd"],
                 floor_pnl_usd=decision["floor_pnl_usd"],
                 spot_usd=spot,
                 positions=positions,
-                details={
-                    "Algo": algo.name,
-                    "Closed Positions": f"{len(closed)}/{len(positions)}",
-                    "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
-                    "Reason": decision["reason"],
-                },
+                details=exit_details,
             )
             return {"status": action, "message": algo.last_message}
 
@@ -512,7 +634,7 @@ async def evaluate_algo_cycle(
                 event_type="TRAILING SL ACTIVE" if algo.trailing_sl_enabled else "BREAKEVEN LOCKED",
                 title=f"{algo.name} · Profit Floor Locked",
                 subtitle=f"Open P&L reached +${total_upnl:.2f}, locking protective floor at +${decision['floor_pnl_usd']:.2f}.",
-                mode=algo.execution_mode.upper(),
+                mode=active_mode.upper(),
                 pnl_usd=total_upnl,
                 fees_usd=est_fees_usd,
                 peak_pnl_usd=decision["peak_pnl_usd"],
@@ -526,9 +648,23 @@ async def evaluate_algo_cycle(
                 },
             )
 
+        if open_cycle is not None:
+            mtm_net = round(total_upnl - est_fees_usd, 2) if active_mode == "paper" else round(total_upnl, 2)
+            open_cycle.gross_pnl_usd = round(total_upnl, 2)
+            open_cycle.fees_usd = round(est_fees_usd, 2)
+            open_cycle.net_pnl_usd = mtm_net
+            open_cycle.peak_pnl_usd = decision["peak_pnl_usd"]
+            open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+            if active_mode == "paper":
+                if open_cycle.starting_capital_usd is None:
+                    open_cycle.starting_capital_usd = 100.0
+                open_cycle.ending_capital_usd = round(open_cycle.starting_capital_usd + mtm_net, 2)
+                if open_cycle.starting_capital_usd > 0:
+                    open_cycle.capital_return_pct = round((mtm_net / open_cycle.starting_capital_usd) * 100.0, 2)
+
         algo.last_status = "monitoring"
         algo.last_message = (
-            f"Open P&L ${total_upnl:.2f} · Peak ${decision['peak_pnl_usd']:.2f}"
+            f"[{active_mode.upper()}] Open P&L ${total_upnl:.2f} · Peak ${decision['peak_pnl_usd']:.2f}"
             + (f" · Trail Floor ${decision['floor_pnl_usd']:.2f}" if decision["floor_pnl_usd"] is not None else "")
         )
         await db.flush()
@@ -635,6 +771,8 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "time_utc": now_utc.isoformat()},
         ]
     else:
+        default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
+        start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         entry_orders = [
             {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
@@ -646,12 +784,14 @@ async def evaluate_algo_cycle(
             algo_name=algo.name,
             owner_key=algo.owner_key,
             mode=algo.execution_mode,
-            status="open" if algo.execution_mode == "live" else "paper",
+            status="open",
             leverage=getattr(algo, "leverage", 100),
             margin_mode=getattr(algo, "margin_mode", "portfolio"),
             entry_time_utc=now_utc,
             entry_spot_usd=round(spot, 2) if spot else None,
             starting_capital_usd=start_capital,
+            ending_capital_usd=start_capital if algo.execution_mode == "paper" else None,
+            capital_return_pct=0.0 if algo.execution_mode == "paper" else None,
             call_symbol=call_t["symbol"],
             put_symbol=put_t["symbol"],
             lots_per_leg=algo.lots_per_leg,

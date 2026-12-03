@@ -24,12 +24,12 @@ export interface AlgoStrategy {
   combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
-  trailing_activate_unit?: "usd" | "percent";
+  trailing_activate_unit?: "usd" | "percent" | "percent_sl";
   trailing_sl_offset_usd: number;
-  trailing_offset_unit?: "usd" | "percent";
+  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
-  breakeven_unit?: "usd" | "percent";
+  breakeven_unit?: "usd" | "percent" | "percent_sl";
   breakeven_buffer_usd: number;
   trailing_peak_pnl_usd: number | null;
   trailing_floor_pnl_usd: number | null;
@@ -153,12 +153,12 @@ export interface AlgoPayload {
   combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
-  trailing_activate_unit?: "usd" | "percent";
+  trailing_activate_unit?: "usd" | "percent" | "percent_sl";
   trailing_sl_offset_usd: number;
-  trailing_offset_unit?: "usd" | "percent";
+  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
-  breakeven_unit?: "usd" | "percent";
+  breakeven_unit?: "usd" | "percent" | "percent_sl";
   breakeven_buffer_usd: number;
 }
 
@@ -190,6 +190,10 @@ export async function updateAlgo(id: number, payload: AlgoPayload): Promise<Algo
 
 export async function toggleAlgo(id: number): Promise<AlgoStrategy> {
   return (await api.post<AlgoStrategy>(`/algos/${id}/toggle`)).data;
+}
+
+export async function setAlgoMode(id: number, execution_mode: "paper" | "live"): Promise<AlgoStrategy> {
+  return (await api.patch<AlgoStrategy>(`/algos/${id}/mode`, { execution_mode })).data;
 }
 
 export async function evaluateAlgoNow(id: number): Promise<{ algo: AlgoStrategy; evaluation: { status: string; message: string } }> {

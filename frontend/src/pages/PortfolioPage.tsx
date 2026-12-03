@@ -444,7 +444,7 @@ export default function PortfolioPage({
   };
   const activeStats = intradaySymbol
     ? intraday.data?.trade_stats
-    : (intraday.data?.equity_stats ?? intraday.data?.portfolio_stats);
+    : (intraday.data?.portfolio_stats ?? intraday.data?.equity_stats);
   const activeIntradayOffset = zeroSplitOffset(activeSeriesRaw.map((p) => pointValue(p)));
   const activeTradeSpans = useMemo(() => {
     if (intradaySymbol) return [] as { start: number; end: number; startIdx: number; endIdx: number }[];

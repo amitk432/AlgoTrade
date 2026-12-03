@@ -16,6 +16,7 @@ import {
   emergencyStopAlgos,
   evaluateAlgoNow,
   listAlgos,
+  setAlgoMode,
   toggleAlgo,
   updateAlgo,
   type AlgoPayload,
@@ -208,6 +209,19 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
     onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not toggle algo.") }),
   });
 
+  const modeMut = useMutation({
+    mutationFn: ({ id, execution_mode }: { id: number; execution_mode: "paper" | "live" }) =>
+      setAlgoMode(id, execution_mode),
+    onSuccess: (updated) => {
+      setNotice({
+        kind: "success",
+        text: `"${updated.name}" execution mode set to ${updated.execution_mode === "live" ? "Live" : "Paper"}.`,
+      });
+      invalidate();
+    },
+    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not change execution mode.") }),
+  });
+
   const evalMut = useMutation({
     mutationFn: (id: number) => evaluateAlgoNow(id),
     onSuccess: (res) => {
@@ -282,6 +296,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
     defaultSort: { key: "net_pnl", dir: "desc" },
     accessors: {
       name: (a) => a.name,
+      execution_mode: (a) => a.execution_mode,
       status: (a) => (a.is_active ? 1 : 0),
       window: (a) => a.entry_time_ist,
       size: (a) => a.lots_per_leg,
@@ -532,10 +547,11 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         ) : (
           <>
           <div className="scroll">
-            <table className="mobile-cards">
+            <table className="mobile-cards algo-saved-table">
               <thead>
                 <tr>
                   <SortTh label="Strategy" sortKey="name" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Execution Mode" sortKey="execution_mode" sort={algosTable.sort} onSort={algosTable.toggleSort} />
                   <SortTh label="Status" sortKey="status" sort={algosTable.sort} onSort={algosTable.toggleSort} />
                   <SortTh label="Window (IST)" sortKey="window" sort={algosTable.sort} onSort={algosTable.toggleSort} />
                   <SortTh label="Size" sortKey="size" sort={algosTable.sort} onSort={algosTable.toggleSort} />
@@ -566,8 +582,27 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       <td data-label="Strategy" className="mobile-span-2" title={configTooltip}>
                         <strong>{a.name}</strong>
                         <div className="hint" style={{ margin: 0 }}>
-                          {a.execution_mode.toUpperCase()} · {a.margin_mode}
+                          {a.margin_mode} margin · {a.expiry_mode}
                         </div>
+                      </td>
+                      <td
+                        data-label="Execution Mode"
+                        className={`algo-mode-cell ${a.execution_mode === "live" ? "is-live" : "is-paper"}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <CustomSelect
+                          compact
+                          ariaLabel={`Execution mode for ${a.name}`}
+                          value={a.execution_mode}
+                          disabled={modeMut.isPending}
+                          onChange={(v) =>
+                            modeMut.mutate({ id: a.id, execution_mode: v as "paper" | "live" })
+                          }
+                          options={[
+                            { value: "paper", label: "Paper" },
+                            { value: "live", label: "Live" },
+                          ]}
+                        />
                       </td>
                       <td data-label="Status">
                         <span className={a.is_active ? "pill pill-gain" : "pill"}>
@@ -713,7 +748,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     value={form.execution_mode}
                     onChange={(v) => setForm({ ...form, execution_mode: v as "paper" | "live" })}
                     options={[
-                      { value: "paper", label: "Paper (Dry Run)" },
+                      { value: "paper", label: "Paper" },
                       { value: "live", label: "Live (Delta Exchange)" },
                     ]}
                   />
@@ -749,37 +784,40 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     onChange={(e) => setForm({ ...form, exit_time_ist: e.target.value })}
                   />
                 </label>
-                <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>
+                <div>
+                  <div className="hint" style={{ margin: "0 0 6px" }}>Exit Schedule</div>
+                  <label className="algo-toggle-check" style={{ minHeight: "var(--control)" }}>
                     <input
                       type="checkbox"
                       checked={form.exit_next_day}
                       onChange={(e) => setForm({ ...form, exit_next_day: e.target.checked })}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
                     />
-                    <span>Exit Next Day</span>
+                    <span>Exit Next Day (+1d)</span>
                   </label>
                 </div>
               </div>
-              <div className="actions" style={{ flexWrap: "wrap", gap: "6px" }}>
-                {WEEKDAYS.map((d) => {
-                  const active = form.active_days.includes(d.idx);
-                  return (
-                    <button
-                      key={d.idx}
-                      type="button"
-                      className={active ? "tab-pill is-active" : "tab-pill"}
-                      onClick={() => toggleDay(d.idx)}
-                    >
-                      {d.label}
-                    </button>
-                  );
-                })}
+              <div>
+                <div className="hint" style={{ margin: "0 0 6px" }}>Active Trading Days</div>
+                <div className="actions" style={{ flexWrap: "wrap", gap: "6px" }}>
+                  {WEEKDAYS.map((d) => {
+                    const active = form.active_days.includes(d.idx);
+                    return (
+                      <button
+                        key={d.idx}
+                        type="button"
+                        className={active ? "tab-pill is-active" : "tab-pill"}
+                        onClick={() => toggleDay(d.idx)}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
             <div className="algo-form-section">
-              <h3>2. Sizing, Leverage &amp; Sideways Market Filter</h3>
+              <h3>2. Sizing, Leverage &amp; Entry Filters</h3>
               <div className="algo-form-grid">
                 <label>
                   Lots per Leg (CE &amp; PE)
@@ -815,44 +853,48 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     ]}
                   />
                 </label>
-                <label>
-                  Max BTC Move % (Sideways)
-                  <input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    value={form.max_spot_move_pct}
-                    disabled={!form.sideways_filter_enabled}
-                    onChange={(e) => setForm({ ...form, max_spot_move_pct: Number(e.target.value) || 1.2 })}
-                  />
-                </label>
-                <label>
-                  Min Combined Premium (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    step="5"
-                    value={form.min_combined_premium_usd}
-                    onChange={(e) => setForm({ ...form, min_combined_premium_usd: Number(e.target.value) || 0 })}
-                  />
-                </label>
-                <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>
+              </div>
+              <div className={form.sideways_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
                     <input
                       type="checkbox"
                       checked={form.sideways_filter_enabled}
                       onChange={(e) => setForm({ ...form, sideways_filter_enabled: e.target.checked })}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
                     />
                     <span>Require Sideways BTC Filter</span>
+                  </label>
+                  <small className="muted">Skips entry if BTC moved sharply over the last 2 hours</small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Max BTC Move % (Sideways)
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      value={form.max_spot_move_pct}
+                      disabled={!form.sideways_filter_enabled}
+                      onChange={(e) => setForm({ ...form, max_spot_move_pct: Number(e.target.value) || 1.2 })}
+                    />
+                  </label>
+                  <label>
+                    Min Combined Premium (USD)
+                    <input
+                      type="number"
+                      min="0"
+                      step="5"
+                      value={form.min_combined_premium_usd}
+                      onChange={(e) => setForm({ ...form, min_combined_premium_usd: Number(e.target.value) || 0 })}
+                    />
                   </label>
                 </div>
               </div>
             </div>
 
             <div className="algo-form-section">
-              <h3>3. Portfolio Risk &amp; Trailing Stop-Loss</h3>
-              <div className="algo-form-grid">
+              <h3>3. Portfolio Risk, Breakeven &amp; Trailing Stop-Loss</h3>
+              <div className="algo-form-grid-2">
                 <label>
                   Combined Hard Stop Loss
                   <div className="input-unit-row">
@@ -916,107 +958,125 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         : `Fixed +$${form.combined_take_profit_usd} combined TP`}
                   </small>
                 </label>
-                <label>
-                  Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+              </div>
+
+              <div className={form.breakeven_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={form.breakeven_enabled}
+                      onChange={(e) => setForm({ ...form, breakeven_enabled: e.target.checked })}
+                    />
+                    <span>Enable Portfolio Breakeven</span>
+                  </label>
+                  <small className="muted">Locks SL at Trade Fees + Buffer once profit hits activation target</small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of TP" : (form.breakeven_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        disabled={!form.breakeven_enabled}
+                        value={form.move_sl_to_breakeven_usd}
+                        onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
+                      />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Algo breakeven unit"
+                        disabled={!form.breakeven_enabled}
+                        value={form.breakeven_unit ?? "usd"}
+                        onChange={(v) => setForm({ ...form, breakeven_unit: v as "usd" | "percent" | "percent_sl" })}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of TP" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
+                    </div>
+                  </label>
+                  <label>
+                    Breakeven Profit Buffer (+Fees) (USD)
                     <input
                       type="number"
                       min="0"
                       step="0.5"
                       disabled={!form.breakeven_enabled}
-                      value={form.move_sl_to_breakeven_usd}
-                      onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
+                      value={form.breakeven_buffer_usd}
+                      onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
                     />
-                    <select
-                      aria-label="Algo breakeven unit"
-                      disabled={!form.breakeven_enabled}
-                      value={form.breakeven_unit ?? "usd"}
-                      onChange={(e) => setForm({ ...form, breakeven_unit: e.target.value as "usd" | "percent" })}
-                      style={{ width: "auto", minWidth: "6.5rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of TP</option>
-                    </select>
-                  </div>
-                </label>
-                <label>
-                  Breakeven Profit Buffer (+Fees) (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    disabled={!form.breakeven_enabled}
-                    value={form.breakeven_buffer_usd}
-                    onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
-                  />
-                  <small className="muted">SL locks at Trade Fees + Buffer once activated</small>
-                </label>
-                <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>
-                    <input
-                      type="checkbox"
-                      checked={form.breakeven_enabled}
-                      onChange={(e) => setForm({ ...form, breakeven_enabled: e.target.checked })}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
-                    />
-                    <span>Enable Portfolio Breakeven</span>
                   </label>
                 </div>
-                <label>
-                  Trailing Activation Profit ({(form.trailing_activate_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      disabled={!form.trailing_sl_enabled}
-                      value={form.trailing_sl_activate_usd}
-                      onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: Number(e.target.value) || 0 })}
-                    />
-                    <select
-                      aria-label="Algo trailing activation unit"
-                      disabled={!form.trailing_sl_enabled}
-                      value={form.trailing_activate_unit ?? "usd"}
-                      onChange={(e) => setForm({ ...form, trailing_activate_unit: e.target.value as "usd" | "percent" })}
-                      style={{ width: "auto", minWidth: "6.5rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of TP</option>
-                    </select>
-                  </div>
-                </label>
-                <label>
-                  Trailing Offset from Peak ({(form.trailing_offset_unit ?? "usd") === "percent" ? "% of Peak" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
-                    <input
-                      type="number"
-                      min="1"
-                      step="1"
-                      disabled={!form.trailing_sl_enabled}
-                      value={form.trailing_sl_offset_usd}
-                      onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: Number(e.target.value) || 10 })}
-                    />
-                    <select
-                      aria-label="Algo trailing offset unit"
-                      disabled={!form.trailing_sl_enabled}
-                      value={form.trailing_offset_unit ?? "usd"}
-                      onChange={(e) => setForm({ ...form, trailing_offset_unit: e.target.value as "usd" | "percent" })}
-                      style={{ width: "auto", minWidth: "6.5rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of Peak</option>
-                    </select>
-                  </div>
-                </label>
-                <div style={{ display: "flex", alignItems: "end", paddingBottom: "6px" }}>
-                  <label style={{ display: "flex", alignItems: "center", gap: "8px", flexDirection: "row" }}>
+              </div>
+
+              <div className={form.trailing_sl_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
                     <input
                       type="checkbox"
                       checked={form.trailing_sl_enabled}
                       onChange={(e) => setForm({ ...form, trailing_sl_enabled: e.target.checked })}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
                     />
-                    <span>Enable Portfolio Trailing SL</span>
+                    <span>Enable Portfolio Trailing Stop-Loss</span>
+                  </label>
+                  <small className="muted">Trails peak P&amp;L by the configured offset after activation</small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Trailing Activation Profit ({(form.trailing_activate_unit ?? "usd") === "percent" ? "% of TP" : (form.trailing_activate_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        disabled={!form.trailing_sl_enabled}
+                        value={form.trailing_sl_activate_usd}
+                        onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: Number(e.target.value) || 0 })}
+                      />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Algo trailing activation unit"
+                        disabled={!form.trailing_sl_enabled}
+                        value={form.trailing_activate_unit ?? "usd"}
+                        onChange={(v) => setForm({ ...form, trailing_activate_unit: v as "usd" | "percent" | "percent_sl" })}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of TP" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
+                    </div>
+                  </label>
+                  <label>
+                    Trailing Offset from Peak ({(form.trailing_offset_unit ?? "usd") === "percent" ? "% of Peak" : (form.trailing_offset_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    <div className="input-unit-row">
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        disabled={!form.trailing_sl_enabled}
+                        value={form.trailing_sl_offset_usd}
+                        onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: Number(e.target.value) || 10 })}
+                      />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Algo trailing offset unit"
+                        disabled={!form.trailing_sl_enabled}
+                        value={form.trailing_offset_unit ?? "usd"}
+                        onChange={(v) => setForm({ ...form, trailing_offset_unit: v as "usd" | "percent" | "percent_sl" })}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of Peak" },
+                          { value: "percent_sl", label: "% of SL" },
+                        ]}
+                      />
+                    </div>
                   </label>
                 </div>
               </div>
@@ -1055,7 +1115,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         ) : (
           <>
           <div className="scroll">
-            <table className="mobile-cards">
+            <table className="mobile-cards algo-saved-table">
               <thead>
                 <tr>
                   <SortTh label="Entry (IST)" sortKey="entry" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
@@ -1121,7 +1181,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         ) : (
           <>
           <div className="scroll">
-            <table className="mobile-cards">
+            <table className="mobile-cards algo-saved-table">
               <thead>
                 <tr>
                   <SortTh label="Time (IST)" sortKey="time" sort={logsTable.sort} onSort={logsTable.toggleSort} />

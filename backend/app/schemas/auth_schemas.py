@@ -75,3 +75,8 @@ class GoogleCallbackRequest(BaseModel):
 
 class SupabaseTokenRequest(BaseModel):
     access_token: str = Field(min_length=16, max_length=8192)
+
+
+class SupabasePkceRequest(BaseModel):
+    code: str = Field(min_length=4, max_length=2048)
+    code_verifier: str = Field(min_length=16, max_length=512)

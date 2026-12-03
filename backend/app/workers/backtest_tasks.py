@@ -122,13 +122,18 @@ def backtest_straddle_summary(
         breakeven_activation_points=(
             exit_limit_points(request.lot_size, request.breakeven_activation_usd)
             if request.breakeven_enabled
-            and request.breakeven_activation_unit != "percent"
+            and request.breakeven_activation_unit == "usd"
             and request.breakeven_activation_usd > 0
             else Decimal(0)
         ),
-        breakeven_activation_pct_of_sl=(
+        breakeven_activation_pct_of_tp=(
             request.breakeven_activation_usd
             if request.breakeven_enabled and request.breakeven_activation_unit == "percent"
+            else None
+        ),
+        breakeven_activation_pct_of_sl=(
+            request.breakeven_activation_usd
+            if request.breakeven_enabled and request.breakeven_activation_unit == "percent_sl"
             else None
         ),
         breakeven_buffer_points=(
@@ -140,7 +145,7 @@ def backtest_straddle_summary(
         trailing_activation_points=(
             exit_limit_points(request.lot_size, request.trailing_activation_usd)
             if request.trailing_sl_enabled
-            and request.trailing_activation_unit != "percent"
+            and request.trailing_activation_unit == "usd"
             and request.trailing_activation_usd > 0
             else Decimal(0)
         ),
@@ -149,16 +154,26 @@ def backtest_straddle_summary(
             if request.trailing_sl_enabled and request.trailing_activation_unit == "percent"
             else None
         ),
+        trailing_activation_pct_of_sl=(
+            request.trailing_activation_usd
+            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent_sl"
+            else None
+        ),
         trailing_offset_points=(
             exit_limit_points(request.lot_size, request.trailing_offset_usd)
             if request.trailing_sl_enabled
-            and request.trailing_offset_unit != "percent"
+            and request.trailing_offset_unit == "usd"
             and request.trailing_offset_usd > 0
             else Decimal(0)
         ),
         trailing_offset_pct_of_peak=(
             request.trailing_offset_usd
             if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
+            else None
+        ),
+        trailing_offset_pct_of_sl=(
+            request.trailing_offset_usd
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent_sl"
             else None
         ),
         fee_bps=request.fee_bps,

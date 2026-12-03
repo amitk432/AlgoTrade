@@ -2435,6 +2435,70 @@ td.reasons b {
   align-items: start;
 }
 
+.algo-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s2) var(--s3);
+  align-items: start;
+}
+
+.algo-subcard {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 8px);
+  padding: var(--s2) var(--s3);
+  background: var(--surface, rgba(255, 255, 255, 0.5));
+  display: grid;
+  gap: var(--s2);
+}
+
+.algo-subcard.is-disabled {
+  opacity: 0.65;
+}
+
+.algo-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.algo-toggle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.algo-toggle-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.algo-mode-cell .cselect {
+  min-width: 5.5rem;
+  max-width: 6.5rem;
+}
+
+.algo-saved-table td {
+  vertical-align: middle;
+}
+
+.algo-mode-cell .cselect-trigger {
+  min-height: 1.85rem;
+  padding: 0 var(--s2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.algo-mode-cell.is-live .cselect-trigger {
+  border-color: color-mix(in srgb, var(--gain) 45%, var(--border-control));
+  background: color-mix(in srgb, var(--gain) 10%, var(--surface));
+  color: var(--gain);
+}
+
 .input-unit-row {
   display: flex;
   align-items: center;
@@ -2471,7 +2535,8 @@ td.reasons b {
     }
 
     @media (max-width: 38rem) {
-      .algo-form-grid {
+      .algo-form-grid,
+      .algo-form-grid-2 {
         grid-template-columns: minmax(0, 1fr);
       }
     }

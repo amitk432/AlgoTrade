@@ -418,3 +418,35 @@ def test_atm_selection_rejects_archive_boundary_gap():
     assert atm_strike(strikes, Decimal(62805)) is None
     assert atm_strike(strikes, Decimal(62399)) == 62200
     assert atm_strike(strikes, Decimal(62000)) == 61800
+
+
+def test_straddle_percent_of_sl_breakeven_and_trailing():
+    from app.strategies.btc_atm_straddle import PremiumThreshold, trades_at_exits
+
+    t0 = datetime(2026, 11, 15, 16, 0, tzinfo=UTC)
+    rules = StraddleRules(
+        stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),   # SL = 500 pts
+        take_profit=PremiumThreshold(unit="percent", value=Decimal(80)), # TP = 800 pts
+        breakeven_enabled=True,
+        breakeven_activation_pct_of_sl=Decimal(20),  # 20% of 500 = +100 pts
+        breakeven_buffer_points=Decimal(10),
+        trailing_sl_enabled=True,
+        trailing_activation_pct_of_sl=Decimal(40),   # 40% of 500 = +200 pts
+        trailing_offset_pct_of_sl=Decimal(10),       # 10% of 500 = 50 pts trail
+    )
+    quotes = [
+        (t0 + timedelta(minutes=1), Decimal(400), Decimal(400)),  # +200 pts -> peak=200, floor=150
+        (t0 + timedelta(minutes=2), Decimal(430), Decimal(430)),  # +140 pts <= 150 -> trailing_stop_loss
+    ]
+    res = list(
+        trades_at_exits(
+            Decimal(500),
+            Decimal(500),
+            [t0 + timedelta(minutes=5)],
+            quotes,
+            rules,
+        )
+    )
+    assert len(res) == 1
+    assert res[0].reason == "trailing_stop_loss"
+    assert res[0].call_exit + res[0].put_exit == Decimal(850)

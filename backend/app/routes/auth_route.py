@@ -10,6 +10,7 @@ from app.schemas.auth_schemas import (
     LoginRequest,
     ResetPasswordRequest,
     SignupRequest,
+    SupabasePkceRequest,
     SupabaseTokenRequest,
     VerifyEmailRequest,
 )
@@ -151,12 +152,10 @@ async def google_url(
     redirect_uri: str | None = Query(default=None, max_length=512),
     mode: str = Query(default="login"),
 ):
-    return {"url": await auth_service.build_google_authorize_url(redirect_uri, mode=mode)}
+    return await auth_service.build_google_authorize_payload(redirect_uri, mode=mode)
 
 
-@router.post("/supabase/callback")
-async def supabase_callback(payload: SupabaseTokenRequest, db: Database):
-    profile = await auth_service.verify_supabase_access_token(payload.access_token)
+async def _login_with_supabase_profile(db: Database, profile: dict) -> dict:
     sub = profile["sub"]
     email = profile["email"]
     user = await user_repository.by_supabase_uid(db, sub)
@@ -182,6 +181,18 @@ async def supabase_callback(payload: SupabaseTokenRequest, db: Database):
         "token_type": "bearer",
         "user": auth_service.user_summary(user),
     }
+
+
+@router.post("/supabase/callback")
+async def supabase_callback(payload: SupabaseTokenRequest, db: Database):
+    profile = await auth_service.verify_supabase_access_token(payload.access_token)
+    return await _login_with_supabase_profile(db, profile)
+
+
+@router.post("/supabase/pkce")
+async def supabase_pkce_callback(payload: SupabasePkceRequest, db: Database):
+    profile = await auth_service.exchange_supabase_pkce_code(payload.code, payload.code_verifier)
+    return await _login_with_supabase_profile(db, profile)
 
 
 @router.post("/google/callback")

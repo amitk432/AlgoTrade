@@ -53,13 +53,13 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
-  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("usd");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
   const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailActivationUsd, setTrailActivationUsd] = useState("20");
-  const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent">("usd");
+  const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
   const [trailOffsetUsd, setTrailOffsetUsd] = useState("10");
-  const [trailOffsetUnit, setTrailOffsetUnit] = useState<"usd" | "percent">("usd");
+  const [trailOffsetUnit, setTrailOffsetUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -141,16 +141,22 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       if (updated.balance_protection_breakeven_enabled) {
         const beTxt = updated.balance_protection_breakeven_unit === "percent"
           ? `${updated.balance_protection_breakeven_activation_usd}% of TP`
-          : `+$${updated.balance_protection_breakeven_activation_usd}`;
+          : updated.balance_protection_breakeven_unit === "percent_sl"
+            ? `${updated.balance_protection_breakeven_activation_usd}% of SL`
+            : `+$${updated.balance_protection_breakeven_activation_usd}`;
         parts.push(`Breakeven at ${beTxt} (Fees + $${updated.balance_protection_breakeven_profit_usd})`);
       }
       if (updated.balance_protection_trailing_enabled) {
         const trActTxt = updated.balance_protection_trail_activate_unit === "percent"
           ? `${updated.balance_protection_trail_activation_usd}% of TP`
-          : `+$${updated.balance_protection_trail_activation_usd}`;
+          : updated.balance_protection_trail_activate_unit === "percent_sl"
+            ? `${updated.balance_protection_trail_activation_usd}% of SL`
+            : `+$${updated.balance_protection_trail_activation_usd}`;
         const trOffTxt = updated.balance_protection_trail_offset_unit === "percent"
           ? `${updated.balance_protection_trail_offset_usd}% of Peak`
-          : `$${updated.balance_protection_trail_offset_usd}`;
+          : updated.balance_protection_trail_offset_unit === "percent_sl"
+            ? `${updated.balance_protection_trail_offset_usd}% of SL`
+            : `$${updated.balance_protection_trail_offset_usd}`;
         parts.push(`Trailing SL at ${trActTxt} (-${trOffTxt} trail)`);
       }
       setMsg({
@@ -215,9 +221,17 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
   async function handleLinkGoogle() {
     try {
-      const { url } = await getGoogleAuthorizeUrl(`${window.location.origin}/auth/google/callback`, "link");
+      sessionStorage.setItem("google_oauth_mode", "link");
+      const { url, code_verifier } = await getGoogleAuthorizeUrl(`${window.location.origin}/auth/google/callback`, "link");
+      if (code_verifier) {
+        sessionStorage.setItem("supa_pkce_verifier", code_verifier);
+      } else {
+        sessionStorage.removeItem("supa_pkce_verifier");
+      }
       window.location.assign(url);
     } catch (err) {
+      sessionStorage.removeItem("google_oauth_mode");
+      sessionStorage.removeItem("supa_pkce_verifier");
       setMsg({ kind: "error", text: requestError(err, "Google OAuth is not configured in .env yet.") });
     }
   }
@@ -474,8 +488,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             {breakevenEnabled && (
               <div className="fields fields-2">
                 <label>
-                  Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                  Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : breakevenUnit === "percent_sl" ? "% of SL" : "USD"})
+                  <div className="input-unit-row">
                     <input
                       type="number"
                       min="0.5"
@@ -486,16 +500,19 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       onChange={(e) => setBreakevenActivationUsd(e.target.value)}
                       placeholder="10"
                     />
-                    <select
-                      aria-label="Profile breakeven unit"
+                    <CustomSelect
+                      compact
+                      align="right"
+                      ariaLabel="Profile breakeven unit"
                       disabled={isVirtualOperator}
                       value={breakevenUnit}
-                      onChange={(e) => setBreakevenUnit(e.target.value as "usd" | "percent")}
-                      style={{ width: "auto", minWidth: "7rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of TP</option>
-                    </select>
+                      onChange={(v) => setBreakevenUnit(v as "usd" | "percent" | "percent_sl")}
+                      options={[
+                        { value: "usd", label: "USD ($)" },
+                        { value: "percent", label: "% of TP" },
+                        { value: "percent_sl", label: "% of SL" },
+                      ]}
+                    />
                   </div>
                 </label>
                 <label>
@@ -535,8 +552,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             {trailingEnabled && (
               <div className="fields fields-2">
                 <label>
-                  Trailing Activation Profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                  Trailing Activation Profit ({trailActivateUnit === "percent" ? "% of TP" : trailActivateUnit === "percent_sl" ? "% of SL" : "USD"})
+                  <div className="input-unit-row">
                     <input
                       type="number"
                       min="0.5"
@@ -547,21 +564,24 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       onChange={(e) => setTrailActivationUsd(e.target.value)}
                       placeholder="20"
                     />
-                    <select
-                      aria-label="Profile trailing activation unit"
+                    <CustomSelect
+                      compact
+                      align="right"
+                      ariaLabel="Profile trailing activation unit"
                       disabled={isVirtualOperator}
                       value={trailActivateUnit}
-                      onChange={(e) => setTrailActivateUnit(e.target.value as "usd" | "percent")}
-                      style={{ width: "auto", minWidth: "7rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of TP</option>
-                    </select>
+                      onChange={(v) => setTrailActivateUnit(v as "usd" | "percent" | "percent_sl")}
+                      options={[
+                        { value: "usd", label: "USD ($)" },
+                        { value: "percent", label: "% of TP" },
+                        { value: "percent_sl", label: "% of SL" },
+                      ]}
+                    />
                   </div>
                 </label>
                 <label>
-                  Trailing Offset from Peak ({trailOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                  <div style={{ display: "flex", gap: "var(--s2)" }}>
+                  Trailing Offset from Peak ({trailOffsetUnit === "percent" ? "% of Peak" : trailOffsetUnit === "percent_sl" ? "% of SL" : "USD"})
+                  <div className="input-unit-row">
                     <input
                       type="number"
                       min="0.5"
@@ -572,16 +592,19 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       onChange={(e) => setTrailOffsetUsd(e.target.value)}
                       placeholder="10"
                     />
-                    <select
-                      aria-label="Profile trailing offset unit"
+                    <CustomSelect
+                      compact
+                      align="right"
+                      ariaLabel="Profile trailing offset unit"
                       disabled={isVirtualOperator}
                       value={trailOffsetUnit}
-                      onChange={(e) => setTrailOffsetUnit(e.target.value as "usd" | "percent")}
-                      style={{ width: "auto", minWidth: "7rem" }}
-                    >
-                      <option value="usd">USD ($)</option>
-                      <option value="percent">% of Peak</option>
-                    </select>
+                      onChange={(v) => setTrailOffsetUnit(v as "usd" | "percent" | "percent_sl")}
+                      options={[
+                        { value: "usd", label: "USD ($)" },
+                        { value: "percent", label: "% of Peak" },
+                        { value: "percent_sl", label: "% of SL" },
+                      ]}
+                    />
                   </div>
                 </label>
               </div>

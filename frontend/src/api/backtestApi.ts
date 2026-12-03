@@ -27,13 +27,13 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   slippage_points?: string;
   breakeven_enabled?: boolean;
   breakeven_activation_usd?: string;
-  breakeven_activation_unit?: "usd" | "percent";
+  breakeven_activation_unit?: "usd" | "percent" | "percent_sl";
   breakeven_buffer_usd?: string;
   trailing_sl_enabled?: boolean;
   trailing_activation_usd?: string;
-  trailing_activation_unit?: "usd" | "percent";
+  trailing_activation_unit?: "usd" | "percent" | "percent_sl";
   trailing_offset_usd?: string;
-  trailing_offset_unit?: "usd" | "percent";
+  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
 }
 
 interface SessionCounts {

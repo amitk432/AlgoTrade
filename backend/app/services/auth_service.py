@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hashlib
 import hmac
 import logging
@@ -340,12 +341,28 @@ async def google_config() -> dict:
     }
 
 
-async def build_google_authorize_url(redirect_uri: str | None = None, mode: str = "login") -> str:
+async def build_google_authorize_payload(redirect_uri: str | None = None, mode: str = "login") -> dict[str, str]:
     target_redirect = redirect_uri or settings.google_redirect_uri
     if await supabase_google_enabled():
         base = settings.next_public_supabase_url.rstrip("/")
-        next_redirect = f"{target_redirect}?supa_mode={mode}" if "?" not in target_redirect else f"{target_redirect}&supa_mode={mode}"
-        return f"{base}/auth/v1/authorize?{urlencode({'provider': 'google', 'redirect_to': next_redirect})}"
+        code_verifier = token_urlsafe(48)
+        code_challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode()).digest())
+            .rstrip(b"=")
+            .decode()
+        )
+        # Keep redirect_to clean without extra query params so Supabase exact-match Redirect URLs match reliably.
+        clean_redirect = target_redirect.split("?", 1)[0].split("#", 1)[0]
+        params = {
+            "provider": "google",
+            "redirect_to": clean_redirect,
+            "code_challenge": code_challenge,
+            "code_challenge_method": "s256",
+        }
+        return {
+            "url": f"{base}/auth/v1/authorize?{urlencode(params)}",
+            "code_verifier": code_verifier,
+        }
     if settings.google_client_id and settings.google_client_secret:
         params = {
             "client_id": settings.google_client_id,
@@ -356,11 +373,34 @@ async def build_google_authorize_url(redirect_uri: str | None = None, mode: str 
             "prompt": "select_account",
             "state": sign_oauth_state(mode),
         }
-        return f"{GOOGLE_AUTH_URL}?{urlencode(params)}"
+        return {"url": f"{GOOGLE_AUTH_URL}?{urlencode(params)}"}
     raise HTTPException(
         503,
         "Enable Google provider in Supabase Dashboard (Authentication → Providers → Google) or add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env.",
     )
+
+
+async def build_google_authorize_url(redirect_uri: str | None = None, mode: str = "login") -> str:
+    return (await build_google_authorize_payload(redirect_uri, mode=mode))["url"]
+
+
+async def exchange_supabase_pkce_code(code: str, code_verifier: str) -> dict:
+    if not settings.next_public_supabase_url or not settings.next_public_supabase_publishable_key:
+        raise HTTPException(503, "Supabase Auth is not configured in .env.")
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(
+            f"{settings.next_public_supabase_url.rstrip('/')}/auth/v1/token",
+            params={"grant_type": "pkce"},
+            headers={"apikey": settings.next_public_supabase_publishable_key},
+            json={"auth_code": code, "code_verifier": code_verifier},
+        )
+    if resp.status_code >= 400:
+        raise HTTPException(401, "Invalid or expired Supabase authorization code.")
+    data = resp.json()
+    access_token = data.get("access_token")
+    if not access_token:
+        raise HTTPException(401, "Supabase PKCE exchange did not return an access token.")
+    return await verify_supabase_access_token(access_token)
 
 
 async def verify_supabase_access_token(access_token: str) -> dict:

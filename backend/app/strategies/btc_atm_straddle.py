@@ -61,13 +61,16 @@ class StraddleRules(StraddleHours):
     take_profit: PremiumThreshold = Field(default_factory=PremiumThreshold)
     breakeven_enabled: bool = False
     breakeven_activation_points: Decimal = Field(default=Decimal(0), ge=0)
+    breakeven_activation_pct_of_tp: Decimal | None = Field(default=None, ge=0, le=100)
     breakeven_activation_pct_of_sl: Decimal | None = Field(default=None, ge=0, le=100)
     breakeven_buffer_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_sl_enabled: bool = False
     trailing_activation_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_activation_pct_of_tp: Decimal | None = Field(default=None, ge=0, le=100)
+    trailing_activation_pct_of_sl: Decimal | None = Field(default=None, ge=0, le=100)
     trailing_offset_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_offset_pct_of_peak: Decimal | None = Field(default=None, gt=0, le=100)
+    trailing_offset_pct_of_sl: Decimal | None = Field(default=None, gt=0, le=100)
     fee_bps: Decimal = Field(default=Decimal(0), ge=0)
     slippage_points: Decimal = Field(default=Decimal(0), ge=0)
 
@@ -226,17 +229,20 @@ def trades_at_exits(
         rules.take_profit.premium_change(credit),
         rules.max_exit_points,
     )
+    sl_points = (stop - credit) if stop is not None else Decimal(0)
     tp_points = (credit - target) if target is not None else Decimal(0)
-    be_activation_pts = (
-        (tp_points * rules.breakeven_activation_pct_of_sl / Decimal(100))
-        if (rules.breakeven_activation_pct_of_sl is not None and tp_points > 0)
-        else rules.breakeven_activation_points
-    )
-    trail_activation_pts = (
-        (tp_points * rules.trailing_activation_pct_of_tp / Decimal(100))
-        if (rules.trailing_activation_pct_of_tp is not None and tp_points > 0)
-        else rules.trailing_activation_points
-    )
+    if rules.breakeven_activation_pct_of_tp is not None and tp_points > 0:
+        be_activation_pts = tp_points * rules.breakeven_activation_pct_of_tp / Decimal(100)
+    elif rules.breakeven_activation_pct_of_sl is not None and sl_points > 0:
+        be_activation_pts = sl_points * rules.breakeven_activation_pct_of_sl / Decimal(100)
+    else:
+        be_activation_pts = rules.breakeven_activation_points
+    if rules.trailing_activation_pct_of_tp is not None and tp_points > 0:
+        trail_activation_pts = tp_points * rules.trailing_activation_pct_of_tp / Decimal(100)
+    elif rules.trailing_activation_pct_of_sl is not None and sl_points > 0:
+        trail_activation_pts = sl_points * rules.trailing_activation_pct_of_sl / Decimal(100)
+    else:
+        trail_activation_pts = rules.trailing_activation_points
     peak = trough = max_drawdown = Decimal(0)
     locked_floor: Decimal | None = None
     for stamp, call_exit, put_exit in quotes:
@@ -266,14 +272,16 @@ def trades_at_exits(
             and peak_now >= trail_activation_pts
             and (
                 (rules.trailing_offset_pct_of_peak is not None and rules.trailing_offset_pct_of_peak > 0)
+                or (rules.trailing_offset_pct_of_sl is not None and rules.trailing_offset_pct_of_sl > 0 and sl_points > 0)
                 or rules.trailing_offset_points > 0
             )
         ):
-            trail_offset_pts = (
-                (peak_now * rules.trailing_offset_pct_of_peak / Decimal(100))
-                if (rules.trailing_offset_pct_of_peak is not None and rules.trailing_offset_pct_of_peak > 0)
-                else rules.trailing_offset_points
-            )
+            if rules.trailing_offset_pct_of_peak is not None and rules.trailing_offset_pct_of_peak > 0:
+                trail_offset_pts = peak_now * rules.trailing_offset_pct_of_peak / Decimal(100)
+            elif rules.trailing_offset_pct_of_sl is not None and rules.trailing_offset_pct_of_sl > 0 and sl_points > 0:
+                trail_offset_pts = sl_points * rules.trailing_offset_pct_of_sl / Decimal(100)
+            else:
+                trail_offset_pts = rules.trailing_offset_points
             trail_floor = peak_now - trail_offset_pts
 
         candidates = [f for f in (locked_floor, be_floor, trail_floor) if f is not None]

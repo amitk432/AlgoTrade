@@ -3,7 +3,11 @@ from fastapi import APIRouter, HTTPException
 from app.core.security import Account, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
-from app.schemas.auth_schemas import GoogleCallbackRequest, SupabaseTokenRequest
+from app.schemas.auth_schemas import (
+    GoogleCallbackRequest,
+    SupabasePkceRequest,
+    SupabaseTokenRequest,
+)
 from app.schemas.profile_schemas import (
     DeltaKeyRequest,
     NvidiaNimRequest,
@@ -239,6 +243,18 @@ async def link_supabase_google(payload: SupabaseTokenRequest, account: Account, 
     if account is None:
         raise HTTPException(400, "Sign in with a user account first.")
     profile = await auth_service.verify_supabase_access_token(payload.access_token)
+    account.supabase_uid = profile["sub"]
+    if profile.get("picture") and not account.avatar_url:
+        account.avatar_url = profile["picture"]
+    await db.flush()
+    return auth_service.user_summary(account)
+
+
+@router.post("/supabase/pkce-link")
+async def link_supabase_pkce_google(payload: SupabasePkceRequest, account: Account, db: Database):
+    if account is None:
+        raise HTTPException(400, "Sign in with a user account first.")
+    profile = await auth_service.exchange_supabase_pkce_code(payload.code, payload.code_verifier)
     account.supabase_uid = profile["sub"]
     if profile.get("picture") and not account.avatar_url:
         account.avatar_url = profile["picture"]
