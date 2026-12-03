@@ -27,14 +27,13 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   slippage_points?: string;
   breakeven_enabled?: boolean;
   breakeven_activation_usd?: string;
-  breakeven_activation_unit?: "usd" | "percent" | "percent_sl";
+  breakeven_activation_unit?: "usd" | "percent";
   breakeven_buffer_usd?: string;
   trailing_sl_enabled?: boolean;
   trailing_activation_usd?: string;
-  trailing_activation_unit?: "usd" | "percent" | "percent_sl";
+  trailing_activation_unit?: "usd" | "percent";
   trailing_offset_usd?: string;
-  trailing_offset_unit?: "usd" | "percent" | "percent_sl" | "step_sl";
-  trailing_interval_pct?: string;
+  trailing_offset_unit?: "usd" | "percent";
 }
 
 interface SessionCounts {
@@ -549,7 +548,7 @@ export interface StraddleDayTimelineResponse {
   return_pct: string | null;
   inr_per_usd: string;
   has_costs: boolean;
-  trailing_mode?: "step_sl" | "peak" | "none";
+  trailing_mode?: "peak" | "none";
   interval_minutes: number;
   intervals: StraddleTimelineInterval[];
 }

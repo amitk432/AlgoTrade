@@ -542,8 +542,8 @@ export default function StraddleBacktest({
   const { fromUsd, fromInr } = backtestCurrency(currency);
   const dates = useQuery({ queryKey: ["straddle-dates"], queryFn: straddleDates, enabled: operator });
 
-  const [entryTime, setEntryTime] = useState(() => seed?.entry_time ?? "21:30");
-  const [exitTime, setExitTime] = useState(() => seed?.exit_time ?? "");
+  const [entryTime, setEntryTime] = useState(() => seed?.entry_time ?? "23:00");
+  const [exitTime, setExitTime] = useState(() => seed?.exit_time ?? "09:00");
   const [startDate, setStartDate] = useState(() => seed?.start_date ?? "");
   const [endDate, setEndDate] = useState(() => seed?.end_date ?? "");
   const [stopLoss, setStopLoss] = useState(() => seed?.stop_loss ?? profileThresholds(user).stop_loss);
@@ -569,15 +569,14 @@ export default function StraddleBacktest({
   const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? "1.5");
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
-  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
-  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent" | "percent_sl">("usd");
+  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("30");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("percent");
   const [breakevenBufferUsd, setBreakevenBufferUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
-  const [trailingActivationUsd, setTrailingActivationUsd] = useState("20");
-  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent" | "percent_sl">("percent");
-  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("20");
-  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent" | "percent_sl" | "step_sl">("step_sl");
-  const [trailingIntervalPct, setTrailingIntervalPct] = useState("20");
+  const [trailingActivationUsd, setTrailingActivationUsd] = useState("30");
+  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("percent");
+  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("30");
+  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("percent");
 
   const usesPercent = stopLoss.unit === "percent" || takeProfit.unit === "percent";
   const entrySelection = {
@@ -673,11 +672,10 @@ export default function StraddleBacktest({
           breakeven_activation_unit: breakevenUnit,
           breakeven_buffer_usd: breakevenBufferUsd || "1",
           trailing_sl_enabled: trailingEnabled,
-          trailing_activation_usd: trailingActivationUsd || "20",
+          trailing_activation_usd: trailingActivationUsd || "30",
           trailing_activation_unit: trailingActivationUnit,
-          trailing_offset_usd: trailingOffsetUsd || "20",
+          trailing_offset_usd: trailingOffsetUsd || "30",
           trailing_offset_unit: trailingOffsetUnit,
-          trailing_interval_pct: trailingIntervalPct || "20",
         },
         Boolean(forceRerun),
       );
@@ -837,19 +835,18 @@ export default function StraddleBacktest({
       if (p.breakeven_enabled != null) setBreakevenEnabled(Boolean(p.breakeven_enabled));
       if (p.breakeven_activation_usd != null) setBreakevenActivationUsd(String(p.breakeven_activation_usd));
       if (typeof p.breakeven_activation_unit === "string") {
-        setBreakevenUnit(p.breakeven_activation_unit as "usd" | "percent" | "percent_sl");
+        setBreakevenUnit(p.breakeven_activation_unit === "percent" ? "percent" : "usd");
       }
       if (p.breakeven_buffer_usd != null) setBreakevenBufferUsd(String(p.breakeven_buffer_usd));
       if (p.trailing_sl_enabled != null) setTrailingEnabled(Boolean(p.trailing_sl_enabled));
       if (p.trailing_activation_usd != null) setTrailingActivationUsd(String(p.trailing_activation_usd));
       if (typeof p.trailing_activation_unit === "string") {
-        setTrailingActivationUnit(p.trailing_activation_unit as "usd" | "percent" | "percent_sl");
+        setTrailingActivationUnit(p.trailing_activation_unit === "percent" ? "percent" : "usd");
       }
       if (p.trailing_offset_usd != null) setTrailingOffsetUsd(String(p.trailing_offset_usd));
       if (typeof p.trailing_offset_unit === "string") {
-        setTrailingOffsetUnit(p.trailing_offset_unit as "usd" | "percent" | "percent_sl" | "step_sl");
+        setTrailingOffsetUnit(p.trailing_offset_unit === "usd" ? "usd" : "percent");
       }
-      if (p.trailing_interval_pct != null) setTrailingIntervalPct(String(p.trailing_interval_pct));
     } catch (err) {
       setSavedError(requestError(err, `Could not load saved backtest ${backtestId}.`));
     }
@@ -1033,7 +1030,7 @@ export default function StraddleBacktest({
               {breakevenEnabled && (
                 <div className="replay-pair">
                   <label>
-                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : breakevenUnit === "percent_sl" ? "% of SL" : "USD"})
+                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
                     <div className="input-unit-row">
                       <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
                       <CustomSelect
@@ -1041,11 +1038,10 @@ export default function StraddleBacktest({
                         align="right"
                         ariaLabel="Breakeven activation unit"
                         value={breakevenUnit}
-                        onChange={(v) => setBreakevenUnit(v as "usd" | "percent" | "percent_sl")}
+                        onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
                         options={[
                           { value: "usd", label: "USD ($)" },
                           { value: "percent", label: "% of TP" },
-                          { value: "percent_sl", label: "% of SL" },
                         ]}
                       />
                     </div>
@@ -1069,62 +1065,42 @@ export default function StraddleBacktest({
                 <span><strong>Enable Trailing Stop Loss</strong></span>
               </label>
               {trailingEnabled && (
-                <>
-                  <div className="replay-pair">
-                    <label>
-                      Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : trailingActivationUnit === "percent_sl" ? "% of SL" : "USD"})
-                      <div className="input-unit-row">
-                        <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
-                        <CustomSelect
-                          compact
-                          align="right"
-                          ariaLabel="Trailing activation unit"
-                          value={trailingActivationUnit}
-                          onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent" | "percent_sl")}
-                          options={[
-                            { value: "usd", label: "USD ($)" },
-                            { value: "percent", label: "% of TP" },
-                            { value: "percent_sl", label: "% of SL" },
-                          ]}
-                        />
-                      </div>
-                    </label>
-                    <label>
-                      {trailingOffsetUnit === "step_sl"
-                        ? "Reduce SL per Step (% of SL)"
-                        : `Trailing Offset from Peak (${trailingOffsetUnit === "percent" ? "% of Peak" : trailingOffsetUnit === "percent_sl" ? "% of SL" : "USD"})`}
-                      <div className="input-unit-row">
-                        <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
-                        <CustomSelect
-                          compact
-                          align="right"
-                          ariaLabel="Trailing offset unit"
-                          value={trailingOffsetUnit}
-                          onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent" | "percent_sl" | "step_sl")}
-                          options={[
-                            { value: "step_sl", label: "Reduce SL % (Step)" },
-                            { value: "usd", label: "USD ($)" },
-                            { value: "percent", label: "% of Peak" },
-                            { value: "percent_sl", label: "% of SL" },
-                          ]}
-                        />
-                      </div>
-                    </label>
-                  </div>
-                  {trailingOffsetUnit === "step_sl" && (
-                    <label>
-                      Step Interval (% of TP)
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        step="1"
-                        value={trailingIntervalPct}
-                        onChange={(e) => setTrailingIntervalPct(e.target.value)}
+                <div className="replay-pair">
+                  <label>
+                    Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
+                    <div className="input-unit-row">
+                      <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Trailing activation unit"
+                        value={trailingActivationUnit}
+                        onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of TP" },
+                        ]}
                       />
-                    </label>
-                  )}
-                </>
+                    </div>
+                  </label>
+                  <label>
+                    Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
+                    <div className="input-unit-row">
+                      <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Trailing offset unit"
+                        value={trailingOffsetUnit}
+                        onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% of Peak" },
+                        ]}
+                      />
+                    </div>
+                  </label>
+                </div>
               )}
             </div>
           </div>
@@ -1293,7 +1269,7 @@ export default function StraddleBacktest({
               hasCosts={hasCosts}
               timelineContext={{
                 backtest_id: displayBacktestId || undefined,
-                entry_time: entryTime || "21:30",
+                entry_time: entryTime || "23:00",
                 exit_time: exitTime || null,
                 initial_capital_usd: currency === "INR" ? String(Number((Number(capitalVal) / INR_PER_USD).toFixed(4))) : capitalVal,
                 stop_loss: stopLoss,
@@ -1303,15 +1279,14 @@ export default function StraddleBacktest({
                 fee_bps: feeBps || "0",
                 slippage_points: slippagePts || "0",
                 breakeven_enabled: breakevenEnabled,
-                breakeven_activation_usd: breakevenActivationUsd || "10",
+                breakeven_activation_usd: breakevenActivationUsd || "30",
                 breakeven_activation_unit: breakevenUnit,
                 breakeven_buffer_usd: breakevenBufferUsd || "1",
                 trailing_sl_enabled: trailingEnabled,
-                trailing_activation_usd: trailingActivationUsd || "20",
+                trailing_activation_usd: trailingActivationUsd || "30",
                 trailing_activation_unit: trailingActivationUnit,
-                trailing_offset_usd: trailingOffsetUsd || "20",
+                trailing_offset_usd: trailingOffsetUsd || "30",
                 trailing_offset_unit: trailingOffsetUnit,
-                trailing_interval_pct: trailingIntervalPct || "20",
               }}
             />
           )}

@@ -300,18 +300,14 @@ export default function App() {
               ? `BE ${
                   user?.balance_protection_breakeven_unit === "percent"
                     ? `${user.balance_protection_breakeven_activation_usd || "10"}% of TP`
-                    : user?.balance_protection_breakeven_unit === "percent_sl"
-                      ? `${user.balance_protection_breakeven_activation_usd || "10"}% of SL`
-                      : `+$${user.balance_protection_breakeven_activation_usd || "10"}`
+                    : `+$${user.balance_protection_breakeven_activation_usd || "10"}`
                 }`
               : null,
             user?.balance_protection_trailing_enabled
               ? `Trail ${
                   user?.balance_protection_trail_activate_unit === "percent"
                     ? `${user.balance_protection_trail_activation_usd || "20"}% of TP`
-                    : user?.balance_protection_trail_activate_unit === "percent_sl"
-                      ? `${user.balance_protection_trail_activation_usd || "20"}% of SL`
-                      : `+$${user.balance_protection_trail_activation_usd || "20"}`
+                    : `+$${user.balance_protection_trail_activation_usd || "20"}`
                 }`
               : null,
           ]

@@ -675,11 +675,6 @@ def build_straddle_rules(request) -> StraddleRules:
             if request.breakeven_enabled and request.breakeven_activation_unit == "percent"
             else None
         ),
-        breakeven_activation_pct_of_sl=(
-            request.breakeven_activation_usd
-            if request.breakeven_enabled and request.breakeven_activation_unit == "percent_sl"
-            else None
-        ),
         breakeven_buffer_points=(
             exit_limit_points(request.lot_size, request.breakeven_buffer_usd)
             if request.breakeven_enabled and request.breakeven_buffer_usd > 0
@@ -698,11 +693,6 @@ def build_straddle_rules(request) -> StraddleRules:
             if request.trailing_sl_enabled and request.trailing_activation_unit == "percent"
             else None
         ),
-        trailing_activation_pct_of_sl=(
-            request.trailing_activation_usd
-            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent_sl"
-            else None
-        ),
         trailing_offset_points=(
             exit_limit_points(request.lot_size, request.trailing_offset_usd)
             if request.trailing_sl_enabled
@@ -713,21 +703,6 @@ def build_straddle_rules(request) -> StraddleRules:
         trailing_offset_pct_of_peak=(
             request.trailing_offset_usd
             if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
-            else None
-        ),
-        trailing_offset_pct_of_sl=(
-            request.trailing_offset_usd
-            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent_sl"
-            else None
-        ),
-        trailing_step_reduce_pct_of_sl=(
-            request.trailing_offset_usd
-            if request.trailing_sl_enabled and request.trailing_offset_unit == "step_sl"
-            else None
-        ),
-        trailing_step_interval_pct_of_tp=(
-            getattr(request, "trailing_interval_pct", Decimal(20))
-            if request.trailing_sl_enabled and request.trailing_offset_unit == "step_sl"
             else None
         ),
         fee_bps=request.fee_bps,
@@ -1141,13 +1116,7 @@ async def replay_day_timeline(
     exit_spot_val = picked_trade.spot_at_exit or (
         Decimal(rows_out[-1]["btc_spot"]) if rows_out else picked_trade.spot
     )
-    trailing_mode = (
-        "step_sl"
-        if rules.trailing_step_reduce_pct_of_sl is not None
-        else "peak"
-        if rules.trailing_sl_enabled
-        else "none"
-    )
+    trailing_mode = "peak" if rules.trailing_sl_enabled else "none"
     return {
         "date": target_date.isoformat(),
         "entry_ist": fill_clock(opened),

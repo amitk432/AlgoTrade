@@ -1185,30 +1185,9 @@ async def evaluate_balance_protection(
                     return tp_val
             return max_loss
 
-        def _resolve_sl_ref() -> float:
-            if max_loss > 0:
-                return max_loss
-            sl_cfg = getattr(account, "default_stop_loss", None)
-            if isinstance(sl_cfg, dict) and sl_cfg.get("value") is not None:
-                sl_val = _num(sl_cfg.get("value"), 0.0)
-                sl_unit = str(sl_cfg.get("unit") or "percent")
-                if sl_unit == "percent" and sl_val > 0:
-                    credit_usd = sum(
-                        _num(p.get("entry_price")) * (_num(p.get("abs_size")) or abs(_num(p.get("size")))) * _num(p.get("contract_value"), 0.001)
-                        for p in positions
-                        if _num(p.get("size")) < 0
-                    )
-                    if credit_usd > 0:
-                        return credit_usd * (sl_val / 100.0)
-                elif sl_unit == "usd" and sl_val > 0:
-                    return sl_val
-            return 50.0
-
         def _resolve_act_value(raw: float, unit: str) -> float:
             if unit == "percent":
                 return round(_resolve_tp_ref() * (raw / 100.0), 4)
-            if unit == "percent_sl":
-                return round(_resolve_sl_ref() * (raw / 100.0), 4)
             return raw
 
         if breakeven_enabled:
@@ -1231,8 +1210,6 @@ async def evaluate_balance_protection(
             trail_off_unit = getattr(account, "balance_protection_trail_offset_unit", "usd") or "usd"
             if trail_off_unit == "percent":
                 trail_offset = round(max(0.0, new_peak) * (trail_off_raw / 100.0), 4)
-            elif trail_off_unit == "percent_sl":
-                trail_offset = round(_resolve_sl_ref() * (trail_off_raw / 100.0), 4)
             else:
                 trail_offset = trail_off_raw
 
@@ -1244,15 +1221,11 @@ async def evaluate_balance_protection(
                 act_desc = (
                     f"{trail_act_raw:g}% of TP (+${trail_act:.2f})"
                     if trail_act_unit == "percent"
-                    else f"{trail_act_raw:g}% of SL (+${trail_act:.2f})"
-                    if trail_act_unit == "percent_sl"
                     else f"+${trail_act:.2f}"
                 )
                 off_desc = (
                     f"{trail_off_raw:g}% of Peak (-${trail_offset:.2f})"
                     if trail_off_unit == "percent"
-                    else f"{trail_off_raw:g}% of SL (-${trail_offset:.2f})"
-                    if trail_off_unit == "percent_sl"
                     else f"-${trail_offset:.2f}"
                 )
                 trail_calc_summary = f"Peak +${new_peak:.2f} {off_desc} = +${trailing_floor:.2f} (Activated at {act_desc})"

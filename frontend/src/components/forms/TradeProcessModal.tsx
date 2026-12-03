@@ -47,10 +47,8 @@ const SOURCE_LABELS: Record<string, string> = {
 const SL_TRIGGER_REASONS = new Set(["stop_loss", "breakeven_stop", "trailing_stop_loss"]);
 
 function stateBadgeLabel(item: StraddleTimelineInterval) {
-  if (item.status === "trailing" && item.trail_step > 0) {
-    return item.sl_remaining_pct != null
-      ? `Trail Step ${item.trail_step} (${item.sl_remaining_pct}% SL)`
-      : `Trail Step ${item.trail_step}`;
+  if (item.status === "trailing" && item.sl_remaining_pct != null) {
+    return `Trailing (${item.sl_remaining_pct}% SL)`;
   }
   return EXIT_REASON_LABELS[item.status] ?? item.status;
 }

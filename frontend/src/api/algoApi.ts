@@ -24,12 +24,12 @@ export interface AlgoStrategy {
   combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
-  trailing_activate_unit?: "usd" | "percent" | "percent_sl";
+  trailing_activate_unit?: "usd" | "percent";
   trailing_sl_offset_usd: number;
-  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
+  trailing_offset_unit?: "usd" | "percent";
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
-  breakeven_unit?: "usd" | "percent" | "percent_sl";
+  breakeven_unit?: "usd" | "percent";
   breakeven_buffer_usd: number;
   trailing_peak_pnl_usd: number | null;
   trailing_floor_pnl_usd: number | null;
@@ -153,12 +153,12 @@ export interface AlgoPayload {
   combined_tp_unit: "percent" | "points" | "usd";
   trailing_sl_enabled: boolean;
   trailing_sl_activate_usd: number;
-  trailing_activate_unit?: "usd" | "percent" | "percent_sl";
+  trailing_activate_unit?: "usd" | "percent";
   trailing_sl_offset_usd: number;
-  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
+  trailing_offset_unit?: "usd" | "percent";
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
-  breakeven_unit?: "usd" | "percent" | "percent_sl";
+  breakeven_unit?: "usd" | "percent";
   breakeven_buffer_usd: number;
 }
 

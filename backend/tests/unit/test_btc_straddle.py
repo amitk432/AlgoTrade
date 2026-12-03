@@ -420,7 +420,7 @@ def test_atm_selection_rejects_archive_boundary_gap():
     assert atm_strike(strikes, Decimal(62000)) == 61800
 
 
-def test_straddle_percent_of_sl_breakeven_and_trailing():
+def test_straddle_pct_of_tp_breakeven_and_peak_trailing():
     from app.strategies.btc_atm_straddle import PremiumThreshold, trades_at_exits
 
     t0 = datetime(2026, 11, 15, 16, 0, tzinfo=UTC)
@@ -428,11 +428,11 @@ def test_straddle_percent_of_sl_breakeven_and_trailing():
         stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),   # SL = 500 pts
         take_profit=PremiumThreshold(unit="percent", value=Decimal(80)), # TP = 800 pts
         breakeven_enabled=True,
-        breakeven_activation_pct_of_sl=Decimal(20),  # 20% of 500 = +100 pts
+        breakeven_activation_pct_of_tp=Decimal(15),  # 15% of 800 = +120 pts
         breakeven_buffer_points=Decimal(10),
         trailing_sl_enabled=True,
-        trailing_activation_pct_of_sl=Decimal(40),   # 40% of 500 = +200 pts
-        trailing_offset_pct_of_sl=Decimal(10),       # 10% of 500 = 50 pts trail
+        trailing_activation_pct_of_tp=Decimal(25),   # 25% of 800 = +200 pts
+        trailing_offset_pct_of_peak=Decimal(25),     # 25% of 200 peak = 50 pts trail -> floor 150
     )
     quotes = [
         (t0 + timedelta(minutes=1), Decimal(400), Decimal(400)),  # +200 pts -> peak=200, floor=150
@@ -460,14 +460,14 @@ def test_timeline_recorder_samples_every_3_minutes_and_captures_exit():
         short_trade_on_quotes,
     )
 
-    entry_dt = datetime(2026, 11, 15, 21, 30, tzinfo=IST)
+    entry_dt = datetime(2026, 11, 15, 23, 0, tzinfo=IST)
     t0 = entry_dt.timestamp()
     rules = StraddleRules(
         stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),
         take_profit=PremiumThreshold(unit="percent", value=Decimal(80)),
         trailing_sl_enabled=True,
-        trailing_activation_pct_of_sl=Decimal(40),  # +200 pts
-        trailing_offset_pct_of_sl=Decimal(10),      # 50 pts trail
+        trailing_activation_pct_of_tp=Decimal(25),  # +200 pts
+        trailing_offset_pct_of_peak=Decimal(25),    # 25% of 200 = 50 pts trail
     )
     recorder = _TimelineRecorder(
         start_ts=t0,
@@ -493,63 +493,10 @@ def test_timeline_recorder_samples_every_3_minutes_and_captures_exit():
     )
     assert trade is not None
     assert trade.reason == "trailing_stop_loss"
-    # Expected timestamps: 21:30 (entry), 21:33 (+3m), 21:36 (+6m), 21:37 (+7m exit)
-    assert [row["time_ist"][11:16] for row in recorder.rows] == ["21:30", "21:33", "21:36", "21:37"]
+    # Expected timestamps: 23:00 (entry), 23:03 (+3m), 23:06 (+6m), 23:07 (+7m exit)
+    assert [row["time_ist"][11:16] for row in recorder.rows] == ["23:00", "23:03", "23:06", "23:07"]
     assert [row["status"] for row in recorder.rows] == ["entry", "open", "trailing", "trailing_stop_loss"]
     assert recorder.rows[2]["locked_floor_inr"] == "1275.00"
     assert recorder.rows[3]["combined_price"] == "850"
     assert recorder.rows[3]["sl_spot"] == "90000"
     assert Decimal(recorder.rows[3]["commission_inr"]) > 0
-
-
-def test_step_trailing_sl_reduces_sl_at_20pct_intervals():
-    from app.backtesting.btc_straddle import _TimelineRecorder
-    from app.strategies.btc_atm_straddle import (
-        IST,
-        PremiumThreshold,
-        short_trade_on_quotes,
-    )
-
-    # User example: CE=200, PE=300 (credit=500), SL=50% (-250), TP=50% (+250).
-    # Activate at 20% of TP (+50), reduce SL by 20% every 20% TP interval:
-    # +50 -> -200 (80% SL, 700), +100 -> -150 (60% SL, 650), +150 -> -100 (40% SL, 600).
-    entry_dt = datetime(2026, 11, 15, 21, 30, tzinfo=IST)
-    t0 = entry_dt.timestamp()
-    rules = StraddleRules(
-        stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),
-        take_profit=PremiumThreshold(unit="percent", value=Decimal(50)),
-        trailing_sl_enabled=True,
-        trailing_activation_pct_of_tp=Decimal(20),
-        trailing_step_reduce_pct_of_sl=Decimal(20),
-        trailing_step_interval_pct_of_tp=Decimal(20),
-    )
-    recorder = _TimelineRecorder(
-        start_ts=t0,
-        strike=Decimal(90000),
-        spot_lookup=lambda _ts: Decimal(90000),
-        inr_per_point=Decimal("8.5"),
-        fee_bps=Decimal("1.5"),
-        slippage_points=Decimal(0),
-        interval_seconds=180,
-    )
-    quotes = [
-        (t0 + 60, Decimal(190), Decimal(280)),   # 470 (+30 < +50) -> still 100% SL (750)
-        (t0 + 180, Decimal(180), Decimal(270)),  # 450 (+50 = 20% TP) -> Step 1: SL 80% (700)
-        (t0 + 360, Decimal(140), Decimal(210)),  # 350 (+150 = 60% TP) -> Step 3: SL 40% (600)
-        (t0 + 480, Decimal(260), Decimal(350)),  # 610 (-110 <= -100 floor) -> Trailing SL at 600
-    ]
-    trade = short_trade_on_quotes(
-        Decimal(200),
-        Decimal(300),
-        t0 + 900,
-        quotes,
-        rules,
-        spot=Decimal(90000),
-        on_quote=recorder,
-    )
-    assert trade is not None
-    assert trade.reason == "trailing_stop_loss"
-    assert trade.call_exit + trade.put_exit == Decimal(600)
-    assert [row["sl_premium"] for row in recorder.rows] == ["750.00", "700.00", "600.00", "600.00"]
-    assert [row["sl_remaining_pct"] for row in recorder.rows] == ["100.0", "80.0", "40.0", "40.0"]
-    assert [row["trail_step"] for row in recorder.rows] == [0, 1, 3, 3]

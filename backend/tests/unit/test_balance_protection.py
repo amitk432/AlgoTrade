@@ -91,32 +91,32 @@ def test_does_not_trigger_when_disabled_or_missing_key():
     client.place_order.assert_not_awaited()
 
 
-def test_percent_of_sl_breakeven_and_trailing_activation():
-    # Max loss = $50 -> 40% of SL = $20 activation; 20% of SL offset = $10
+def test_pct_of_tp_breakeven_and_pct_of_peak_trailing():
+    # Max loss = $50 -> 40% of TP ($50) = $20 activation; 30% of Peak ($30) = $9 offset -> floor $21
     account = _make_account(
         balance_protection_max_loss_usd="50",
         balance_protection_breakeven_enabled=True,
         balance_protection_breakeven_activation_usd="40",
-        balance_protection_breakeven_unit="percent_sl",
+        balance_protection_breakeven_unit="percent",
         balance_protection_breakeven_profit_usd="1",
         balance_protection_trailing_enabled=True,
         balance_protection_trail_activation_usd="60",
-        balance_protection_trail_activate_unit="percent_sl",
-        balance_protection_trail_offset_usd="20",
-        balance_protection_trail_offset_unit="percent_sl",
+        balance_protection_trail_activate_unit="percent",
+        balance_protection_trail_offset_usd="30",
+        balance_protection_trail_offset_unit="percent",
     )
     db = _make_db()
     client = SimpleNamespace(place_order=AsyncMock(return_value={"id": 1000}))
     pos = [{"product_id": 101, "symbol": "C-BTC-60000", "size": -100, "abs_size": 100, "entry_price": 500, "mark_price": 480, "spot_price": 60000, "unrealized_pnl_usd": 20.0}]
-    # Hits 40% of SL ($20) -> activates breakeven lock, not yet trailing ($30)
+    # Hits 40% of TP ($20) -> activates breakeven lock, not yet trailing ($30)
     assert asyncio.run(evaluate_balance_protection(db, account, pos, client)) is None
     assert account.balance_protection_locked_floor_usd is not None
-    # Hits 60% of SL ($30) -> activates trailing with $10 offset (20% of $50 SL) -> floor >= $20
+    # Hits 60% of TP ($30) -> activates trailing with $9 offset (30% of $30 Peak) -> floor = $21
     pos[0]["unrealized_pnl_usd"] = 30.0
     assert asyncio.run(evaluate_balance_protection(db, account, pos, client)) is None
-    assert account.balance_protection_locked_floor_usd >= 20.0
-    # Pulls back to $19.5 -> triggers trailing SL close
-    pos[0]["unrealized_pnl_usd"] = 19.5
+    assert account.balance_protection_locked_floor_usd >= 21.0
+    # Pulls back to $20.5 -> triggers trailing SL close
+    pos[0]["unrealized_pnl_usd"] = 20.5
     res = asyncio.run(evaluate_balance_protection(db, account, pos, client))
     assert res is not None
     assert res["trigger_kind"] == "trailing_sl"

@@ -974,7 +974,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                 </div>
                 <div className="algo-form-grid-2">
                   <label>
-                    Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of TP" : (form.breakeven_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    Breakeven Activation ({(form.breakeven_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
                     <div className="input-unit-row">
                       <input
                         type="number"
@@ -990,11 +990,10 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         ariaLabel="Algo breakeven unit"
                         disabled={!form.breakeven_enabled}
                         value={form.breakeven_unit ?? "usd"}
-                        onChange={(v) => setForm({ ...form, breakeven_unit: v as "usd" | "percent" | "percent_sl" })}
+                        onChange={(v) => setForm({ ...form, breakeven_unit: v as "usd" | "percent" })}
                         options={[
                           { value: "usd", label: "USD ($)" },
                           { value: "percent", label: "% of TP" },
-                          { value: "percent_sl", label: "% of SL" },
                         ]}
                       />
                     </div>
@@ -1027,7 +1026,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                 </div>
                 <div className="algo-form-grid-2">
                   <label>
-                    Trailing Activation Profit ({(form.trailing_activate_unit ?? "usd") === "percent" ? "% of TP" : (form.trailing_activate_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    Trailing Activation Profit ({(form.trailing_activate_unit ?? "usd") === "percent" ? "% of TP" : "USD"})
                     <div className="input-unit-row">
                       <input
                         type="number"
@@ -1043,17 +1042,16 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         ariaLabel="Algo trailing activation unit"
                         disabled={!form.trailing_sl_enabled}
                         value={form.trailing_activate_unit ?? "usd"}
-                        onChange={(v) => setForm({ ...form, trailing_activate_unit: v as "usd" | "percent" | "percent_sl" })}
+                        onChange={(v) => setForm({ ...form, trailing_activate_unit: v as "usd" | "percent" })}
                         options={[
                           { value: "usd", label: "USD ($)" },
                           { value: "percent", label: "% of TP" },
-                          { value: "percent_sl", label: "% of SL" },
                         ]}
                       />
                     </div>
                   </label>
                   <label>
-                    Trailing Offset from Peak ({(form.trailing_offset_unit ?? "usd") === "percent" ? "% of Peak" : (form.trailing_offset_unit ?? "usd") === "percent_sl" ? "% of SL" : "USD"})
+                    Trailing Offset from Peak ({(form.trailing_offset_unit ?? "usd") === "percent" ? "% of Peak" : "USD"})
                     <div className="input-unit-row">
                       <input
                         type="number"
@@ -1069,11 +1067,10 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         ariaLabel="Algo trailing offset unit"
                         disabled={!form.trailing_sl_enabled}
                         value={form.trailing_offset_unit ?? "usd"}
-                        onChange={(v) => setForm({ ...form, trailing_offset_unit: v as "usd" | "percent" | "percent_sl" })}
+                        onChange={(v) => setForm({ ...form, trailing_offset_unit: v as "usd" | "percent" })}
                         options={[
                           { value: "usd", label: "USD ($)" },
                           { value: "percent", label: "% of Peak" },
-                          { value: "percent_sl", label: "% of SL" },
                         ]}
                       />
                     </div>
