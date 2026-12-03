@@ -15,10 +15,12 @@ from app.strategies.btc_atm_straddle import (
     BTC_PER_LOT,
     StraddleRules,
     exit_limit_points,
+    exit_thresholds,
     straddle_cost_points,
 )
 
 INR_PER_USD = Decimal(85)
+DEFAULT_DELTA_FEE_BPS = Decimal("1.5")
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,7 @@ class StraddleTrade:
     entry_at: datetime | None = None
     data_source: str = "ticks"
     spot_source: str = "parity"
+    spot_at_exit: Decimal | None = None
 
     def leg_fills(self, entry):
         premium = self.premium_trade
@@ -188,8 +191,16 @@ async def find_trade(
         if used_candles and not used_ticks
         else "hybrid"
     )
+    exit_spot = option_ticks.spot_at(store, option_ticks.utc_time(premium.exit_at))
     return StraddleTrade(
-        spot, strike, call, put, premium, data_source=source, spot_source=spot_source
+        spot,
+        strike,
+        call,
+        put,
+        premium,
+        data_source=source,
+        spot_source=spot_source,
+        spot_at_exit=exit_spot if exit_spot is not None else spot,
     )
 
 
@@ -284,12 +295,14 @@ def find_rebalanced_trades(
         if premium is None:
             # Omit sessions with an open position lacking a valid closing quote.
             return []
+        exit_spot = option_ticks.spot_at(store, option_ticks.utc_time(premium.exit_at))
         completed.append(
             StraddleTrade(
                 spot, strike, call, put, premium,
                 start.replace(tzinfo=UTC).astimezone(strategy.IST),
                 data_source="hybrid" if has_candles and candle_rows else entry_source,
                 spot_source=spot_source,
+                spot_at_exit=exit_spot if exit_spot is not None else spot,
             )
         )
         if premium.reason != "premium_imbalance" or premium.exit_at >= exit_at:
@@ -377,7 +390,8 @@ async def summarize_inr(
         return str((points * 100 / entry_premium).quantize(Decimal("0.01")))
 
     profit = loss = peak = drawdown = Decimal(0)
-    net_profit = net_loss = net_peak = net_drawdown = total_costs = Decimal(0)
+    net_profit = net_loss = net_peak = net_drawdown = total_costs = total_commission = Decimal(0)
+    commission_fee_bps = fee_bps if fee_bps > 0 else DEFAULT_DELTA_FEE_BPS
     ce_entries = pe_entries = Decimal(0)
     trades = []
     daily_returns = []
@@ -413,6 +427,16 @@ async def summarize_inr(
         )
         net_pts = premium.pnl_points - cost_pts
         total_costs += cost_pts
+        commission_pts = straddle_cost_points(
+            trade.spot,
+            premium.call_entry,
+            premium.put_entry,
+            premium.call_exit,
+            premium.put_exit,
+            commission_fee_bps,
+            Decimal(0),
+        )
+        total_commission += commission_pts
         starting_pnl = profit - loss
         drawdown = max(
             drawdown,
@@ -458,6 +482,14 @@ async def summarize_inr(
             legs[side].update(
                 gross_pnl_inr=inr(leg_pnl), return_pct=return_pct(leg_pnl, opening)
             )
+        if has_costs or trade.spot_at_exit is not None:
+            stop_prem, _ = exit_thresholds(
+                premium.entry_premium,
+                rules.stop_loss.premium_change(premium.entry_premium),
+                rules.take_profit.premium_change(premium.entry_premium),
+                rules.max_exit_points,
+            )
+            strike_val = Decimal(trade.strike)
         trade_row = {
             "date": entry.date().isoformat(),
             "exit_reason": premium.reason,
@@ -470,6 +502,11 @@ async def summarize_inr(
             "gross_pnl_inr": inr(premium.pnl_points),
             "return_pct": return_pct(premium.pnl_points, premium.entry_premium),
         }
+        if has_costs or trade.spot_at_exit is not None:
+            trade_row["spot_at_exit"] = str(trade.spot_at_exit) if trade.spot_at_exit is not None else str(trade.spot)
+            trade_row["sl_lower_spot"] = str(max(Decimal(0), strike_val - stop_prem).quantize(Decimal("0.01")))
+            trade_row["sl_upper_spot"] = str((strike_val + stop_prem).quantize(Decimal("0.01")))
+            trade_row["commission_inr"] = inr(commission_pts)
         if src != "ticks" or has_costs:
             trade_row["data_source"] = src
         if has_costs:
@@ -549,6 +586,8 @@ async def summarize_inr(
                 "fee_bps": str(fee_bps),
                 "slippage_points": str(slippage_points),
                 "total_costs_inr": inr(total_costs),
+                "total_commission_inr": inr(total_commission),
+                "commission_fee_bps": str(commission_fee_bps),
                 "net_pnl_inr": inr(net_pts_total),
                 "net_drawdown_inr": inr(effective_dd),
             }
@@ -681,6 +720,16 @@ def build_straddle_rules(request) -> StraddleRules:
             if request.trailing_sl_enabled and request.trailing_offset_unit == "percent_sl"
             else None
         ),
+        trailing_step_reduce_pct_of_sl=(
+            request.trailing_offset_usd
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "step_sl"
+            else None
+        ),
+        trailing_step_interval_pct_of_tp=(
+            getattr(request, "trailing_interval_pct", Decimal(20))
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "step_sl"
+            else None
+        ),
         fee_bps=request.fee_bps,
         slippage_points=request.slippage_points,
     )
@@ -693,6 +742,7 @@ class _TimelineRecorder:
         self,
         *,
         start_ts: float,
+        strike: Decimal = Decimal(0),
         spot_lookup,
         inr_per_point: Decimal,
         fee_bps: Decimal,
@@ -700,11 +750,13 @@ class _TimelineRecorder:
         interval_seconds: int = 180,
     ):
         self.start_ts = start_ts
+        self.strike = strike
         self.next_bucket = start_ts + interval_seconds
         self.interval_seconds = interval_seconds
         self.spot_lookup = spot_lookup
         self.inr_per_point = inr_per_point
         self.fee_bps = fee_bps
+        self.commission_fee_bps = fee_bps if fee_bps > 0 else DEFAULT_DELTA_FEE_BPS
         self.slippage_points = slippage_points
         self.has_costs = fee_bps > 0 or slippage_points > 0
         self.rows: list[dict] = []
@@ -712,8 +764,9 @@ class _TimelineRecorder:
         self.last_emitted_ts: float | None = None
         self.opened = False
 
-    def reset_for_leg(self, start_ts: float) -> None:
+    def reset_for_leg(self, start_ts: float, *, strike: Decimal = Decimal(0)) -> None:
         self.start_ts = start_ts
+        self.strike = strike
         self.next_bucket = start_ts + self.interval_seconds
         self.prev = None
         self.last_emitted_ts = None
@@ -737,13 +790,55 @@ class _TimelineRecorder:
         put_px = state["put_price"]
         credit = state["credit"]
         pnl_pts = state["pnl_points"]
+        sl_prem = state["sl_premium"]
+        sl_points = state["sl_points"]
+        eff_floor = state["effective_sl_floor"]
         spot_val = self.spot_lookup(ts)
+        sl_lower = max(Decimal(0), self.strike - sl_prem).quantize(Decimal("0.01")) if self.strike > 0 else None
+        sl_upper = (self.strike + sl_prem).quantize(Decimal("0.01")) if self.strike > 0 else None
+        if status in ("stop_loss", "trailing_stop_loss", "breakeven_stop") and spot_val is not None:
+            sl_spot = str(spot_val)
+        elif spot_val is not None and sl_lower is not None and sl_upper is not None:
+            sl_spot = str(sl_lower if spot_val < self.strike else sl_upper)
+        elif sl_upper is not None:
+            sl_spot = str(sl_upper)
+        else:
+            sl_spot = None
+        if sl_points > 0:
+            sl_rem_pct = (
+                str(((-eff_floor * Decimal(100)) / sl_points).quantize(Decimal("0.1")))
+                if eff_floor < 0
+                else "0.0"
+            )
+        else:
+            sl_rem_pct = None
+        comm_pts = (
+            straddle_cost_points(
+                spot_val,
+                call_entry,
+                put_entry,
+                call_px,
+                put_px,
+                self.commission_fee_bps,
+                Decimal(0),
+            )
+            if spot_val is not None and spot_val > 0
+            else Decimal(0)
+        )
         row = {
             "time_ist": fill_clock(stamp_dt),
             "btc_spot": str(spot_val) if spot_val is not None else None,
+            "sl_spot": sl_spot,
+            "sl_lower_spot": str(sl_lower) if sl_lower is not None else None,
+            "sl_upper_spot": str(sl_upper) if sl_upper is not None else None,
             "call_price": str(call_px),
             "put_price": str(put_px),
             "combined_price": str(call_px + put_px),
+            "sl_premium": str(sl_prem.quantize(Decimal("0.01"))),
+            "sl_remaining_pct": sl_rem_pct,
+            "trail_step": state["trail_step"],
+            "sl_floor_inr": self._inr(eff_floor),
+            "commission_inr": self._inr(comm_pts),
             "gross_pnl_inr": self._inr(pnl_pts),
             "return_pct": self._pct(pnl_pts, credit),
             "locked_floor_inr": self._inr(state["locked_floor"]),
@@ -779,14 +874,20 @@ class _TimelineRecorder:
         raw_pnl: Decimal,
         pnl: Decimal,
         peak: Decimal,
-        locked_floor: Decimal | None,
-        be_floor: Decimal | None,
-        trail_floor: Decimal | None,
-        reason: str | None,
-        fill: Decimal,
+        sl_points: Decimal = Decimal(0),
+        tp_points: Decimal = Decimal(0),
+        sl_premium: Decimal = Decimal(0),
+        effective_sl_floor: Decimal = Decimal(0),
+        trail_step: int = 0,
+        locked_floor: Decimal | None = None,
+        be_floor: Decimal | None = None,
+        trail_floor: Decimal | None = None,
+        reason: str | None = None,
+        fill: Decimal = Decimal(0),
     ) -> None:
-        del peak, be_floor, fill
+        del peak, tp_points, be_floor, fill
         if not self.opened:
+            init_sl_prem = credit + sl_points
             entry_state = {
                 "call_entry": call_entry,
                 "put_entry": put_entry,
@@ -794,6 +895,10 @@ class _TimelineRecorder:
                 "put_price": put_entry,
                 "credit": credit,
                 "pnl_points": Decimal(0),
+                "sl_points": sl_points,
+                "sl_premium": init_sl_prem,
+                "effective_sl_floor": -sl_points,
+                "trail_step": 0,
                 "locked_floor": None,
                 "guard_status": "open",
             }
@@ -824,6 +929,10 @@ class _TimelineRecorder:
             "put_price": put_price,
             "credit": credit,
             "pnl_points": pnl if reason is not None else raw_pnl,
+            "sl_points": sl_points,
+            "sl_premium": sl_premium,
+            "effective_sl_floor": effective_sl_floor,
+            "trail_step": trail_step,
             "locked_floor": locked_floor,
             "guard_status": guard_status,
         }
@@ -964,6 +1073,7 @@ async def replay_day_timeline(
     premium = picked_trade.premium_trade
     opened = picked_trade.entry_at or entry_dt
     exit_dt = datetime.fromtimestamp(premium.exit_at, strategy.IST)
+    commission_fee_bps = fee_bps if fee_bps > 0 else DEFAULT_DELTA_FEE_BPS
     cost_pts = (
         straddle_cost_points(
             picked_trade.spot,
@@ -977,6 +1087,15 @@ async def replay_day_timeline(
         if has_costs
         else Decimal(0)
     )
+    commission_pts = straddle_cost_points(
+        picked_trade.spot,
+        premium.call_entry,
+        premium.put_entry,
+        premium.call_exit,
+        premium.put_exit,
+        commission_fee_bps,
+        Decimal(0),
+    )
     net_pts = premium.pnl_points - cost_pts
 
     def inr_str(points: Decimal) -> str:
@@ -985,12 +1104,28 @@ async def replay_day_timeline(
     def pct_str(points: Decimal, base: Decimal) -> str | None:
         return None if base == 0 else str((points * 100 / base).quantize(Decimal("0.01")))
 
-    # Ensure final exit row reflects exact fill_exit / net_pnl matching Trade Log,
-    # and fill any missing spot quotes from entry spot if index table lacked a tick.
+    strike_val = Decimal(picked_trade.strike)
+    stop_prem, target_prem = exit_thresholds(
+        premium.entry_premium,
+        rules.stop_loss.premium_change(premium.entry_premium),
+        rules.take_profit.premium_change(premium.entry_premium),
+        rules.max_exit_points,
+    )
     spot_str = str(picked_trade.spot)
     for row in rows_out:
         if row["btc_spot"] is None:
             row["btc_spot"] = spot_str
+        row_spot = Decimal(row["btc_spot"])
+        row_sl_prem = Decimal(row["sl_premium"])
+        row_sl_low = max(Decimal(0), strike_val - row_sl_prem).quantize(Decimal("0.01"))
+        row_sl_high = (strike_val + row_sl_prem).quantize(Decimal("0.01"))
+        row["sl_lower_spot"] = str(row_sl_low)
+        row["sl_upper_spot"] = str(row_sl_high)
+        row["sl_spot"] = (
+            row["btc_spot"]
+            if row["status"] in ("stop_loss", "trailing_stop_loss", "breakeven_stop")
+            else str(row_sl_low if row_spot < strike_val else row_sl_high)
+        )
     if rows_out:
         final = rows_out[-1]
         final["call_price"] = str(premium.call_exit)
@@ -998,29 +1133,51 @@ async def replay_day_timeline(
         final["combined_price"] = str(premium.call_exit + premium.put_exit)
         final["gross_pnl_inr"] = inr_str(premium.pnl_points)
         final["return_pct"] = pct_str(premium.pnl_points, premium.entry_premium)
+        final["commission_inr"] = inr_str(commission_pts)
         if has_costs:
             final["net_pnl_inr"] = inr_str(net_pts)
             final["net_return_pct"] = pct_str(net_pts, premium.entry_premium)
 
+    exit_spot_val = picked_trade.spot_at_exit or (
+        Decimal(rows_out[-1]["btc_spot"]) if rows_out else picked_trade.spot
+    )
+    trailing_mode = (
+        "step_sl"
+        if rules.trailing_step_reduce_pct_of_sl is not None
+        else "peak"
+        if rules.trailing_sl_enabled
+        else "none"
+    )
     return {
         "date": target_date.isoformat(),
         "entry_ist": fill_clock(opened),
         "exit_ist": fill_clock(exit_dt),
-        "strike": format(Decimal(picked_trade.strike).normalize(), "f"),
+        "strike": format(strike_val.normalize(), "f"),
         "spot_at_entry": str(picked_trade.spot),
+        "spot_at_exit": str(exit_spot_val),
+        "sl_lower_spot": str(max(Decimal(0), strike_val - stop_prem).quantize(Decimal("0.01"))),
+        "sl_upper_spot": str((strike_val + stop_prem).quantize(Decimal("0.01"))),
+        "initial_sl_premium": str(stop_prem.quantize(Decimal("0.01"))),
+        "tp_target_premium": str(target_prem.quantize(Decimal("0.01"))),
         "call_symbol": picked_trade.call_symbol,
         "put_symbol": picked_trade.put_symbol,
         "call_entry": str(premium.call_entry),
         "put_entry": str(premium.put_entry),
         "combined_entry": str(premium.entry_premium),
+        "call_exit": str(premium.call_exit),
+        "put_exit": str(premium.put_exit),
+        "combined_exit": str(premium.call_exit + premium.put_exit),
         "exit_reason": premium.reason,
         "data_source": getattr(picked_trade, "data_source", "ticks"),
         "holding_minutes": int((premium.exit_at - opened.timestamp()) // 60),
         "gross_pnl_inr": inr_str(premium.pnl_points),
         "net_pnl_inr": inr_str(net_pts) if has_costs else None,
+        "commission_inr": inr_str(commission_pts),
+        "commission_fee_bps": str(commission_fee_bps),
         "return_pct": pct_str(premium.pnl_points, premium.entry_premium),
         "inr_per_usd": str(INR_PER_USD),
         "has_costs": has_costs,
+        "trailing_mode": trailing_mode,
         "interval_minutes": interval_seconds // 60,
         "intervals": rows_out,
     }

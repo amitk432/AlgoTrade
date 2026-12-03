@@ -103,7 +103,8 @@ class _StraddleExecutionFields(StraddleHours, CombinedExitSettings):
     trailing_activation_usd: Decimal = Field(default=Decimal(20), ge=0, le=1_000_000)
     trailing_activation_unit: Literal["usd", "percent", "percent_sl"] = "usd"
     trailing_offset_usd: Decimal = Field(default=Decimal(10), gt=0, le=1_000_000)
-    trailing_offset_unit: Literal["usd", "percent", "percent_sl"] = "usd"
+    trailing_offset_unit: Literal["usd", "percent", "percent_sl", "step_sl"] = "usd"
+    trailing_interval_pct: Decimal = Field(default=Decimal(20), gt=0, le=100)
 
     @field_validator("entry_time", mode="before")
     @classmethod

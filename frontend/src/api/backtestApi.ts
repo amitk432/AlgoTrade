@@ -33,7 +33,8 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   trailing_activation_usd?: string;
   trailing_activation_unit?: "usd" | "percent" | "percent_sl";
   trailing_offset_usd?: string;
-  trailing_offset_unit?: "usd" | "percent" | "percent_sl";
+  trailing_offset_unit?: "usd" | "percent" | "percent_sl" | "step_sl";
+  trailing_interval_pct?: string;
 }
 
 interface SessionCounts {
@@ -64,6 +65,10 @@ export interface StraddleLegFill {
 
 export interface StraddleTradeRow {
   spot_at_entry?: string;
+  spot_at_exit?: string;
+  sl_lower_spot?: string;
+  sl_upper_spot?: string;
+  commission_inr?: string;
   exit_reason?: "scheduled_exit" | "take_profit" | "stop_loss" | "breakeven_stop" | "trailing_stop_loss" | "premium_imbalance";
   strike?: string;
   cumulative_pnl_inr?: string;
@@ -93,6 +98,8 @@ export interface StraddleSummary extends SessionCounts {
   gross_pnl_inr: string;
   net_pnl_inr?: string;
   total_costs_inr?: string;
+  total_commission_inr?: string;
+  commission_fee_bps?: string;
   net_drawdown_inr?: string;
   fee_bps?: string;
   slippage_points?: string;
@@ -484,9 +491,17 @@ export async function getAutomationHeatmap(
 export interface StraddleTimelineInterval {
   time_ist: string;
   btc_spot: string | null;
+  sl_spot: string | null;
+  sl_lower_spot?: string | null;
+  sl_upper_spot?: string | null;
   call_price: string;
   put_price: string;
   combined_price: string;
+  sl_premium: string;
+  sl_remaining_pct: string | null;
+  trail_step: number;
+  sl_floor_inr?: string | null;
+  commission_inr?: string | null;
   gross_pnl_inr: string | null;
   net_pnl_inr?: string | null;
   return_pct: string | null;
@@ -511,19 +526,30 @@ export interface StraddleDayTimelineResponse {
   exit_ist: string;
   strike: string;
   spot_at_entry: string;
+  spot_at_exit?: string;
+  sl_lower_spot?: string;
+  sl_upper_spot?: string;
+  initial_sl_premium?: string;
+  tp_target_premium?: string;
   call_symbol: string;
   put_symbol: string;
   call_entry: string;
   put_entry: string;
   combined_entry: string;
+  call_exit?: string;
+  put_exit?: string;
+  combined_exit?: string;
   exit_reason: string;
   data_source: string;
   holding_minutes: number;
   gross_pnl_inr: string;
   net_pnl_inr?: string | null;
+  commission_inr?: string;
+  commission_fee_bps?: string;
   return_pct: string | null;
   inr_per_usd: string;
   has_costs: boolean;
+  trailing_mode?: "step_sl" | "peak" | "none";
   interval_minutes: number;
   intervals: StraddleTimelineInterval[];
 }

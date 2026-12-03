@@ -71,6 +71,8 @@ class StraddleRules(StraddleHours):
     trailing_offset_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_offset_pct_of_peak: Decimal | None = Field(default=None, gt=0, le=100)
     trailing_offset_pct_of_sl: Decimal | None = Field(default=None, gt=0, le=100)
+    trailing_step_reduce_pct_of_sl: Decimal | None = Field(default=None, gt=0, le=100)
+    trailing_step_interval_pct_of_tp: Decimal | None = Field(default=None, gt=0, le=100)
     fee_bps: Decimal = Field(default=Decimal(0), ge=0)
     slippage_points: Decimal = Field(default=Decimal(0), ge=0)
 
@@ -268,6 +270,7 @@ def trades_at_exits(
         trail_activation_pts = rules.trailing_activation_points
     peak = trough = max_drawdown = Decimal(0)
     locked_floor: Decimal | None = None
+    best_trail_step = 0
     for stamp, call_exit, put_exit in quotes:
         premium = call_exit + put_exit
         raw_pnl = credit - premium
@@ -293,6 +296,27 @@ def trades_at_exits(
         if (
             rules.trailing_sl_enabled
             and peak_now >= trail_activation_pts
+            and rules.trailing_step_reduce_pct_of_sl is not None
+            and rules.trailing_step_reduce_pct_of_sl > 0
+            and sl_points > 0
+        ):
+            if tp_points > 0:
+                act_pct = trail_activation_pts * Decimal(100) / tp_points
+                interval_pct = (
+                    rules.trailing_step_interval_pct_of_tp
+                    if rules.trailing_step_interval_pct_of_tp and rules.trailing_step_interval_pct_of_tp > 0
+                    else (act_pct if act_pct > 0 else Decimal(20))
+                )
+                tp_pct_reached = peak_now * Decimal(100) / tp_points
+                steps = 1 + int((tp_pct_reached - act_pct) // interval_pct)
+            else:
+                steps = 1
+            best_trail_step = max(best_trail_step, steps)
+            reduced_sl_pts = sl_points * (rules.trailing_step_reduce_pct_of_sl / Decimal(100)) * Decimal(best_trail_step)
+            trail_floor = -sl_points + reduced_sl_pts
+        elif (
+            rules.trailing_sl_enabled
+            and peak_now >= trail_activation_pts
             and (
                 (rules.trailing_offset_pct_of_peak is not None and rules.trailing_offset_pct_of_peak > 0)
                 or (rules.trailing_offset_pct_of_sl is not None and rules.trailing_offset_pct_of_sl > 0 and sl_points > 0)
@@ -306,10 +330,13 @@ def trades_at_exits(
             else:
                 trail_offset_pts = rules.trailing_offset_points
             trail_floor = peak_now - trail_offset_pts
+            best_trail_step = max(best_trail_step, 1)
 
         candidates = [f for f in (locked_floor, be_floor, trail_floor) if f is not None]
         if candidates:
             locked_floor = max(candidates)
+        effective_sl_floor = max(locked_floor, -sl_points) if locked_floor is not None else -sl_points
+        sl_premium = max(Decimal(0), credit - effective_sl_floor)
 
         reason = None
         fill = premium
@@ -354,6 +381,11 @@ def trades_at_exits(
                 raw_pnl=raw_pnl,
                 pnl=pnl,
                 peak=peak,
+                sl_points=sl_points,
+                tp_points=tp_points,
+                sl_premium=sl_premium,
+                effective_sl_floor=effective_sl_floor,
+                trail_step=best_trail_step,
                 locked_floor=locked_floor,
                 be_floor=be_floor,
                 trail_floor=trail_floor,
