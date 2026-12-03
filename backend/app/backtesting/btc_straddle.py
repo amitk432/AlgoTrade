@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -10,7 +11,12 @@ from app.backtesting.reports import percentages
 from app.core.exceptions import InsufficientHistory
 from app.services import option_ticks
 from app.strategies import btc_atm_straddle as strategy
-from app.strategies.btc_atm_straddle import BTC_PER_LOT, straddle_cost_points
+from app.strategies.btc_atm_straddle import (
+    BTC_PER_LOT,
+    StraddleRules,
+    exit_limit_points,
+    straddle_cost_points,
+)
 
 INR_PER_USD = Decimal(85)
 
@@ -101,7 +107,9 @@ def straddle_entry_reference(start, end, rules, weekdays):
     return None
 
 
-async def find_trade(expiry_day, entry, exit_at, rules, *, store, data_end, covered_buckets=None):
+async def find_trade(
+    expiry_day, entry, exit_at, rules, *, store, data_end, covered_buckets=None, on_quote=None
+):
     start = option_ticks.utc_time(entry)
     end = option_ticks.utc_time(exit_at)
     if data_end is None or start >= data_end:
@@ -167,7 +175,7 @@ async def find_trade(expiry_day, entry, exit_at, rules, *, store, data_end, cove
             )
         )
     premium = strategy.short_trade_on_quotes(
-        call_entry, put_entry, exit_at, quotes, rules, spot=spot
+        call_entry, put_entry, exit_at, quotes, rules, spot=spot, on_quote=on_quote
     )
     if premium is None:
         return None
@@ -190,7 +198,9 @@ def premium_imbalanced(call, put):
     return higher > 0 and higher >= 3 * min(call, put)
 
 
-def find_rebalanced_trades(expiry_day, entry, exit_at, rules, *, store, data_end):
+def find_rebalanced_trades(
+    expiry_day, entry, exit_at, rules, *, store, data_end, on_quote=None
+):
     start = option_ticks.utc_time(entry)
     end = option_ticks.utc_time(exit_at)
     if data_end is None or start >= data_end:
@@ -262,7 +272,14 @@ def find_rebalanced_trades(expiry_day, entry, exit_at, rules, *, store, data_end
             break
 
         premium = strategy.short_trade_on_quotes(
-            call_entry, put_entry, exit_at, quotes(call, put), rules, roll_when=roll_when, spot=spot
+            call_entry,
+            put_entry,
+            exit_at,
+            quotes(call, put),
+            rules,
+            roll_when=roll_when,
+            spot=spot,
+            on_quote=on_quote,
         )
         if premium is None:
             # Omit sessions with an open position lacking a valid closing quote.
@@ -585,3 +602,425 @@ async def simulate(
         )
     performance, drawdown = percentages(portfolio)
     return StraddleResult(performance, drawdown, completed, len(sessions))
+
+
+def build_straddle_rules(request) -> StraddleRules:
+    return StraddleRules(
+        max_exit_points=(
+            exit_limit_points(request.lot_size, request.max_exit_usd)
+            if request.stop_loss is None
+            else None
+        ),
+        entry_time=request.entry_time,
+        exit_time=request.exit_time,
+        stop_loss=(
+            request.stop_loss.to_premium_threshold(request.lot_size)
+            if request.stop_loss
+            else {"unit": "points", "value": request.stop_loss_points}
+        ),
+        take_profit=(
+            request.take_profit.to_premium_threshold(request.lot_size)
+            if request.take_profit
+            else {"unit": "points", "value": request.take_profit_points}
+        ),
+        breakeven_enabled=request.breakeven_enabled,
+        breakeven_activation_points=(
+            exit_limit_points(request.lot_size, request.breakeven_activation_usd)
+            if request.breakeven_enabled
+            and request.breakeven_activation_unit == "usd"
+            and request.breakeven_activation_usd > 0
+            else Decimal(0)
+        ),
+        breakeven_activation_pct_of_tp=(
+            request.breakeven_activation_usd
+            if request.breakeven_enabled and request.breakeven_activation_unit == "percent"
+            else None
+        ),
+        breakeven_activation_pct_of_sl=(
+            request.breakeven_activation_usd
+            if request.breakeven_enabled and request.breakeven_activation_unit == "percent_sl"
+            else None
+        ),
+        breakeven_buffer_points=(
+            exit_limit_points(request.lot_size, request.breakeven_buffer_usd)
+            if request.breakeven_enabled and request.breakeven_buffer_usd > 0
+            else Decimal(0)
+        ),
+        trailing_sl_enabled=request.trailing_sl_enabled,
+        trailing_activation_points=(
+            exit_limit_points(request.lot_size, request.trailing_activation_usd)
+            if request.trailing_sl_enabled
+            and request.trailing_activation_unit == "usd"
+            and request.trailing_activation_usd > 0
+            else Decimal(0)
+        ),
+        trailing_activation_pct_of_tp=(
+            request.trailing_activation_usd
+            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent"
+            else None
+        ),
+        trailing_activation_pct_of_sl=(
+            request.trailing_activation_usd
+            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent_sl"
+            else None
+        ),
+        trailing_offset_points=(
+            exit_limit_points(request.lot_size, request.trailing_offset_usd)
+            if request.trailing_sl_enabled
+            and request.trailing_offset_unit == "usd"
+            and request.trailing_offset_usd > 0
+            else Decimal(0)
+        ),
+        trailing_offset_pct_of_peak=(
+            request.trailing_offset_usd
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
+            else None
+        ),
+        trailing_offset_pct_of_sl=(
+            request.trailing_offset_usd
+            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent_sl"
+            else None
+        ),
+        fee_bps=request.fee_bps,
+        slippage_points=request.slippage_points,
+    )
+
+
+class _TimelineRecorder:
+    """Sample mark-to-market straddle quotes onto a uniform N-second grid plus entry & exit."""
+
+    def __init__(
+        self,
+        *,
+        start_ts: float,
+        spot_lookup,
+        inr_per_point: Decimal,
+        fee_bps: Decimal,
+        slippage_points: Decimal,
+        interval_seconds: int = 180,
+    ):
+        self.start_ts = start_ts
+        self.next_bucket = start_ts + interval_seconds
+        self.interval_seconds = interval_seconds
+        self.spot_lookup = spot_lookup
+        self.inr_per_point = inr_per_point
+        self.fee_bps = fee_bps
+        self.slippage_points = slippage_points
+        self.has_costs = fee_bps > 0 or slippage_points > 0
+        self.rows: list[dict] = []
+        self.prev: dict | None = None
+        self.last_emitted_ts: float | None = None
+        self.opened = False
+
+    def reset_for_leg(self, start_ts: float) -> None:
+        self.start_ts = start_ts
+        self.next_bucket = start_ts + self.interval_seconds
+        self.prev = None
+        self.last_emitted_ts = None
+        self.opened = False
+
+    def _inr(self, points: Decimal | None) -> str | None:
+        if points is None:
+            return None
+        return str((points * self.inr_per_point).quantize(Decimal("0.01")))
+
+    def _pct(self, points: Decimal, credit: Decimal) -> str | None:
+        if credit == 0:
+            return None
+        return str((points * 100 / credit).quantize(Decimal("0.01")))
+
+    def _build_row(self, ts: float, state: dict, status: str) -> dict:
+        stamp_dt = datetime.fromtimestamp(ts, strategy.IST)
+        call_entry = state["call_entry"]
+        put_entry = state["put_entry"]
+        call_px = state["call_price"]
+        put_px = state["put_price"]
+        credit = state["credit"]
+        pnl_pts = state["pnl_points"]
+        spot_val = self.spot_lookup(ts)
+        row = {
+            "time_ist": fill_clock(stamp_dt),
+            "btc_spot": str(spot_val) if spot_val is not None else None,
+            "call_price": str(call_px),
+            "put_price": str(put_px),
+            "combined_price": str(call_px + put_px),
+            "gross_pnl_inr": self._inr(pnl_pts),
+            "return_pct": self._pct(pnl_pts, credit),
+            "locked_floor_inr": self._inr(state["locked_floor"]),
+            "status": status,
+        }
+        if self.has_costs and spot_val is not None and spot_val > 0:
+            est_cost = straddle_cost_points(
+                spot_val,
+                call_entry,
+                put_entry,
+                call_px,
+                put_px,
+                self.fee_bps,
+                self.slippage_points,
+            )
+            net_pts = pnl_pts - est_cost
+            row["net_pnl_inr"] = self._inr(net_pts)
+            row["net_return_pct"] = self._pct(net_pts, credit)
+        elif self.has_costs:
+            row["net_pnl_inr"] = row["gross_pnl_inr"]
+            row["net_return_pct"] = row["return_pct"]
+        return row
+
+    def __call__(
+        self,
+        *,
+        stamp: float,
+        call_entry: Decimal,
+        put_entry: Decimal,
+        call_price: Decimal,
+        put_price: Decimal,
+        credit: Decimal,
+        raw_pnl: Decimal,
+        pnl: Decimal,
+        peak: Decimal,
+        locked_floor: Decimal | None,
+        be_floor: Decimal | None,
+        trail_floor: Decimal | None,
+        reason: str | None,
+        fill: Decimal,
+    ) -> None:
+        del peak, be_floor, fill
+        if not self.opened:
+            entry_state = {
+                "call_entry": call_entry,
+                "put_entry": put_entry,
+                "call_price": call_entry,
+                "put_price": put_entry,
+                "credit": credit,
+                "pnl_points": Decimal(0),
+                "locked_floor": None,
+                "guard_status": "open",
+            }
+            self.rows.append(self._build_row(self.start_ts, entry_state, "entry"))
+            self.prev = entry_state
+            self.last_emitted_ts = self.start_ts
+            self.opened = True
+
+        while self.prev is not None and self.next_bucket < stamp:
+            self.rows.append(
+                self._build_row(self.next_bucket, self.prev, self.prev["guard_status"])
+            )
+            self.last_emitted_ts = self.next_bucket
+            self.next_bucket += self.interval_seconds
+
+        guard_status = (
+            "trailing"
+            if (trail_floor is not None and locked_floor == trail_floor)
+            else "breakeven"
+            if locked_floor is not None
+            else "open"
+        )
+        cur_status = reason if reason is not None else guard_status
+        cur_state = {
+            "call_entry": call_entry,
+            "put_entry": put_entry,
+            "call_price": call_price,
+            "put_price": put_price,
+            "credit": credit,
+            "pnl_points": pnl if reason is not None else raw_pnl,
+            "locked_floor": locked_floor,
+            "guard_status": guard_status,
+        }
+        if stamp == self.next_bucket:
+            self.rows.append(self._build_row(stamp, cur_state, cur_status))
+            self.last_emitted_ts = stamp
+            self.next_bucket += self.interval_seconds
+        elif reason is not None:
+            if self.last_emitted_ts == stamp and self.rows:
+                self.rows[-1] = self._build_row(stamp, cur_state, cur_status)
+            else:
+                self.rows.append(self._build_row(stamp, cur_state, cur_status))
+            self.last_emitted_ts = stamp
+        self.prev = cur_state
+
+
+async def replay_day_timeline(
+    target_date,
+    clock,
+    rules: StraddleRules,
+    lot_size: int,
+    *,
+    rebalance_on_imbalance: bool = False,
+    fee_bps: Decimal = Decimal(0),
+    slippage_points: Decimal = Decimal(0),
+    interval_seconds: int = 180,
+    target_entry_ist: str | None = None,
+):
+    btc_quantity = lot_size * BTC_PER_LOT
+    inr_per_point = btc_quantity * INR_PER_USD
+    has_costs = fee_bps > 0 or slippage_points > 0
+    cutoff = option_ticks.utc_time(datetime.now(UTC).timestamp())
+
+    with closing(option_ticks.connect()) as store:
+        data_end = option_ticks.replay_end(store, cutoff=cutoff)
+        if data_end is None:
+            raise InsufficientHistory("No BTC archive coverage is available.")
+        has_deribit = option_ticks.has_deribit(store)
+        expiry_day, _, exit_at = option_ticks.session_schedule(
+            target_date, clock, rules, has_deribit_archive=has_deribit
+        )
+        entry_dt = datetime.combine(target_date, clock, strategy.IST)
+        start_utc = option_ticks.utc_time(entry_dt.timestamp())
+        end_utc = option_ticks.utc_time(exit_at)
+        spot_times, spot_prices = option_ticks.spot_series(
+            store, start_utc, min(end_utc, data_end), prefer_deribit=option_ticks.use_deribit(store, expiry_day)
+        )
+        fallback_spot: list[Decimal | None] = [None]
+
+        def spot_lookup(ts: float) -> Decimal | None:
+            idx = bisect_right(spot_times, ts) - 1
+            if idx >= 0 and ts - spot_times[idx] <= 900:
+                return spot_prices[idx]
+            return fallback_spot[0]
+
+        recorder = _TimelineRecorder(
+            start_ts=entry_dt.timestamp(),
+            spot_lookup=spot_lookup,
+            inr_per_point=inr_per_point,
+            fee_bps=fee_bps,
+            slippage_points=slippage_points,
+            interval_seconds=interval_seconds,
+        )
+
+        if rebalance_on_imbalance:
+            all_rows: list[dict] = []
+            segment_rows: dict[str, list[dict]] = {}
+
+            def on_rebalance_quote(**kw):
+                recorder(**kw)
+
+            trades = find_rebalanced_trades(
+                expiry_day,
+                int(entry_dt.timestamp()),
+                exit_at,
+                rules,
+                store=store,
+                data_end=data_end,
+                on_quote=on_rebalance_quote,
+            )
+            if not trades:
+                raise InsufficientHistory(
+                    f"No complete BTC ATM straddle trade found on {target_date.isoformat()}."
+                )
+            # Rebalanced mode may produce multiple sequential trades; run separate timelines per trade cleanly.
+            picked_trade = trades[-1]
+            for leg_trade in trades:
+                leg_opened = leg_trade.entry_at or entry_dt
+                leg_key = fill_clock(leg_opened)
+                if target_entry_ist and leg_key == target_entry_ist:
+                    picked_trade = leg_trade
+                    break
+            leg_opened = picked_trade.entry_at or entry_dt
+            fallback_spot[0] = picked_trade.spot
+            recorder.reset_for_leg(leg_opened.timestamp())
+            recorder.rows.clear()
+            # Re-replay just from entry_dt cleanly when single or match requested leg
+            single_trade = await find_trade(
+                expiry_day,
+                int(leg_opened.timestamp()),
+                exit_at,
+                rules,
+                store=store,
+                data_end=data_end,
+                on_quote=recorder,
+            )
+            if single_trade is not None and not target_entry_ist:
+                picked_trade = single_trade
+            rows_out = recorder.rows or all_rows
+            del segment_rows
+        else:
+            covered_buckets = None
+            if option_ticks.has_candles(store):
+                span_start = entry_dt - option_ticks.FRESHNESS
+                covered_buckets = option_ticks.covered_tick_buckets(
+                    store,
+                    option_ticks.utc_time(span_start.timestamp()),
+                    data_end,
+                )
+            kwargs = {"covered_buckets": covered_buckets} if covered_buckets is not None else {}
+            picked_trade = await find_trade(
+                expiry_day,
+                int(entry_dt.timestamp()),
+                exit_at,
+                rules,
+                store=store,
+                data_end=data_end,
+                on_quote=recorder,
+                **kwargs,
+            )
+            if picked_trade is None:
+                raise InsufficientHistory(
+                    f"No complete BTC ATM straddle trade found on {target_date.isoformat()}."
+                )
+            fallback_spot[0] = picked_trade.spot
+            rows_out = recorder.rows
+
+    premium = picked_trade.premium_trade
+    opened = picked_trade.entry_at or entry_dt
+    exit_dt = datetime.fromtimestamp(premium.exit_at, strategy.IST)
+    cost_pts = (
+        straddle_cost_points(
+            picked_trade.spot,
+            premium.call_entry,
+            premium.put_entry,
+            premium.call_exit,
+            premium.put_exit,
+            fee_bps,
+            slippage_points,
+        )
+        if has_costs
+        else Decimal(0)
+    )
+    net_pts = premium.pnl_points - cost_pts
+
+    def inr_str(points: Decimal) -> str:
+        return str((points * inr_per_point).quantize(Decimal("0.01")))
+
+    def pct_str(points: Decimal, base: Decimal) -> str | None:
+        return None if base == 0 else str((points * 100 / base).quantize(Decimal("0.01")))
+
+    # Ensure final exit row reflects exact fill_exit / net_pnl matching Trade Log,
+    # and fill any missing spot quotes from entry spot if index table lacked a tick.
+    spot_str = str(picked_trade.spot)
+    for row in rows_out:
+        if row["btc_spot"] is None:
+            row["btc_spot"] = spot_str
+    if rows_out:
+        final = rows_out[-1]
+        final["call_price"] = str(premium.call_exit)
+        final["put_price"] = str(premium.put_exit)
+        final["combined_price"] = str(premium.call_exit + premium.put_exit)
+        final["gross_pnl_inr"] = inr_str(premium.pnl_points)
+        final["return_pct"] = pct_str(premium.pnl_points, premium.entry_premium)
+        if has_costs:
+            final["net_pnl_inr"] = inr_str(net_pts)
+            final["net_return_pct"] = pct_str(net_pts, premium.entry_premium)
+
+    return {
+        "date": target_date.isoformat(),
+        "entry_ist": fill_clock(opened),
+        "exit_ist": fill_clock(exit_dt),
+        "strike": format(Decimal(picked_trade.strike).normalize(), "f"),
+        "spot_at_entry": str(picked_trade.spot),
+        "call_symbol": picked_trade.call_symbol,
+        "put_symbol": picked_trade.put_symbol,
+        "call_entry": str(premium.call_entry),
+        "put_entry": str(premium.put_entry),
+        "combined_entry": str(premium.entry_premium),
+        "exit_reason": premium.reason,
+        "data_source": getattr(picked_trade, "data_source", "ticks"),
+        "holding_minutes": int((premium.exit_at - opened.timestamp()) // 60),
+        "gross_pnl_inr": inr_str(premium.pnl_points),
+        "net_pnl_inr": inr_str(net_pts) if has_costs else None,
+        "return_pct": pct_str(premium.pnl_points, premium.entry_premium),
+        "inr_per_usd": str(INR_PER_USD),
+        "has_costs": has_costs,
+        "interval_minutes": interval_seconds // 60,
+        "intervals": rows_out,
+    }

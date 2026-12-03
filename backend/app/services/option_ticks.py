@@ -289,6 +289,39 @@ def spot_at(db, at):
     return None
 
 
+def spot_series(db, start, end, *, prefer_deribit: bool = False):
+    """Return sorted (utc_timestamps, prices) index points covering [start, end]."""
+    table = None
+    if prefer_deribit and has_deribit(db):
+        table = "deribit.index_1m"
+    elif has_candles(db):
+        table = "candles.index_1m"
+    elif has_deribit(db):
+        table = "deribit.index_1m"
+    if table is None:
+        return [], []
+    rows = db.execute(
+        f"""
+        SELECT time_utc, close FROM {table}
+        WHERE time_utc >= ? AND time_utc <= ? AND close IS NOT NULL
+        ORDER BY time_utc ASC
+        """,
+        [start - timedelta(minutes=15), end],
+    ).fetchall()
+    if not rows and table == "candles.index_1m" and has_deribit(db):
+        rows = db.execute(
+            """
+            SELECT time_utc, close FROM deribit.index_1m
+            WHERE time_utc >= ? AND time_utc <= ? AND close IS NOT NULL
+            ORDER BY time_utc ASC
+            """,
+            [start - timedelta(minutes=15), end],
+        ).fetchall()
+    times = [row[0].replace(tzinfo=UTC).timestamp() for row in rows]
+    prices = [Decimal(str(row[1])) for row in rows]
+    return times, prices
+
+
 def covered_tick_buckets(db, start, end):
     if has_table(db, "archive_buckets"):
         query = "SELECT bucket FROM archive_buckets WHERE bucket >= ? AND bucket <= ?"

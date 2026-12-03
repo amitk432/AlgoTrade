@@ -480,3 +480,63 @@ export async function getAutomationHeatmap(
 ) {
   return (await api.get<ParameterHeatmapResponse>(`/backtests/automation/${batchId}/heatmap`, { params })).data;
 }
+
+export interface StraddleTimelineInterval {
+  time_ist: string;
+  btc_spot: string | null;
+  call_price: string;
+  put_price: string;
+  combined_price: string;
+  gross_pnl_inr: string | null;
+  net_pnl_inr?: string | null;
+  return_pct: string | null;
+  net_return_pct?: string | null;
+  locked_floor_inr?: string | null;
+  status:
+    | "entry"
+    | "open"
+    | "breakeven"
+    | "trailing"
+    | "scheduled_exit"
+    | "take_profit"
+    | "stop_loss"
+    | "breakeven_stop"
+    | "trailing_stop_loss"
+    | "premium_imbalance";
+}
+
+export interface StraddleDayTimelineResponse {
+  date: string;
+  entry_ist: string;
+  exit_ist: string;
+  strike: string;
+  spot_at_entry: string;
+  call_symbol: string;
+  put_symbol: string;
+  call_entry: string;
+  put_entry: string;
+  combined_entry: string;
+  exit_reason: string;
+  data_source: string;
+  holding_minutes: number;
+  gross_pnl_inr: string;
+  net_pnl_inr?: string | null;
+  return_pct: string | null;
+  inr_per_usd: string;
+  has_costs: boolean;
+  interval_minutes: number;
+  intervals: StraddleTimelineInterval[];
+}
+
+export interface StraddleDayTimelineRequest extends Omit<StraddleSummaryOptions, "start_date" | "end_date" | "weekdays"> {
+  date: string;
+  backtest_id?: string;
+  entry_ist?: string;
+}
+
+export async function fetchStraddleDayTimeline(
+  payload: StraddleDayTimelineRequest,
+  signal?: AbortSignal,
+) {
+  return (await api.post<StraddleDayTimelineResponse>("/backtests/btc-atm-straddle/day-timeline", payload, { signal })).data;
+}

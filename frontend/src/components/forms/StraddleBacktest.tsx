@@ -15,11 +15,12 @@ import { CustomTimePicker } from "../ui/TimePicker";
 import type { UserProfile } from "../../api/authApi";
 import type { AutomationSeed, ReplaySeed } from "../../navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, type FormEvent, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, type FormEvent, useEffect, useRef, useState } from "react";
 import {
   backtestConfigTooltip,
   compactBacktestId,
   deleteSavedBacktest,
+  fetchStraddleDayTimeline,
   getSavedBacktest,
   listSavedBacktests,
   straddleDates,
@@ -29,6 +30,7 @@ import {
   type CompletenessReport,
   type PremiumUnit,
   type PremiumThreshold,
+  type StraddleDayTimelineRequest,
   type StraddleEntryTotals,
   type StraddleLegFill,
   type StraddleSummary,
@@ -179,18 +181,172 @@ const tradeColumns: [string, SortValue][] = [
   ["Return", numeric("return_pct")],
 ];
 
+type TimelineContext = Omit<StraddleDayTimelineRequest, "date" | "entry_ist">;
+
+const timelineStateLabels: Record<string, string> = {
+  entry: "Entry",
+  open: "Open",
+  breakeven: "BE Locked",
+  trailing: "Trailing",
+  ...exitReasons,
+};
+
+function timelineRowToneClass(status: string) {
+  if (status === "breakeven" || status === "trailing" || status === "breakeven_stop" || status === "trailing_stop_loss") {
+    return "st-breakeven";
+  }
+  if (status === "stop_loss" || status === "premium_imbalance") return "st-stop_loss";
+  if (status === "take_profit") return "st-take_profit";
+  if (status === "entry") return "st-entry";
+  return "";
+}
+
+function DayTimelineDetail({
+  date,
+  entryIst,
+  timelineContext,
+  hasCosts,
+  onClose,
+}: {
+  date: string;
+  entryIst: string;
+  timelineContext: TimelineContext;
+  hasCosts: boolean;
+  onClose: () => void;
+}) {
+  const { currency, fromUsd, fromInr } = useBacktestCurrency();
+  const timeline = useQuery({
+    queryKey: ["straddle-day-timeline", timelineContext.backtest_id ?? "", date, entryIst, timelineContext],
+    queryFn: ({ signal }) =>
+      fetchStraddleDayTimeline(
+        {
+          ...timelineContext,
+          date,
+          entry_ist: entryIst,
+        },
+        signal,
+      ),
+    staleTime: 300_000,
+    retry: 1,
+  });
+
+  const data = timeline.data;
+  const rows = data?.intervals ?? [];
+  const effectiveCosts = Boolean(data?.has_costs ?? hasCosts);
+
+  return (
+    <div className="timeline-card" aria-label={`3-minute trade timeline for ${displayDate(date)}`}>
+      <div className="timeline-header">
+        <div className="timeline-title-group">
+          <strong>{displayDate(date)} · Every 3m Breakdown</strong>
+          {data && (
+            <>
+              <span className="pill mono">{rows.length} intervals</span>
+              <span className="pill">Strike {fromUsd(Number(data.strike))}</span>
+              <span className="pill">{displayDateTime(data.entry_ist)} → {displayDateTime(data.exit_ist)}</span>
+              <span className={`source-pill src-${data.data_source}`}>{sourceLabels[data.data_source] ?? data.data_source}</span>
+              <span className={`timeline-state-pill ${timelineRowToneClass(data.exit_reason)}`}>
+                {timelineStateLabels[data.exit_reason] ?? data.exit_reason}
+              </span>
+            </>
+          )}
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary pill-btn"
+            disabled={!rows.length}
+            onClick={() =>
+              downloadCsv(
+                rows.map((r) => ({
+                  date,
+                  time_ist: r.time_ist,
+                  btc_spot_usd: r.btc_spot ?? "",
+                  ce_price_usd: r.call_price,
+                  pe_price_usd: r.put_price,
+                  combined_price_usd: r.combined_price,
+                  gross_pnl_inr: r.gross_pnl_inr ?? "",
+                  net_pnl_inr: r.net_pnl_inr ?? "",
+                  return_pct: r.return_pct ?? "",
+                  locked_floor_inr: r.locked_floor_inr ?? "",
+                  status: r.status,
+                })),
+                `straddle-${date}-3m.csv`,
+              )
+            }
+          >
+            <Icon name="download" width="14" height="14" /> Export 3m CSV
+          </button>
+          <button type="button" className="ghost pill-btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+
+      {timeline.isPending && <DataState kind="loading" title="Loading every 3-minute snapshot for this session…" />}
+      {timeline.isError && <Notice kind="error">{requestError(timeline.error, "Could not load 3-minute breakdown for this date.")}</Notice>}
+      {data && (
+        <div className="timeline-scroll" role="region" aria-label={`3-minute prices for ${displayDate(date)}`}>
+          <table>
+            <thead>
+              <tr>
+                <th>Time (IST)</th>
+                <th className="num">BTC Spot</th>
+                <th className="num">CE</th>
+                <th className="num">PE</th>
+                <th className="num">Combined</th>
+                <th className="num">SL Floor</th>
+                <th className="num">{effectiveCosts ? `Net P&L (${currency})` : `P&L (${currency})`}</th>
+                <th className="num">Return %</th>
+                <th>State</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((item, idx) => {
+                const pnlInr = effectiveCosts ? (item.net_pnl_inr ?? item.gross_pnl_inr) : item.gross_pnl_inr;
+                const retPct = effectiveCosts ? (item.net_return_pct ?? item.return_pct) : item.return_pct;
+                const isSpecial = item.status === "entry" || idx === rows.length - 1;
+                return (
+                  <tr key={`${item.time_ist}-${idx}`} className={isSpecial ? "timeline-row-highlight" : undefined}>
+                    <td><time dateTime={item.time_ist}>{displayDateTime(item.time_ist)}</time></td>
+                    <td className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
+                    <td className="num">{fromUsd(Number(item.call_price))}</td>
+                    <td className="num">{fromUsd(Number(item.put_price))}</td>
+                    <td className="num">{fromUsd(Number(item.combined_price))}</td>
+                    <td className="num">
+                      {item.locked_floor_inr == null ? "—" : fromInr(Number(item.locked_floor_inr), true)}
+                    </td>
+                    <ProfitCells amount={pnlInr ?? undefined} percent={retPct} />
+                    <td>
+                      <span className={`timeline-state-pill ${timelineRowToneClass(item.status)}`}>
+                        {timelineStateLabels[item.status] ?? item.status}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DailyTrades({
   trades,
   entryTotals,
   totalPnl,
   totalPercent,
   hasCosts,
+  timelineContext,
 }: {
   trades: StraddleTradeRow[];
   entryTotals?: StraddleEntryTotals;
   totalPnl: string;
   totalPercent?: string | null;
   hasCosts: boolean;
+  timelineContext: TimelineContext;
 }) {
   const { currency, fromUsd } = useBacktestCurrency();
   const combinedLabel = trades.some((trade) => trade.exit_reason === "premium_imbalance")
@@ -200,6 +356,7 @@ function DailyTrades({
   const [sort, setSort] = useState({ column: 0, ascending: true });
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [filters, setFilters] = useState({ leg: "", reason: "", outcome: "", source: "" });
+  const [expandedDay, setExpandedDay] = useState<{ groupKey: string; date: string; entryIst: string } | null>(null);
   const { leg, reason, outcome, source } = filters;
   const filterCount = Object.values(filters).filter(Boolean).length;
   const more = useRef<HTMLButtonElement>(null);
@@ -221,6 +378,18 @@ function DailyTrades({
       return sort.ascending ? order : -order;
     });
   const hasMore = limit < rows.length;
+  const visibleRows = rows.slice(0, limit);
+  const lastIndexByGroup = new Map<string, number>();
+  visibleRows.forEach((row, index) => {
+    lastIndexByGroup.set(`${row.date}|${row.entry_ist}`, index);
+  });
+
+  function toggleDateTimeline(row: TradeRow) {
+    const groupKey = `${row.date}|${row.entry_ist}`;
+    setExpandedDay((current) =>
+      current?.groupKey === groupKey ? null : { groupKey, date: row.date, entryIst: row.entry_ist },
+    );
+  }
 
   function updateFilter(field: keyof typeof filters, value: string) {
     setFilters((current) => ({ ...current, [field]: value }));
@@ -244,7 +413,7 @@ function DailyTrades({
       <SectionHeading
         id="straddle-trades-heading"
         title="Trade log"
-        description={`Times in IST. Prices per BTC. ${hasCosts ? "Day rows reflect Net P&L after fees & slippage." : "P&L at selected lot size."}`}
+        description={`Times in IST. Prices per BTC. Click any date for 3-minute prices. ${hasCosts ? "Day rows reflect Net P&L after fees & slippage." : "P&L at selected lot size."}`}
         action={
           <>
             <button
@@ -374,25 +543,56 @@ function DailyTrades({
             </tr>
           </thead>
           <tbody>
-            {rows.slice(0, limit).map((row) => (
-              <tr key={row.entry_ist + row.leg + row.date} className={row.fill ? undefined : "row-total"}>
-                <td><time dateTime={row.date}>{displayDate(row.date)}</time></td>
-                <td className="num">{row.strike == null ? "—" : fromUsd(Number(row.strike))}</td>
-                <td className="num">{row.spot_at_entry == null ? "—" : fromUsd(Number(row.spot_at_entry))}</td>
-                <td className="num">{row.holding_minutes == null ? "—" : `${Math.floor(row.holding_minutes / 60)}h ${row.holding_minutes % 60}m`}</td>
-                <td>{row.exit_reason ? exitReasons[row.exit_reason] : "—"}</td>
-                <td><span className={`source-pill src-${row.data_source}`}>{sourceLabels[row.data_source] ?? row.data_source}</span></td>
-                <th scope="row" title={row.symbol}>{row.leg === "Combined" ? combinedLabel : row.leg}</th>
-                {row.fill ? <LegFillCells leg={row.fill} entryDate={row.date} /> : (
-                  <>
-                    {[row.entry_price, row.exit_price].map((price, index) => (
-                      <td key={index} className="num">{price == null ? "—" : fromUsd(Number(price))}</td>
-                    ))}
-                    <ProfitCells amount={row.gross_pnl_inr} percent={row.return_pct} />
-                  </>
-                )}
-              </tr>
-            ))}
+            {visibleRows.map((row, index) => {
+              const groupKey = `${row.date}|${row.entry_ist}`;
+              const isExpanded = expandedDay?.groupKey === groupKey;
+              const isAnchorRow = isExpanded && lastIndexByGroup.get(groupKey) === index;
+              return (
+                <Fragment key={row.entry_ist + row.leg + row.date}>
+                  <tr className={row.fill ? undefined : "row-total"}>
+                    <td>
+                      <button
+                        type="button"
+                        className="date-drill-btn"
+                        aria-expanded={isExpanded}
+                        title="Click to inspect every 3-minute interval for this date"
+                        onClick={() => toggleDateTimeline(row)}
+                      >
+                        <time dateTime={row.date}>{displayDate(row.date)}</time>
+                        <span className="date-drill-caret" aria-hidden="true">{isExpanded ? "▾" : "▸"}</span>
+                      </button>
+                    </td>
+                    <td className="num">{row.strike == null ? "—" : fromUsd(Number(row.strike))}</td>
+                    <td className="num">{row.spot_at_entry == null ? "—" : fromUsd(Number(row.spot_at_entry))}</td>
+                    <td className="num">{row.holding_minutes == null ? "—" : `${Math.floor(row.holding_minutes / 60)}h ${row.holding_minutes % 60}m`}</td>
+                    <td>{row.exit_reason ? exitReasons[row.exit_reason] : "—"}</td>
+                    <td><span className={`source-pill src-${row.data_source}`}>{sourceLabels[row.data_source] ?? row.data_source}</span></td>
+                    <th scope="row" title={row.symbol}>{row.leg === "Combined" ? combinedLabel : row.leg}</th>
+                    {row.fill ? <LegFillCells leg={row.fill} entryDate={row.date} /> : (
+                      <>
+                        {[row.entry_price, row.exit_price].map((price, pIdx) => (
+                          <td key={pIdx} className="num">{price == null ? "—" : fromUsd(Number(price))}</td>
+                        ))}
+                        <ProfitCells amount={row.gross_pnl_inr} percent={row.return_pct} />
+                      </>
+                    )}
+                  </tr>
+                  {isAnchorRow && expandedDay && (
+                    <tr className="timeline-detail-row">
+                      <td colSpan={tradeColumns.length}>
+                        <DayTimelineDetail
+                          date={expandedDay.date}
+                          entryIst={expandedDay.entryIst}
+                          timelineContext={timelineContext}
+                          hasCosts={hasCosts}
+                          onClose={() => setExpandedDay(null)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
             {!rows.length && <tr><td colSpan={tradeColumns.length}>No trades match these filters.</td></tr>}
           </tbody>
           <tfoot>
@@ -1123,6 +1323,27 @@ export default function StraddleBacktest({
               totalPnl={result.net_pnl_inr ?? result.gross_pnl_inr}
               totalPercent={result.return_pct}
               hasCosts={hasCosts}
+              timelineContext={{
+                backtest_id: displayBacktestId || undefined,
+                entry_time: entryTime || "21:30",
+                exit_time: exitTime || null,
+                initial_capital_usd: currency === "INR" ? String(Number((Number(capitalVal) / INR_PER_USD).toFixed(4))) : capitalVal,
+                stop_loss: stopLoss,
+                take_profit: takeProfit,
+                lot_size: Number(lotSize) || 100,
+                rebalance_on_imbalance: false,
+                fee_bps: feeBps || "0",
+                slippage_points: slippagePts || "0",
+                breakeven_enabled: breakevenEnabled,
+                breakeven_activation_usd: breakevenActivationUsd || "10",
+                breakeven_activation_unit: breakevenUnit,
+                breakeven_buffer_usd: breakevenBufferUsd || "1",
+                trailing_sl_enabled: trailingEnabled,
+                trailing_activation_usd: trailingActivationUsd || "20",
+                trailing_activation_unit: trailingActivationUnit,
+                trailing_offset_usd: trailingOffsetUsd || "10",
+                trailing_offset_unit: trailingOffsetUnit,
+              }}
             />
           )}
 

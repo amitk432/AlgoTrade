@@ -1,6 +1,5 @@
 import asyncio
 import json
-from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
@@ -8,7 +7,11 @@ from time import monotonic
 from redis import Redis
 
 from app.backtesting.automation import EXPORT_ROOT, clock_grid_for, run_batch
-from app.backtesting.btc_straddle import INR_PER_USD, summarize_inr
+from app.backtesting.btc_straddle import (
+    INR_PER_USD,
+    build_straddle_rules,
+    summarize_inr,
+)
 from app.core.config import settings
 from app.db.database import sessions
 from app.repositories import backtest_repository
@@ -25,7 +28,6 @@ from app.services.tick_preflight import (
     straddle_session_coverage,
     timed_windows,
 )
-from app.strategies.btc_atm_straddle import StraddleRules, exit_limit_points
 from app.workers.worker import worker
 from scripts.sweep_straddle import run as run_sweep
 
@@ -100,85 +102,7 @@ def backtest_straddle_summary(
     user_id: int | None = None,
 ):
     request = StraddleSummaryRequest.model_validate(options)
-    rules = StraddleRules(
-        max_exit_points=(
-            exit_limit_points(request.lot_size, request.max_exit_usd)
-            if request.stop_loss is None
-            else None
-        ),
-        entry_time=request.entry_time,
-        exit_time=request.exit_time,
-        stop_loss=(
-            request.stop_loss.to_premium_threshold(request.lot_size)
-            if request.stop_loss
-            else {"unit": "points", "value": request.stop_loss_points}
-        ),
-        take_profit=(
-            request.take_profit.to_premium_threshold(request.lot_size)
-            if request.take_profit
-            else {"unit": "points", "value": request.take_profit_points}
-        ),
-        breakeven_enabled=request.breakeven_enabled,
-        breakeven_activation_points=(
-            exit_limit_points(request.lot_size, request.breakeven_activation_usd)
-            if request.breakeven_enabled
-            and request.breakeven_activation_unit == "usd"
-            and request.breakeven_activation_usd > 0
-            else Decimal(0)
-        ),
-        breakeven_activation_pct_of_tp=(
-            request.breakeven_activation_usd
-            if request.breakeven_enabled and request.breakeven_activation_unit == "percent"
-            else None
-        ),
-        breakeven_activation_pct_of_sl=(
-            request.breakeven_activation_usd
-            if request.breakeven_enabled and request.breakeven_activation_unit == "percent_sl"
-            else None
-        ),
-        breakeven_buffer_points=(
-            exit_limit_points(request.lot_size, request.breakeven_buffer_usd)
-            if request.breakeven_enabled and request.breakeven_buffer_usd > 0
-            else Decimal(0)
-        ),
-        trailing_sl_enabled=request.trailing_sl_enabled,
-        trailing_activation_points=(
-            exit_limit_points(request.lot_size, request.trailing_activation_usd)
-            if request.trailing_sl_enabled
-            and request.trailing_activation_unit == "usd"
-            and request.trailing_activation_usd > 0
-            else Decimal(0)
-        ),
-        trailing_activation_pct_of_tp=(
-            request.trailing_activation_usd
-            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent"
-            else None
-        ),
-        trailing_activation_pct_of_sl=(
-            request.trailing_activation_usd
-            if request.trailing_sl_enabled and request.trailing_activation_unit == "percent_sl"
-            else None
-        ),
-        trailing_offset_points=(
-            exit_limit_points(request.lot_size, request.trailing_offset_usd)
-            if request.trailing_sl_enabled
-            and request.trailing_offset_unit == "usd"
-            and request.trailing_offset_usd > 0
-            else Decimal(0)
-        ),
-        trailing_offset_pct_of_peak=(
-            request.trailing_offset_usd
-            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
-            else None
-        ),
-        trailing_offset_pct_of_sl=(
-            request.trailing_offset_usd
-            if request.trailing_sl_enabled and request.trailing_offset_unit == "percent_sl"
-            else None
-        ),
-        fee_bps=request.fee_bps,
-        slippage_points=request.slippage_points,
-    )
+    rules = build_straddle_rules(request)
     windows = timed_windows(request.start_date, request.end_date, rules, request.weekdays)
 
     def report_progress(message):

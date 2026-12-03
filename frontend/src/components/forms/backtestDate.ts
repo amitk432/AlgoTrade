@@ -33,6 +33,6 @@ export function displayMonthYear(ym?: string | null) {
 export function displayDateTime(stamp?: string | null) {
   if (!stamp) return "—";
   const d = displayDate(stamp);
-  const timePart = stamp.length >= 19 ? stamp.slice(11, 19) : stamp.length >= 16 ? stamp.slice(11, 16) : "";
-  return timePart ? `${d} ${timePart}` : d;
+  const rawTime = stamp.length > 11 ? stamp.slice(11).split(/[Z+-]/)[0].split(".")[0] : "";
+  return rawTime ? `${d} ${rawTime}` : d;
 }

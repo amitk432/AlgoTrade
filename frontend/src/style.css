@@ -3735,3 +3735,126 @@ td.reasons b {
     flex-wrap: wrap !important;
   }
 }
+
+.date-drill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 0;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.date-drill-btn:hover {
+  background: var(--surface-2);
+  color: var(--accent);
+}
+
+.date-drill-btn[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+
+.date-drill-btn time {
+  display: inline;
+  color: inherit;
+  font-size: inherit;
+}
+
+.date-drill-caret {
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+
+.timeline-detail-row > td {
+  padding: 0 !important;
+  background: var(--surface-2);
+  border-bottom: 2px solid var(--border);
+}
+
+.timeline-card {
+  padding: var(--s3) var(--s4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+}
+
+.timeline-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2) var(--s3);
+}
+
+.timeline-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--text-sm);
+}
+
+.timeline-scroll {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.timeline-scroll table {
+  width: 100%;
+  margin: 0;
+}
+
+.timeline-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+}
+
+.timeline-row-highlight > td {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  font-weight: 600;
+}
+
+.timeline-state-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.timeline-state-pill.st-entry {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.timeline-state-pill.st-breakeven,
+.timeline-state-pill.st-trailing {
+  background: color-mix(in srgb, var(--gain) 14%, transparent);
+  color: var(--gain);
+}
+
+.timeline-state-pill.st-stop_loss {
+  background: var(--loss-soft);
+  color: var(--loss);
+}
+
+.timeline-state-pill.st-take_profit {
+  background: var(--gain-soft);
+  color: var(--gain);
+}

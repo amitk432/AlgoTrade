@@ -206,18 +206,41 @@ def short_trade(entry, exit_at, calls, puts, rules=DEFAULT_RULES):
 
 
 def short_trade_on_quotes(
-    call_entry, put_entry, exit_at, quotes, rules, *, roll_when=None, spot: Decimal = Decimal(0)
+    call_entry,
+    put_entry,
+    exit_at,
+    quotes,
+    rules,
+    *,
+    roll_when=None,
+    spot: Decimal = Decimal(0),
+    on_quote=None,
 ):
     return next(
         trades_at_exits(
-            call_entry, put_entry, {exit_at}, quotes, rules, roll_when=roll_when, spot=spot
+            call_entry,
+            put_entry,
+            {exit_at},
+            quotes,
+            rules,
+            roll_when=roll_when,
+            spot=spot,
+            on_quote=on_quote,
         ),
         None,
     )
 
 
 def trades_at_exits(
-    call_entry, put_entry, exit_times, quotes, rules, *, roll_when=None, spot: Decimal = Decimal(0)
+    call_entry,
+    put_entry,
+    exit_times,
+    quotes,
+    rules,
+    *,
+    roll_when=None,
+    spot: Decimal = Decimal(0),
+    on_quote=None,
 ):
     credit = call_entry + put_entry
     if credit <= 0:
@@ -314,15 +337,32 @@ def trades_at_exits(
         peak = max(peak, pnl)
         trough = min(trough, pnl)
         max_drawdown = max(max_drawdown, peak - pnl)
-        if reason is None:
-            continue
-
         call_mark, put_mark = call_exit, put_exit
-        if fill != premium:
+        if reason is not None and fill != premium:
             call_exit = (
                 fill * call_mark / premium if premium else fill * call_entry / credit
             )
             put_exit = fill - call_exit
+        if on_quote is not None:
+            on_quote(
+                stamp=stamp,
+                call_entry=call_entry,
+                put_entry=put_entry,
+                call_price=call_exit,
+                put_price=put_exit,
+                credit=credit,
+                raw_pnl=raw_pnl,
+                pnl=pnl,
+                peak=peak,
+                locked_floor=locked_floor,
+                be_floor=be_floor,
+                trail_floor=trail_floor,
+                reason=reason,
+                fill=fill,
+            )
+        if reason is None:
+            continue
+
         yield PremiumTrade(
             call_entry,
             put_entry,

@@ -91,7 +91,7 @@ class CombinedExitSettings(BaseModel):
         return self
 
 
-class StraddleSummaryRequest(StraddleHours, StraddleDateRange, CombinedExitSettings):
+class _StraddleExecutionFields(StraddleHours, CombinedExitSettings):
     rebalance_on_imbalance: bool = False
     fee_bps: Decimal = Field(default=Decimal(0), ge=0, le=100, max_digits=8, decimal_places=4)
     slippage_points: Decimal = Field(default=Decimal(0), ge=0, le=10000, max_digits=10, decimal_places=4)
@@ -111,6 +111,17 @@ class StraddleSummaryRequest(StraddleHours, StraddleDateRange, CombinedExitSetti
         if isinstance(value, str) and value.strip().lower().endswith(("am", "pm")):
             return parse_entry_time(value)
         return value
+
+
+class StraddleSummaryRequest(_StraddleExecutionFields, StraddleDateRange):
+    pass
+
+
+class StraddleDayTimelineRequest(_StraddleExecutionFields):
+    date: date
+    backtest_id: str | None = Field(default=None, max_length=120)
+    entry_ist: str | None = Field(default=None, max_length=64)
+    initial_capital_usd: PremiumPoints = Decimal(100)
 
 
 ClockText = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]

@@ -17,7 +17,11 @@ from redis import Redis
 from redis.exceptions import RedisError
 
 from app.backtesting.automation import EXPORT_ROOT, automation_dates, automation_plan
-from app.backtesting.btc_straddle import straddle_entry_reference
+from app.backtesting.btc_straddle import (
+    build_straddle_rules,
+    replay_day_timeline,
+    straddle_entry_reference,
+)
 from app.core.config import settings
 from app.core.exceptions import InsufficientHistory
 from app.core.security import Account
@@ -28,6 +32,7 @@ from app.schemas.backtest_schemas import (
     StraddleAutomationGrid,
     StraddleAutomationRequest,
     StraddleBacktestRequest,
+    StraddleDayTimelineRequest,
     StraddleEntryPreviewRequest,
     StraddleSummaryRequest,
     StraddleSweepRequest,
@@ -179,6 +184,38 @@ def get_straddle_entry_reference(request: StraddleEntryPreviewRequest):
         )
     except InsufficientHistory:
         return None
+
+
+@router.post("/btc-atm-straddle/day-timeline")
+async def straddle_day_timeline(
+    request: StraddleDayTimelineRequest,
+    db: Database,
+    account: Account,
+):
+    del account
+    spec: StraddleSummaryRequest | StraddleDayTimelineRequest = request
+    if request.backtest_id:
+        saved = await backtest_repository.by_code(db, request.backtest_id)
+        if saved and saved.params_json:
+            try:
+                spec = StraddleSummaryRequest.model_validate(loads(saved.params_json))
+            except ValueError:
+                spec = request
+    rules = build_straddle_rules(spec)
+    try:
+        return await replay_day_timeline(
+            request.date,
+            spec.entry_time,
+            rules,
+            spec.lot_size,
+            rebalance_on_imbalance=spec.rebalance_on_imbalance,
+            fee_bps=spec.fee_bps,
+            slippage_points=spec.slippage_points,
+            interval_seconds=180,
+            target_entry_ist=request.entry_ist,
+        )
+    except InsufficientHistory as error:
+        raise HTTPException(404, str(error)) from error
 
 
 @router.post("/btc-atm-straddle/summary", status_code=202)

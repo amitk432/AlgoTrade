@@ -450,3 +450,50 @@ def test_straddle_percent_of_sl_breakeven_and_trailing():
     assert len(res) == 1
     assert res[0].reason == "trailing_stop_loss"
     assert res[0].call_exit + res[0].put_exit == Decimal(850)
+
+
+def test_timeline_recorder_samples_every_3_minutes_and_captures_exit():
+    from app.backtesting.btc_straddle import _TimelineRecorder
+    from app.strategies.btc_atm_straddle import (
+        IST,
+        PremiumThreshold,
+        short_trade_on_quotes,
+    )
+
+    entry_dt = datetime(2026, 11, 15, 21, 30, tzinfo=IST)
+    t0 = entry_dt.timestamp()
+    rules = StraddleRules(
+        stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),
+        take_profit=PremiumThreshold(unit="percent", value=Decimal(80)),
+        trailing_sl_enabled=True,
+        trailing_activation_pct_of_sl=Decimal(40),  # +200 pts
+        trailing_offset_pct_of_sl=Decimal(10),      # 50 pts trail
+    )
+    recorder = _TimelineRecorder(
+        start_ts=t0,
+        spot_lookup=lambda _ts: Decimal(90000),
+        inr_per_point=Decimal("8.5"),
+        fee_bps=Decimal(0),
+        slippage_points=Decimal(0),
+        interval_seconds=180,
+    )
+    quotes = [
+        (t0 + 60, Decimal(480), Decimal(480)),    # +40 pts (+1m) -> carried into +3m
+        (t0 + 240, Decimal(400), Decimal(400)),   # +200 pts (+4m) -> trailing active, carried into +6m
+        (t0 + 420, Decimal(430), Decimal(430)),   # +140 pts (+7m) -> trailing_stop_loss triggers
+    ]
+    trade = short_trade_on_quotes(
+        Decimal(500),
+        Decimal(500),
+        t0 + 900,
+        quotes,
+        rules,
+        on_quote=recorder,
+    )
+    assert trade is not None
+    assert trade.reason == "trailing_stop_loss"
+    # Expected timestamps: 21:30 (entry), 21:33 (+3m), 21:36 (+6m), 21:37 (+7m exit)
+    assert [row["time_ist"][11:16] for row in recorder.rows] == ["21:30", "21:33", "21:36", "21:37"]
+    assert [row["status"] for row in recorder.rows] == ["entry", "open", "trailing", "trailing_stop_loss"]
+    assert recorder.rows[2]["locked_floor_inr"] == "1275.00"
+    assert recorder.rows[3]["combined_price"] == "850"
