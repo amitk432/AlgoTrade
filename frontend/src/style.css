@@ -3860,19 +3860,84 @@ td.reasons b {
 }
 
 .trade-process-modal {
-  width: min(100%, 74rem);
+  width: min(100%, 76rem);
+  height: min(92dvh, 60rem);
+  max-height: calc(100dvh - 1.5rem);
+  overflow: hidden;
+  padding: var(--s4);
+}
+
+.trade-process-modal .modal-head {
+  flex: none;
+}
+
+.process-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding-right: 4px;
 }
 
 .process-kpis {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: var(--s2);
 }
 
+.process-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.process-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+
+.process-tabs .active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
 .process-charts {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--s3);
+}
+
+.timeline-scroll-split {
+  flex: none;
+  height: 360px;
+  min-height: 300px;
+  max-height: 440px;
+  overflow: auto;
+}
+
+.timeline-scroll-expanded {
+  flex: 1 1 auto;
+  min-height: 340px;
+  max-height: none;
+  overflow: auto;
+}
+
+.timeline-scroll table th,
+.timeline-scroll table td {
+  white-space: nowrap;
 }
 
 .process-chart-box {

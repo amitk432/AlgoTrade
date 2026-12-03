@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -96,13 +96,20 @@ export function TradeProcessModal({
   onClose: () => void;
 }) {
   const { currency, fromUsd, fromInr } = useBacktestCurrency();
+  const [viewMode, setViewMode] = useState<"both" | "table" | "charts">("both");
+  const [tableFilter, setTableFilter] = useState<"all" | "milestones">("all");
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [onClose]);
 
   const timeline = useQuery({
@@ -122,6 +129,12 @@ export function TradeProcessModal({
 
   const data = timeline.data;
   const rows = data?.intervals ?? [];
+  const milestoneRows = rows.filter((item, idx) => {
+    if (idx === 0 || idx === rows.length - 1) return true;
+    const prev = rows[idx - 1];
+    return item.trail_step !== prev.trail_step || item.status !== prev.status || item.sl_premium !== prev.sl_premium;
+  });
+  const displayedRows = tableFilter === "milestones" ? milestoneRows : rows;
   const effectiveCosts = Boolean(data?.has_costs ?? hasCosts);
   const inrRatio = Number(data?.inr_per_usd ?? INR_PER_USD) || INR_PER_USD;
   const toDisplayPnl = (inrVal: string | null | undefined) => {
@@ -245,7 +258,7 @@ export function TradeProcessModal({
         )}
 
         {data && (
-          <>
+          <div className="process-body">
             <dl className="kpis process-kpis">
               <div>
                 <dt>Entry (CE + PE)</dt>
@@ -297,218 +310,280 @@ export function TradeProcessModal({
               </div>
             </dl>
 
-            <div className="process-charts">
-              <div className="process-chart-box">
-                <div className="process-chart-title">
-                  <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; BTC Spot</strong>
-                  <span className="hint">
-                    Stepped orange line shows how Trailing / Active SL tightens toward Entry vs Combined Option Price
-                    and BTC Spot.
-                  </span>
+            <div className="process-toolbar">
+              <div className="process-tabs" role="tablist" aria-label="Trade process view mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "both"}
+                  className={viewMode === "both" ? "pill-btn active" : "secondary pill-btn"}
+                  onClick={() => setViewMode("both")}
+                >
+                  Charts &amp; Table
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "table"}
+                  className={viewMode === "table" ? "pill-btn active" : "secondary pill-btn"}
+                  onClick={() => setViewMode("table")}
+                >
+                  3m Table ({rows.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === "charts"}
+                  className={viewMode === "charts" ? "pill-btn active" : "secondary pill-btn"}
+                  onClick={() => setViewMode("charts")}
+                >
+                  Graphs Only
+                </button>
+              </div>
+
+              {viewMode !== "charts" && (
+                <div className="process-tabs" role="group" aria-label="Filter 3-minute intervals">
+                  <button
+                    type="button"
+                    aria-pressed={tableFilter === "all"}
+                    className={tableFilter === "all" ? "pill-btn active" : "ghost pill-btn"}
+                    onClick={() => setTableFilter("all")}
+                  >
+                    All 3m ({rows.length})
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={tableFilter === "milestones"}
+                    className={tableFilter === "milestones" ? "pill-btn active" : "ghost pill-btn"}
+                    onClick={() => setTableFilter("milestones")}
+                  >
+                    SL &amp; Trail Steps ({milestoneRows.length})
+                  </button>
                 </div>
-                <ResponsiveContainer width="100%" height={230}>
-                  <ComposedChart data={chartData} syncId="trade-process" margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
-                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" opacity={0.5} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={24} />
-                    <YAxis
-                      yAxisId="prem"
-                      tick={{ fontSize: 11, fill: "var(--muted)" }}
-                      tickFormatter={(v) => `$${v}`}
-                      domain={["auto", "auto"]}
-                    />
-                    <YAxis
-                      yAxisId="spot"
-                      orientation="right"
-                      tick={{ fontSize: 11, fill: "var(--muted)" }}
-                      tickFormatter={(v) => `$${Math.round(Number(v)).toLocaleString()}`}
-                      domain={["auto", "auto"]}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--surface)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                      labelFormatter={(_label, payload) => {
-                        const row = payload?.[0]?.payload;
-                        return row ? `${row.fullTime} (${row.stateLabel})` : "";
-                      }}
-                      formatter={(val: number, name: string) => {
-                        if (name === "BTC Spot") return [fromUsd(val), name];
-                        return [`$${Number(val).toFixed(2)} / BTC`, name];
-                      }}
-                    />
-                    <ReferenceLine
-                      yAxisId="prem"
-                      y={Number(data.combined_entry)}
-                      stroke="#16a34a"
-                      strokeDasharray="5 4"
-                      label={{ value: "Entry", position: "insideTopLeft", fontSize: 10, fill: "#16a34a" }}
-                    />
-                    {data.tp_target_premium && (
+              )}
+            </div>
+
+            {viewMode !== "table" && (
+              <div className="process-charts">
+                <div className="process-chart-box">
+                  <div className="process-chart-title">
+                    <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; BTC Spot</strong>
+                    <span className="hint">
+                      Stepped orange line shows how Trailing / Active SL tightens toward Entry vs Combined Option Price
+                      and BTC Spot.
+                    </span>
+                  </div>
+                  <ResponsiveContainer width="100%" height={viewMode === "charts" ? 280 : 195}>
+                    <ComposedChart data={chartData} syncId="trade-process" margin={{ top: 8, right: 16, left: 4, bottom: 0 }}>
+                      <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" opacity={0.5} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={24} />
+                      <YAxis
+                        yAxisId="prem"
+                        tick={{ fontSize: 11, fill: "var(--muted)" }}
+                        tickFormatter={(v) => `$${v}`}
+                        domain={["auto", "auto"]}
+                      />
+                      <YAxis
+                        yAxisId="spot"
+                        orientation="right"
+                        tick={{ fontSize: 11, fill: "var(--muted)" }}
+                        tickFormatter={(v) => `$${Math.round(Number(v)).toLocaleString()}`}
+                        domain={["auto", "auto"]}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                        }}
+                        labelFormatter={(_label, payload) => {
+                          const row = payload?.[0]?.payload;
+                          return row ? `${row.fullTime} (${row.stateLabel})` : "";
+                        }}
+                        formatter={(val: number, name: string) => {
+                          if (name === "BTC Spot") return [fromUsd(val), name];
+                          return [`$${Number(val).toFixed(2)} / BTC`, name];
+                        }}
+                      />
                       <ReferenceLine
                         yAxisId="prem"
-                        y={Number(data.tp_target_premium)}
-                        stroke="#0ea5e9"
-                        strokeDasharray="2 4"
-                        label={{ value: "TP", position: "insideBottomLeft", fontSize: 10, fill: "#0ea5e9" }}
+                        y={Number(data.combined_entry)}
+                        stroke="#16a34a"
+                        strokeDasharray="5 4"
+                        label={{ value: "Entry", position: "insideTopLeft", fontSize: 10, fill: "#16a34a" }}
                       />
-                    )}
-                    <Area
-                      yAxisId="prem"
-                      type="monotone"
-                      dataKey="combined"
-                      name="Combined Premium"
-                      stroke="#2563eb"
-                      fill="#2563eb"
-                      fillOpacity={0.12}
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                    <Line
-                      yAxisId="prem"
-                      type="stepAfter"
-                      dataKey="slPremium"
-                      name="Active SL / Trailing SL"
-                      stroke="#ea580c"
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                    <Line
-                      yAxisId="spot"
-                      type="monotone"
-                      dataKey="btcSpot"
-                      name="BTC Spot"
-                      stroke="#7c3aed"
-                      strokeWidth={1.6}
-                      strokeDasharray="4 2"
-                      dot={false}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-
-              <div className="process-chart-box">
-                <div className="process-chart-title">
-                  <strong>Trade Performance ({currency}) vs Active SL Floor</strong>
+                      {data.tp_target_premium && (
+                        <ReferenceLine
+                          yAxisId="prem"
+                          y={Number(data.tp_target_premium)}
+                          stroke="#0ea5e9"
+                          strokeDasharray="2 4"
+                          label={{ value: "TP", position: "insideBottomLeft", fontSize: 10, fill: "#0ea5e9" }}
+                        />
+                      )}
+                      <Area
+                        yAxisId="prem"
+                        type="monotone"
+                        dataKey="combined"
+                        name="Combined Premium"
+                        stroke="#2563eb"
+                        fill="#2563eb"
+                        fillOpacity={0.12}
+                        strokeWidth={2}
+                        dot={false}
+                      />
+                      <Line
+                        yAxisId="prem"
+                        type="stepAfter"
+                        dataKey="slPremium"
+                        name="Active SL / Trailing SL"
+                        stroke="#ea580c"
+                        strokeWidth={2}
+                        dot={false}
+                      />
+                      <Line
+                        yAxisId="spot"
+                        type="monotone"
+                        dataKey="btcSpot"
+                        name="BTC Spot"
+                        stroke="#7c3aed"
+                        strokeWidth={1.6}
+                        strokeDasharray="4 2"
+                        dot={false}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
                 </div>
-                <ResponsiveContainer width="100%" height={155}>
-                  <ComposedChart data={chartData} syncId="trade-process" margin={{ top: 6, right: 16, left: 4, bottom: 0 }}>
-                    <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" opacity={0.5} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={24} />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: "var(--muted)" }}
-                      tickFormatter={(v) => `${curSymbol}${v}`}
-                      domain={["auto", "auto"]}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--surface)",
-                        border: "1px solid var(--border)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                      }}
-                      formatter={(val: number, name: string) => [`${curSymbol}${Number(val).toFixed(2)}`, name]}
-                    />
-                    <ReferenceLine y={0} stroke="var(--border)" />
-                    <Area
-                      type="monotone"
-                      dataKey="pnl"
-                      name={`Intraday P&L (${currency})`}
-                      stroke="#0f766e"
-                      fill="#0f766e"
-                      fillOpacity={0.14}
-                      strokeWidth={2}
-                      dot={false}
-                    />
-                    <Line
-                      type="stepAfter"
-                      dataKey="slFloor"
-                      name={`SL Floor (${currency})`}
-                      stroke="#dc2626"
-                      strokeDasharray="4 3"
-                      strokeWidth={1.8}
-                      dot={false}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
 
-            <div className="timeline-scroll" role="region" aria-label={`3-minute prices for ${displayDate(date)}`}>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Time (IST)</th>
-                    <th className="num">BTC Spot</th>
-                    <th className="num">SL Spot</th>
-                    <th className="num">CE</th>
-                    <th className="num">PE</th>
-                    <th className="num">Combined</th>
-                    <th className="num">SL Level</th>
-                    <th className="num">Delta Fee</th>
-                    <th className="num">{effectiveCosts ? `Net P&L (${currency})` : `P&L (${currency})`}</th>
-                    <th className="num">Return %</th>
-                    <th>State</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((item, idx) => {
-                    const pnlInr = effectiveCosts ? (item.net_pnl_inr ?? item.gross_pnl_inr) : item.gross_pnl_inr;
-                    const retPct = effectiveCosts ? (item.net_return_pct ?? item.return_pct) : item.return_pct;
-                    const isSpecial = item.status === "entry" || idx === rows.length - 1;
-                    const isSlHit = SL_TRIGGER_REASONS.has(item.status);
-                    return (
-                      <tr key={`${item.time_ist}-${idx}`} className={isSpecial ? "timeline-row-highlight" : undefined}>
-                        <td>
-                          <time dateTime={item.time_ist}>{displayDateTime(item.time_ist)}</time>
-                        </td>
-                        <td className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
-                        <td className="num">
-                          {item.sl_spot == null ? (
-                            "—"
-                          ) : (
-                            <>
-                              <strong>{fromUsd(Number(item.sl_spot))}</strong>
-                              {!isSlHit && item.sl_lower_spot && item.sl_upper_spot && (
-                                <small className="sub">
-                                  {fromUsd(Number(item.sl_lower_spot))}–{fromUsd(Number(item.sl_upper_spot))}
-                                </small>
-                              )}
-                            </>
-                          )}
-                        </td>
-                        <td className="num">{fromUsd(Number(item.call_price))}</td>
-                        <td className="num">{fromUsd(Number(item.put_price))}</td>
-                        <td className="num">{fromUsd(Number(item.combined_price))}</td>
-                        <td className="num">
-                          {fromUsd(Number(item.sl_premium))}
-                          {item.sl_remaining_pct != null && (
-                            <small className="sub">{item.sl_remaining_pct}% SL left</small>
-                          )}
-                        </td>
-                        <td className="num">
-                          {item.commission_inr == null ? "—" : fromInr(Number(item.commission_inr))}
-                        </td>
-                        <td className={["num", profitClass(pnlInr)].join(" ")}>
-                          {pnlInr == null ? "—" : fromInr(Number(pnlInr), true)}
-                        </td>
-                        <td className={["num", profitClass(retPct)].join(" ")}>
-                          {retPct == null ? "—" : `${Number(retPct) >= 0 ? "+" : ""}${Number(retPct).toFixed(2)}%`}
-                        </td>
-                        <td>
-                          <span className={`timeline-state-pill ${stateToneClass(item.status)}`}>
-                            {stateBadgeLabel(item)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </>
+                <div className="process-chart-box">
+                  <div className="process-chart-title">
+                    <strong>Trade Performance ({currency}) vs Active SL Floor</strong>
+                  </div>
+                  <ResponsiveContainer width="100%" height={viewMode === "charts" ? 185 : 135}>
+                    <ComposedChart data={chartData} syncId="trade-process" margin={{ top: 6, right: 16, left: 4, bottom: 0 }}>
+                      <CartesianGrid stroke="var(--border)" strokeDasharray="3 3" opacity={0.5} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={24} />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: "var(--muted)" }}
+                        tickFormatter={(v) => `${curSymbol}${v}`}
+                        domain={["auto", "auto"]}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          background: "var(--surface)",
+                          border: "1px solid var(--border)",
+                          borderRadius: "8px",
+                          fontSize: "12px",
+                        }}
+                        formatter={(val: number, name: string) => [`${curSymbol}${Number(val).toFixed(2)}`, name]}
+                      />
+                      <ReferenceLine y={0} stroke="var(--border)" />
+                      <Area
+                        type="monotone"
+                        dataKey="pnl"
+                        name={`Intraday P&L (${currency})`}
+                        stroke="#0f766e"
+                        fill="#0f766e"
+                        fillOpacity={0.14}
+                        strokeWidth={2}
+                        dot={false}
+                      />
+                      <Line
+                        type="stepAfter"
+                        dataKey="slFloor"
+                        name={`SL Floor (${currency})`}
+                        stroke="#dc2626"
+                        strokeDasharray="4 3"
+                        strokeWidth={1.8}
+                        dot={false}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            )}
+
+            {viewMode !== "charts" && (
+              <div
+                className={viewMode === "table" ? "timeline-scroll timeline-scroll-expanded" : "timeline-scroll timeline-scroll-split"}
+                role="region"
+                aria-label={`3-minute prices for ${displayDate(date)}`}
+                tabIndex={0}
+              >
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Time (IST)</th>
+                      <th className="num">BTC Spot</th>
+                      <th className="num">SL Spot</th>
+                      <th className="num">CE</th>
+                      <th className="num">PE</th>
+                      <th className="num">Combined</th>
+                      <th className="num">SL Level</th>
+                      <th className="num">Delta Fee</th>
+                      <th className="num">{effectiveCosts ? `Net P&L (${currency})` : `P&L (${currency})`}</th>
+                      <th className="num">Return %</th>
+                      <th>State</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {displayedRows.map((item, idx) => {
+                      const pnlInr = effectiveCosts ? (item.net_pnl_inr ?? item.gross_pnl_inr) : item.gross_pnl_inr;
+                      const retPct = effectiveCosts ? (item.net_return_pct ?? item.return_pct) : item.return_pct;
+                      const isSpecial = item.status === "entry" || idx === displayedRows.length - 1;
+                      const isSlHit = SL_TRIGGER_REASONS.has(item.status);
+                      return (
+                        <tr key={`${item.time_ist}-${idx}`} className={isSpecial ? "timeline-row-highlight" : undefined}>
+                          <td>
+                            <time dateTime={item.time_ist}>{displayDateTime(item.time_ist)}</time>
+                          </td>
+                          <td className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
+                          <td className="num">
+                            {item.sl_spot == null ? (
+                              "—"
+                            ) : (
+                              <>
+                                <strong>{fromUsd(Number(item.sl_spot))}</strong>
+                                {!isSlHit && item.sl_lower_spot && item.sl_upper_spot && (
+                                  <small className="sub">
+                                    {fromUsd(Number(item.sl_lower_spot))}–{fromUsd(Number(item.sl_upper_spot))}
+                                  </small>
+                                )}
+                              </>
+                            )}
+                          </td>
+                          <td className="num">{fromUsd(Number(item.call_price))}</td>
+                          <td className="num">{fromUsd(Number(item.put_price))}</td>
+                          <td className="num">{fromUsd(Number(item.combined_price))}</td>
+                          <td className="num">
+                            {fromUsd(Number(item.sl_premium))}
+                            {item.sl_remaining_pct != null && (
+                              <small className="sub">{item.sl_remaining_pct}% SL left</small>
+                            )}
+                          </td>
+                          <td className="num">
+                            {item.commission_inr == null ? "—" : fromInr(Number(item.commission_inr))}
+                          </td>
+                          <td className={["num", profitClass(pnlInr)].join(" ")}>
+                            {pnlInr == null ? "—" : fromInr(Number(pnlInr), true)}
+                          </td>
+                          <td className={["num", profitClass(retPct)].join(" ")}>
+                            {retPct == null ? "—" : `${Number(retPct) >= 0 ? "+" : ""}${Number(retPct).toFixed(2)}%`}
+                          </td>
+                          <td>
+                            <span className={`timeline-state-pill ${stateToneClass(item.status)}`}>
+                              {stateBadgeLabel(item)}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         )}
       </section>
     </div>
