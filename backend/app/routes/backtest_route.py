@@ -1,14 +1,20 @@
+import logging
+import socket
+import threading
 from json import loads
 from pathlib import Path
 from secrets import token_urlsafe
 from typing import Annotated, Literal
-from uuid import UUID
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, Response
+from kombu.exceptions import OperationalError as KombuOperationalError
 from pydantic import BaseModel, Field
 from redis import Redis
+from redis.exceptions import RedisError
 
 from app.backtesting.automation import EXPORT_ROOT, automation_dates, automation_plan
 from app.backtesting.btc_straddle import straddle_entry_reference
@@ -43,10 +49,72 @@ from app.workers.backtest_tasks import (
     backtest_straddle_sweep,
     export_straddle_automation,
 )
-from app.workers.worker import worker
+from app.workers.worker import _local_progress, worker
 
 router = APIRouter(prefix="/backtests")
 download_router = APIRouter(prefix="/backtests")
+logger = logging.getLogger(__name__)
+
+_LOCAL_JOBS: dict[str, dict] = {}
+
+
+def _broker_reachable() -> bool:
+    parsed = urlsplit(settings.redis_url)
+    host = parsed.hostname or "localhost"
+    port = parsed.port or 6379
+    try:
+        with socket.create_connection((host, port), timeout=0.25):
+            return True
+    except OSError:
+        return False
+
+
+def _run_local_job(task_fn, *, args: list, kwargs: dict, task_id: str) -> None:
+    _LOCAL_JOBS[task_id] = {"status": "STARTED", "progress": "Running locally…"}
+
+    def _on_progress(state, meta):
+        progress = meta.get("progress") if isinstance(meta, dict) else meta
+        _LOCAL_JOBS[task_id] = {
+            "status": state or "STARTED",
+            "progress": progress,
+        }
+
+    _local_progress.callback = _on_progress
+    task_fn.push_request(id=task_id)
+    try:
+        res = task_fn.run(*args, **kwargs)
+        if isinstance(res, dict):
+            payload = dict(res)
+            payload.setdefault("backtest_id", task_id)
+            _LOCAL_JOBS[task_id] = {"status": "SUCCESS", "result": payload, "backtest_id": payload["backtest_id"]}
+        else:
+            _LOCAL_JOBS[task_id] = {"status": "SUCCESS", "result": res, "backtest_id": task_id}
+    except Exception as exc:
+        logger.warning("Local backtest execution failed for %s: %s", task_id, exc, exc_info=True)
+        _LOCAL_JOBS[task_id] = {"status": "FAILURE", "error": str(exc)}
+    finally:
+        task_fn.pop_request()
+        _local_progress.callback = None
+
+
+def _enqueue_or_local(task_fn, *, args: list, kwargs: dict | None = None, task_id: str | None = None) -> str:
+    job_id = task_id or str(uuid4())
+    kw = kwargs or {}
+    if _broker_reachable():
+        try:
+            job = task_fn.apply_async(args=args, kwargs=kw, task_id=job_id)
+            return str(job.id)
+        except (KombuOperationalError, RedisError, OSError, RuntimeError) as exc:
+            logger.info("Redis/Celery broker failed (%s); running %s locally in background thread.", exc, job_id)
+    else:
+        logger.info("Redis broker unreachable; running %s locally in background thread.", job_id)
+    _LOCAL_JOBS[job_id] = {"status": "PENDING", "progress": "Starting local run…"}
+    threading.Thread(
+        target=_run_local_job,
+        kwargs={"task_fn": task_fn, "args": args, "kwargs": kw, "task_id": job_id},
+        daemon=True,
+    ).start()
+    return job_id
 
 
 def _archive_end_stamp() -> str:
@@ -86,8 +154,7 @@ def archive_completeness():
 
 @router.post("/btc-atm-straddle", status_code=202)
 def enqueue_straddle(request: StraddleBacktestRequest):
-    job = backtest_straddle.delay(request.model_dump(mode="json"))
-    return {"job_id": job.id}
+    return {"job_id": _enqueue_or_local(backtest_straddle, args=[request.model_dump(mode="json")])}
 
 
 @router.get("/btc-atm-straddle/dates")
@@ -128,7 +195,8 @@ async def enqueue_straddle_summary(
     )
     base_code = backtest_repository.generate_backtest_code("manual", params, params_hash)
     code = await backtest_repository.ensure_unique_code(db, base_code)
-    job = backtest_straddle_summary.apply_async(
+    job_id = _enqueue_or_local(
+        backtest_straddle_summary,
         args=[params],
         kwargs={
             "backtest_code": code,
@@ -137,13 +205,12 @@ async def enqueue_straddle_summary(
         },
         task_id=code,
     )
-    return {"job_id": job.id, "backtest_id": code, "cached": False}
+    return {"job_id": job_id, "backtest_id": code, "cached": False}
 
 
 @router.post("/btc-atm-straddle/sweep", status_code=202)
 def enqueue_straddle_sweep(request: StraddleSweepRequest):
-    job = backtest_straddle_sweep.delay(request.model_dump(mode="json"))
-    return {"job_id": job.id}
+    return {"job_id": _enqueue_or_local(backtest_straddle_sweep, args=[request.model_dump(mode="json")])}
 
 
 @router.get("/automation/dates")
@@ -179,7 +246,8 @@ async def enqueue_automation(
     del force_rerun  # Always run fresh; saved sweeps remain accessible in Saved Sweeps.
     base_code = backtest_repository.generate_backtest_code("automation", params, params_hash)
     code = await backtest_repository.ensure_unique_code(db, base_code)
-    job = backtest_straddle_automation.apply_async(
+    job_id = _enqueue_or_local(
+        backtest_straddle_automation,
         args=[params],
         kwargs={
             "backtest_code": code,
@@ -188,7 +256,7 @@ async def enqueue_automation(
         },
         task_id=code,
     )
-    return {"job_id": job.id, "backtest_id": code, "cached": False}
+    return {"job_id": job_id, "backtest_id": code, "cached": False}
 
 
 @router.post("/automation/preview")
@@ -322,16 +390,23 @@ def export_sweep(job_id: UUID):
 
 @router.get("/jobs/{job_id}")
 async def status(job_id: str, db: Database):
-    job = AsyncResult(job_id, app=worker)
-    state = job.state
-    if state == "SUCCESS" and isinstance(job.result, dict):
-        res = dict(job.result)
-        res.setdefault("backtest_id", job_id)
-        return {"status": state, "result": res, "backtest_id": res["backtest_id"]}
-    if state == "FAILURE" and isinstance(job.result, InsufficientHistory):
-        return {"status": state, "error": str(job.result)}
-    if state == "STARTED" and isinstance(job.info, dict):
-        return {"status": state, "progress": job.info.get("progress")}
+    if job_id in _LOCAL_JOBS:
+        return _LOCAL_JOBS[job_id]
+    state = "PENDING"
+    if _broker_reachable():
+        try:
+            job = AsyncResult(job_id, app=worker)
+            state = job.state
+            if state == "SUCCESS" and isinstance(job.result, dict):
+                res = dict(job.result)
+                res.setdefault("backtest_id", job_id)
+                return {"status": state, "result": res, "backtest_id": res["backtest_id"]}
+            if state == "FAILURE" and isinstance(job.result, InsufficientHistory):
+                return {"status": state, "error": str(job.result)}
+            if state == "STARTED" and isinstance(job.info, dict):
+                return {"status": state, "progress": job.info.get("progress")}
+        except (KombuOperationalError, RedisError, OSError, RuntimeError):
+            state = "PENDING"
     if state == "PENDING":
         persisted = EXPORT_ROOT / job_id / "result.json"
         if persisted.is_file():

@@ -1,11 +1,28 @@
-from celery import Celery
+import threading
+
+from celery import Celery, Task
 
 from app.core.config import settings
+
+_local_progress = threading.local()
+
+
+class _LocalAwareTask(Task):
+    """Route update_state to an in-process callback during local fallback runs."""
+
+    def update_state(self, task_id=None, state=None, meta=None, **kwargs):
+        callback = getattr(_local_progress, "callback", None)
+        if callback is not None:
+            callback(state, meta)
+            return None
+        return super().update_state(task_id=task_id, state=state, meta=meta, **kwargs)
+
 
 worker = Celery(
     "research",
     broker=settings.redis_url,
     backend=settings.redis_url,
+    task_cls=_LocalAwareTask,
     include=["app.workers.backtest_tasks", "app.workers.portfolio_tasks"],
 )
 worker.conf.result_expires = 86400

@@ -139,7 +139,9 @@ export default function App() {
   useEffect(() => {
     if (!profileMenuOpen) return;
     function onDocClick(e: MouseEvent) {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      if (target?.closest?.(".cselect-portal")) return;
+      if (profileMenuRef.current && !profileMenuRef.current.contains(target)) {
         setProfileMenuOpen(false);
       }
     }
@@ -157,7 +159,9 @@ export default function App() {
   useEffect(() => {
     if (!notifOpen) return;
     function onDocClick(e: MouseEvent) {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      if (target?.closest?.(".cselect-portal")) return;
+      if (notifRef.current && !notifRef.current.contains(target)) {
         setNotifOpen(false);
       }
     }
