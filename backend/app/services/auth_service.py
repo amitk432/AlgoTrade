@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from app.core.config import settings
 from app.repositories import user_repository
 from app.services.delta_credentials import decrypt_secret
+from app.services.trading_permissions import normalize_mode
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +142,30 @@ async def issue_otp(session, email: str, purpose: str) -> dict:
     return await send_email_otp(normalized, code, purpose)
 
 
+async def _claim_otp_attempt(otp_id: int, now: datetime, *, expire: bool = False) -> int | None:
+    """Count one guess in its OWN committed transaction, before the code is compared.
+
+    The request session rolls back when the endpoint raises, so counting there never persisted
+    (unlimited guesses). The conditional UPDATE also caps parallel guessing at MAX_OTP_ATTEMPTS.
+    Returns the new attempt count, or None if the OTP is exhausted/consumed.
+    """
+    from sqlalchemy import update
+
+    from app.db.database import sessions
+    from app.models.user_models import EmailOtp
+
+    async with sessions.begin() as tx:
+        if expire:
+            await tx.execute(update(EmailOtp).where(EmailOtp.id == otp_id).values(consumed_at=now))
+            return None
+        return await tx.scalar(
+            update(EmailOtp)
+            .where(EmailOtp.id == otp_id, EmailOtp.consumed_at.is_(None), EmailOtp.attempts < MAX_OTP_ATTEMPTS)
+            .values(attempts=EmailOtp.attempts + 1)
+            .returning(EmailOtp.attempts)
+        )
+
+
 async def consume_otp(session, email: str, purpose: str, code: str) -> None:
     normalized = email.lower().strip()
     otp = await user_repository.latest_open_otp(session, normalized, purpose)
@@ -149,14 +174,12 @@ async def consume_otp(session, email: str, purpose: str, code: str) -> None:
     now = datetime.now(UTC)
     exp = otp.expires_at if otp.expires_at.tzinfo else otp.expires_at.replace(tzinfo=UTC)
     if now > exp:
-        otp.consumed_at = now
+        await _claim_otp_attempt(otp.id, now, expire=True)
         raise HTTPException(400, "Verification code has expired. Request a new code.")
-    if otp.attempts >= MAX_OTP_ATTEMPTS:
-        otp.consumed_at = now
+    if await _claim_otp_attempt(otp.id, now) is None:
         raise HTTPException(429, "Too many invalid attempts. Request a new verification code.")
     expected = digest(f"{normalized}:{purpose}:{code.strip()}")
     if not compare_digest(otp.code_digest, expected):
-        otp.attempts += 1
         raise HTTPException(400, "Invalid verification code.")
     otp.consumed_at = now
 
@@ -212,6 +235,7 @@ def operator_virtual_profile() -> dict:
         "default_take_profit_usd": "30",
         "delta_configured": status["configured"],
         "delta_key_hint": mask_key(creds[0]) if creds else None,
+        "trading_mode": normalize_mode(settings.operator_trading_mode),
         "balance_protection_enabled": False,
         "balance_protection_max_loss_usd": "50",
         "balance_protection_breakeven_enabled": False,
@@ -257,6 +281,7 @@ def user_summary(user) -> dict | None:
         "default_take_profit": user.default_take_profit,
         "delta_configured": bool(user.delta_key_encrypted),
         "delta_key_hint": user.delta_key_hint,
+        "trading_mode": normalize_mode(getattr(user, "trading_mode", None)),
         "balance_protection_enabled": bool(user.balance_protection_enabled and user.delta_key_encrypted),
         "balance_protection_max_loss_usd": user.balance_protection_max_loss_usd or "50",
         "balance_protection_breakeven_enabled": bool(getattr(user, "balance_protection_breakeven_enabled", False) and user.delta_key_encrypted),
@@ -320,9 +345,9 @@ async def supabase_google_enabled() -> bool:
             )
             if resp.status_code == 200:
                 enabled = bool((resp.json().get("external") or {}).get("google"))
+                _SUPA_SETTINGS_CACHE = (now, enabled)
     except httpx.HTTPError:
         enabled = False
-    _SUPA_SETTINGS_CACHE = (now, enabled)
     return enabled
 
 
@@ -423,7 +448,8 @@ async def verify_supabase_access_token(access_token: str) -> dict:
     return {
         "sub": str(data["id"]),
         "email": str(data["email"]).lower().strip(),
-        "email_verified": bool(data.get("email_confirmed_at") or meta.get("email_verified", True)),
+        # only Supabase's own confirmation counts; user_metadata is client-writable at signup
+        "email_verified": bool(data.get("email_confirmed_at")),
         "name": str(meta.get("full_name") or meta.get("name") or str(data["email"]).split("@", 1)[0])[:120],
         "picture": meta.get("avatar_url") or meta.get("picture"),
     }

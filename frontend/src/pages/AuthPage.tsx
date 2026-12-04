@@ -159,7 +159,10 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
   useEffect(() => {
     getAuthProviders()
       .then((res) => setProviders(res))
-      .catch(() => setProviders(null));
+      .catch((err) => {
+        setProviders(null);
+        setError((prev) => prev || requestError(err, "Unable to reach authentication service. Try reloading the page."));
+      });
   }, []);
 
   async function handleLogin(e: FormEvent) {
@@ -295,40 +298,15 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
             </span>
             <span className="auth-brand-name">Delta Research Terminal</span>
           </div>
-          <h1>Systematic BTC Options Research &amp; Live Execution</h1>
-          <p className="auth-lead">
-            Backtest daily ATM straddles, sweep intraday entry windows, and monitor live Delta Exchange India positions in one workspace.
-          </p>
-          <ul className="auth-features">
-            <li>
-              <Icon name="layers" width="18" height="18" />
-              <div>
-                <strong>Manual &amp; Automated Backtests</strong>
-                <span>Points &amp; percentage risk rules across tick and 1-minute market data.</span>
-              </div>
-            </li>
-            <li>
-              <Icon name="portfolio" width="18" height="18" />
-              <div>
-                <strong>Live Portfolio &amp; Option Chain</strong>
-                <span>Reconciled day-wise balance ledger, Greeks, and active trade monitoring.</span>
-              </div>
-            </li>
-            <li>
-              <Icon name="sparkles" width="18" height="18" />
-              <div>
-                <strong>NVIDIA NIM AI Advisor</strong>
-                <span>Contextual hold, exit, and strategy optimization suggestions on every module.</span>
-              </div>
-            </li>
-          </ul>
+          <h2>BTC options &amp; Gold research</h2>
+          <p className="auth-lead">Replay BTC options strategies, validate XAUT experiments and monitor your Delta account.</p>
         </section>
 
         <section className="panel auth-card">
           <div className="auth-card-head">
-            <h2>
+            <h1>
               {mode === "login"
-                ? "Welcome back"
+                ? "Sign in"
                 : mode === "signup"
                   ? "Create your account"
                   : mode === "verify"
@@ -336,7 +314,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
                     : mode === "forgot"
                       ? "Reset password"
                       : "Operator access"}
-            </h2>
+            </h1>
             <p className="hint">
               {mode === "login"
                 ? "Sign in to access backtesting, automation, and live Delta portfolio."
@@ -406,11 +384,11 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
           <form className="form" onSubmit={(e) => void handleLogin(e)}>
             <label>
               Email address
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+              <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             </label>
             <label>
               Password
-              <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" />
+              <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" />
             </label>
             <div className="actions spread">
               <button type="button" className="link" onClick={() => { setMode("forgot"); setResetStep("email"); setError(""); setInfo(""); setDevOtp(""); }}>
@@ -425,15 +403,15 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
           <form className="form" onSubmit={(e) => void handleSignup(e)}>
             <label>
               Full name
-              <input type="text" required minLength={2} value={name} onChange={(e) => setName(e.target.value)} placeholder="Amit Kumar" />
+              <input type="text" required minLength={2} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Your name" />
             </label>
             <label>
               Email address
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+              <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             </label>
             <label>
               Password (min 8 characters)
-              <input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a strong password" />
+              <input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a strong password" />
             </label>
             <div className="actions end">
               <button type="submit" disabled={busy}>{busy ? "Creating account…" : "Sign Up & Send Email OTP"}</button>
@@ -452,7 +430,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
                 pattern="[0-9]{6}"
                 maxLength={6}
                 required
-                value={otp}
+                autoComplete="one-time-code" value={otp}
                 onChange={(e) => setOtp(e.target.value)}
                 placeholder="123456"
               />
@@ -473,17 +451,17 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
           <form className="form" onSubmit={(e) => void handleForgot(e)}>
             <label>
               Email address
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+              <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             </label>
             {resetStep === "confirm" && (
               <>
                 <label>
                   6-digit Email OTP
-                  <input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={otp} onChange={(e) => setOtp(e.target.value)} />
+                  <input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required autoComplete="one-time-code" value={otp} onChange={(e) => setOtp(e.target.value)} />
                 </label>
                 <label>
                   New password
-                  <input type="password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+                  <input type="password" autoComplete="new-password" required minLength={8} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
                 </label>
               </>
             )}

@@ -49,38 +49,11 @@ export function CollapsiblePanel({
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="panel">
-      <header
-        className="panel-head"
-        style={{ cursor: "pointer", userSelect: "none", marginBottom: open ? undefined : 0 }}
-        onClick={() => setOpen((prev) => !prev)}
-        role="button"
-        tabIndex={0}
-        aria-expanded={open}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            setOpen((prev) => !prev);
-          }
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "flex-start", gap: "8px" }}>
-          <span style={{ marginTop: "3px", color: "var(--muted)" }}>
-            <Icon name={open ? "chevronDown" : "chevronRight"} width="16" height="16" />
-          </span>
-          <div>
-            <h2>{title}</h2>
-            {description && <p>{description}</p>}
-          </div>
-        </div>
-        <div className="actions" onClick={(e) => e.stopPropagation()}>
-          {action}
-          <button
-            type="button"
-            className="secondary"
-            style={{ padding: "4px 10px", fontSize: "0.78rem" }}
-            onClick={() => setOpen((prev) => !prev)}
-          >
-            {open ? "Hide" : "Show"}
+      <header className="panel-head">
+        <div><h2>{title}</h2>{description && <p>{description}</p>}</div>
+        <div className="actions">{action}
+          <button type="button" className="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide" : "Show"}<Icon name={open ? "chevronDown" : "chevronRight"} width="14" height="14" />
           </button>
         </div>
       </header>
@@ -112,8 +85,8 @@ export function DataError({ error, retry, title, accountAccess = false }: {
 }) {
   const status = isAxiosError(error) ? error.response?.status : undefined;
   if (status === 401 || status === 403) {
-    return <DataState kind="error" title={accountAccess ? "Sign-in required" : "Operator access required"}
-      detail={`Click Sign In in the top bar and save a valid ${accountAccess ? "access" : "operator"} token for this session.`} />;
+    return <DataState kind="error" title={status === 401 ? "Sign-in required" : "Access restricted"}
+      detail={status === 401 ? "Sign in again to restore this session." : accountAccess ? "This account cannot access these records." : "This operation requires additional permissions."} />;
   }
   return <DataState kind="error" title={title} detail={requestError(error, "Try again to reload this section.")}
     action={<button className="secondary" type="button" onClick={retry}><Icon name="refresh" width="16" height="16" /> Retry</button>} />;
@@ -122,7 +95,7 @@ export function DataError({ error, retry, title, accountAccess = false }: {
 export function requestError(error: unknown, fallback: string) {
   if (!isAxiosError(error)) return fallback;
   const status = error.response?.status;
-  if (status === 401 || status === 403) return "Click Sign In in the top bar to save a valid operator token and try again.";
+  if (status === 403) return "This account does not have permission for this action.";
   if (!error.response) return "The application server could not be reached. Try again.";
   const detail = error.response.data?.detail;
   if (typeof detail === "string") return detail;
@@ -130,6 +103,9 @@ export function requestError(error: unknown, fallback: string) {
     const field = detail[0]?.loc?.at(-1);
     const message = detail[0].msg.replace(/^Value error, /, "");
     return typeof field === "string" ? `${field.replaceAll("_", " ")} — ${message}` : message;
+  }
+  if (status && status >= 500) {
+    return `Server temporarily unavailable (HTTP ${status}). Please try again in a few seconds.`;
   }
   return fallback;
 }
