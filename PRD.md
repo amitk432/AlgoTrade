@@ -34,8 +34,8 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 
 - **Frontend:** React 18, TypeScript, Vite, TanStack React Query, Recharts, custom accessible UI controls (`CustomSelect`, `TimePicker`, `Calendar`), served via Nginx.
 - **Backend API:** FastAPI (Python 3.12, async ASGI), Pydantic v2 schemas, SQLAlchemy 2.0 (async `asyncpg`).
-- **Database:** PostgreSQL (Supabase) with Alembic migrations (`001`–`012`).
-- **Task Queue & Scheduler:** Celery + Redis broker/backend, plus Celery Beat (`track-active-portfolio-1m` every 60s, `check-balance-protection-10s` every 10s).
+- **Database:** PostgreSQL (Supabase) with Alembic migrations (`001`–`019`).
+- **Task Queue & Scheduler:** Celery + Redis broker/backend, with two workers: `worker` (queue `celery`: backtests, sweeps, exports) and `realtime-worker` (queue `realtime`, runs Celery Beat: `check-balance-protection-1s` and `run-active-algos-1s` every 1s, `track-active-portfolio-1m` and `send-scheduled-digests-1m` every 60s).
 - **Historical Market Data Store:** DuckDB (`trades.duckdb`, `delta_candles_1m.duckdb`, `deribit.duckdb`) attached in `READ_ONLY` mode.
 - **External Integrations:**
   - **Delta Exchange India REST API** (HMAC-SHA256 signed requests for balances, margined positions, open/stop orders, fills, option chain, order placement/cancellation, and position closing).
@@ -78,7 +78,7 @@ Delta Research unifies these into one cohesive web application backed by **89.99
   - Rank results by Net Return %, Net P&L, Sharpe, or Max Drawdown.
   - Support async `.csv.gz` export, seamless handoff from Manual Backtest (`Automate Across Time Ranges →`), one-click `Replay →` back to Manual Backtest, and AI Advisor pop-up review.
 
-### 4.5 Algo Trade Engine (`/algo-trade`, `/api/algo/*`)
+### 4.5 Algo Trade Engine (`/algo-trade`, `/api/algos/*`)
 - **FR-5.1 Strategy Configuration:**
   - Build, edit, activate/deactivate, and delete hedged BTC ATM short straddle strategies with:
     - Execution Mode (`Paper` dry-run vs `Live` Delta execution)
@@ -89,6 +89,10 @@ Delta Research unifies these into one cohesive web application backed by **89.99
   - Display a complete portfolio/algo performance graph on the main Algo Trade page showing strategy names, plus a strategy detail pop-up with per-strategy graphs and Profit & Loss statements.
   - Persist every algo trade cycle (`algo_trade_cycles`) in PostgreSQL with starting/ending capital, capital return %, and placed orders; provide a **View** button opening a detailed cycle pop-up.
   - Provide chronological execution audit logs and an AI Advisor pop-up for strategy optimization.
+- **FR-5.3 Live Execution Safety:**
+  - A live algo evaluates and closes only its own open cycle's call and put legs, never other positions on the account.
+  - If either entry leg fails, flatten any filled leg (including a leg Delta shows as filled after a timeout) with a reduce-only order, mark the algo `error`, email the user, and do not retry entry that day.
+  - Overlapping worker ticks must never evaluate the same algo concurrently (per-algo Postgres advisory lock).
 
 ### 4.6 Portfolio & Live Delta Trading (`/portfolio*`, `/api/portfolio/*`)
 - **FR-6.1 Overview (`/portfolio`):** Reconciled day-wise balance ledger combining deposits, withdrawals, synced orders, and fills, with a day-detail pop-up modal.
@@ -100,7 +104,7 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 - **FR-6.4 Option Chain (`/portfolio/chain`):** Live Delta BTC options chain with bid/ask/mark, IV, Greeks, and quick order/straddle entry.
 
 ### 4.7 Portfolio Balance Protection & Trailing Stoploss
-- **FR-7.1 Hard Combined Loss Limit:** Monitor combined unrealized P&L across all open Delta positions every **10 seconds** (Celery Beat) and on live refresh. If `combined_upnl <= -max_loss_usd`, automatically close all open positions.
+- **FR-7.1 Hard Combined Loss Limit:** Monitor combined unrealized P&L across all open Delta positions every **1 second** (`realtime-worker`, accounts checked concurrently) and on live refresh. If `combined_upnl <= -max_loss_usd`, automatically close all open positions.
 - **FR-7.2 Portfolio Trailing Stoploss & Breakeven Profit Lock:**
   - Operates purely at the portfolio monitoring level **without modifying any SL/TP orders on Delta Exchange**.
   - Parameters: `Activation Profit (USD)`, `Breakeven Lock Profit (USD)`, and `Trailing Offset from Peak (USD)`.
@@ -110,13 +114,19 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 ### 4.8 NVIDIA NIM AI Advisor (`/api/ai/*`, `AiAdvisorModal`)
 - **FR-8.1 Context-Aware Modal Advisor:** Clicking the **AI Advisor** button in any module opens a pop-up modal sending module-specific live/backtest context to the user's selected NVIDIA NIM model and rendering structured actionable insights, risks, and follow-up Q&A.
 
+### 4.9 Notifications, Research & Journaling
+- **FR-9.1 Email Notifications:** Per-user SMTP config (`/api/profile/smtp*`) sends action emails on algo entry/exit/error and protection closes, plus scheduled AI account digests every `5 min`–`7 days`.
+- **FR-9.2 Quant Lab (`/quant-lab`):** Monte Carlo and walk-forward analysis of saved backtests and parameter heatmaps of sweep batches.
+- **FR-9.3 Trading Journal (`/journal`, `/api/journal`):** CRUD journal entries with strategy/mistake tags, P&L, rationale, and lessons learned.
+- **FR-9.4 Risk Center (`/risk`) & System Health (`/system-health`):** Portfolio risk summary and platform status views.
+
 ---
 
 ## 5. Non-Functional Requirements
 
 - **NFR-1 Exchange Calculation Parity:** Option unrealized P&L must match Delta Exchange India's UI (`best_bid` for long options, `best_ask` for short options, `contract_value = 0.001`), and `take_profit_order` triggers must never be mislabeled as Stop Loss orders.
 - **NFR-2 Responsive UI/UX:** All pages, sub-tabs, toolbars, KPI grids, charts, and modals must render cleanly across desktop (`>= 1024px`), tablet, and mobile (`375px–430px`) viewports without horizontal page overflow (`grid-template-columns: minmax(0, 1fr)` on page/panel/stack grids, `overflow-x: clip`, wrapping toolbars).
-- **NFR-3 Reliability & Concurrency:** Async SQLAlchemy with `NullPool` for PgBouncer/Supabase compatibility; Celery worker separation so long backtests/sweeps never block API responses or 10s balance protection checks.
+- **NFR-3 Reliability & Concurrency:** Async SQLAlchemy with `NullPool` for PgBouncer/Supabase compatibility; separate `celery` and `realtime` queues/workers so long backtests/sweeps never block API responses, 1s balance protection, or algo ticks.
 - **NFR-4 Security:** Encrypted API secrets at rest, HTTPS via Caddy TLS in production, strict CORS/session cookie handling, and operator token isolation.
 
 ---
@@ -124,5 +134,5 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 ## 6. Success Metrics
 
 - **Data Fidelity:** `0` invalid rows in `trades.duckdb` (`64.8M+` ticks), `0` duplicate `trade_id`s in `deribit.duckdb`, and `< 1%` UPNL variance vs Delta Exchange India live UI.
-- **Protection Latency:** Balance protection & trailing SL evaluated every `<= 10s` in Celery Beat + immediately on `/api/portfolio/active` refresh.
+- **Protection Latency:** Balance protection & trailing SL evaluated every `1s` by the `realtime-worker` + immediately on `/api/portfolio/active` refresh.
 - **Build & Deployment Health:** Zero TypeScript/Vite build errors, passing pytest suite, and `HTTP/2 200` health on `https://algotradedelta.duckdns.org`.

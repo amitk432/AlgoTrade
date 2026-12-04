@@ -1,5 +1,13 @@
 # Changelog — Delta Research
 
+## 2026-12-04 — Live Trading Safety & Worker Isolation
+### Fixed
+- **Protection starved by backtests:** Beat tasks now run on a dedicated `realtime` queue and `realtime-worker` (which also runs Beat); the backtest `worker` consumes only `celery`. Local non-Docker runs must include `-Q celery,realtime`.
+- **Live algo managed the whole account:** `evaluate_algo_cycle` now only evaluates and closes its open cycle's call/put legs (`_cycle_positions`); unrelated positions no longer trigger its SL/TP, get closed by it, or block entry.
+- **One-legged straddle entries:** entry orders are checked per leg; on failure, filled (or timeout-but-filled) legs are flattened reduce-only, the algo is marked `error`, an `Entry Failed` email is sent, and no retry happens that day (`_legs_to_unwind`, `_unwind_failed_entry`).
+- **Serial 1s worker tick:** protection, algos, and digests are now separate Beat tasks (`check-balance-protection-1s`, `run-active-algos-1s`, `send-scheduled-digests-1m`); accounts and algos are evaluated concurrently (8 at a time) in their own transactions, guarded by Postgres advisory locks so overlapping ticks can't double-enter or double-check.
+- **Docs:** README/PRD/docs updated for migrations `001`–`019`, actual 1s schedule, `/api/algos` prefix, and previously undocumented Journal, Quant Lab, Risk Center, System Health, and SMTP digest features.
+
 ## 2026-12-01 — Option Buying Scanner, Risk Center, Data Explorer & Algo %/Points SL/TP
 ### Added
 - **Option Buying Backtest Module (`/option-buying`)**: Added `POST /api/backtests/option-buying` (`option_buying.py`, `OptionBuyingPage.tsx`) scanning historical `$2–$10` premiums after `14:30 IST` across selectable Sunday–Saturday days for `20x+` breakouts, with sorting, CSV export, and 1m BTC spot movement & move-reason analysis.

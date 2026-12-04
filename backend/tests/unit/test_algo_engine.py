@@ -92,3 +92,38 @@ def test_build_paper_positions_calculates_live_mtm_pnl():
     total_pnl = round(sum(p["unrealized_pnl_usd"] for p in positions), 2)
     # Short 100 lots * 0.001 = 0.1 BTC per leg: CE +$12.00 + PE +$3.00 = +$15.00
     assert total_pnl == 15.0
+
+
+def test_live_algo_only_manages_its_own_cycle_legs():
+    from app.services.algo_engine import _cycle_positions
+
+    account_positions = [
+        {"symbol": "C-BTC-60000-041226", "unrealized_pnl_usd": 5.0},
+        {"symbol": "P-BTC-60000-041226", "unrealized_pnl_usd": -2.0},
+        {"symbol": "C-BTC-70000-051226", "unrealized_pnl_usd": -400.0},  # manual trade
+    ]
+    cycle = SimpleNamespace(call_symbol="C-BTC-60000-041226", put_symbol="P-BTC-60000-041226")
+    mine = _cycle_positions(cycle, account_positions)
+    assert [p["symbol"] for p in mine] == ["C-BTC-60000-041226", "P-BTC-60000-041226"]
+    # No open cycle -> unrelated positions must not block entry or be closed
+    assert _cycle_positions(None, account_positions) == []
+
+
+def test_failed_entry_unwinds_filled_and_ambiguous_legs_only():
+    from app.services.algo_engine import _legs_to_unwind
+
+    call = {"symbol": "C-BTC-60000-041226", "product_id": 1}
+    put = {"symbol": "P-BTC-60000-041226", "product_id": 2}
+    rejected = RuntimeError("insufficient margin")
+
+    # Call filled, put rejected and absent on exchange -> flatten call only
+    legs = _legs_to_unwind([(call, {"id": 9}), (put, rejected)], 100, [])
+    assert [(leg["symbol"], leg["size"]) for leg in legs] == [("C-BTC-60000-041226", -100)]
+
+    # Put "failed" (timeout) but exchange shows it filled; manual extra lots on it are left alone
+    live = [{"symbol": "P-BTC-60000-041226", "size": -250}]
+    legs = _legs_to_unwind([(call, {"id": 9}), (put, TimeoutError())], 100, live)
+    assert [(leg["symbol"], leg["abs_size"]) for leg in legs] == [("C-BTC-60000-041226", 100), ("P-BTC-60000-041226", 100)]
+
+    # Both rejected, nothing on exchange -> nothing to close
+    assert _legs_to_unwind([(call, rejected), (put, rejected)], 100, []) == []

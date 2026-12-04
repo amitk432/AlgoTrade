@@ -49,7 +49,16 @@ services:
       - tick_cache:/srv/tick-cache
       - delta_settings:/srv/delta-settings:ro
       - backtest_exports:/srv/backtest-exports
-    command: celery -A app.workers.worker:worker worker -B --concurrency=2 -s /tmp/celerybeat-schedule
+    command: celery -A app.workers.worker:worker worker -Q celery --concurrency=2
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+  # Beat + balance protection / algo ticks; isolated from backtests so stop losses never queue behind sweeps.
+  realtime-worker:
+    <<: *api
+    volumes:
+      - delta_settings:/srv/delta-settings:ro
+    command: celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2 -s /tmp/celerybeat-schedule
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}

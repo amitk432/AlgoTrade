@@ -8,6 +8,8 @@ services:
 
   worker:
     restart: unless-stopped
+  realtime-worker:
+    restart: unless-stopped
 
   frontend:
     restart: unless-stopped
