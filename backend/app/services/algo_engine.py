@@ -333,6 +333,42 @@ def _build_paper_positions(cycle: AlgoTradeCycle, ticker_by_symbol: dict[str, di
     return enriched, (any_missing_ticker or all_expired)
 
 
+def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> list[dict]:
+    """Keep only this cycle's own legs; manual/other positions on the account are not the algo's to manage."""
+    if cycle is None:
+        return []
+    symbols = {cycle.call_symbol, cycle.put_symbol}
+    return [p for p in positions if p.get("symbol") in symbols]
+
+
+def _legs_to_unwind(
+    legs: list[tuple[dict, Any]], lots: int, live_positions: list[dict]
+) -> list[dict]:
+    """Pick legs of a half-done straddle entry to flatten.
+
+    A leg whose order returned is filled. A leg whose order raised may still have filled (timeout after send),
+    so it is flattened only if the exchange shows a short on that symbol. Never closes more than our own lots.
+    """
+    live_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in live_positions if _num(p.get("size")) < 0}
+    out = []
+    for ticker, res in legs:
+        sym = ticker["symbol"]
+        qty = lots if not isinstance(res, BaseException) else min(lots, live_short.get(sym, 0))
+        if qty > 0:
+            out.append({"symbol": sym, "product_id": ticker["product_id"], "size": -qty, "abs_size": qty})
+    return out
+
+
+async def _unwind_failed_entry(client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol) -> list[dict]:
+    try:
+        live = _enrich_positions(await client.margined_positions(), ticker_by_symbol)
+    except Exception:
+        logger.exception("Could not fetch positions while unwinding failed straddle entry")
+        live = []
+    legs = _legs_to_unwind([(call_t, call_res), (put_t, put_res)], lots, live)
+    return await close_all_active_positions(client, legs) if legs else []
+
+
 def _minutes_of_day(hhmm: str) -> int:
     hh, mm = map(int, hhmm.split(":"))
     return hh * 60 + mm
@@ -392,7 +428,7 @@ async def evaluate_algo_cycle(
     elif client is not None:
         try:
             positions_raw = await client.margined_positions()
-            positions = _enrich_positions(positions_raw, ticker_by_symbol)
+            positions = _cycle_positions(open_cycle, _enrich_positions(positions_raw, ticker_by_symbol))
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
             prev_status = algo.last_status
             algo.last_status = "error"
@@ -747,7 +783,31 @@ async def evaluate_algo_cycle(
                     "order_type": "market_order",
                 }
             ),
+            return_exceptions=True,
         )
+        if isinstance(call_res, BaseException) or isinstance(put_res, BaseException):
+            unwound = await _unwind_failed_entry(client, call_t, put_t, algo.lots_per_leg, call_res, put_res, ticker_by_symbol)
+            # One attempt per day: never re-fire market orders every tick after a failed entry.
+            algo.last_entered_date_ist = today_ist_str
+            algo.last_status = "error"
+            algo.last_message = (
+                f"Straddle entry failed (CALL: {'ok' if not isinstance(call_res, BaseException) else call_res}; "
+                f"PUT: {'ok' if not isinstance(put_res, BaseException) else put_res}). "
+                f"Unwound {len(unwound)} leg(s): {', '.join(u['symbol'] for u in unwound) or 'none'}. "
+                "Verify positions on Delta."
+            )[:500]
+            await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            fire_action_email(
+                account,
+                event_type="ALGO ERROR",
+                title=f"{algo.name} · Entry Failed",
+                subtitle=algo.last_message,
+                mode="LIVE",
+                spot_usd=spot,
+                details={"Algo": algo.name, "Call": call_t["symbol"], "Put": put_t["symbol"]},
+            )
+            return {"status": "error", "message": algo.last_message}
         entry_orders = [
             {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "time_utc": now_utc.isoformat()},
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "time_utc": now_utc.isoformat()},
@@ -843,29 +903,47 @@ async def evaluate_algo_cycle(
     return {"status": "entered", "message": algo.last_message}
 
 
+TICK_CONCURRENCY = 8
+
+
+async def _run_one_algo(algo_id: int) -> bool:
+    from app.db.database import LOCK_ALGO, sessions, try_xact_lock
+
+    async with sessions.begin() as db:
+        # Guards double entry when a slow tick overlaps the next one (entered-today is only visible on commit).
+        if not await try_xact_lock(db, LOCK_ALGO, algo_id):
+            return False
+        algo = await db.get(AlgoStrategy, algo_id)
+        if algo is None or not algo.is_active:
+            return False
+        account = await db.get(User, algo.user_id) if algo.user_id is not None else None
+        if account is None and algo.execution_mode == "live" and (
+            algo.owner_key != "operator" or env_delta_credentials() is None
+        ):
+            return False
+        try:
+            await evaluate_algo_cycle(db, algo, account)
+        except Exception:
+            # Commit whatever was recorded (e.g. a placed order's cycle row) rather than roll it back.
+            logger.warning("Algo cycle failed for algo_id=%s", algo_id, exc_info=True)
+            return False
+        return True
+
+
 async def run_active_algos_tick() -> int:
-    """Periodic worker pass for all active AlgoStrategy rows."""
+    """Periodic worker pass: every active algo concurrently, each in its own transaction."""
     from app.db.database import sessions
 
-    processed = 0
-    async with sessions.begin() as db:
-        algos = list((await db.scalars(select(AlgoStrategy).where(AlgoStrategy.is_active.is_(True)))).all())
-        if not algos:
-            return 0
-        user_ids = {a.user_id for a in algos if a.user_id is not None}
-        users_by_id: dict[int, User] = {}
-        if user_ids:
-            for u in (await db.scalars(select(User).where(User.id.in_(user_ids)))).all():
-                users_by_id[u.id] = u
-        for algo in algos:
-            account = users_by_id.get(algo.user_id) if algo.user_id is not None else None
-            if account is None and algo.owner_key != "operator" and algo.execution_mode == "live":
-                continue
-            if account is None and algo.owner_key == "operator" and env_delta_credentials() is None and algo.execution_mode == "live":
-                continue
+    async with sessions() as db:
+        algo_ids = list((await db.scalars(select(AlgoStrategy.id).where(AlgoStrategy.is_active.is_(True)))).all())
+    sem = asyncio.Semaphore(TICK_CONCURRENCY)
+
+    async def guarded(algo_id: int) -> bool:
+        async with sem:
             try:
-                await evaluate_algo_cycle(db, algo, account)
-                processed += 1
+                return await _run_one_algo(algo_id)
             except Exception:
-                logger.warning("Algo cycle failed for algo_id=%s", algo.id, exc_info=True)
-    return processed
+                logger.warning("Algo tick failed for algo_id=%s", algo_id, exc_info=True)
+                return False
+
+    return sum(await asyncio.gather(*(guarded(i) for i in algo_ids)))

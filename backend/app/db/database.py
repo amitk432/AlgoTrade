@@ -1,3 +1,4 @@
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -15,3 +16,14 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 def create_direct_engine():
     url, args = normalize_async_db_url(settings.direct_url or settings.database_url)
     return create_async_engine(url, poolclass=NullPool, connect_args=args)
+
+
+LOCK_PROTECTION = 1
+LOCK_ALGO = 2
+
+
+async def try_xact_lock(db, namespace: int, key: int) -> bool:
+    """Non-blocking per-row guard held until the transaction ends; False means an overlapping tick owns it."""
+    if db.bind.dialect.name != "postgresql":
+        return True
+    return bool(await db.scalar(text("SELECT pg_try_advisory_xact_lock(:ns, :key)"), {"ns": namespace, "key": key}))

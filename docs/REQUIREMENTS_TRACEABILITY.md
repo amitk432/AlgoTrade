@@ -21,7 +21,7 @@
 | **FR-6.2** | Live Positions, Realizable UPNL, 1m Track, Order Ticket | Portfolio | `PortfolioPage.tsx` | `portfolio_services.py`, `portfolio_route.py` | `active_trade_snapshots` | Implemented | Live `/api/portfolio/active` |
 | **FR-6.3** | Filterable & Exportable Trade History | Portfolio | `PortfolioPage.tsx` | `portfolio_services.py` | `portfolio_orders`, `portfolio_fills` | Implemented | API check |
 | **FR-6.4** | Live Option Chain | Portfolio | `PortfolioPage.tsx` | `portfolio_services.py` | Delta tickers | Implemented | Pytest option chain |
-| **FR-7.1** | Hard Combined Loss Limit (10s Beat + Refresh) | Protection | `ProfileModals.tsx`, `ProfilePage.tsx` | `portfolio_services.py`, `portfolio_tasks.py` | `users` | Implemented | Unit test |
+| **FR-7.1** | Hard Combined Loss Limit (1s Beat + Refresh) | Protection | `ProfileModals.tsx`, `ProfilePage.tsx` | `portfolio_services.py`, `portfolio_tasks.py` | `users` | Implemented | Unit test |
 | **FR-7.2** | Portfolio Trailing SL & Breakeven Profit Lock | Protection | `ProfileModals.tsx`, `ProfilePage.tsx` | `portfolio_services.py` | `users` | Implemented | Unit test (`PASS`) |
 | **FR-8.1** | Context-Aware NVIDIA NIM AI Advisor | Shared AI | `AiAdvisorModal.tsx` | `ai_route.py`, `ai_advisor.py` | `users` | Implemented | Pytest NIM tests |
 | **NFR-1** | Delta Exchange UPNL & SL/TP Parity | Portfolio | `PortfolioPage.tsx` | `portfolio_services.py` | Delta API | Implemented | Live snapshot verified |

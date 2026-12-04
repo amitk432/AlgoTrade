@@ -28,16 +28,29 @@ worker = Celery(
 worker.conf.result_expires = 86400
 worker.conf.worker_prefetch_multiplier = 1
 worker.conf.task_acks_late = True
+# Protection/algo ticks get their own queue + worker so long backtest sweeps can't starve stop losses.
+worker.conf.task_routes = {"app.workers.portfolio_tasks.*": {"queue": "realtime"}}
 worker.conf.beat_schedule = {
     "track-active-portfolio-1m": {
         "task": "app.workers.portfolio_tasks.track_active_portfolios",
         "schedule": 60.0,
         "options": {"expires": 50.0},
     },
-    "check-balance-protection-10s": {
+    # Separate tasks: a slow algo pass or digest send can't hold up balance protection.
+    "check-balance-protection-1s": {
         "task": "app.workers.portfolio_tasks.check_balance_protection",
         "schedule": 1.0,
         "options": {"expires": 0.9},
+    },
+    "run-active-algos-1s": {
+        "task": "app.workers.portfolio_tasks.run_active_algos",
+        "schedule": 1.0,
+        "options": {"expires": 0.9},
+    },
+    "send-scheduled-digests-1m": {
+        "task": "app.workers.portfolio_tasks.send_scheduled_digests",
+        "schedule": 60.0,
+        "options": {"expires": 50.0},
     },
 }
 worker.set_default()

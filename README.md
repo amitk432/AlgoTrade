@@ -32,12 +32,16 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
                       │
                       ▼
          ┌─────────────────────────┐
-         │   Celery Worker & Beat  │
-         │ • Backtest & Sweeps     │
-         │ • 1m Active Snapshots   │
-         │ • 10s Balance Protection│
-         │ • Algo Trade Engine     │
-         └─────────────────────────┘
+     ┌────────────────┴───────────────┐
+     ▼                                ▼
+┌──────────────────────┐  ┌─────────────────────────┐
+│ worker  (queue celery)│  │ realtime-worker + Beat  │
+│ • Backtests & Sweeps  │  │ (queue realtime)        │
+│ • Exports             │  │ • 1s Balance Protection │
+└──────────────────────┘  │ • 1s Algo Trade Engine  │
+                          │ • 1m Active Snapshots   │
+                          │ • 1m Digest Emails      │
+                          └─────────────────────────┘
 ```
 
 ---
@@ -70,8 +74,12 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **Performance & History**:
   - Per-strategy equity/performance chart on the main page and full strategy detail pop-up with graphs & P&L statements.
   - Persisted PostgreSQL **Algo Trade Cycles** (`algo_trade_cycles`) tracking starting/ending capital, return %, and placed orders with a `View` pop-up for full cycle breakdown, plus chronological execution audit logs and AI Advisor pop-up.
+- **Live execution safety**:
+  - A live algo manages **only its own cycle's call & put legs**; manual or other positions on the same Delta account are never used for its SL/TP/trailing decisions or closed by it (account-wide protection is §5).
+  - If one leg of the entry fails, the filled leg (or a leg Delta shows as filled after a timeout) is flattened with a reduce-only market order, the algo is marked `error`, an `Entry Failed` email is sent, and no further entry is attempted that day.
+  - Entry window is `entry time` → `+5 min` IST, once per day; a per-algo Postgres advisory lock stops overlapping ticks from entering twice.
 
-### 5. Portfolio & Live Delta Trading (`/portfolio`)
+### 4. Portfolio & Live Delta Trading (`/portfolio`)
 Four integrated sub-modules:
 - **Overview (`/portfolio`)**: Reconciled day-wise balance ledger combining Delta wallet deposits/withdrawals, synced orders, and recent fills; click any day for a full trade breakdown modal.
 - **Active & 1m Track (`/portfolio/active`)**:
@@ -80,18 +88,29 @@ Four integrated sub-modules:
 - **Trade History (`/portfolio/history`)**: Filterable and exportable synced fills and order history.
 - **Option Chain (`/portfolio/chain`)**: Live BTC options chain from Delta Exchange India with strikes, bids/asks, mark prices, IV, Greeks, and one-click order/straddle prefill.
 
-### 6. Portfolio Balance Protection & Trailing Stoploss
+### 5. Portfolio Balance Protection & Trailing Stoploss
 Configured in **Profile & Trading Defaults** (`/profile` or header modal):
-- **Max Combined Loss Limit (USD)**: Automatically closes all active Delta positions when combined unrealized loss hits your threshold (checked every **10 seconds** by Celery Beat and on live refresh).
+- **Max Combined Loss Limit (USD)**: Automatically closes all active Delta positions when combined unrealized loss hits your threshold (checked every **1 second** by the `realtime-worker` and on live refresh; accounts are checked concurrently).
 - **Portfolio Trailing Stoploss & Breakeven Lock**:
   - Monitors your complete portfolio combined unrealized P&L **without modifying any SL/TP orders on Delta Exchange**.
   - **Activation Profit (USD)**: Once combined P&L reaches this threshold (e.g. `+$15`), trailing protection activates.
   - **Breakeven Lock Profit (USD)**: Immediately locks a minimum profit floor above breakeven (e.g. `+$2`) so a winning portfolio never turns into a loss.
   - **Trailing Offset from Peak (USD)**: Trails the stop floor upward (`max(breakeven_profit, peak_pnl - trail_offset)`) as portfolio profit rises, closing all positions automatically if P&L pulls back to the locked floor.
 
-### 7. Authentication, Profiles & Encrypted Credentials
-- Supports Email/Password signup with OTP verification, Google OAuth / Supabase Auth linking, and Workspace Operator Token access.
+### 6. Authentication, Profiles & Encrypted Credentials
+- Supports Email/Password signup with OTP verification, Google OAuth / Supabase Auth linking (incl. PKCE), and Workspace Operator Token access.
 - Per-user encrypted storage (Fernet/AES) for **Delta Exchange India API keys** and **NVIDIA NIM API keys + model selection** (`nvidia/nemotron-3.5-bolt-e4b` default, switchable in-app).
+
+### 7. Email Notifications & Digests
+- Per-user SMTP settings in Profile (`PUT|DELETE /api/profile/smtp`, `POST /api/profile/smtp/test`).
+- **Action emails** on algo entry/exit (SL, TP, trailing SL, scheduled exit), entry failures, exchange errors, and balance-protection closes, with NVIDIA NIM analysis when configured.
+- **Scheduled AI account digests** every `5 min`–`7 days` (`digest_interval_minutes`, default `60`), or on demand via `POST /api/profile/smtp/digest-now`.
+
+### 8. Quant Lab, Journal, Risk & System Health
+- **Quant Lab (`/quant-lab`)**: Monte Carlo resampling of a saved backtest's trade P&Ls (`POST /api/backtests/monte-carlo`), walk-forward window stats (`POST /api/backtests/walk-forward`), and sweep parameter heatmaps (`GET /api/backtests/automation/{batch_id}/heatmap`).
+- **Trading Journal (`/journal`)**: Per-trade entries with strategy/mistake tags, P&L, entry/exit rationale, and lessons learned (`/api/journal`).
+- **Portfolio Risk Center (`/risk`)**: Risk summary built from live overview and active positions.
+- **System Health (`/system-health`)**: Execution mode, Delta connectivity, archive status, worker schedule, and protection status.
 
 ---
 
@@ -109,7 +128,7 @@ Configured in **Profile & Trading Defaults** (`/profile` or header modal):
 ```
 ├── backend/
 │   ├── alembic/
-│   │   └── versions/             # Migrations 001–013 (users, portfolio, backtests, NIM AI, protection, algo)
+│   │   └── versions/             # Migrations 001–019 (users, portfolio, backtests, NIM AI, protection, algo, journal, SMTP/digests, SL/TP units)
 │   ├── app/
 │   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, reports
 │   │   ├── core/                 # Config, security, encryption, logging, exceptions
@@ -169,24 +188,31 @@ Protected endpoints accept session cookies, user bearer tokens, or `Authorizatio
   - `GET /session`, `GET /providers`
   - `POST /signup`, `POST /verify-email`, `POST /resend-otp`, `POST /login`, `POST /logout`
   - `POST /forgot-password`, `POST /reset-password`
-  - `GET /google/url`, `POST /google/callback`, `POST /supabase/callback`
+  - `GET /google/url`, `POST /google/callback`, `POST /supabase/callback`, `POST /supabase/pkce`
 - **Profile & Keys (`/api/profile`, `/api/settings/delta`)**:
   - `GET|PUT /api/profile` (profile, trading defaults, Balance Protection & Trailing SL settings)
   - `PUT /api/profile/password`
   - `PUT|DELETE /api/profile/delta-key`, `PUT|DELETE /api/profile/operator-token`, `PUT|DELETE /api/profile/nvidia-nim`
-  - `POST|DELETE /api/profile/google/link`, `POST /api/profile/supabase/link`
+  - `POST|DELETE /api/profile/google/link`, `POST /api/profile/supabase/link`, `POST /api/profile/supabase/pkce-link`
+  - `PUT|DELETE /api/profile/smtp`, `POST /api/profile/smtp/test`, `POST /api/profile/smtp/digest-now`
+  - `GET|PUT|DELETE /api/settings/delta` (operator token only)
 - **Dashboard (`/api/dashboard`)**:
   - `GET /summary`, `POST /ai-insights`
 - **Backtesting & Automation (`/api/backtests`)**:
   - `GET /completeness`, `GET /btc-atm-straddle/dates`, `POST /btc-atm-straddle/entry-reference`
-  - `POST /btc-atm-straddle`, `POST /btc-atm-straddle/summary`, `POST /btc-atm-straddle/sweep`
-  - `GET /automation/dates`, `POST /automation/preview`, `POST /automation`, `GET /automation/{batch_id}/runs`, `POST /automation/{batch_id}/export`
-  - `GET /saved`, `GET /saved/{backtest_id}`
+  - `POST /btc-atm-straddle`, `POST /btc-atm-straddle/summary`, `POST /btc-atm-straddle/sweep`, `POST /btc-atm-straddle/day-timeline`
+  - `POST /option-buying`
+  - `GET /automation/dates`, `POST /automation/preview`, `POST /automation`, `GET /automation/{batch_id}/runs`, `POST /automation/{batch_id}/export`, `GET /automation/{batch_id}/heatmap`, `GET /automation-download/{token}`
+  - `GET /saved`, `GET /saved/{backtest_id}`, `DELETE /saved/{backtest_id}`
   - `GET /jobs/{job_id}`, `GET /jobs/{job_id}/sweep-export`
-- **Algo Trade (`/api/algo`)**:
-  - `GET /`, `POST /`, `PUT /{algo_id}`, `POST /{algo_id}/toggle`, `POST /{algo_id}/evaluate`, `DELETE /{algo_id}`
+  - `POST /monte-carlo`, `POST /walk-forward`
+- **Algo Trade (`/api/algos`)**:
+  - `GET /`, `POST /`, `PUT /{algo_id}`, `PATCH /{algo_id}/mode`, `POST /{algo_id}/toggle`, `POST /{algo_id}/evaluate`, `DELETE /{algo_id}`
+  - `POST /emergency-stop`
+- **Trading Journal (`/api/journal`)**:
+  - `GET /`, `POST /`, `PUT /{entry_id}`, `DELETE /{entry_id}`
 - **Portfolio & Live Trading (`/api/portfolio`)**:
-  - `GET /overview`, `GET /day/{day}`, `GET /active`, `GET /intraday`, `POST /track-now`
+  - `GET /overview`, `GET /day/{day}`, `GET /active`, `POST /active/send-ai-email`, `GET /intraday`, `POST /track-now`
   - `GET /history`, `GET /option-chain`
   - `POST /orders`, `PUT /orders/{order_id}`, `DELETE /orders/{order_id}`
   - `POST /positions/close`, `POST /straddle`
@@ -227,10 +253,14 @@ Protected endpoints accept session cookies, user bearer tokens, or `Authorizatio
   pytest && ruff check .
   uvicorn app.main:app --reload --port 8000
   ```
-- **Celery Worker + Beat**:
+- **Celery Worker + Beat** — the worker **must** consume the `realtime` queue, or balance protection and algos never run:
   ```bash
   cd backend
-  celery -A app.workers.worker worker --beat --loglevel=info
+  # one process for local dev:
+  celery -A app.workers.worker:worker worker -B -Q celery,realtime --loglevel=info
+  # or split like production (backtests can't starve stop losses):
+  celery -A app.workers.worker:worker worker -Q celery --concurrency=2
+  celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2
   ```
 - **Frontend**:
   ```bash
@@ -249,7 +279,7 @@ Production deployment scripts and compose overrides live under `deploy/oci/`:
 - `deploy/oci/bootstrap-vm.sh` — Provisions Docker, swap, and firewall rules on an OCI Ubuntu VM.
 - `deploy/oci/Caddyfile` — Automatic HTTPS reverse proxy (`algotradedelta.duckdns.org`).
 - `deploy/oci/docker-compose.micro.yml` — Memory-tuned compose override for micro instances.
-- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker`, `frontend`, and `caddy`.
+- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker` (backtests), `realtime-worker` (Beat, protection, algos, digests), `frontend`, and `caddy`.
 
 ---
 

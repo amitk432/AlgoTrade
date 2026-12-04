@@ -23,9 +23,9 @@
    - `option_buying.py` pushes date/time/price filters directly into DuckDB via `UNNEST(...)` joins and uses a single sorted `bisect_right` pass for 1m BTC spot index lookups (`226.1 ms` for 30 days of tick data).
    - Source DuckDB archives (`trades.duckdb`, `delta_candles_1m.duckdb`, `deribit_daily_usd.duckdb`) remain `READ_ONLY`.
 3. **Celery Worker Fairness**
-   - Configured `worker_prefetch_multiplier = 1` and `task_acks_late = True` in `backend/app/workers/worker.py` so long-running backtest/sweep tasks are not prefetched ahead of `10s` `check-balance-protection-10s` or `60s` `track-active-portfolio-1m` Beat tasks.
+   - Configured `worker_prefetch_multiplier = 1` and `task_acks_late = True` in `backend/app/workers/worker.py` so long-running backtest/sweep tasks are not prefetched. Beat tasks (`check-balance-protection-1s`, `run-active-algos-1s`, `track-active-portfolio-1m`, `send-scheduled-digests-1m`) are routed to a separate `realtime` queue served by its own `realtime-worker`, so they never wait behind backtests.
    - `NullPool` preserved for PostgreSQL/Supabase PgBouncer compatibility.
 
 ## 3. Remaining Constraints
 - `AreaChart-*.js` Recharts chunk is `406.78 kB` (`110.96 kB` gzip), loaded on demand only on chart-heavy routes.
-- OCI production runs on `VM.Standard.E2.1.Micro` (`1 GB` RAM + `4 GB` swap), so worker concurrency is intentionally capped at `--concurrency=1 --max-tasks-per-child=10`.
+- OCI production runs on `VM.Standard.E2.1.Micro` (`1 GB` RAM + `4 GB` swap), so the backtest `worker` runs `--concurrency=1 --max-tasks-per-child=200` and the `realtime-worker` runs `--concurrency=2 --max-tasks-per-child=2000` (see `deploy/oci/docker-compose.micro.yml`).
