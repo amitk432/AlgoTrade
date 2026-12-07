@@ -805,19 +805,17 @@ async def evaluate_algo_cycle(
                 fl = float(decision["floor_pnl_usd"])
                 exit_details["Locked Floor"] = f"{'+' if fl >= 0 else '-'}${abs(fl):.2f}"
             if action == "close_trailing_sl" and decision["peak_pnl_usd"] is not None:
-                act_desc = (
-                    f"{tr_act_raw:g}% of TP (+${tr_act_usd:.2f})"
-                    if tr_act_unit == "percent"
-                    else f"+${tr_act_usd:.2f}"
-                )
-                off_desc = (
-                    f"{tr_off_raw:g}% of Peak (-${tr_off_usd:.2f})"
-                    if tr_off_unit == "percent"
-                    else f"-${tr_off_usd:.2f}"
-                )
                 pk = float(decision["peak_pnl_usd"])
                 fl = float(decision["floor_pnl_usd"] or 0.0)
-                exit_details["Trailing SL Calculation"] = f"Peak +${pk:.2f} {off_desc} = +${fl:.2f} (Activated at {act_desc})"
+                trail_floor_val = round(pk - abs(tr_off_usd), 2) if (algo.trailing_sl_enabled and pk >= tr_act_usd) else None
+                be_floor_val = round(max(0.0, est_fees_usd) + max(0.0, float(getattr(algo, "breakeven_buffer_usd", 1.0) or 0.0)), 2)
+                if trail_floor_val is not None and abs(fl - trail_floor_val) <= 0.02 and (not getattr(algo, "breakeven_enabled", False) or trail_floor_val >= be_floor_val):
+                    act_desc = f"{tr_act_raw:g}% of TP (+${tr_act_usd:.2f})" if tr_act_unit == "percent" else f"+${tr_act_usd:.2f}"
+                    off_desc = f"{tr_off_raw:g}% of Peak (-${tr_off_usd:.2f})" if tr_off_unit == "percent" else f"-${tr_off_usd:.2f}"
+                    exit_details["Trailing SL Calculation"] = f"Peak +${pk:.2f} {off_desc} = +${fl:.2f} (Activated at {act_desc})"
+                else:
+                    buf_val = max(0.0, float(getattr(algo, "breakeven_buffer_usd", 1.0) or 0.0))
+                    exit_details["Floor Calculation"] = f"Breakeven Floor (Fees ${est_fees_usd:.2f} + Buffer +${buf_val:.2f}) = +${fl:.2f}"
             if combined_entry_px > 0:
                 exit_details["Price at Hit"] = f"Combined Entry ${combined_entry_px:,.2f} → Mark at Hit ${combined_mark_px:,.2f}"
             fire_action_email(
