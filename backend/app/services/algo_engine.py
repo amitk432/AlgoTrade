@@ -789,8 +789,12 @@ async def evaluate_algo_cycle(
                 "close_trailing_sl": "TRAILING SL HIT",
                 "close_time": "SCHEDULED EXIT",
             }
+            if open_cycle is not None and open_cycle.entry_spot_usd:
+                for p in positions:
+                    if not p.get("entry_spot_usd"):
+                        p["entry_spot_usd"] = float(open_cycle.entry_spot_usd)
             combined_entry_px = round(sum(_num(p.get("entry_price")) for p in positions), 2)
-            combined_mark_px = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+            combined_mark_px = round(sum(_num(p.get("mark_price") or p.get("exit_price")) for p in positions), 2)
             exit_details = {
                 "Algo": algo.name,
                 "Closed Positions": f"{len(closed)}/{len(positions)}",
@@ -798,6 +802,10 @@ async def evaluate_algo_cycle(
                 "Current P&L at Hit": f"{'+' if total_upnl >= 0 else '-'}${abs(total_upnl):.2f}",
                 "Reason": decision["reason"],
             }
+            if open_cycle is not None and open_cycle.entry_spot_usd and spot:
+                es = float(open_cycle.entry_spot_usd)
+                sp_pct = ((spot - es) / es) * 100.0 if es > 0 else 0.0
+                exit_details["Spot Trajectory"] = f"${es:,.2f} → ${spot:,.2f} ({sp_pct:+.2f}%)"
             if decision["peak_pnl_usd"] is not None:
                 pk = float(decision["peak_pnl_usd"])
                 exit_details["Peak P&L"] = f"{'+' if pk >= 0 else '-'}${abs(pk):.2f}"

@@ -37,7 +37,7 @@ def _sample_positions(asset: str = "BTC") -> list[dict]:
     ]
 
 
-def test_entry_email_btc_and_xaut_charts_and_responsive():
+def test_entry_email_btc_and_xaut_full_width_and_payoff_chart():
     for asset, spot in (("BTC", 47610.70), ("XAUT", 3740.0)):
         subj, plain, html_body, charts = build_action_email_bundle(
             event_type="STRADDLE EXECUTED",
@@ -53,7 +53,9 @@ def test_entry_email_btc_and_xaut_charts_and_responsive():
             details={"Algo": f"Sideways {asset} ATM Straddle", "Leverage": "50x"},
         )
         assert asset in subj
+        assert "max-width:100%" in html_body
         assert f"Entry {asset} Spot" in html_body
+        assert "Combined Option Premium" in html_body
         assert "Open Positions (2)" in html_body
         assert "viewport" in html_body
         assert "@media only screen and (max-width: 620px)" in html_body
@@ -65,16 +67,16 @@ def test_entry_email_btc_and_xaut_charts_and_responsive():
         assert "HOLD" in plain
 
 
-def test_exit_email_is_post_trade_debrief_not_active_prediction():
+def test_exit_email_has_combined_premium_entry_exit_spot_and_infographic():
     subj, plain, html_body, charts = build_action_email_bundle(
         event_type="TRAILING SL HIT",
         title="Sideways BTC ATM Straddle · Trailing Sl Hit",
-        subtitle="Combined P&L $3.20 dropped below floor $4.37",
+        subtitle="Combined P&L +$8.40 dropped below floor +$8.50",
         mode="PAPER",
-        pnl_usd=3.20,
+        pnl_usd=8.40,
         fees_usd=3.37,
-        peak_pnl_usd=4.90,
-        floor_pnl_usd=4.37,
+        peak_pnl_usd=12.00,
+        floor_pnl_usd=8.50,
         spot_usd=47627.0,
         positions=_sample_positions("BTC"),
         details={"Closed Positions": "2/2"},
@@ -82,11 +84,17 @@ def test_exit_email_is_post_trade_debrief_not_active_prediction():
     assert "TRAILING SL HIT" in subj
     assert "Closed Legs (2)" in html_body
     assert "Open Positions" not in html_body
+    assert "Trade P&L Lifecycle & Fee Impact" in html_body
+    assert "Combined Option Premium" in html_body
+    assert "306.00 pts" in html_body
+    assert "BTC Spot (Entry" in html_body
+    assert "47,610.70" in html_body
+    assert "47,627.00" in html_body
     assert "AI Post-Trade Debrief" in html_body
+    assert "NVIDIA NIM" not in html_body
     assert "Estimated P&amp;L vs." not in html_body
     assert "Verdict: HOLD" not in plain
-    assert len(charts) == 1
-    assert charts[0][1].startswith(b"\x89PNG\r\n\x1a\n")
+    assert charts == []
 
 
 def test_protection_lock_email_focuses_on_floor_and_cushion():
@@ -104,9 +112,9 @@ def test_protection_lock_email_focuses_on_floor_and_cushion():
     )
     assert "Protected Positions (2)" in html_body
     assert "Floor Cushion" in html_body
+    assert "Protection Floor & Profit Cushion" in html_body
     assert "AI Floor &amp; Cushion Brief" in html_body
-    assert len(charts) == 1
-    assert charts[0][1].startswith(b"\x89PNG\r\n\x1a\n")
+    assert charts == []
 
 
 def test_incident_and_test_emails_skip_irrelevant_charts_and_matrices():
@@ -131,25 +139,36 @@ def test_incident_and_test_emails_skip_irrelevant_charts_and_matrices():
     assert "SMTP Status" in test_html
     assert "NVIDIA NIM" not in test_html
     assert "Quantitative" not in test_html
-    assert "Estimated P&amp;L vs." not in test_html
     assert test_charts == []
 
 
-def test_digest_chart_and_mime_related_attachment():
-    png = render_digest_chart(
-        {"gross_pnl_usd": 24.5, "fees_usd": 3.4, "net_pnl_usd": 21.1},
-        {"gross_pnl_usd": -8.0, "fees_usd": 2.1, "net_pnl_usd": -10.1},
-        open_upnl=5.2,
+def test_digest_infographic_and_mime_related_attachment():
+    _, _, dig_html, _ = build_action_email_bundle(
+        event_type="ACCOUNT DIGEST",
+        title="Account & Performance Brief",
+        subtitle="Wallet $100 · Today +$5.00",
+        mode="PAPER",
+        pnl_usd=5.0,
+        fees_usd=1.2,
+        spot_usd=47600.0,
+        details={"Wallet Balance": "$100.00"},
+        digest_stats={
+            "today": {"gross_pnl_usd": 6.2, "fees_usd": 1.2, "net_pnl_usd": 5.0},
+            "yesterday": {"gross_pnl_usd": 3.0, "fees_usd": 1.0, "net_pnl_usd": 2.0},
+            "open_upnl": 1.5,
+        },
     )
-    assert png is not None and png.startswith(b"\x89PNG\r\n\x1a\n")
-    assert render_payoff_chart(_sample_positions("BTC"), 47600.0) is not None
-    assert render_lifecycle_chart(pnl_usd=10.0, fees_usd=2.0, peak_pnl_usd=15.0, floor_pnl_usd=8.0) is not None
+    assert "Today vs Yesterday Performance Breakdown" in dig_html
 
-    # Ensure MIME structure puts inline PNG into multipart/related cleanly
+    png = render_payoff_chart(_sample_positions("BTC"), 47600.0)
+    assert png is not None and png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert render_lifecycle_chart(pnl_usd=10.0, fees_usd=2.0, peak_pnl_usd=15.0, floor_pnl_usd=8.0) is not None
+    assert render_digest_chart({"net_pnl_usd": 5}, {"net_pnl_usd": 2}) is not None
+
     msg = EmailMessage()
     msg.set_content("plain")
-    msg.add_alternative('<img src="cid:chart_digest" />', subtype="html")
-    msg.get_payload()[1].add_related(png, maintype="image", subtype="png", cid="<chart_digest>", filename="chart_digest.png")
+    msg.add_alternative('<img src="cid:chart_main" />', subtype="html")
+    msg.get_payload()[1].add_related(png, maintype="image", subtype="png", cid="<chart_main>", filename="chart_main.png")
     raw = msg.as_string()
-    assert "Content-ID: <chart_digest>" in raw
+    assert "Content-ID: <chart_main>" in raw
     assert "image/png" in raw

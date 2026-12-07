@@ -1,4 +1,4 @@
-"""Responsive, event-focused HTML trading & risk-action email notifications with inline charts and tailored AI."""
+"""Responsive full-width HTML trading & risk-action email notifications with crisp infographics, 2x payoff charts, and tailored AI."""
 from __future__ import annotations
 
 import asyncio
@@ -16,11 +16,7 @@ from fastapi import HTTPException
 
 from app.integrations.delta_exchange.client import public_btc_spot, public_xaut_spot
 from app.services.delta_credentials import decrypt_secret
-from app.services.email_charts import (
-    render_digest_chart,
-    render_lifecycle_chart,
-    render_payoff_chart,
-)
+from app.services.email_charts import payoff_chart_metadata, render_payoff_chart
 from app.services.nvidia_nim import (
     call_nim_with_fallback,
     load_operator_nim,
@@ -93,6 +89,15 @@ def _detect_asset(
     return "BTC"
 
 
+def _short_model_name(raw_model: str | None) -> str:
+    s = (raw_model or "").strip()
+    if not s:
+        return "Quantitative Risk Engine"
+    if "/" in s:
+        s = s.split("/")[-1]
+    return s.rstrip(")")
+
+
 def resolve_user_smtp(account) -> dict[str, Any] | None:
     """Return decrypted user-specific SMTP config for an account if enabled & configured."""
     if account is None:
@@ -137,6 +142,70 @@ def _fmt_money(val: float | None, *, signed: bool = False) -> str:
     return f"${val:,.2f}"
 
 
+def _compute_premium_and_spot_metrics(
+    positions: list[dict[str, Any]] | None,
+    spot_usd: float | None,
+) -> dict[str, Any]:
+    """Compute combined entry/mark premium totals (pts & USD) and Entry -> Current/Exit spot move."""
+    if not positions:
+        return {
+            "entry_pts": None,
+            "mark_pts": None,
+            "entry_usd": None,
+            "mark_usd": None,
+            "decay_pts": None,
+            "decay_pct": None,
+            "entry_spot_usd": None,
+            "current_spot_usd": spot_usd,
+            "spot_delta_usd": None,
+            "spot_delta_pct": None,
+        }
+
+    entry_pts = 0.0
+    mark_pts = 0.0
+    entry_usd = 0.0
+    mark_usd = 0.0
+    has_entry = False
+    has_mark = False
+    entry_spot: float | None = None
+
+    for p in positions:
+        sz = abs(float(p.get("size") or 0))
+        cv = float(p.get("contract_value") or 0.001)
+        ep = p.get("entry_price")
+        mp = p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price")
+        if ep is not None:
+            has_entry = True
+            ep_f = float(ep)
+            entry_pts += ep_f
+            entry_usd += ep_f * sz * cv
+        if mp is not None:
+            has_mark = True
+            mp_f = float(mp)
+            mark_pts += mp_f
+            mark_usd += mp_f * sz * cv
+        if entry_spot is None and p.get("entry_spot_usd"):
+            entry_spot = float(p["entry_spot_usd"])
+
+    decay_pts = round(entry_pts - mark_pts, 2) if (has_entry and has_mark) else None
+    decay_pct = round(((entry_pts - mark_pts) / entry_pts) * 100.0, 1) if (has_entry and has_mark and entry_pts > 0) else None
+    spot_delta_usd = round(spot_usd - entry_spot, 2) if (entry_spot and spot_usd) else None
+    spot_delta_pct = round(((spot_usd - entry_spot) / entry_spot) * 100.0, 2) if (entry_spot and spot_usd and entry_spot > 0) else None
+
+    return {
+        "entry_pts": round(entry_pts, 2) if has_entry else None,
+        "mark_pts": round(mark_pts, 2) if has_mark else None,
+        "entry_usd": round(entry_usd, 2) if has_entry else None,
+        "mark_usd": round(mark_usd, 2) if has_mark else None,
+        "decay_pts": decay_pts,
+        "decay_pct": decay_pct,
+        "entry_spot_usd": round(entry_spot, 2) if entry_spot else None,
+        "current_spot_usd": round(spot_usd, 2) if spot_usd else None,
+        "spot_delta_usd": spot_delta_usd,
+        "spot_delta_pct": spot_delta_pct,
+    }
+
+
 def _compute_pnl_behavior_and_confidence(
     positions: list[dict[str, Any]] | None,
     spot_usd: float | None,
@@ -150,8 +219,8 @@ def _compute_pnl_behavior_and_confidence(
             "confidence_pct": 62,
             "confidence_label": "Moderate",
             "spot_breakeven": None,
-            "tp_sl_summary": "Hard SL -$50.00 · Breakeven Lock +$10.00 · Trailing SL +$20.00 / -50% trail · Take Profit +$40.00.",
-            "behavior_summary": f"Short option P&L increases as time to expiry shrinks (theta decay) while {asset} holds near the ATM strike, and turns negative if spot expands beyond ±1.5%–2.0%.",
+            "tp_sl_summary": "Hard SL -$50.00 · Breakeven Lock +20% TP (+$1.00 floor) · Trailing SL +20% TP / 50% Peak trail.",
+            "behavior_summary": f"Short option P&L rises as time to expiry shrinks (theta decay) while {asset} holds near ATM strike, and turns negative if spot moves beyond ±1.5%–2.0%.",
         }
 
     total_upnl = sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions)
@@ -168,12 +237,13 @@ def _compute_pnl_behavior_and_confidence(
         m = re.match(r"^([CP])-(BTC|XAUT)-(\d+)-", sym.upper())
         if not m:
             continue
-        opt_type = m.group(1)
-        strike = float(m.group(3))
-        sz = float(p.get("size") or 0)
-        entry_px = float(p.get("entry_price") or 0)
-        cv = float(p.get("contract_value") or 0.001)
-        parsed_legs.append((opt_type, strike, sz, entry_px, cv))
+        parsed_legs.append((
+            m.group(1),
+            float(m.group(3)),
+            float(p.get("size") or 0),
+            float(p.get("entry_price") or 0),
+            float(p.get("contract_value") or 0.001),
+        ))
 
     rows: list[dict[str, Any]] = []
     for pct in (-2.0, -1.0, 0.0, 1.0, 2.0):
@@ -232,10 +302,10 @@ def _compute_pnl_behavior_and_confidence(
             spot_be = f"${avg_strike - pts_cushion:,.0f} – ${avg_strike + pts_cushion:,.0f}"
 
     if total_credit > 0:
-        tp_rec = round(max(10.0, total_credit * 0.50), 2)
-        hard_sl = round(max(12.0, total_credit * 0.50), 2)
-        be_act = round(max(3.0, tp_rec * 0.20), 2)
-        trail_act = round(max(4.0, tp_rec * 0.20), 2)
+        tp_rec = round(max(1.0, total_credit * 0.50), 2)
+        hard_sl = round(max(1.0, total_credit * 0.50), 2)
+        be_act = round(max(0.5, tp_rec * 0.20), 2)
+        trail_act = round(max(0.5, tp_rec * 0.20), 2)
         tp_sl_summary = (
             f"Take Profit: +${tp_rec:.2f} · Hard Stop Loss: -${hard_sl:.2f} · "
             f"Breakeven Lock: +${be_act:.2f} (+$1.00 floor) · Trailing SL: +${trail_act:.2f} (50% Peak trail)"
@@ -275,19 +345,20 @@ def _fallback_ai_analysis(
     configured_model: str | None = None,
 ) -> dict[str, Any]:
     spot_txt = f"${spot_usd:,.2f}" if spot_usd else "unavailable"
-    net_after_fees = (pnl_usd - fees_usd) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
-    model_label = configured_model or "nvidia/nemotron-3.5-bolt-e4b"
+    net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
+    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
+    model_short = _short_model_name(configured_model)
 
     if category == "test":
-        return {"category": "test", "source": "SMTP Verification", "next_steps": []}
+        return {"category": "test", "source": "SMTP Verification", "model_short": "System", "next_steps": []}
 
     if category == "incident":
         is_estop = "EMERGENCY" in event_type.upper()
         pos_cnt = len(positions or [])
         return {
             "category": "incident",
-            "source": f"Operational Risk Engine ({model_label})",
-            "model": f"Quantitative Risk Engine · {model_label}",
+            "source": "Operational Risk Engine",
+            "model_short": model_short,
             "confidence_pct": 85 if pos_cnt == 0 else 45,
             "confidence_label": "Contained" if pos_cnt == 0 else "Attention Needed",
             "sections": [
@@ -295,7 +366,7 @@ def _fallback_ai_analysis(
                 (
                     "Current Exposure & Safety",
                     f"{pos_cnt} position(s) reported at check time ({asset} spot {spot_txt}). "
-                    + ("Emergency Stop switched trading mode to Close-Only / Halted." if is_estop else "Confirm open orders and position state on Delta Exchange before re-enabling automation."),
+                    + ("Emergency Stop switched trading mode to Close-Only." if is_estop else "Confirm open orders and position state on Delta Exchange before re-enabling automation."),
                 ),
             ],
             "next_steps": [
@@ -312,68 +383,80 @@ def _fallback_ai_analysis(
         capture_note = ""
         if peak_pnl_usd is not None and peak_pnl_usd > 0 and pnl_usd is not None:
             pct_cap = round((pnl_usd / peak_pnl_usd) * 100.0, 1)
-            capture_note = f" Realized gross captured {pct_cap}% of the {_fmt_money(peak_pnl_usd, signed=True)} peak."
-        fee_warn = ""
-        if pnl_usd is not None and fees_usd is not None and pnl_usd > 0 and net_after_fees is not None and net_after_fees <= 0:
-            fee_warn = f" Note: positive gross ({gross_txt}) turned negative after round-trip fees ({fees_txt}), indicating the exit floor was tight relative to fee drag."
-        conf = 78 if (net_after_fees or 0) > 0 else (58 if (pnl_usd or 0) > 0 else 44)
-        conf_lbl = "Profitable Close" if (net_after_fees or 0) > 0 else ("Fee-Negative Close" if (pnl_usd or 0) > 0 else "Loss Contained")
+            capture_note = f" Gross captured {pct_cap}% of the {_fmt_money(peak_pnl_usd, signed=True)} peak."
+        prem_note = ""
+        if pm["entry_pts"] is not None and pm["mark_pts"] is not None:
+            prem_note = f" Combined premium moved from {pm['entry_pts']:.2f} pts (${pm['entry_usd']:.2f}) at entry to {pm['mark_pts']:.2f} pts (${pm['mark_usd']:.2f}) at exit."
+        spot_note = ""
+        if pm["entry_spot_usd"] and pm["current_spot_usd"]:
+            spot_note = f" {asset} spot moved from ${pm['entry_spot_usd']:,.2f} at entry to ${pm['current_spot_usd']:,.2f} at exit ({pm['spot_delta_pct']:+.2f}%)."
+
+        is_net_pos = (net_after_fees or 0.0) > 0
+        is_gross_pos_fee_neg = (pnl_usd or 0.0) > 0 and not is_net_pos
+        conf = 82 if is_net_pos else (58 if is_gross_pos_fee_neg else 44)
+        conf_lbl = "Profitable Close" if is_net_pos else ("Fee-Negative Close" if is_gross_pos_fee_neg else "Loss Contained")
+        eff_note = (
+            f"Net profit remained positive ({net_txt}) after {fees_txt} est. fees."
+            if is_net_pos
+            else (
+                f"Positive gross ({gross_txt}) turned negative ({net_txt}) after {fees_txt} est. fees, indicating the exit floor was too tight relative to fee drag."
+                if is_gross_pos_fee_neg
+                else f"Loss contained at {net_txt} net (including {fees_txt} est. fees)."
+            )
+        )
         return {
             "category": "exit",
-            "source": f"Post-Trade Review Engine ({model_label})",
-            "model": f"Quantitative Post-Trade Review · {model_label}",
+            "source": "Post-Trade Review",
+            "model_short": model_short,
             "confidence_pct": conf,
             "confidence_label": conf_lbl,
             "sections": [
-                ("Exit Outcome Summary", f"{event_type} closed all legs at {gross_txt} gross ({net_txt} net after {fees_txt} est. fees) with {asset} spot around {spot_txt}.{capture_note}"),
-                ("Execution & Fee Efficiency", f"Trigger condition: {subtitle}.{fee_warn}" if subtitle else f"Exit executed cleanly.{fee_warn}"),
+                ("Exit Outcome Summary", f"{event_type} closed all legs at {gross_txt} gross ({net_txt} net).{capture_note}{spot_note}{prem_note}"),
+                ("Execution & Fee Efficiency", eff_note),
             ],
             "next_steps": [
-                "Ensure Breakeven / Trailing floors exceed estimated round-trip fees plus minimum buffer before locking exits." if fee_warn else "Log realized P&L and slippage in Trade History.",
-                f"Review {asset} intraday volatility around exit time before scheduling the next cycle.",
-                "Confirm wallet free margin and Delta API orders tab are clean.",
+                "Ensure Breakeven / Trailing floors exceed estimated round-trip fees plus minimum buffer before locking exits." if is_gross_pos_fee_neg else "Review peak-to-exit capture vs trailing offset width for optimal profit retention.",
+                f"Check {asset} intraday volatility around exit time before scheduling the next cycle.",
+                "Verify updated wallet margin and realized P&L in Portfolio Overview.",
             ],
         }
 
     if category == "protection_lock":
         cushion = round((pnl_usd or 0.0) - (floor_pnl_usd or 0.0), 2) if (pnl_usd is not None and floor_pnl_usd is not None) else None
-        cushion_txt = f" Cushion above floor: {_fmt_money(cushion, signed=True)}." if cushion is not None else ""
+        cushion_txt = f" Safety cushion above floor: {_fmt_money(cushion, signed=True)}." if cushion is not None else ""
+        prem_txt = f" Combined premium decayed from {pm['entry_pts']:.2f} pts to {pm['mark_pts']:.2f} pts." if (pm["entry_pts"] and pm["mark_pts"]) else ""
         return {
             "category": "protection_lock",
-            "source": f"Protection Monitor ({model_label})",
-            "model": f"Quantitative Protection Engine · {model_label}",
-            "confidence_pct": 76 if (floor_pnl_usd or 0) > (fees_usd or 0) else 64,
+            "source": "Protection Monitor",
+            "model_short": model_short,
+            "confidence_pct": 78 if (floor_pnl_usd or 0) > (fees_usd or 0) else 64,
             "confidence_label": "Profit Protected",
             "sections": [
-                ("Locked Floor & Cushion", f"Protective floor is now locked at {_fmt_money(floor_pnl_usd, signed=True)} with current open P&L at {_fmt_money(pnl_usd, signed=True)} (peak {_fmt_money(peak_pnl_usd, signed=True)}).{cushion_txt}"),
-                (f"{asset} Risk Outlook", f"{asset} spot is at {spot_txt}. As long as spot stays range-bound, theta decay continues lifting open P&L and ratcheting the trailing floor upward."),
+                ("Locked Floor & Cushion", f"Protective floor is locked at {_fmt_money(floor_pnl_usd, signed=True)} with open P&L at {_fmt_money(pnl_usd, signed=True)} (peak {_fmt_money(peak_pnl_usd, signed=True)}).{cushion_txt}{prem_txt}"),
+                (f"{asset} Risk Outlook", f"{asset} spot is at {spot_txt}" + (f" (entry ${pm['entry_spot_usd']:,.2f}, {pm['spot_delta_pct']:+.2f}%)." if pm["entry_spot_usd"] else ".") + " Range-bound consolidation keeps lifting P&L and ratcheting the trailing floor upward."),
             ],
             "next_steps": [
-                f"Hold open legs while P&L remains above {_fmt_money(floor_pnl_usd, signed=True)}; automated monitor polls every cycle.",
-                "Avoid manual overrides unless spot breaks aggressively outside option strikes.",
+                f"Hold open legs while P&L stays above {_fmt_money(floor_pnl_usd, signed=True)}; protection checks run automatically.",
+                "Avoid manual early exit unless spot breaks sharply past your option strikes.",
             ],
         }
 
     # Entry / Open position
     quant = _compute_pnl_behavior_and_confidence(positions, spot_usd, asset=asset)
-    total_credit_est = sum(
-        float(p.get("entry_price") or 0) * abs(float(p.get("size") or 0)) * float(p.get("contract_value") or 0.001)
-        for p in (positions or [])
-        if float(p.get("size") or 0) < 0
-    )
+    total_credit_est = pm["entry_usd"] or 0.0
     exp_str = next((str(p.get("expiry_remaining")) for p in (positions or []) if p.get("expiry_remaining")), "expiry")
     if total_credit_est > 0:
         trade_pred = (
-            f"Verdict: HOLD & MONITOR. Expected theta capture over {exp_str} is "
-            f"+${round(total_credit_est * 0.25, 2):.2f} to +${round(total_credit_est * 0.60, 2):.2f} "
-            f"(~25%–60% of ${total_credit_est:.2f} credit) if {asset} holds near {spot_txt}."
+            f"Verdict: HOLD & MONITOR. Combined entry credit is ${total_credit_est:.2f} ({pm['entry_pts']:.2f} pts); "
+            f"expected theta capture over {exp_str} is +${round(total_credit_est * 0.25, 2):.2f} to +${round(total_credit_est * 0.60, 2):.2f} "
+            f"while {asset} holds near {spot_txt}."
         )
     else:
         trade_pred = f"Verdict: MONITOR. Track {asset} spot ({spot_txt}) vs entry levels over {exp_str}."
     return {
         "category": "entry",
-        "source": f"Quantitative Risk Engine ({model_label})",
-        "model": f"Quantitative Risk Engine · {model_label}",
+        "source": "Quantitative Risk Engine",
+        "model_short": model_short,
         "confidence_pct": quant["confidence_pct"],
         "confidence_label": quant["confidence_label"],
         "pnl_matrix": quant["rows"],
@@ -409,10 +492,11 @@ async def _generate_email_ai_analysis(
     positions: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     if category == "test":
-        return {"category": "test", "source": "SMTP Verification", "next_steps": []}
+        return {"category": "test", "source": "SMTP Verification", "model_short": "System", "next_steps": []}
 
     api_key, model = resolve_user_nim_credentials(account) if account is not None else (None, "")
     quant = _compute_pnl_behavior_and_confidence(positions, spot_usd, asset=asset) if category == "entry" else None
+    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
     if not api_key:
         return _fallback_ai_analysis(
             category=category,
@@ -443,6 +527,7 @@ async def _generate_email_ai_analysis(
         }
         for p in (positions or [])[:6]
     ]
+    net_after = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
     ctx: dict[str, Any] = {
         "category": category,
         "event_type": event_type,
@@ -450,10 +535,17 @@ async def _generate_email_ai_analysis(
         "title": title,
         "subtitle": subtitle,
         "mode": mode,
-        f"{asset.lower()}_spot_usd": spot_usd,
-        "pnl_usd": pnl_usd,
+        "entry_spot_usd": pm["entry_spot_usd"],
+        f"current_or_exit_{asset.lower()}_spot_usd": spot_usd,
+        "spot_change_pct": pm["spot_delta_pct"],
+        "combined_entry_premium_pts": pm["entry_pts"],
+        "combined_entry_premium_usd": pm["entry_usd"],
+        "combined_current_or_exit_premium_pts": pm["mark_pts"],
+        "combined_current_or_exit_premium_usd": pm["mark_usd"],
+        "gross_pnl_usd": pnl_usd,
         "est_roundtrip_fees_usd": fees_usd,
-        "net_after_fees_usd": round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None,
+        "net_after_fees_usd": net_after,
+        "is_net_profitable": (net_after > 0) if net_after is not None else None,
         "peak_pnl_usd": peak_pnl_usd,
         "locked_floor_usd": floor_pnl_usd,
         "details": details or {},
@@ -466,10 +558,11 @@ async def _generate_email_ai_analysis(
     if category == "exit":
         sys_prompt = (
             f"You are an institutional {asset} derivatives post-trade analyst. The trade is ALREADY CLOSED. "
-            "Do NOT predict future expiry P&L or say HOLD. Focus strictly on what happened, exit efficiency, fee impact, and tuning. "
-            'Return ONLY JSON with keys: "confidence_pct" (0-100 execution quality score), "confidence_label" (e.g. "Profitable Close", "Fee-Negative Close", "Risk Contained"), '
-            '"outcome_summary" (2 concise sentences on why the exit triggered and entry vs exit prices), '
-            '"execution_efficiency" (2 concise sentences comparing gross P&L, peak P&L capture %, locked floor, and round-trip fee impact), '
+            "Never call the trade a net loss if is_net_profitable is true (net_after_fees_usd > 0). Do NOT predict future expiry P&L or say HOLD. "
+            "Cite exact combined entry/exit premium, entry-to-exit spot move, gross P&L, fees, and net P&L. "
+            'Return ONLY JSON with keys: "confidence_pct" (0-100), "confidence_label" ("Profitable Close" if is_net_profitable else "Fee-Negative Close" or "Loss Contained"), '
+            '"outcome_summary" (2 concise sentences on trigger, entry->exit spot move, and combined premium change), '
+            '"execution_efficiency" (2 concise sentences comparing peak capture %, gross P&L, fees, and net realized P&L), '
             '"next_steps" (array of 3 short concrete post-trade improvements).'
         )
         user_msg = f"Review this CLOSED trade exit:\n{ctx}"
@@ -477,8 +570,8 @@ async def _generate_email_ai_analysis(
         sys_prompt = (
             f"You are an institutional {asset} options risk manager. A protective profit floor just locked/ratcheted on an open position. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100 safety score), "confidence_label" ("Profit Protected" / "Tight Cushion"), '
-            '"cushion_analysis" (2 sentences comparing current P&L, locked floor, fees, and exact dollar cushion), '
-            '"ratchet_outlook" (2 sentences on spot distance and likelihood of further trailing ratchet vs pullback), '
+            '"cushion_analysis" (2 sentences comparing open P&L, locked floor, combined premium decay, and safety cushion), '
+            '"ratchet_outlook" (2 sentences on entry->current spot move and trailing ratchet vs pullback risk), '
             '"next_steps" (array of 2-3 short monitoring actions).'
         )
         user_msg = f"Analyze this profit floor lock event:\n{ctx}"
@@ -486,16 +579,16 @@ async def _generate_email_ai_analysis(
         sys_prompt = (
             "You are a trading infrastructure & risk reliability engineer. An operational error or Emergency Stop occurred. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100 containment score), "confidence_label" ("Contained" / "Action Required"), '
-            '"root_cause" (2 sentences explaining the error or emergency trigger in plain terms), '
+            '"root_cause" (2 sentences explaining the error or emergency trigger), '
             '"exposure_status" (2 sentences confirming whether open positions remain exposed or closed), '
             '"next_steps" (array of 3 immediate verification steps).'
         )
         user_msg = f"Diagnose this trading incident:\n{ctx}"
-    else:  # entry
+    else:
         sys_prompt = (
             f"You are an institutional {asset} options strategist for Delta Exchange India. A trade was just entered or actively analyzed. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100), "confidence_label" ("High"/"Moderate-High"/"Moderate"/"Cautious"), '
-            '"spot_analysis" (2 concise sentences on current spot, strike distance & gamma exposure), '
+            '"spot_analysis" (2 concise sentences on current spot, strike distance, combined premium credit, & gamma exposure), '
             '"pnl_behavior" (2 sentences on theta decay pace and quant_pnl_matrix breakevens), '
             '"verdict" (2 sentences stating expected P&L range and explicit HOLD/MONITOR verdict), '
             '"risk_guardrails" (1-2 sentences citing exact Hard SL, TP, Breakeven, and Trailing SL numbers), '
@@ -523,6 +616,8 @@ async def _generate_email_ai_analysis(
         except (TypeError, ValueError):
             conf_pct = 70
         conf_lbl = str(parsed.get("confidence_label") or "Verified").strip()
+        if category == "exit" and net_after is not None:
+            conf_lbl = "Profitable Close" if net_after > 0 else ("Fee-Negative Close" if (pnl_usd or 0) > 0 else "Loss Contained")
 
         sections: list[tuple[str, str]] = []
         if category == "exit":
@@ -553,8 +648,8 @@ async def _generate_email_ai_analysis(
         if sections and steps:
             out: dict[str, Any] = {
                 "category": category,
-                "source": f"NVIDIA NIM ({used_model})",
-                "model": f"NVIDIA NIM · {used_model}",
+                "source": "AI Analysis",
+                "model_short": _short_model_name(used_model),
                 "confidence_pct": conf_pct,
                 "confidence_label": conf_lbl,
                 "sections": sections,
@@ -592,6 +687,7 @@ def _build_kpi_items(
     peak_pnl_usd: float | None,
     floor_pnl_usd: float | None,
     spot_usd: float | None,
+    pm: dict[str, Any],
     positions: list[dict[str, Any]] | None,
     details: dict[str, Any],
 ) -> list[tuple[str, str, str]]:
@@ -613,7 +709,7 @@ def _build_kpi_items(
             ("Unrealized P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
         ]
     if category == "digest":
-        items = [
+        return [
             ("Wallet Balance", str(details.get("Wallet Balance") or "—").split(" ")[0], "#0f172a"),
             ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
             ("Today Net", str(details.get("_today_net") or _fmt_money(pnl_usd, signed=True)), "#10b981" if "+" in str(details.get("_today_net") or "") else "#0f172a"),
@@ -621,7 +717,6 @@ def _build_kpi_items(
             ("Today Fees", _fmt_money(fees_usd), "#475569"),
             (f"{asset} Spot", spot_txt, "#0f172a"),
         ]
-        return items
     if category == "exit":
         return [
             ("Realized Gross", _fmt_money(pnl_usd, signed=True), pnl_col),
@@ -642,12 +737,184 @@ def _build_kpi_items(
             (f"{asset} Spot", spot_txt, "#0f172a"),
         ]
     # entry
+    comb_prem_txt = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)" if pm["entry_usd"] is not None else _fmt_money(pnl_usd, signed=True)
     return [
+        ("Combined Credit" if pm["entry_usd"] else "Open P&L", comb_prem_txt, "#0284c7" if pm["entry_usd"] else pnl_col),
         ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
         ("Est. Fees", _fmt_money(fees_usd), "#475569"),
         ("Hard SL Floor", _fmt_money(floor_pnl_usd, signed=True), "#ef4444" if (floor_pnl_usd or 0) < 0 else "#0f172a"),
         (f"Entry {asset} Spot", spot_txt, "#0f172a"),
     ]
+
+
+def _render_html_bar_row(label: str, value_str: str, pct: float, bar_color: str, negative: bool = False) -> str:
+    width_pct = max(4, min(100, round(pct)))
+    val_col = bar_color if not negative else "#ef4444"
+    return (
+        f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:8px;">'
+        f"<tr>"
+        f'<td style="width:120px;font-size:12px;font-weight:600;color:#334155;padding-right:10px;white-space:nowrap;">{html.escape(label)}</td>'
+        f'<td style="padding-right:10px;">'
+        f'<div style="width:100%;background:#f1f5f9;border-radius:999px;height:12px;overflow:hidden;">'
+        f'<div style="width:{width_pct}%;background:{bar_color};height:12px;border-radius:999px;"></div>'
+        f"</div>"
+        f"</td>"
+        f'<td align="right" style="width:82px;font-size:12px;font-weight:700;color:{val_col};white-space:nowrap;">{html.escape(value_str)}</td>'
+        f"</tr>"
+        f"</table>"
+    )
+
+
+def _render_infographic_html(
+    *,
+    category: str,
+    asset: str,
+    pnl_usd: float | None,
+    fees_usd: float | None,
+    net_after_fees: float | None,
+    peak_pnl_usd: float | None,
+    floor_pnl_usd: float | None,
+    spot_usd: float | None,
+    pm: dict[str, Any],
+    positions: list[dict[str, Any]] | None,
+    digest_stats: dict[str, Any] | None,
+    charts: list[tuple[str, bytes, str]],
+) -> str:
+    """Render event-focused crisp HTML/CSS infographic cards + 2x Payoff PNG when applicable."""
+    blocks: list[str] = []
+
+    # 1. Combined Premium + Spot Journey Strip (for entry, protection_lock, exit when data exists)
+    if category in {"entry", "protection_lock", "exit"} and (pm["entry_pts"] is not None or pm["entry_spot_usd"] is not None):
+        cards: list[str] = []
+        if pm["entry_pts"] is not None:
+            if category == "entry":
+                prem_body = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
+                prem_sub = (
+                    f"Current mark ${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
+                    if pm["mark_pts"] is not None
+                    else "Combined entry premium"
+                )
+            else:
+                decay_txt = f" · {pm['decay_pct']:+.1f}% decay" if pm["decay_pct"] is not None else ""
+                prem_body = f"${pm['entry_usd']:,.2f} → ${pm['mark_usd']:,.2f}" if pm["mark_usd"] is not None else f"${pm['entry_usd']:,.2f}"
+                prem_sub = f"{pm['entry_pts']:.2f} pts → {pm['mark_pts']:.2f} pts{decay_txt}" if pm["mark_pts"] is not None else f"{pm['entry_pts']:.2f} pts total"
+            cards.append(
+                f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
+                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">Combined Option Premium</div>'
+                f'<div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(prem_body)}</div>'
+                f'<div style="font-size:12px;color:#475569;margin-top:3px;">{html.escape(prem_sub)}</div>'
+                f"</div>"
+            )
+        if pm["entry_spot_usd"] is not None or pm["current_spot_usd"] is not None:
+            e_sp = pm["entry_spot_usd"]
+            c_sp = pm["current_spot_usd"]
+            if e_sp and c_sp:
+                sp_body = f"${e_sp:,.2f} → ${c_sp:,.2f}"
+                sp_col = "#10b981" if abs(pm["spot_delta_pct"] or 0) <= 1.0 else "#f59e0b"
+                sp_sub = f"{pm['spot_delta_usd']:+,.2f} ({pm['spot_delta_pct']:+.2f}%) since entry"
+            else:
+                val = c_sp or e_sp or 0.0
+                sp_body = f"${val:,.2f}"
+                sp_col = "#475569"
+                sp_sub = f"{asset} Spot at trigger"
+            cards.append(
+                f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
+                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{asset} Spot (Entry → {"Exit" if category == "exit" else "Current"})</div>'
+                f'<div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(sp_body)}</div>'
+                f'<div style="font-size:12px;color:{sp_col};font-weight:600;margin-top:3px;">{html.escape(sp_sub)}</div>'
+                f"</div>"
+            )
+        if cards:
+            blocks.append(f'<div style="text-align:center;margin-bottom:8px;">{"".join(cards)}</div>')
+
+    # 2. Entry Payoff Curve (2x smooth PNG + crisp HTML axis/legend)
+    if category == "entry" and charts:
+        meta = payoff_chart_metadata(positions, spot_usd)
+        cid, _, alt = charts[0]
+        sp = spot_usd or 0.0
+        axis_html = ""
+        if meta and sp > 0:
+            ticks = [(-4, sp * 0.96), (-2, sp * 0.98), (0, sp), (2, sp * 1.02), (4, sp * 1.04)]
+            tick_cells = "".join(
+                f'<td align="center" style="font-size:11px;color:{"#1d4ed8" if p == 0 else "#64748b"};font-weight:{"700" if p == 0 else "500"};padding-top:6px;">'
+                f'{p:+d}%<br/><span style="color:#94a3b8;font-size:10px;">${v:,.0f}</span></td>'
+                for p, v in ticks
+            )
+            axis_html = f'<table width="100%" cellpadding="0" cellspacing="0"><tr>{tick_cells}</tr></table>'
+        blocks.append(
+            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
+            f'<div style="margin-bottom:8px;">'
+            f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;">{asset} Payoff at Expiry vs Spot</span>'
+            f'<span style="float:right;font-size:11px;color:#64748b;">Max Expiry: <strong style="color:#047857;">{_fmt_money(meta["max_pnl"] if meta else None, signed=True)}</strong></span>'
+            f"</div>"
+            f'<img class="chart-img" src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" style="width:100%;height:auto;display:block;border-radius:6px;" />'
+            f"{axis_html}"
+            f"</div>"
+        )
+
+    # 3. Exit / Protection Crisp HTML Proportional Bar Infographic
+    if category in {"exit", "protection_lock"} and pnl_usd is not None:
+        items: list[tuple[str, float, str, bool]] = []
+        if peak_pnl_usd is not None:
+            items.append(("Peak P&L", peak_pnl_usd, "#10b981", False))
+        if floor_pnl_usd is not None:
+            items.append(("Locked Floor", floor_pnl_usd, "#f59e0b" if floor_pnl_usd >= 0 else "#ef4444", floor_pnl_usd < 0))
+        items.append(("Gross P&L", pnl_usd, "#2563eb" if pnl_usd >= 0 else "#ef4444", pnl_usd < 0))
+        if fees_usd is not None and fees_usd > 0:
+            items.append(("Est. Fees", fees_usd, "#64748b", True))
+        if net_after_fees is not None:
+            items.append(("Net After Fees", net_after_fees, "#059669" if net_after_fees >= 0 else "#dc2626", net_after_fees < 0))
+
+        max_mag = max([abs(v) for _, v, _, _ in items] + [1.0])
+        rows_html = "".join(
+            _render_html_bar_row(lbl, _fmt_money(-abs(val) if lbl == "Est. Fees" else val, signed=(lbl != "Est. Fees")), (abs(val) / max_mag) * 100.0, col, neg)
+            for lbl, val, col, neg in items
+        )
+        badges: list[str] = []
+        if peak_pnl_usd and peak_pnl_usd > 0 and pnl_usd is not None:
+            cap_pct = round((pnl_usd / peak_pnl_usd) * 100.0, 1)
+            badges.append(f'<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700;margin-right:6px;">Peak Capture: {cap_pct}%</span>')
+        if fees_usd and pnl_usd and pnl_usd > 0:
+            fee_pct = round((fees_usd / pnl_usd) * 100.0, 1)
+            badges.append(f'<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:700;">Fee Drag: {fee_pct}%</span>')
+        title_str = "Trade P&L Lifecycle & Fee Impact" if category == "exit" else "Protection Floor & Profit Cushion"
+        blocks.append(
+            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
+            f'<div style="margin-bottom:12px;">'
+            f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;">{title_str}</span>'
+            f'<div style="margin-top:6px;">{"".join(badges)}</div>'
+            f"</div>"
+            f"{rows_html}"
+            f"</div>"
+        )
+
+    # 4. Digest Crisp HTML Today vs Yesterday Infographic
+    if category == "digest" and digest_stats is not None:
+        t = digest_stats["today"]
+        y = digest_stats["yesterday"]
+        open_u = float(digest_stats.get("open_upnl") or 0.0)
+        d_items = [
+            ("Today Gross", float(t.get("gross_pnl_usd") or 0), "#3b82f6", float(t.get("gross_pnl_usd") or 0) < 0),
+            ("Today Fees", float(t.get("fees_usd") or 0), "#f59e0b", True),
+            ("Today Net", float(t.get("net_pnl_usd") or 0), "#10b981" if float(t.get("net_pnl_usd") or 0) >= 0 else "#ef4444", float(t.get("net_pnl_usd") or 0) < 0),
+            ("Yesterday Net", float(y.get("net_pnl_usd") or 0), "#64748b", float(y.get("net_pnl_usd") or 0) < 0),
+            ("Open Exposure", open_u, "#6366f1", open_u < 0),
+        ]
+        max_mag = max([abs(v) for _, v, _, _ in d_items] + [1.0])
+        rows_html = "".join(
+            _render_html_bar_row(lbl, _fmt_money(-abs(val) if "Fees" in lbl else val, signed=("Fees" not in lbl)), (abs(val) / max_mag) * 100.0, col, neg)
+            for lbl, val, col, neg in d_items
+        )
+        blocks.append(
+            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
+            f'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;margin-bottom:12px;">Today vs Yesterday Performance Breakdown</div>'
+            f"{rows_html}"
+            f"</div>"
+        )
+
+    if not blocks:
+        return ""
+    return f'<tr><td class="pad-section" style="padding:8px 20px;">{"".join(blocks)}</td></tr>'
 
 
 def build_action_email_bundle(
@@ -666,16 +933,26 @@ def build_action_email_bundle(
     ai_analysis: dict[str, Any] | None = None,
     account_name: str = "Trader",
     charts: list[tuple[str, bytes, str]] | None = None,
+    digest_stats: dict[str, Any] | None = None,
 ) -> tuple[str, str, str, list[tuple[str, bytes, str]]]:
-    """Build (subject, plain_text, responsive_html, inline_charts) tailored to event_type."""
+    """Build (subject, plain_text, full_width_responsive_html, inline_charts) tailored to event_type."""
     now_ist = datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
     accent, pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
     net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None
+    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
     subject = f"[Delta Research · {mode.upper()}] {event_type}: {title}"
 
     raw_details = dict(details or {})
+    if category in {"entry", "protection_lock", "exit"}:
+        if pm["entry_pts"] is not None and "Combined Entry Premium" not in raw_details:
+            raw_details["Combined Entry Premium"] = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
+        if pm["mark_pts"] is not None and category != "entry" and "Combined Exit/Mark Premium" not in raw_details:
+            raw_details["Combined Exit/Mark Premium"] = f"${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
+        if pm["entry_spot_usd"] and pm["current_spot_usd"] and "Spot Trajectory" not in raw_details:
+            raw_details["Spot Trajectory"] = f"${pm['entry_spot_usd']:,.2f} → ${pm['current_spot_usd']:,.2f} ({pm['spot_delta_pct']:+.2f}%)"
+
     kpi_items = _build_kpi_items(
         category=category,
         asset=asset,
@@ -685,6 +962,7 @@ def build_action_email_bundle(
         peak_pnl_usd=peak_pnl_usd,
         floor_pnl_usd=floor_pnl_usd,
         spot_usd=spot_usd,
+        pm=pm,
         positions=positions,
         details=raw_details,
     )
@@ -704,39 +982,17 @@ def build_action_email_bundle(
         positions=positions,
     )
 
-    # Auto-generate inline chart matching this category if none passed explicitly
     inline_charts: list[tuple[str, bytes, str]] = list(charts or [])
-    if not inline_charts:
-        if category == "entry":
-            png = render_payoff_chart(positions, spot_usd, asset=asset, floor_usd=floor_pnl_usd)
-            if png:
-                inline_charts.append(("chart_main", png, f"{asset} Payoff at Expiry vs Spot"))
-        elif category == "exit":
-            png = render_lifecycle_chart(
-                pnl_usd=pnl_usd,
-                fees_usd=fees_usd,
-                peak_pnl_usd=peak_pnl_usd,
-                floor_pnl_usd=floor_pnl_usd,
-                title="TRADE P&L LIFECYCLE & FEE IMPACT",
-            )
-            if png:
-                inline_charts.append(("chart_main", png, "Trade P&L Lifecycle vs Peak, Floor & Fees"))
-        elif category == "protection_lock":
-            png = render_lifecycle_chart(
-                pnl_usd=pnl_usd,
-                fees_usd=fees_usd,
-                peak_pnl_usd=peak_pnl_usd,
-                floor_pnl_usd=floor_pnl_usd,
-                title="PROTECTION FLOOR & PROFIT CUSHION",
-            )
-            if png:
-                inline_charts.append(("chart_main", png, "Locked Profit Floor vs Open P&L"))
+    if not inline_charts and category == "entry":
+        png = render_payoff_chart(positions, spot_usd, asset=asset, floor_usd=floor_pnl_usd)
+        if png:
+            inline_charts.append(("chart_main", png, f"{asset} Payoff at Expiry vs Spot"))
 
     # Plain-text version
     text_lines = [
         f"Delta Research — {event_type} ({mode.upper()})",
         f"Time: {now_ist} | Account: {account_name}",
-        f"{title}",
+        title,
         subtitle,
         "",
     ]
@@ -746,7 +1002,7 @@ def build_action_email_bundle(
         text_lines.append(f"{k}: {v}")
     if ai.get("sections"):
         text_lines.append("")
-        text_lines.append(f"AI Analysis ({ai.get('source', 'Risk Engine')}):")
+        text_lines.append("AI Analysis:")
         for s_title, s_body in ai["sections"]:
             text_lines.append(f"- {s_title}: {s_body}")
     if ai.get("next_steps"):
@@ -755,36 +1011,38 @@ def build_action_email_bundle(
             text_lines.append(f"  * {st}")
     plain = "\n".join(text_lines)
 
-    # Responsive KPI cards using fluid inline-block divs (2x2 for 4 cards, 3x2 for 6 cards on desktop; 2-col on mobile)
-    kpi_desktop_w = "47%" if len(kpi_items) in (2, 4) else "31%"
+    # Full-width desktop KPI grid (23% for 4 cards, 31.3% for 3/5/6 cards) -> stacks cleanly 2-col on mobile
+    n_kpis = len(kpi_items)
+    kpi_w = "23%" if n_kpis == 4 else ("31.3%" if n_kpis in (3, 6) else "18%")
     kpi_cards_html = "".join(
-        f'<div class="kpi-card" style="display:inline-block;vertical-align:top;width:{kpi_desktop_w};min-width:130px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 12px;text-align:left;">'
+        f'<div class="kpi-card" style="display:inline-block;vertical-align:top;width:{kpi_w};min-width:130px;margin:4px 0.8%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 13px;text-align:left;">'
         f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{html.escape(k_lbl)}</div>'
         f'<div style="font-size:16px;font-weight:700;color:{k_col};margin-top:4px;word-break:break-word;">{html.escape(k_val)}</div>'
         f"</div>"
         for k_lbl, k_val, k_col in kpi_items
     )
 
-    # Embedded chart HTML
-    charts_html = ""
-    if inline_charts:
-        chart_blocks = "".join(
-            f"""
-            <div style="margin-top:8px;">
-              <img class="chart-img" src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" style="width:100%;max-width:632px;height:auto;display:block;border:1px solid #e2e8f0;border-radius:8px;" />
-            </div>
-            """
-            for cid, _, alt in inline_charts
-        )
-        charts_html = f'<tr><td class="pad-section" style="padding:10px 20px;">{chart_blocks}</td></tr>'
+    infographics_html = _render_infographic_html(
+        category=category,
+        asset=asset,
+        pnl_usd=pnl_usd,
+        fees_usd=fees_usd,
+        net_after_fees=net_after_fees,
+        peak_pnl_usd=peak_pnl_usd,
+        floor_pnl_usd=floor_pnl_usd,
+        spot_usd=spot_usd,
+        pm=pm,
+        positions=positions,
+        digest_stats=digest_stats,
+        charts=inline_charts,
+    )
 
-    # Event-specific Positions section (responsive cards — never overflows mobile)
     positions_html = ""
     if positions:
         if category == "exit":
             pos_heading = f"Closed Legs ({len(positions)})"
             px_label = "Exit/Mark"
-            pnl_label = "Realized P&L"
+            pnl_label = "Leg P&L"
         elif category == "protection_lock":
             pos_heading = f"Protected Positions ({len(positions)})"
             px_label = "Mark"
@@ -806,7 +1064,7 @@ def build_action_email_bundle(
             side_bg = "#d1fae5" if sz > 0 else "#fee2e2"
             side_col = "#047857" if sz > 0 else "#b91c1c"
             entry_px = p.get("entry_price")
-            mark_px = p.get("mark_price")
+            mark_px = p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price")
             entry_spot = p.get("entry_spot_usd")
             exp_rem = html.escape(str(p.get("expiry_remaining") or ""))
             upnl = p.get("unrealized_pnl_usd")
@@ -818,51 +1076,42 @@ def build_action_email_bundle(
                 meta_parts.append(f"Entry ${float(entry_px):,.2f}")
             if mark_px is not None:
                 meta_parts.append(f"{px_label} ${float(mark_px):,.2f}")
-            if entry_spot:
+            if entry_spot and spot_usd and category != "entry":
+                meta_parts.append(f"Spot ${float(entry_spot):,.0f} → ${spot_usd:,.0f}")
+            elif entry_spot:
                 meta_parts.append(f"Entry Spot ${float(entry_spot):,.0f}")
             if exp_rem and category != "exit":
                 meta_parts.append(f"Exp {exp_rem}")
 
             pos_cards.append(
-                f"""
-                <table width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid #e2e8f0;background:#ffffff;">
-                  <tr>
-                    <td style="padding:10px 12px;vertical-align:top;">
-                      <div style="font-size:13px;font-weight:700;color:#0f172a;word-break:break-word;">
-                        {sym}
-                        <span style="display:inline-block;margin-left:6px;padding:2px 6px;border-radius:4px;background:{side_bg};color:{side_col};font-size:10px;font-weight:700;">{side}</span>
-                      </div>
-                      <div style="font-size:12px;color:#475569;margin-top:4px;line-height:1.4;">{html.escape(" · ".join(meta_parts))}</div>
-                    </td>
-                    <td align="right" style="padding:10px 12px;vertical-align:middle;white-space:nowrap;">
-                      <div style="font-size:10px;color:#64748b;text-transform:uppercase;">{pnl_label}</div>
-                      <div style="font-size:14px;font-weight:700;color:{upnl_col};margin-top:2px;">{_fmt_money(upnl_val, signed=True)}</div>
-                    </td>
-                  </tr>
-                </table>
-                """
+                f'<table width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid #e2e8f0;background:#ffffff;">'
+                f"<tr>"
+                f'<td style="padding:10px 14px;vertical-align:top;">'
+                f'<div style="font-size:13px;font-weight:700;color:#0f172a;word-break:break-word;">'
+                f"{sym}"
+                f'<span style="display:inline-block;margin-left:6px;padding:2px 6px;border-radius:4px;background:{side_bg};color:{side_col};font-size:10px;font-weight:700;">{side}</span>'
+                f"</div>"
+                f'<div style="font-size:12px;color:#475569;margin-top:4px;line-height:1.4;">{html.escape(" · ".join(meta_parts))}</div>'
+                f"</td>"
+                f'<td align="right" style="padding:10px 14px;vertical-align:middle;white-space:nowrap;">'
+                f'<div style="font-size:10px;color:#64748b;text-transform:uppercase;">{pnl_label}</div>'
+                f'<div style="font-size:14px;font-weight:700;color:{upnl_col};margin-top:2px;">{_fmt_money(upnl_val, signed=True)}</div>'
+                f"</td>"
+                f"</tr>"
+                f"</table>"
             )
-        positions_html = f"""
-        <tr>
-          <td class="pad-section" style="padding:10px 20px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">
-              {pos_heading}
-            </div>
-            <div style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-              {"".join(pos_cards)}
-            </div>
-          </td>
-        </tr>
-        """
+        positions_html = (
+            f'<tr><td class="pad-section" style="padding:10px 20px;">'
+            f'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">{pos_heading}</div>'
+            f'<div style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">{"".join(pos_cards)}</div>'
+            f"</td></tr>"
+        )
 
-    # Execution / Event Parameters table (2-column compact)
     detail_rows_html = "".join(
-        f"""
-        <tr>
-          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px;width:36%;vertical-align:top;">{html.escape(str(k))}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:12px;font-weight:600;word-break:break-word;">{html.escape(str(v))}</td>
-        </tr>
-        """
+        f"<tr>"
+        f'<td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px;width:32%;vertical-align:top;">{html.escape(str(k))}</td>'
+        f'<td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:12px;font-weight:600;word-break:break-word;">{html.escape(str(v))}</td>'
+        f"</tr>"
         for k, v in visible_details.items()
     )
     details_section_title = {
@@ -873,39 +1122,29 @@ def build_action_email_bundle(
         "test": "SMTP Configuration",
     }.get(category, "Execution & Risk Parameters")
 
-    # Optional spot/time matrix (ONLY for active/entry positions)
     pnl_matrix_html = ""
     matrix_rows = ai.get("pnl_matrix") or []
     if matrix_rows and category == "entry":
         m_rows_html = "".join(
-            f"""
-            <tr>
-              <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:600;color:#0f172a;">{html.escape(str(mr["label"]))} (${mr["spot_usd"]:,.0f})</td>
-              <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;text-align:right;color:{'#10b981' if mr['now_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["now_pnl"], signed=True)}</td>
-              <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;text-align:right;color:{'#10b981' if mr['mid_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["mid_pnl"], signed=True)}</td>
-              <td style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;text-align:right;color:{'#10b981' if mr['expiry_pnl'] >= 0 else '#ef4444'};">{_fmt_money(mr["expiry_pnl"], signed=True)}</td>
-            </tr>
-            """
+            f"<tr>"
+            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#0f172a;">{html.escape(str(mr["label"]))} (${mr["spot_usd"]:,.0f})</td>'
+            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["now_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["now_pnl"], signed=True)}</td>'
+            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["mid_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["mid_pnl"], signed=True)}</td>'
+            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["expiry_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["expiry_pnl"], signed=True)}</td>'
+            f"</tr>"
             for mr in matrix_rows
         )
-        pnl_matrix_html = f"""
-        <div style="margin:10px 0;">
-          <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#475569;margin-bottom:6px;">
-            Estimated P&amp;L vs. {asset} Spot &amp; Time Decay
-          </div>
-          <table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;border-collapse:collapse;">
-            <tr style="background:#f1f5f9;">
-              <th align="left" style="padding:6px 8px;font-size:10px;color:#475569;border-bottom:1px solid #e2e8f0;">{asset} Spot</th>
-              <th align="right" style="padding:6px 8px;font-size:10px;color:#475569;border-bottom:1px solid #e2e8f0;">Now</th>
-              <th align="right" style="padding:6px 8px;font-size:10px;color:#475569;border-bottom:1px solid #e2e8f0;">Mid</th>
-              <th align="right" style="padding:6px 8px;font-size:10px;color:#475569;border-bottom:1px solid #e2e8f0;">Expiry</th>
-            </tr>
-            {m_rows_html}
-          </table>
-        </div>
-        """
+        pnl_matrix_html = (
+            f'<div style="margin:10px 0;">'
+            f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#475569;margin-bottom:6px;">Estimated P&amp;L vs. {asset} Spot &amp; Time Decay</div>'
+            f'<table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;border-collapse:collapse;">'
+            f'<tr style="background:#f1f5f9;"><th align="left" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">{asset} Spot</th>'
+            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Now</th>'
+            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Mid</th>'
+            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Expiry</th></tr>'
+            f"{m_rows_html}</table></div>"
+        )
 
-    # Category-tailored AI block (skipped cleanly for test notifications)
     ai_html = ""
     if category != "test" and ai.get("sections"):
         conf_pct = ai.get("confidence_pct", 65)
@@ -916,14 +1155,14 @@ def build_action_email_bundle(
             "exit": "AI Post-Trade Debrief",
             "protection_lock": "AI Floor & Cushion Brief",
             "incident": "AI Incident Diagnosis",
-            "digest": "AI Portfolio & Market Digest",
+            "digest": "AI Portfolio Digest",
         }.get(category, f"AI {asset} Market & Risk Brief")
 
         sec_blocks = []
         for idx, (s_title, s_body) in enumerate(ai["sections"]):
             sec_blocks.append(
                 f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">'
-                f'<strong>{html.escape(str(s_title))}:</strong> {html.escape(str(s_body))}</div>'
+                f"<strong>{html.escape(str(s_title))}:</strong> {html.escape(str(s_body))}</div>"
             )
             if idx == 1 and pnl_matrix_html:
                 sec_blocks.append(pnl_matrix_html)
@@ -932,22 +1171,28 @@ def build_action_email_bundle(
             f'<li style="margin:4px 0;color:#1e293b;font-size:13px;line-height:1.5;">{html.escape(str(step))}</li>'
             for step in (ai.get("next_steps") or [])
         )
+        subtle_model = html.escape(str(ai.get("model_short") or "Quantitative Risk Engine"))
         ai_html = f"""
         <tr>
           <td class="pad-section" style="padding:10px 20px 18px 20px;">
             <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid {accent};border-radius:10px;">
               <tr>
-                <td style="padding:14px 16px;">
-                  <div style="margin-bottom:8px;">
-                    <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{pill_fg};">
-                      {html.escape(ai_heading)} · {html.escape(str(ai.get("source", "Risk Engine")))}
-                    </span>
-                    <span style="display:inline-block;margin-left:8px;padding:3px 9px;border-radius:999px;background:{conf_bg};color:{conf_fg};font-size:10px;font-weight:700;">
-                      {conf_pct}% {html.escape(str(conf_label).upper())}
-                    </span>
-                  </div>
+                <td style="padding:14px 18px;">
+                  <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:10px;">
+                    <tr>
+                      <td style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{pill_fg};">
+                        {html.escape(ai_heading)}
+                      </td>
+                      <td align="right">
+                        <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{conf_bg};color:{conf_fg};font-size:10px;font-weight:700;white-space:nowrap;">
+                          {conf_pct}% {html.escape(str(conf_label).upper())}
+                        </span>
+                      </td>
+                    </tr>
+                  </table>
                   {"".join(sec_blocks)}
                   {f'<div style="font-size:12px;font-weight:700;color:#0f172a;margin-top:8px;">Recommended Actions:</div><ul style="margin:6px 0 0 18px;padding:0;">{next_steps_html}</ul>' if next_steps_html else ''}
+                  <div style="font-size:11px;color:#94a3b8;margin-top:10px;text-align:right;">AI analysis · {subtle_model}</div>
                 </td>
               </tr>
             </table>
@@ -962,9 +1207,10 @@ def build_action_email_bundle(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
   @media only screen and (max-width: 620px) {{
-    .outer-pad {{ padding: 8px !important; }}
+    .outer-pad {{ padding: 6px !important; }}
     .pad-section {{ padding-left: 14px !important; padding-right: 14px !important; }}
     .kpi-card {{ width: 47% !important; min-width: 120px !important; }}
+    .split-card {{ width: 98% !important; min-width: 0 !important; }}
     .hdr-title {{ font-size: 16px !important; }}
   }}
   @media only screen and (max-width: 380px) {{
@@ -972,18 +1218,18 @@ def build_action_email_bundle(
   }}
 </style>
 </head>
-<body style="margin:0;padding:12px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;-webkit-text-size-adjust:100%;" class="outer-pad">
-<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
+<body style="margin:0;padding:10px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;-webkit-text-size-adjust:100%;" class="outer-pad">
+<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:100%;margin:0;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
   <tr>
     <td class="pad-section" style="background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);padding:18px 20px;color:#ffffff;">
       <table width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td>
-            <div class="hdr-title" style="font-size:17px;font-weight:700;letter-spacing:-0.01em;">&#9650; Delta Research Terminal</div>
+            <div class="hdr-title" style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">&#9650; Delta Research Terminal</div>
             <div style="font-size:12px;color:#94a3b8;margin-top:3px;">{html.escape(account_name)} · {html.escape(mode.upper())}</div>
           </td>
           <td align="right" style="vertical-align:middle;">
-            <span style="display:inline-block;padding:5px 11px;border-radius:999px;background:{pill_bg};color:{pill_fg};font-size:10px;font-weight:700;letter-spacing:0.05em;white-space:nowrap;">
+            <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{pill_bg};color:{pill_fg};font-size:10px;font-weight:700;letter-spacing:0.05em;white-space:nowrap;">
               {html.escape(event_type.upper())}
             </span>
           </td>
@@ -1004,7 +1250,7 @@ def build_action_email_bundle(
       {kpi_cards_html}
     </td>
   </tr>
-  {charts_html}
+  {infographics_html}
   {positions_html}
   {f'<tr><td class="pad-section" style="padding:10px 20px;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">{details_section_title}</div><table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;">{detail_rows_html}</table></td></tr>' if detail_rows_html else ""}
   {ai_html}
@@ -1163,7 +1409,7 @@ async def send_account_digest_email(
     *,
     raise_on_error: bool = False,
 ) -> bool:
-    """Send a deep, chart-enriched AI account digest covering active trades, today vs yesterday, and market outlook."""
+    """Send a deep, infographic-enriched AI account digest covering active trades, today vs yesterday, and market outlook."""
     from app.services import portfolio_services
 
     cfg = resolve_user_smtp(account)
@@ -1264,7 +1510,7 @@ async def send_account_digest_email(
     t_stats = _day_stats(today_detail)
     y_stats = _day_stats(yesterday_detail)
 
-    api_key, _ = resolve_user_nim_credentials(account) if account is not None else (None, "")
+    api_key, model_pref = resolve_user_nim_credentials(account) if account is not None else (None, "")
     if not api_key:
         api_key, _ = load_operator_nim()
     ai_analysis: dict[str, Any] | None = None
@@ -1315,7 +1561,8 @@ async def send_account_digest_email(
             if perf_c and mkt_o and steps:
                 ai_analysis = {
                     "category": "digest",
-                    "source": f"NVIDIA NIM ({used_model})",
+                    "source": "AI Analysis",
+                    "model_short": _short_model_name(used_model),
                     "confidence_pct": int(parsed.get("confidence_pct") or 72),
                     "confidence_label": str(parsed.get("confidence_label") or "Healthy"),
                     "sections": [
@@ -1331,14 +1578,17 @@ async def send_account_digest_email(
         ai_analysis = {
             "category": "digest",
             "source": "Quantitative Account Engine",
+            "model_short": _short_model_name(model_pref),
             "confidence_pct": 74 if t_stats["net_pnl_usd"] >= 0 else 58,
             "confidence_label": "Healthy" if t_stats["net_pnl_usd"] >= 0 else "Watch",
             "sections": [
                 (
                     "Today vs Yesterday Performance",
-                    (f"Today ({today_ist}) Net P&L is {_fmt_money(t_stats['net_pnl_usd'], signed=True)} across {t_stats['trades_count']} trade(s) "
-                    f"with ${t_stats['fees_usd']:.2f} fees, vs Yesterday ({yesterday_ist}) {_fmt_money(y_stats['net_pnl_usd'], signed=True)} "
-                    f"across {y_stats['trades_count']} trade(s) (${y_stats['fees_usd']:.2f} fees). Wallet balance: ${wallet_usd:,.2f} (Available ${avail_usd:,.2f})."),
+                    (
+                        f"Today ({today_ist}) Net P&L is {_fmt_money(t_stats['net_pnl_usd'], signed=True)} across {t_stats['trades_count']} trade(s) "
+                        f"with ${t_stats['fees_usd']:.2f} fees, vs Yesterday ({yesterday_ist}) {_fmt_money(y_stats['net_pnl_usd'], signed=True)} "
+                        f"across {y_stats['trades_count']} trade(s) (${y_stats['fees_usd']:.2f} fees). Wallet balance: ${wallet_usd:,.2f} (Available ${avail_usd:,.2f})."
+                    ),
                 ),
                 (
                     f"{asset} Market & Exposure Outlook",
@@ -1351,11 +1601,6 @@ async def send_account_digest_email(
                 "Verify Portfolio Balance Protection & Trailing SL parameters before the next IST session.",
             ],
         }
-
-    digest_charts: list[tuple[str, bytes, str]] = []
-    d_png = render_digest_chart(t_stats, y_stats, open_upnl)
-    if d_png:
-        digest_charts.append(("chart_digest", d_png, "Today vs Yesterday P&L Comparison"))
 
     details = {
         "_today_net": _fmt_money(t_stats["net_pnl_usd"], signed=True),
@@ -1390,7 +1635,7 @@ async def send_account_digest_email(
         positions=positions,
         ai_analysis=ai_analysis,
         account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
-        charts=digest_charts,
+        digest_stats={"today": t_stats, "yesterday": y_stats, "open_upnl": open_upnl},
     )
     try:
         await asyncio.to_thread(_send_email_sync, cfg, subject, plain, html_body, charts)
