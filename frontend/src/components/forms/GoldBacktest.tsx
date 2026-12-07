@@ -92,11 +92,9 @@ export function GoldBacktest() {
   const queryClient = useQueryClient();
   const [hiddenBalances] = useBalanceVisibility();
 
-  const [symbol, setSymbol] = useState<"XAUTUSD" | "XAUUSD">("XAUTUSD");
-
   const metaQuery = useQuery({
-    queryKey: ["gold", "backtest", "meta", symbol],
-    queryFn: () => goldBacktestMeta(symbol),
+    queryKey: ["gold", "backtest", "meta"],
+    queryFn: () => goldBacktestMeta("XAUTUSD"),
   });
 
   const savedQuery = useQuery({
@@ -220,7 +218,7 @@ export function GoldBacktest() {
     const cleanSizingValue = sizingMode === "fixed_contracts" ? Math.max(1, Math.round(sizingValue)) : sizingValue;
     return {
       title: title.trim() || null,
-      symbol,
+      symbol: "XAUTUSD",
       template: activeTemplate?.name ?? template,
       params,
       direction,
@@ -409,22 +407,6 @@ export function GoldBacktest() {
           <section className="panel">
             <h2>Strategy setup</h2>
 <div className="gold-field-grid gold-signal-grid">
-          <div className="field">
-            <label htmlFor="gold-bt-symbol">Market / Instrument</label>
-            <CustomSelect
-              value={symbol}
-              onChange={(v) => {
-                setSymbol(v as "XAUTUSD" | "XAUUSD");
-                setStartDate("");
-                setEndDate("");
-              }}
-              options={[
-                { value: "XAUTUSD", label: "XAUTUSD (Delta Perpetual)" },
-                { value: "XAUUSD", label: "XAUUSD (Spot Gold · Dukascopy / MT5)" },
-              ]}
-              ariaLabel="Gold market instrument"
-            />
-          </div>
           <div className="field">
             <div className="gold-field-label">
               Strategy template

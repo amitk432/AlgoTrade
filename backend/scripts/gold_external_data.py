@@ -310,6 +310,87 @@ def ingest_mt5(symbol: str, start_date: str, end_date: str, timeframe: str = "ti
         mt5.shutdown()
 
 
+# ---------------------------------------------------------------------------
+# 4. Unify all Gold Futures / Spot 1m sources into XAUTUSD
+# ---------------------------------------------------------------------------
+
+def unify_futures() -> dict:
+    """Merge Dukascopy XAUUSD, Bitfinex tXAUT:USD, and Delta XAUTUSD into a unified XAUTUSD archive."""
+    root = data.root()
+    # Priority order: Dukascopy XAUUSD (1) < Bitfinex tXAUT:USD (2) < Delta XAUTUSD (3)
+    sources = [
+        (1, root / "candles" / "trade" / "XAUUSD"),
+        (2, root / "candles" / "index" / "XAUT_BITFINEX"),
+        (3, root / "candles" / "trade" / "XAUTUSD"),
+    ]
+    selects: list[str] = []
+    params: list = []
+    for prio, folder in sources:
+        files = sorted(str(p) for p in folder.glob("*.parquet")) if folder.is_dir() else []
+        if files:
+            selects.append(
+                f"SELECT time_s, open, high, low, close, volume, available_s, {prio} AS prio "
+                "FROM read_parquet(?) WHERE time_s > 0 AND open > 0 AND high >= low AND close > 0"
+            )
+            params.append(files)
+
+    if not selects:
+        return {"status": "empty", "rows": 0}
+
+    union_sql = " UNION ALL ".join(selects)
+    dest_dir = root / "candles" / "trade" / "XAUTUSD"
+    con = duckdb.connect()
+    partitions: dict[str, str] = {}
+    total_rows = 0
+    min_ts = None
+    max_ts = None
+    try:
+        con.execute(
+            f"""
+            CREATE TEMP TABLE unified_xaut AS
+            SELECT
+                time_s,
+                arg_max(open, prio) AS open,
+                arg_max(high, prio) AS high,
+                arg_max(low, prio) AS low,
+                arg_max(close, prio) AS close,
+                arg_max(volume, prio) AS volume,
+                arg_max(available_s, prio) AS available_s,
+                strftime(to_timestamp(time_s), '%Y-%m') AS month_key
+            FROM ({union_sql})
+            GROUP BY time_s
+            ORDER BY time_s ASC
+            """,
+            params,
+        )
+        months = [r[0] for r in con.execute("SELECT DISTINCT month_key FROM unified_xaut ORDER BY 1").fetchall()]
+        for mkey in months:
+            fname, cnt = _write_parquet_from_sql(
+                con,
+                f"SELECT time_s, open, high, low, close, volume, available_s FROM unified_xaut WHERE month_key = '{mkey}' ORDER BY time_s ASC",
+                dest_dir,
+                mkey,
+            )
+            if fname:
+                partitions[mkey] = fname
+                total_rows += cnt
+        bounds = con.execute("SELECT min(time_s), max(time_s) FROM unified_xaut").fetchone()
+        min_ts, max_ts = bounds[0], bounds[1]
+    finally:
+        con.close()
+
+    _update_manifest("trade", "XAUTUSD", partitions, [[int(min_ts), int(max_ts)]] if min_ts and max_ts else [])
+    snap = data.create_snapshot("XAUTUSD", ".DEXAUTUSD")
+    return {
+        "symbol": "XAUTUSD",
+        "rows": total_rows,
+        "partitions": len(partitions),
+        "snapshot_id": snap["id"],
+        "start_utc": datetime.fromtimestamp(int(min_ts), UTC).strftime("%Y-%m-%d %H:%M") if min_ts else None,
+        "end_utc": datetime.fromtimestamp(int(max_ts), UTC).strftime("%Y-%m-%d %H:%M") if max_ts else None,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="External Gold historical data ingestion")
     sub = ap.add_subparsers(dest="source", required=True)
@@ -329,6 +410,8 @@ def main(argv: list[str] | None = None) -> int:
     p_mt5.add_argument("--to", dest="end_date", required=True, help="YYYY-MM-DD")
     p_mt5.add_argument("--timeframe", choices=["m1", "tick"], default="tick")
 
+    sub.add_parser("unify-futures", help="Merge all Gold 1m sources into unified XAUTUSD archive + snapshot")
+
     args = ap.parse_args(argv)
     if args.source == "dukascopy":
         if not shutil.which("npx"):
@@ -337,6 +420,8 @@ def main(argv: list[str] | None = None) -> int:
         res = ingest_dukascopy(args.start_date, args.end_date, args.timeframe)
     elif args.source == "bitfinex":
         res = ingest_bitfinex_xaut(args.start_date, args.end_date)
+    elif args.source == "unify-futures":
+        res = unify_futures()
     else:
         res = ingest_mt5(args.symbol, args.start_date, args.end_date, args.timeframe)
     print(json.dumps(res, indent=2))
