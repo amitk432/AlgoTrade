@@ -55,7 +55,13 @@ def _init_isolated_db():
 
     async def _setup():
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
+            if conn.dialect.name == "postgresql":
+                # Drop and recreate public schema so legacy/removed tables from prior
+                # migrations (e.g. trading_journal_entries) don't block DROP TABLE users.
+                await conn.exec_driver_sql("DROP SCHEMA IF EXISTS public CASCADE")
+                await conn.exec_driver_sql("CREATE SCHEMA public")
+            else:
+                await conn.run_sync(Base.metadata.drop_all)
             await conn.run_sync(Base.metadata.create_all)
 
     asyncio.run(_setup())
