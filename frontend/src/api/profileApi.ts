@@ -102,6 +102,7 @@ export interface SmtpConfigPayload {
   smtp_use_tls?: boolean;
   digest_email_enabled?: boolean;
   digest_interval_minutes?: number;
+  digest_time_ist?: string;
 }
 
 export async function saveSmtpConfig(payload: SmtpConfigPayload): Promise<UserProfile> {

@@ -55,26 +55,44 @@ def track_active_portfolios() -> int:
 
 
 async def _run_scheduled_account_digests() -> int:
-    """Send periodic AI account digest emails for users whose configured interval has elapsed."""
+    """Send periodic AI account digest emails based on interval or scheduled daily IST time (default 09:00)."""
+    from app.services.email_notifications import IST
+
     sent_count = 0
     now_utc = datetime.now(UTC)
+    now_ist = now_utc.astimezone(IST)
     async with sessions() as db:
         candidates = (
             await db.execute(
-                select(User.id, User.digest_interval_minutes, User.digest_last_sent_at).where(
+                select(User.id, User.digest_interval_minutes, User.digest_time_ist, User.digest_last_sent_at).where(
                     User.smtp_enabled.is_(True),
                     User.smtp_host.is_not(None),
                     User.digest_email_enabled.is_(True),
                 )
             )
         ).all()
-    for uid, raw_interval, last_sent in candidates:
+    for uid, raw_interval, raw_time_ist, last_sent in candidates:
         interval_mins = max(5, int(raw_interval or 60))
-        if last_sent is not None:
-            last_ts = last_sent if last_sent.tzinfo else last_sent.replace(tzinfo=UTC)
-            if (now_utc - last_ts) < timedelta(minutes=interval_mins):
+        if interval_mins >= 1440:
+            try:
+                hh, mm = map(int, str(raw_time_ist or "09:00").split(":"))
+            except ValueError:
+                hh, mm = 9, 0
+            today_target_ist = now_ist.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if now_ist < today_target_ist:
                 continue
-        cutoff = now_utc - timedelta(minutes=interval_mins)
+            target_utc = today_target_ist.astimezone(UTC)
+            if last_sent is not None:
+                last_ts = last_sent if last_sent.tzinfo else last_sent.replace(tzinfo=UTC)
+                if last_ts >= target_utc:
+                    continue
+            cutoff = target_utc
+        else:
+            if last_sent is not None:
+                last_ts = last_sent if last_sent.tzinfo else last_sent.replace(tzinfo=UTC)
+                if (now_utc - last_ts) < timedelta(minutes=interval_mins):
+                    continue
+            cutoff = now_utc - timedelta(minutes=interval_mins)
         async with sessions.begin() as claim_db:
             claimed = (
                 await claim_db.execute(

@@ -71,6 +71,7 @@ class User(Base):
     smtp_use_tls: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     digest_email_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     digest_interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    digest_time_ist: Mapped[str] = mapped_column(String(5), default="09:00", server_default="09:00", nullable=False)
     digest_last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     operator_token_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     role: Mapped[str] = mapped_column(String(32), default="user", nullable=False)

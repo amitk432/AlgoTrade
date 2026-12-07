@@ -2,8 +2,20 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { UserProfile } from "../../api/authApi";
 import { deleteSmtpConfig, saveSmtpConfig, sendDigestNow, testSmtpConfig } from "../../api/profileApi";
+import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
 import { requestError } from "../ui/Workspace";
+
+const DIGEST_INTERVAL_OPTS = [
+  { value: "15", label: "Every 15 minutes" },
+  { value: "30", label: "Every 30 minutes" },
+  { value: "60", label: "Every 1 hour" },
+  { value: "120", label: "Every 2 hours" },
+  { value: "240", label: "Every 4 hours" },
+  { value: "360", label: "Every 6 hours" },
+  { value: "720", label: "Every 12 hours" },
+  { value: "1440", label: "Daily (24 hours)" },
+];
 
 interface Props {
   profile: UserProfile | undefined;
@@ -22,7 +34,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
   const [toAddr, setToAddr] = useState("");
   const [useTls, setUseTls] = useState(true);
   const [digestEnabled, setDigestEnabled] = useState(false);
-  const [digestInterval, setDigestInterval] = useState("60");
+  const [digestInterval, setDigestInterval] = useState("1440");
+  const [digestTime, setDigestTime] = useState("09:00");
 
   useEffect(() => {
     if (!profile) return;
@@ -34,7 +47,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
     setToAddr(profile.smtp_to ?? profile.email ?? "");
     setUseTls(profile.smtp_use_tls ?? true);
     setDigestEnabled(Boolean(profile.digest_email_enabled));
-    setDigestInterval(String(profile.digest_interval_minutes ?? 60));
+    setDigestInterval(String(profile.digest_interval_minutes ?? 1440));
+    setDigestTime(profile.digest_time_ist ?? "09:00");
   }, [profile]);
 
   const saveMut = useMutation({
@@ -49,7 +63,8 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
         smtp_to: toAddr.trim() || null,
         smtp_use_tls: useTls,
         digest_email_enabled: digestEnabled,
-        digest_interval_minutes: Math.max(5, Number(digestInterval) || 60),
+        digest_interval_minutes: Math.max(5, Number(digestInterval) || 1440),
+        digest_time_ist: digestTime || "09:00",
       }),
     onSuccess: async () => {
       setPassword("");
@@ -199,25 +214,27 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
         <div className="fields fields-2">
           <label>
             Digest Interval
-            <select value={digestInterval} onChange={(e) => setDigestInterval(e.target.value)}>
-              <option value="15">Every 15 minutes</option>
-              <option value="30">Every 30 minutes</option>
-              <option value="60">Every 1 hour</option>
-              <option value="120">Every 2 hours</option>
-              <option value="240">Every 4 hours</option>
-              <option value="360">Every 6 hours</option>
-              <option value="720">Every 12 hours</option>
-              <option value="1440">Daily (24 hours)</option>
-            </select>
+            <CustomSelect
+              ariaLabel="Digest Interval"
+              value={digestInterval}
+              options={DIGEST_INTERVAL_OPTS}
+              onChange={setDigestInterval}
+            />
           </label>
-          <div style={{ display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-            <span className="hint" style={{ margin: 0 }}>
-              {profile?.digest_last_sent_at
-                ? `Last digest sent: ${new Date(profile.digest_last_sent_at).toLocaleString()}`
-                : "Uses nvidia/nemotron-3-ultra-550b-a55b with automatic model fallback."}
-            </span>
-          </div>
+          <label>
+            Digest Time (IST)
+            <input
+              type="time"
+              value={digestTime}
+              onChange={(e) => setDigestTime(e.target.value)}
+            />
+          </label>
         </div>
+        <span className="hint" style={{ margin: 0 }}>
+          {profile?.digest_last_sent_at
+            ? `Last digest sent: ${new Date(profile.digest_last_sent_at).toLocaleString()} · Daily digests trigger at ${digestTime || "09:00"} IST.`
+            : `Daily digests default to 09:00 IST morning brief with Today vs Yesterday P&L and open exposure.`}
+        </span>
       </div>
 
       <p className="hint">

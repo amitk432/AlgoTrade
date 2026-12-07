@@ -324,10 +324,18 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           <h2>Appearance</h2>
           <div className="appearance-settings"><div><h3>Color theme</h3><ThemeSwitch /></div>
       <label className="density-setting">Table density
-        <select defaultValue={document.documentElement.dataset.density || "compact"} onChange={event => {
-          document.documentElement.dataset.density = event.target.value;
-          try { localStorage.setItem("delta-density", event.target.value); } catch { /* Applies for this session. */ }
-        }}><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select>
+        <CustomSelect
+          ariaLabel="Table density"
+          value={document.documentElement.dataset.density || "compact"}
+          options={[
+            { value: "compact", label: "Compact" },
+            { value: "comfortable", label: "Comfortable" },
+          ]}
+          onChange={(val) => {
+            document.documentElement.dataset.density = val;
+            try { localStorage.setItem("delta-density", val); } catch { /* Applies for this session. */ }
+          }}
+        />
       </label>
           </div></section>}
         {activeTab === "account" && (

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { CustomSelect } from "./CustomSelect";
 
 export type SortDirection = "asc" | "desc";
 
@@ -177,23 +178,12 @@ export function TablePagination({
       {onPageSizeChange && (
         <label style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)" }}>
           <span className="muted" style={{ fontSize: "var(--text-xs)" }}>Rows:</span>
-          <select
-            aria-label="Rows per page"
-            value={pageSize}
-            onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            style={{
-              minHeight: "2rem",
-              padding: "0 var(--s2)",
-              fontSize: "var(--text-xs)",
-              width: "auto",
-            }}
-          >
-            {pageSizeOptions.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            ariaLabel="Rows per page"
+            value={String(pageSize)}
+            options={pageSizeOptions.map((opt) => ({ value: String(opt), label: String(opt) }))}
+            onChange={(v) => onPageSizeChange(Number(v))}
+          />
         </label>
       )}
       <button

@@ -327,6 +327,7 @@ def user_summary(user) -> dict | None:
         "smtp_use_tls": bool(getattr(user, "smtp_use_tls", True)),
         "digest_email_enabled": bool(getattr(user, "digest_email_enabled", False)),
         "digest_interval_minutes": int(getattr(user, "digest_interval_minutes", 60) or 60),
+        "digest_time_ist": getattr(user, "digest_time_ist", None) or "09:00",
         "digest_last_sent_at": (
             user.digest_last_sent_at.isoformat()
             if getattr(user, "digest_last_sent_at", None)

@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import type { StraddleSummary } from "../../api/backtestApi";
 import { useBacktestCurrency } from "./BacktestCurrency";
+import { CustomSelect } from "../ui/CustomSelect";
 import { scheduledExitTotals } from "./scheduledExitTotals";
 
 export function RunAnalytics({
@@ -168,9 +169,20 @@ export function RunAnalytics({
       <div className="replay-analysis">
         <figure>
           <figcaption>Cumulative {hasCosts ? "net & gross" : "gross"} P&amp;L ({currency})</figcaption>
-          <div className="actions"><label>Trading sessions <select value={windowSize} onChange={e => setWindowSize(Number(e.target.value))}>
-            <option value={0}>Full run</option><option value={30}>Last 30</option><option value={90}>Last 90</option>
-          </select></label>
+          <div className="actions">
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+              Trading sessions
+              <CustomSelect
+                ariaLabel="Trading sessions"
+                value={String(windowSize)}
+                options={[
+                  { value: "0", label: "Full run" },
+                  { value: "30", label: "Last 30" },
+                  { value: "90", label: "Last 90" },
+                ]}
+                onChange={(v) => setWindowSize(Number(v))}
+              />
+            </label>
           <button type="button" className="secondary" aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? "Show chart" : "Show table"}</button>
           <button type="button" className="secondary" onClick={() => downloadCsv(visible.map(row => ({
             session_date_ist: row.date, daily_pnl_inr: row.daily, cumulative_gross_inr: row.cumulative,

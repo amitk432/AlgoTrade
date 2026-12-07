@@ -91,6 +91,7 @@ class SmtpConfigRequest(BaseModel):
     smtp_use_tls: bool = True
     digest_email_enabled: bool = False
     digest_interval_minutes: int = Field(default=60, ge=5, le=10080)
+    digest_time_ist: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
     @field_validator("smtp_host", "smtp_user", "smtp_from", "smtp_to")
     @classmethod

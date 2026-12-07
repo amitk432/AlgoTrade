@@ -306,6 +306,7 @@ async def save_smtp_config(payload: SmtpConfigRequest, account: Account, db: Dat
     account.smtp_use_tls = payload.smtp_use_tls
     account.digest_email_enabled = payload.digest_email_enabled
     account.digest_interval_minutes = payload.digest_interval_minutes
+    account.digest_time_ist = payload.digest_time_ist
     if payload.smtp_password is not None:
         raw_pw = payload.smtp_password.get_secret_value().strip()
         if raw_pw:
@@ -381,6 +382,7 @@ async def delete_smtp_config(account: Account, db: Database):
     account.smtp_use_tls = True
     account.digest_email_enabled = False
     account.digest_interval_minutes = 60
+    account.digest_time_ist = "09:00"
     await db.flush()
     return auth_service.user_summary(account)
 

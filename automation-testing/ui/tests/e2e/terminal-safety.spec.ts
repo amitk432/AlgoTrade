@@ -207,7 +207,7 @@ test("Gold Options straddle backtest and unified Algo & Paper Trading support BT
   await expect(page.getByRole("heading", { name: /Delta Exchange India · Live Gold \(XAUT\) Options Feed/ })).toBeVisible();
   await page.getByRole("button", { name: /New Gold Options Algo/ }).click();
   await page.getByRole("button", { name: "Save Algo Strategy" }).click();
-  await expect(page.getByText("Sideways Gold (XAUT) ATM Straddle")).toBeVisible();
+  await expect(page.getByText("Sideways Gold (XAUT) ATM Straddle", { exact: true })).toBeVisible();
 });
 
 test("Close Only gates manual exposure and a lost order response requires reconciliation", async ({page,context}) => {

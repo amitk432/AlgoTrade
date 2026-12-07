@@ -692,8 +692,18 @@ button:disabled {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
 }
 
+.fields > *,
+.fields input,
+.fields label {
+  min-width: 0;
+}
+
 .fields-2 {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+
+.fields-3 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 }
 
 .inline-form {

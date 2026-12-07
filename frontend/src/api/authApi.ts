@@ -55,6 +55,7 @@ export interface UserProfile {
   smtp_use_tls?: boolean;
   digest_email_enabled?: boolean;
   digest_interval_minutes?: number;
+  digest_time_ist?: string;
   digest_last_sent_at?: string | null;
   operator_configured: boolean;
   operator_valid: boolean;
