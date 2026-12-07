@@ -285,27 +285,27 @@ class GoldOptionsStraddleRequest(BaseModel):
     start_date: date
     end_date: date
     entry_time_ist: str = Field(default="22:00", pattern=r"^\d{2}:\d{2}$")
-    exit_time_ist: str | None = Field(default="21:15", pattern=r"^\d{2}:\d{2}$")
+    exit_time_ist: str | None = Field(default="09:00", pattern=r"^\d{2}:\d{2}$")
     exit_next_day: bool = True
     weekdays: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
     lots_per_leg: int = Field(default=100, ge=1, le=100_000)
-    initial_capital_usd: float = Field(default=1000.0, gt=0, le=10_000_000)
+    initial_capital_usd: float = Field(default=100.0, gt=0, le=10_000_000)
     sideways_filter_enabled: bool = False
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
     sl_value: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     sl_unit: Literal["percent", "points", "usd"] = "percent"
     tp_value: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     tp_unit: Literal["percent", "points", "usd"] = "percent"
-    breakeven_enabled: bool = False
-    breakeven_activation_usd: float = Field(default=10.0, ge=0.0, le=1_000_000.0)
-    breakeven_activation_unit: Literal["usd", "percent"] = "usd"
+    breakeven_enabled: bool = True
+    breakeven_activation_usd: float = Field(default=20.0, ge=0.0, le=1_000_000.0)
+    breakeven_activation_unit: Literal["usd", "percent"] = "percent"
     breakeven_buffer_usd: float = Field(default=1.0, ge=0.0, le=1_000_000.0)
     trailing_sl_enabled: bool = True
     trailing_activation_usd: float = Field(default=20.0, ge=0.0, le=1_000_000.0)
-    trailing_activation_unit: Literal["usd", "percent"] = "usd"
-    trailing_offset_usd: float = Field(default=10.0, gt=0.0, le=1_000_000.0)
-    trailing_offset_unit: Literal["usd", "percent"] = "usd"
-    fee_bps: float = Field(default=1.5, ge=0.0, le=100.0)
+    trailing_activation_unit: Literal["usd", "percent"] = "percent"
+    trailing_offset_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
+    trailing_offset_unit: Literal["usd", "percent"] = "percent"
+    fee_bps: float = Field(default=0.0, ge=0.0, le=100.0)
     slippage_points: float = Field(default=0.0, ge=0.0, le=500.0)
 
 
@@ -329,8 +329,6 @@ async def gold_options_straddle_backtest(account: Account, body: GoldOptionsStra
     _enabled()
     if body.end_date < body.start_date:
         raise HTTPException(422, "End date must be on or after start date.")
-    if (body.end_date - body.start_date).days > 60:
-        raise HTTPException(422, "Gold options straddle replay supports up to 60 days per run.")
     cfg = GoldOptionsStraddleConfig(
         start_date=body.start_date,
         end_date=body.end_date,

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from math import sqrt
+from math import erf, exp, log, sqrt
 from typing import Any
 
 import duckdb
@@ -33,6 +33,7 @@ from app.services.portfolio_services import IST
 XAUT_CONTRACT_VALUE = DEFAULT_BTC_OPTION_CONTRACT_VALUE  # 0.001 XAUT per contract
 XAUT_STRIKE_STEP = 10
 XAUT_SETTLEMENT_IST = datetime.combine(date(2026, 1, 1), GOLD_SETTLEMENT_UTC, UTC).astimezone(IST).time()  # 21:30 IST
+XAUT_OPTIONS_FIRST_EXPIRY_DATE = date(2026, 7, 23)
 
 
 @dataclass(frozen=True)
@@ -40,28 +41,29 @@ class GoldOptionsStraddleConfig:
     start_date: date
     end_date: date
     entry_time_ist: str = "22:00"
-    exit_time_ist: str | None = "21:15"
+    exit_time_ist: str | None = "09:00"
     exit_next_day: bool = True
     weekdays: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
     lots_per_leg: int = 100
-    initial_capital_usd: float = 1000.0
+    initial_capital_usd: float = 100.0
     sideways_filter_enabled: bool = False
     max_spot_move_pct: float = 1.2
     sl_value: float = 50.0
     sl_unit: str = "percent"  # percent | points | usd
     tp_value: float = 50.0
     tp_unit: str = "percent"
-    breakeven_enabled: bool = False
-    breakeven_activation_usd: float = 10.0
-    breakeven_activation_unit: str = "usd"
+    breakeven_enabled: bool = True
+    breakeven_activation_usd: float = 20.0
+    breakeven_activation_unit: str = "percent"
     breakeven_buffer_usd: float = 1.0
     trailing_sl_enabled: bool = True
     trailing_activation_usd: float = 20.0
-    trailing_activation_unit: str = "usd"
-    trailing_offset_usd: float = 10.0
-    trailing_offset_unit: str = "usd"
-    fee_bps: float = 1.5
+    trailing_activation_unit: str = "percent"
+    trailing_offset_usd: float = 50.0
+    trailing_offset_unit: str = "percent"
+    fee_bps: float = 0.0
     slippage_points: float = 0.0
+    include_simulated: bool = True
 
 
 def _parse_hhmm(hhmm: str) -> time:
@@ -196,6 +198,95 @@ def _spot_move_pct_before(times: list[int], prices: list[float], entry_ts: int, 
     return round(((max(sub) - min(sub)) / avg) * 100.0, 3) if avg > 0 else 0.0
 
 
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + erf(x / sqrt(2.0)))
+
+
+def _bs_call_put(spot: float, strike: float, t_years: float, iv: float) -> tuple[float, float]:
+    """Black-Scholes (r=0) European call & put mark prices for daily settled XAUT options."""
+    if t_years <= 1e-7 or iv <= 0:
+        return max(0.0, spot - strike), max(0.0, strike - spot)
+    vol_sqrt_t = iv * sqrt(t_years)
+    d1 = (log(spot / strike) + 0.5 * iv * iv * t_years) / vol_sqrt_t
+    d2 = d1 - vol_sqrt_t
+    call = max(0.0, spot * _norm_cdf(d1) - strike * _norm_cdf(d2))
+    put = max(0.0, strike * _norm_cdf(-d2) - spot * _norm_cdf(-d1))
+    return call, put
+
+
+def _realized_iv(times: list[int], prices: list[float], entry_ts: int) -> float:
+    """Estimate annualized IV from trailing 14d hourly spot log returns, calibrated to XAUT options."""
+    lo = bisect_left(times, entry_ts - 14 * 86400)
+    hi = bisect_right(times, entry_ts)
+    if hi - lo < 24:
+        return 0.22
+    sampled: list[tuple[int, float]] = []
+    last_ts = -1
+    for i in range(lo, hi):
+        t_val = times[i]
+        if last_ts < 0 or t_val - last_ts >= 3600:
+            sampled.append((t_val, prices[i]))
+            last_ts = t_val
+    if len(sampled) < 12:
+        return 0.22
+    sq_sum = 0.0
+    dt_years_sum = 0.0
+    for i in range(1, len(sampled)):
+        t0, p0 = sampled[i - 1]
+        t1, p1 = sampled[i]
+        dt = t1 - t0
+        if p0 > 0 and p1 > 0 and 0 < dt <= 4 * 3600:
+            r = log(p1 / p0)
+            sq_sum += r * r
+            dt_years_sum += dt / (365.25 * 86400.0)
+    if dt_years_sum <= 0:
+        return 0.22
+    rv = sqrt(sq_sum / dt_years_sum)
+    return max(0.12, min(0.75, rv * 1.10))
+
+
+def _synthesize_pair_candles(
+    expiry_day: date,
+    expiry_ts: int,
+    spot_entry: float,
+    entry_ts: int,
+    exit_ts: int,
+    spot_times: list[int],
+    spot_prices: list[float],
+) -> tuple[int, str, str, dict[int, float], dict[int, float]] | None:
+    """Synthesize ATM Call + Put 5m mark series via Black-Scholes when Delta Exchange had no listed XAUT options."""
+    exp_tag = expiry_day.strftime("%d%m%y")
+    strike = int(round(spot_entry / XAUT_STRIKE_STEP) * XAUT_STRIKE_STEP)
+    iv = _realized_iv(spot_times, spot_prices, entry_ts)
+    ce_sym = f"C-XAUT-{strike}-{exp_tag}"
+    pe_sym = f"P-XAUT-{strike}-{exp_tag}"
+
+    lo = bisect_left(spot_times, entry_ts - 900)
+    hi = bisect_right(spot_times, exit_ts + 300)
+    ce_map: dict[int, float] = {}
+    pe_map: dict[int, float] = {}
+
+    for i in range(lo, hi):
+        t_val = spot_times[i]
+        s_val = spot_prices[i]
+        if s_val <= 0:
+            continue
+        t_years = max(0.0, (expiry_ts - t_val) / (365.25 * 86400.0))
+        c_px, p_px = _bs_call_put(s_val, strike, t_years, iv)
+        ce_map[t_val] = round(c_px, 4)
+        pe_map[t_val] = round(p_px, 4)
+
+    if entry_ts not in ce_map:
+        t_years = max(0.0, (expiry_ts - entry_ts) / (365.25 * 86400.0))
+        c_px, p_px = _bs_call_put(spot_entry, strike, t_years, iv)
+        ce_map[entry_ts] = round(c_px, 4)
+        pe_map[entry_ts] = round(p_px, 4)
+
+    if not ce_map or not pe_map:
+        return None
+    return strike, ce_sym, pe_sym, ce_map, pe_map
+
+
 async def _find_pair_candles(
     expiry_day: date,
     spot_entry: float,
@@ -277,7 +368,13 @@ async def _simulate_one_session(
     if cfg.sideways_filter_enabled and move_pct > cfg.max_spot_move_pct:
         return {"status": "skipped", "date": day.isoformat(), "reason": f"trending ({move_pct:.2f}%)"}
 
-    found = await _find_pair_candles(expiry_day, spot_entry, entry_ts, exit_ts, resolution)
+    found = None
+    pricing_source = "delta_api"
+    if expiry_day >= XAUT_OPTIONS_FIRST_EXPIRY_DATE:
+        found = await _find_pair_candles(expiry_day, spot_entry, entry_ts, exit_ts, resolution)
+    if found is None and cfg.include_simulated:
+        found = _synthesize_pair_candles(expiry_day, expiry_ts, spot_entry, entry_ts, exit_ts, spot_times, spot_prices)
+        pricing_source = "bs_simulated"
     if found is None:
         return {"status": "skipped", "date": day.isoformat(), "reason": "no_option_candles"}
 
@@ -435,6 +532,7 @@ async def _simulate_one_session(
             "gross_pnl_inr": f"{gross_usd * INR_PER_USD:.2f}",
             "net_pnl_inr": f"{net_usd * INR_PER_USD:.2f}",
             "return_pct": f"{ret_pct:.2f}",
+            "pricing_source": pricing_source,
             "timeline": timeline,
         },
     }
@@ -446,11 +544,11 @@ async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> 
     resolution = "1m" if span_days <= 5 else "5m"
     now_ist = datetime.now(IST)
 
-    spot_start = int((datetime.combine(cfg.start_date, time.min, IST) - timedelta(hours=3)).timestamp())
+    spot_start = int((datetime.combine(cfg.start_date, time.min, IST) - timedelta(days=15)).timestamp())
     spot_end = int(min(now_ist, datetime.combine(cfg.end_date + timedelta(days=2), time.min, IST)).timestamp())
     spot_times, spot_prices = await _fetch_spot_series(spot_start, spot_end, resolution=resolution)
 
-    sem = asyncio.Semaphore(4)
+    sem = asyncio.Semaphore(10)
     candidate_days = [
         cfg.start_date + timedelta(days=offset)
         for offset in range(span_days)
@@ -514,12 +612,17 @@ async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> 
     ending_eq = round(cfg.initial_capital_usd + cum_net, 2)
     cap_ret = round((cum_net / cfg.initial_capital_usd) * 100.0, 2) if cfg.initial_capital_usd > 0 else 0.0
 
+    real_sessions = sum(1 for t in trades if t.get("pricing_source") == "delta_api")
+    simulated_sessions = sum(1 for t in trades if t.get("pricing_source") == "bs_simulated")
+
     return {
         "symbol": "XAUT",
         "resolution": resolution,
         "settlement_ist": "21:30 IST",
         "requested_sessions": len(candidate_days),
         "traded_sessions": len(trades),
+        "real_sessions": real_sessions,
+        "simulated_sessions": simulated_sessions,
         "skipped_sessions": len(skipped),
         "skipped_dates": skipped,
         "initial_capital_usd": cfg.initial_capital_usd,
@@ -547,8 +650,9 @@ async def get_gold_options_straddle_dates() -> dict[str, Any]:
     min_date = _local_spot_min_date()
     return {
         "symbol": "XAUT",
-        "start_date": (today - timedelta(days=30)).isoformat(),
-        "min_date": min_date or (today - timedelta(days=30)).isoformat(),
+        "start_date": min_date or XAUT_OPTIONS_FIRST_EXPIRY_DATE.isoformat(),
+        "min_date": min_date or XAUT_OPTIONS_FIRST_EXPIRY_DATE.isoformat(),
+        "options_min_date": XAUT_OPTIONS_FIRST_EXPIRY_DATE.isoformat(),
         "end_date": today.isoformat(),
         "settlement_ist": "21:30 IST",
         "live_contracts": len(tickers),

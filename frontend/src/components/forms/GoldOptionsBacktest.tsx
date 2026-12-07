@@ -89,28 +89,28 @@ export function GoldOptionsBacktest() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [entryTimeIst, setEntryTimeIst] = useState("22:00");
-  const [exitTimeIst, setExitTimeIst] = useState("21:15");
+  const [exitTimeIst, setExitTimeIst] = useState("09:00");
   const [holdUntilExpiry, setHoldUntilExpiry] = useState(false);
   const [exitNextDay, setExitNextDay] = useState(true);
   const [weekdays, setWeekdays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
   const [lotsPerLeg, setLotsPerLeg] = useState<number>(100);
-  const [initialCapitalUsd, setInitialCapitalUsd] = useState<number>(1000);
+  const [initialCapitalUsd, setInitialCapitalUsd] = useState<number>(100);
   const [sidewaysFilterEnabled, setSidewaysFilterEnabled] = useState(false);
   const [maxSpotMovePct, setMaxSpotMovePct] = useState<number>(1.2);
   const [slValue, setSlValue] = useState<number>(50);
   const [slUnit, setSlUnit] = useState<"percent" | "points" | "usd">("percent");
   const [tpValue, setTpValue] = useState<number>(50);
   const [tpUnit, setTpUnit] = useState<"percent" | "points" | "usd">("percent");
-  const [breakevenEnabled, setBreakevenEnabled] = useState(false);
-  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState<number>(10);
-  const [breakevenActivationUnit, setBreakevenActivationUnit] = useState<"usd" | "percent">("usd");
+  const [breakevenEnabled, setBreakevenEnabled] = useState(true);
+  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState<number>(20);
+  const [breakevenActivationUnit, setBreakevenActivationUnit] = useState<"usd" | "percent">("percent");
   const [breakevenBufferUsd, setBreakevenBufferUsd] = useState<number>(1);
   const [trailingSlEnabled, setTrailingSlEnabled] = useState(true);
   const [trailingActivationUsd, setTrailingActivationUsd] = useState<number>(20);
-  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("usd");
-  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState<number>(10);
-  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("usd");
-  const [feeBps, setFeeBps] = useState<number>(1.5);
+  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("percent");
+  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState<number>(50);
+  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("percent");
+  const [feeBps, setFeeBps] = useState<number>(0);
   const [slippagePoints, setSlippagePoints] = useState<number>(0);
 
   const [formNotice, setFormNotice] = useState<{ kind: "error" | "info"; text: string } | null>(null);
@@ -124,16 +124,13 @@ export function GoldOptionsBacktest() {
     const u = profileQuery.data;
     if (!u || defaultsAppliedRef.current) return;
     defaultsAppliedRef.current = true;
-    if (u.default_lot_size) setLotsPerLeg(u.default_lot_size);
-    if (u.default_capital_usd) setInitialCapitalUsd(Number(u.default_capital_usd) || 1000);
-    if (u.default_fee_bps != null) setFeeBps(Number(u.default_fee_bps) || 1.5);
     if (u.default_expiry_mode) setExpiryMode(u.default_expiry_mode);
   }, [profileQuery.data]);
 
   useEffect(() => {
     if (!metaQuery.data) return;
     if (!endDate) setEndDate(metaQuery.data.end_date);
-    if (!startDate) setStartDate(isoShift(metaQuery.data.end_date, -14));
+    if (!startDate) setStartDate(metaQuery.data.min_date || metaQuery.data.start_date);
   }, [metaQuery.data, startDate, endDate]);
 
   const runMut = useMutation({
@@ -152,6 +149,13 @@ export function GoldOptionsBacktest() {
     const baseEnd = metaQuery.data?.end_date || new Date().toISOString().slice(0, 10);
     setEndDate(baseEnd);
     setStartDate(isoShift(baseEnd, -days));
+  }
+
+  function applyCompleteData() {
+    const baseEnd = metaQuery.data?.end_date || new Date().toISOString().slice(0, 10);
+    const baseStart = metaQuery.data?.min_date || metaQuery.data?.start_date || "2023-01-02";
+    setEndDate(baseEnd);
+    setStartDate(baseStart);
   }
 
   function handleSubmit(e: FormEvent) {
@@ -391,12 +395,13 @@ export function GoldOptionsBacktest() {
         <form className="panel form" onSubmit={handleSubmit}>
           <SectionHeading
             title="Test Gold (XAUT) Short Straddle Strategy"
-            description="Replays short ATM XAUT calls & puts against historical Delta Exchange API option mark candles and .DEXAUTUSD spot series (max 60 days per run)."
+            description="Replays short ATM XAUT calls & puts against historical Delta Exchange API option mark candles and full .DEXAUTUSD/XAUUSD spot series."
             action={
               <div className="actions">
                 <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(7)}>7 Days</button>
                 <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(14)}>14 Days</button>
                 <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(30)}>30 Days</button>
+                <button type="button" className="btn-sm secondary" onClick={applyCompleteData}>Complete Data</button>
               </div>
             }
           />
@@ -714,7 +719,7 @@ export function GoldOptionsBacktest() {
           <section className="panel">
             <SectionHeading
               title="Gold (XAUT) Options Straddle Backtest Summary"
-              description={`${result.traded_sessions} of ${result.requested_sessions} sessions traded · ${result.resolution} Delta Exchange candles · Settlement ${result.settlement_ist}`}
+              description={`${result.traded_sessions} of ${result.requested_sessions} sessions traded (${result.real_sessions ?? result.traded_sessions} Delta API · ${result.simulated_sessions ?? 0} BS Simulated) · ${result.resolution} candles · Settlement ${result.settlement_ist}`}
               action={
                 <div className="actions">
                   <Link className="button secondary btn-sm" to="/algo-trade?asset=gold">
@@ -752,7 +757,7 @@ export function GoldOptionsBacktest() {
 
             {result.skipped_sessions > 0 && (
               <Notice kind="info">
-                Skipped {result.skipped_sessions} session(s) with no matching historical Delta Exchange XAUT option contract candles or filtered out by schedule.
+                Skipped {result.skipped_sessions} session(s) (weekend market closure, sideways filter, or unsettled).
               </Notice>
             )}
 

@@ -236,6 +236,7 @@ export interface GoldOptionsStraddleTrade {
   gross_pnl_inr: string;
   net_pnl_inr: string;
   return_pct: string;
+  pricing_source?: "delta_api" | "bs_simulated";
   cumulative_net_pnl_usd?: string;
   cumulative_pnl_inr?: string;
   timeline?: GoldOptionsStraddleTimelineBar[];
@@ -247,6 +248,8 @@ export interface GoldOptionsStraddleResponse {
   settlement_ist: string;
   requested_sessions: number;
   traded_sessions: number;
+  real_sessions?: number;
+  simulated_sessions?: number;
   skipped_sessions: number;
   skipped_dates: Array<{ date: string; reason: string }>;
   initial_capital_usd: number;
@@ -269,6 +272,8 @@ export interface GoldOptionsStraddleResponse {
 export interface GoldOptionsStraddleDates {
   symbol: "XAUT";
   start_date: string;
+  min_date?: string;
+  options_min_date?: string;
   end_date: string;
   settlement_ist: string;
   live_contracts: number;
