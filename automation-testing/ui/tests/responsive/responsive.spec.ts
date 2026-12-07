@@ -1,7 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../pages/local-test";
 import { BasePage } from "../../pages/BasePage";
 
 const VIEWPORTS = [
+  { name: "mobile-360", width: 360, height: 800 },
   { name: "mobile-375", width: 375, height: 667 },
   { name: "mobile-390", width: 390, height: 844 },
   { name: "mobile-430", width: 430, height: 932 },

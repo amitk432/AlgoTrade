@@ -239,48 +239,6 @@ export interface TradeHistoryPayload {
   orders: HistoricalOrderRow[];
 }
 
-export interface OptionQuote {
-  product_id: number;
-  symbol: string;
-  mark_price: number;
-  best_bid: number | null;
-  best_ask: number | null;
-  mark_iv: number | null;
-  oi_contracts: number;
-  volume_usd: number;
-  delta: number | null;
-  gamma: number | null;
-  theta: number | null;
-  vega: number | null;
-}
-
-export interface OptionChainPayload {
-  inr_per_usd: number;
-  btc_spot_usd: number | null;
-  xaut_spot_usd: number | null;
-  expiries: string[];
-  selected_expiry: string | null;
-  atm_strike: number | null;
-  atm_straddle: {
-    strike: number;
-    combined_mark_usd: number;
-    combined_bid_usd: number;
-    combined_ask_usd: number;
-    combined_theta: number;
-    combined_vega: number;
-    net_delta: number;
-    call: OptionQuote;
-    put: OptionQuote;
-  } | null;
-  rows: {
-    strike: number;
-    is_atm: boolean;
-    distance_pct: number | null;
-    call?: OptionQuote;
-    put?: OptionQuote;
-  }[];
-}
-
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {
   return (await api.get<PortfolioOverview>("/portfolio/overview")).data;
 }
@@ -309,10 +267,6 @@ export async function getTradeHistory(params?: {
   contract_type?: string;
 }): Promise<TradeHistoryPayload> {
   return (await api.get<TradeHistoryPayload>("/portfolio/history", { params })).data;
-}
-
-export async function getOptionChain(expiry?: string): Promise<OptionChainPayload> {
-  return (await api.get<OptionChainPayload>("/portfolio/option-chain", { params: expiry ? { expiry } : undefined })).data;
 }
 
 export async function placeLiveOrder(payload: {
@@ -346,20 +300,6 @@ export async function closeLivePosition(payload: {
   limit_price?: string;
 }) {
   return (await api.post("/portfolio/positions/close", payload)).data;
-}
-
-export async function placeLiveStraddle(payload: {
-  call_product_id: number;
-  put_product_id: number;
-  side: "sell" | "buy";
-  size: number;
-  order_type: "market_order" | "limit_order";
-  call_limit_price?: string;
-  put_limit_price?: string;
-  reduce_only?: boolean;
-  leverage?: number;
-}) {
-  return (await api.post("/portfolio/straddle", payload)).data;
 }
 
 export async function sendActiveTradeEmail(): Promise<{ sent: boolean; positions_count: number; unrealized_pnl_usd: number }> {

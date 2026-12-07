@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Area,
   CartesianGrid,
@@ -18,7 +18,7 @@ import {
 } from "../../api/backtestApi";
 import { downloadCsv } from "../../utils/csv";
 import { Icon } from "../ui/Icon";
-import { DataState, Notice, requestError } from "../ui/Workspace";
+import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
 import { convertBacktestAmount, INR_PER_USD, useBacktestCurrency } from "./BacktestCurrency";
 import { displayDate, displayDateTime } from "./backtestDate";
 
@@ -35,13 +35,6 @@ const EXIT_REASON_LABELS: Record<string, string> = {
   trailing_stop_loss: "Trailing SL",
   scheduled_exit: "Scheduled exit",
   premium_imbalance: "3× imbalance",
-};
-
-const SOURCE_LABELS: Record<string, string> = {
-  ticks: "Delta Ticks",
-  hybrid: "Hybrid",
-  candles_1m: "1m Candles",
-  deribit_ticks: "Deribit Ticks",
 };
 
 const SL_TRIGGER_REASONS = new Set(["stop_loss", "breakeven_stop", "trailing_stop_loss"]);
@@ -96,19 +89,17 @@ export function TradeProcessModal({
   const { currency, fromUsd, fromInr } = useBacktestCurrency();
   const [viewMode, setViewMode] = useState<"both" | "table" | "charts">("both");
   const [tableFilter, setTableFilter] = useState<"all" | "milestones">("all");
+  const dialogRef = useRef<HTMLElement>(null);
+
+  useDialogA11y(true, onClose, dialogRef);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKeyDown);
     };
-  }, [onClose]);
+  }, []);
 
   const timeline = useQuery({
     queryKey: ["straddle-day-timeline", timelineContext.backtest_id ?? "", date, entryIst, timelineContext],
@@ -182,6 +173,7 @@ export function TradeProcessModal({
       }}
     >
       <section
+        ref={dialogRef}
         className="panel modal-dialog modal-xl trade-process-modal"
         role="dialog"
         aria-modal="true"
@@ -198,9 +190,6 @@ export function TradeProcessModal({
                     {displayDateTime(data.entry_ist)} → {displayDateTime(data.exit_ist)}
                   </span>
                   <span className="pill mono">{rows.length} snapshots · 3m step</span>
-                  <span className={`source-pill src-${data.data_source}`}>
-                    {SOURCE_LABELS[data.data_source] ?? data.data_source}
-                  </span>
                   <span className={`timeline-state-pill ${stateToneClass(data.exit_reason)}`}>
                     {EXIT_REASON_LABELS[data.exit_reason] ?? data.exit_reason}
                   </span>
@@ -294,7 +283,7 @@ export function TradeProcessModal({
                 <dt>Delta Commission</dt>
                 <dd>
                   {data.commission_inr != null ? fromInr(Number(data.commission_inr)) : "—"}
-                  <small>{data.commission_fee_bps ?? "1.5"} bps Delta rate</small>
+                  <small>{data.commission_fee_bps ?? "1.5"} bps Delta rate + 18% GST</small>
                 </dd>
               </div>
               <div>
@@ -407,17 +396,17 @@ export function TradeProcessModal({
                       <ReferenceLine
                         yAxisId="prem"
                         y={Number(data.combined_entry)}
-                        stroke="#16a34a"
+                        stroke="var(--gain)"
                         strokeDasharray="5 4"
-                        label={{ value: "Entry", position: "insideTopLeft", fontSize: 10, fill: "#16a34a" }}
+                        label={{ value: "Entry", position: "insideTopLeft", fontSize: 10, fill: "var(--gain)" }}
                       />
                       {data.tp_target_premium && (
                         <ReferenceLine
                           yAxisId="prem"
                           y={Number(data.tp_target_premium)}
-                          stroke="#0ea5e9"
+                          stroke="var(--info)"
                           strokeDasharray="2 4"
-                          label={{ value: "TP", position: "insideBottomLeft", fontSize: 10, fill: "#0ea5e9" }}
+                          label={{ value: "TP", position: "insideBottomLeft", fontSize: 10, fill: "var(--info)" }}
                         />
                       )}
                       <Area
@@ -425,8 +414,8 @@ export function TradeProcessModal({
                         type="monotone"
                         dataKey="combined"
                         name="Combined Premium"
-                        stroke="#2563eb"
-                        fill="#2563eb"
+                        stroke="var(--accent)"
+                        fill="var(--accent)"
                         fillOpacity={0.12}
                         strokeWidth={2}
                         dot={false}
@@ -436,7 +425,7 @@ export function TradeProcessModal({
                         type="stepAfter"
                         dataKey="slPremium"
                         name="Active SL / Trailing SL"
-                        stroke="#ea580c"
+                        stroke="var(--chart-spot)"
                         strokeWidth={2}
                         dot={false}
                       />
@@ -445,7 +434,7 @@ export function TradeProcessModal({
                         type="monotone"
                         dataKey="btcSpot"
                         name="BTC Spot"
-                        stroke="#7c3aed"
+                        stroke="var(--chart-trail)"
                         strokeWidth={1.6}
                         strokeDasharray="4 2"
                         dot={false}
@@ -481,8 +470,8 @@ export function TradeProcessModal({
                         type="monotone"
                         dataKey="pnl"
                         name={`Intraday P&L (${currency})`}
-                        stroke="#0f766e"
-                        fill="#0f766e"
+                        stroke="var(--chart-pnl)"
+                        fill="var(--chart-pnl)"
                         fillOpacity={0.14}
                         strokeWidth={2}
                         dot={false}
@@ -491,7 +480,7 @@ export function TradeProcessModal({
                         type="stepAfter"
                         dataKey="slFloor"
                         name={`SL Floor (${currency})`}
-                        stroke="#dc2626"
+                        stroke="var(--loss)"
                         strokeDasharray="4 3"
                         strokeWidth={1.8}
                         dot={false}

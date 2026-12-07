@@ -4,12 +4,10 @@ from pydantic import BaseModel, Field
 
 AiModule = Literal[
     "manual_backtest",
-    "automation",
     "algo_trade",
     "portfolio_overview",
     "portfolio_active",
     "portfolio_history",
-    "portfolio_chain",
 ]
 
 

@@ -29,3 +29,10 @@ backtest-exports/
 automation-testing/reports/
 automation-testing/ui/test-results/
 automation-testing/ui/playwright-report/
+
+# Gold research data (raw/normalized partitions, manifests, recorder output)
+gold-data/
+gold-*.log
+
+# UI audit screenshots
+docs/ui-ux/screenshots/

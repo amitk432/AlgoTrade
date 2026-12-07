@@ -1,3 +1,6 @@
+import { Link } from "react-router-dom";
+import { useState } from "react";
+import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { archiveCompleteness } from "../api/backtestApi";
@@ -12,6 +15,7 @@ export default function SystemHealthPage({
   user: UserProfile | null;
   execution: string;
 }) {
+  const [view, setView] = useState<"services" | "archive" | "workers">("services");
   const health = useQuery({
     queryKey: ["system-health"],
     queryFn: async () => (await axios.get<{ status: string }>("/health")).data,
@@ -19,7 +23,7 @@ export default function SystemHealthPage({
   });
 
   const completeness = useQuery({
-    queryKey: ["completeness"],
+    queryKey: ["archive-completeness"],
     queryFn: archiveCompleteness,
     staleTime: 300_000,
   });
@@ -30,14 +34,16 @@ export default function SystemHealthPage({
         <div>
           <h1>System Health Center</h1>
           <p className="hint">
-            Service connectivity, DuckDB historical archive coverage, Celery scheduler cadence, and exchange/AI readiness.
+            Check service availability, exchange credentials, archive coverage, and worker schedules.
           </p>
         </div>
       </div>
 
-      <section className="panel">
+      <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
+        options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
+      {view === "services" && <section className="panel">
         <SectionHeading
-          title="Core Services &amp; Connectivity"
+          title="Core Services & Connectivity"
           description="Live health probes and account integration status (credentials are never exposed)."
         />
         <dl className="kpis">
@@ -58,26 +64,81 @@ export default function SystemHealthPage({
           <div>
             <dt>Delta Exchange API</dt>
             <dd className={user?.delta_configured ? "gain" : ""}>
-              {user?.delta_configured ? "Connected" : "Not Configured"}
-              <small>{user?.delta_key_hint ?? "Configure in Settings"}</small>
+              {user?.delta_configured ? "Key saved" : "Not Configured"}
+              <small><Link to="/profile?section=delta">{user?.delta_key_hint ?? "Configure exchange"}</Link></small>
             </dd>
           </div>
           <div>
             <dt>NVIDIA NIM AI</dt>
             <dd className={user?.nvidia_nim_configured ? "gain" : ""}>
-              {user?.nvidia_nim_configured ? "Ready" : "Not Configured"}
-              <small>{user?.nvidia_nim_model ?? "nvidia/nemotron-3.5-bolt-e4b"}</small>
+              {user?.nvidia_nim_configured ? "Key saved" : "Not Configured"}
+              <small><Link to="/profile?section=ai">{user?.nvidia_nim_model ?? "Configure AI"}</Link></small>
             </dd>
           </div>
         </dl>
-      </section>
+      </section>}
 
-      <section className="panel">
+      {view === "archive" && <section className="panel">
         <SectionHeading
-          title="Celery Worker &amp; Beat Schedules"
-          description="Background task queues isolating long research sweeps from live portfolio risk monitoring."
+          title="DuckDB Historical Archives"
+          description="Read-only historical tick and 1-minute candle coverage used by Strategy Backtest and Parameter Optimization."
         />
-        <div className="scroll">
+        {completeness.isPending ? (
+          <DataState kind="loading" title="Loading DuckDB archive metadata…" />
+        ) : completeness.isError ? (
+          <DataError error={completeness.error} retry={() => void completeness.refetch()} title="Could not load archive metadata" />
+        ) : completeness.data ? (
+          <dl className="kpis">
+            <div>
+              <dt>Option Records</dt>
+              <dd>
+                {(
+                  (completeness.data.total_option_records ??
+                    (completeness.data.delta_ticks ?? 0) +
+                      (completeness.data.deribit_daily_ticks ?? 0) +
+                      (completeness.data.delta_option_1m_bars ?? 0)) / 1e6
+                ).toFixed(2)}M
+                <small>{completeness.data.start_date} → {completeness.data.end_date}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Spot Index 1m Bars</dt>
+              <dd>
+                {(
+                  (completeness.data.total_index_bars ??
+                    (completeness.data.delta_index_1m_bars ?? 0) + (completeness.data.deribit_index_1m_bars ?? 0)) / 1e6
+                ).toFixed(2)}M
+                <small>Continuous 1-minute spot history</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Covered Trading Days</dt>
+              <dd>
+                {completeness.data.total_covered_days.toLocaleString()}
+                <small>Unified daily expiry coverage</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Portfolio Protection</dt>
+              <dd className={user?.balance_protection_enabled ? "gain" : ""}>
+                <Icon name="shield" width="16" height="16" /> {user?.balance_protection_enabled ? "Armed" : "Off"}
+                <small>
+                  {user?.balance_protection_enabled
+                    ? `Max -$${user.balance_protection_max_loss_usd || "50"}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
+                    : "Enable in Settings"}
+                </small>
+              </dd>
+            </div>
+          </dl>
+        ) : null}
+      </section>}
+
+      {view === "workers" && <section className="panel">
+        <SectionHeading
+          title="Configured worker schedules"
+          description="Configured intervals are shown below. Worker heartbeat telemetry is unavailable here."
+        />
+        <div className="scroll" tabIndex={0} role="region" aria-label="Worker schedule table">
           <table>
             <thead>
               <tr>
@@ -89,10 +150,22 @@ export default function SystemHealthPage({
             </thead>
             <tbody>
               <tr>
-                <td><code>check-balance-protection-10s</code></td>
-                <td><code>app.workers.portfolio_tasks.check_balance_protection</code></td>
-                <td>Every 10 seconds</td>
-                <td>Evaluates Portfolio Protection hard loss &amp; Trailing Stop-Loss floors + active Algo cycles</td>
+                <td><code>protection</code> service</td>
+                <td><code>app.workers.protection_loop</code></td>
+                <td>Every 250 ms</td>
+                <td>Portfolio hard loss (net exit P&amp;L from the live order book), breakeven &amp; trailing floors</td>
+              </tr>
+              <tr>
+                <td><code>run-active-algos-1s</code></td>
+                <td><code>app.workers.portfolio_tasks.run_active_algos</code></td>
+                <td>Every second</td>
+                <td>Algo entries in their window and SL / TP / trailing / scheduled exits for open cycles</td>
+              </tr>
+              <tr>
+                <td><code>send-scheduled-digests-1m</code></td>
+                <td><code>app.workers.portfolio_tasks.send_scheduled_digests</code></td>
+                <td>Every 60 seconds</td>
+                <td>AI account digest emails when each user's interval has elapsed</td>
               </tr>
               <tr>
                 <td><code>track-active-portfolio-1m</code></td>
@@ -109,54 +182,7 @@ export default function SystemHealthPage({
             </tbody>
           </table>
         </div>
-      </section>
-
-      <section className="panel">
-        <SectionHeading
-          title="DuckDB Historical Archives"
-          description="Read-only historical tick and 1-minute candle coverage used by Strategy Backtest and Parameter Optimization."
-        />
-        {completeness.isPending ? (
-          <DataState kind="loading" title="Loading DuckDB archive metadata…" />
-        ) : completeness.isError ? (
-          <DataError error={completeness.error} retry={() => void completeness.refetch()} title="Could not load archive metadata" />
-        ) : completeness.data ? (
-          <dl className="kpis">
-            <div>
-              <dt>Delta Option Ticks</dt>
-              <dd>
-                {(completeness.data.delta_ticks / 1e6).toFixed(2)}M
-                <small>{completeness.data.start_date} → {completeness.data.end_date}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Deribit Option Ticks</dt>
-              <dd>
-                {((completeness.data.deribit_daily_ticks ?? 0) / 1e6).toFixed(2)}M
-                <small>{completeness.data.days_deribit_ticks ?? 0} daily sessions (13:30 IST exp)</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Covered Trading Days</dt>
-              <dd>
-                {completeness.data.total_covered_days.toLocaleString()}
-                <small>{completeness.data.days_full_ticks} full ticks · {completeness.data.days_hybrid + completeness.data.days_candles_1m} candle/hybrid</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Portfolio Protection</dt>
-              <dd className={user?.balance_protection_enabled ? "gain" : ""}>
-                <Icon name="shield" width="16" height="16" /> {user?.balance_protection_enabled ? "Armed" : "Off"}
-                <small>
-                  {user?.balance_protection_enabled
-                    ? `Max -$${user.balance_protection_max_loss_usd || "50"}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
-                    : "Enable in Settings"}
-                </small>
-              </dd>
-            </div>
-          </dl>
-        ) : null}
-      </section>
+      </section>}
     </div>
   );
 }

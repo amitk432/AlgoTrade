@@ -6,9 +6,9 @@
 | REQ-PROF-01 | Profile | Defaults, Encrypted Keys, Masking, Protection | `PROFILE-API-001..004`, `PROFILE-UI-001..002` | P0 |
 | REQ-DASH-01 | Dashboard | Snapshot, Sideways Readiness, AI Coach | `DASHBOARD-API-001..002`, `DASHBOARD-UI-001` | P1 |
 | REQ-BT-01 | Strategy Backtest | Hybrid Replay, Causal Candles, 4,032 Matrix | `BT-API-001..005`, `BT-MATRIX-*`, `BT-FIN-001` | P0 |
-| REQ-AUTO-01 | Optimization | Multi-Range Sweep, Preview, Ranking, Heatmap | `AUTO-API-001..004`, `AUTO-UI-001` | P1 |
+| REQ-AUTO-01 | Optimization | Multi-Range Sweep, Preview, Ranking | `AUTO-API-001..004`, `AUTO-UI-001` | P1 |
 | REQ-OB-01 | Option Buying | $2–$10 after 14:30 IST, 20x+, BTC Move Reason | `OB-API-001..003`, `OB-UI-001` | P1 |
-| REQ-QUANT-01 | Quant Lab | Monte Carlo, Walk-Forward, Heatmaps | `QUANT-API-001..003`, `QUANT-UI-001` | P2 |
+| REQ-GOLD-01 | Gold Backtesting & Paper | XAUTUSD Candle Backtest, Draft Creation, Combined Algo & Paper UI | `GOLD-BT-*`, `ALGO-E2E` | P1 |
 | REQ-ALGO-01 | Algo Trading | Lifecycle, `% Entry`/`Points`/`USD` SL/TP, Emergency Stop | `ALGO-API-001..006`, `ALGO-E2E-001`, `ALGO-UI-001` | P0 |
 | REQ-PORT-01 | Portfolio | Overview, Realizable UPNL, Orders, Option Chain, Risk | `PORTFOLIO-API-001..006`, `PORTFOLIO-UI-001..002` | P0 |
 | REQ-PROT-01 | Protection | Hard Loss, Trailing Floor, Breakeven, Concurrency | `PROTECTION-FIN-001..008` | P0 |

@@ -1,3 +1,5 @@
+import { ThemeSwitch } from "../components/ui/ThemeSwitch";
+import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAuthProviders, getGoogleAuthorizeUrl } from "../api/authApi";
@@ -17,7 +19,7 @@ import { PremiumField } from "../components/forms/PremiumField";
 import { profileThresholds } from "../components/forms/premiumThresholds";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
-import { DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 const TIMEZONES = [
   { value: "Asia/Kolkata", label: "Asia/Kolkata (IST, UTC+5:30)" },
@@ -32,13 +34,22 @@ const CURRENCY_OPTS = [
   { value: "INR", label: "INR (₹)" },
 ];
 
-type ProfileTab = "account" | "delta" | "protection" | "ai" | "smtp" | "security";
+const settingsSections = [
+  ["account", "Trading defaults", "user"],
+  ["appearance", "Appearance", "screen"],
+  ["delta", "Delta Exchange API", "key"],
+  ["protection", "Balance Protection", "shield"],
+  ["ai", "AI configuration", "sparkles"],
+  ["smtp", "Email delivery", "bell"],
+  ["security", "Security & Operator", "lock"],
+] as const;
 
 export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
   const qc = useQueryClient();
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
   const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
-  const [activeTab, setActiveTab] = useState<ProfileTab>("account");
+  const [params] = useSearchParams();
+  const activeTab = settingsSections.find(([key]) => key === params.get("section"))?.[0] ?? "account";
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -243,6 +254,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   if (profile.isPending) {
     return <DataState kind="loading" title="Loading profile & API vault…" />;
   }
+  if (profile.isError) return <DataError error={profile.error} title="Could not load workspace settings" retry={() => void profile.refetch()} />;
   const p = profile.data;
   const isVirtualOperator = p?.id === 0;
 
@@ -250,14 +262,14 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     <div className="stack">
       <div className="mode-bar">
         <div>
-          <h1>Profile &amp; Exchange Credentials</h1>
+          <h1>Workspace settings</h1>
           <p className="hint">
             Manage personal trading defaults, encrypted Delta Exchange India API credentials, Google linking, and optional operator access.
           </p>
         </div>
         <div className="summary-meta">
           <span className={p?.delta_configured ? "pill pill-gain" : "pill"}>
-            {p?.delta_configured ? `Delta Connected · ${p.delta_key_hint}` : "Delta Key Missing"}
+            {p?.delta_configured ? `Delta key saved · ${p.delta_key_hint}` : "Delta Key Missing"}
           </span>
           <span className={p?.operator_valid ? "pill pill-gain" : "pill"}>
             {p?.operator_valid ? "Operator Active" : "Standard User"}
@@ -267,34 +279,35 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
 
-      <nav className="mode-tabs" aria-label="Profile settings sections">
-        <button type="button" className={activeTab === "account" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("account")}>
-          <Icon name="user" width="14" height="14" /> Account &amp; Defaults
-        </button>
-        <button type="button" className={activeTab === "delta" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("delta")}>
-          <Icon name="key" width="14" height="14" /> Delta Exchange API
-        </button>
-        <button type="button" className={activeTab === "protection" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("protection")}>
-          <Icon name="shield" width="14" height="14" /> Balance Protection
-        </button>
-        <button type="button" className={activeTab === "ai" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("ai")}>
-          <Icon name="sparkles" width="14" height="14" /> AI API Configs
-        </button>
-        <button type="button" className={activeTab === "smtp" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("smtp")}>
-          <Icon name="bell" width="14" height="14" /> SMTP Configs
-        </button>
-        <button type="button" className={activeTab === "security" ? "tab-pill is-active" : "tab-pill"} onClick={() => setActiveTab("security")}>
-          <Icon name="lock" width="14" height="14" /> Security &amp; Operator
-        </button>
+      <div className="settings-layout">
+      <nav className="settings-nav" aria-label="Profile settings sections">
+        {settingsSections.map(([key, label, icon]) => (
+          <Link key={key} to={key === "account" ? "/profile" : `/profile?section=${key}`}
+            aria-current={activeTab === key ? "page" : undefined}
+            className={activeTab === key ? "tab-pill is-active" : "tab-pill"}>
+            <Icon name={icon} width="14" height="14" /> {label}
+          </Link>
+        ))}
       </nav>
 
       <div className="stack">
+        {activeTab === "appearance" && <section className="panel">
+          <h2>Appearance</h2>
+          <div className="appearance-settings"><div><h3>Color theme</h3><ThemeSwitch /></div>
+      <label className="density-setting">Table density
+        <select defaultValue={document.documentElement.dataset.density || "compact"} onChange={event => {
+          document.documentElement.dataset.density = event.target.value;
+          try { localStorage.setItem("delta-density", event.target.value); } catch { /* Applies for this session. */ }
+        }}><option value="compact">Compact</option><option value="comfortable">Comfortable</option></select>
+      </label>
+          </div></section>}
         {activeTab === "account" && (
         <section className="panel">
           <SectionHeading
-            title="Account &amp; Trading Defaults"
+            title="Account & Trading Defaults"
             description={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Pre-fills backtesting currency, position size, and contact info."}
           />
+
           <form
             className="form"
             onSubmit={(e: FormEvent) => {
@@ -408,7 +421,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         <section className="panel">
           <SectionHeading
             title="Portfolio Balance Protection"
-            description="Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 10s in background & on live refresh)."
+            description="Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 250 ms by the protection service, using the realizable exit price from the live order book plus fees; works with the browser closed)."
           />
           {!p?.delta_configured && !isVirtualOperator && (
             <Notice kind="info">
@@ -636,8 +649,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         {activeTab === "ai" && (
         <section className="panel">
           <SectionHeading
-            title="NVIDIA NIM AI Key &amp; Model"
-            description="Powers the AI Advisor across Manual Backtest, Automation, and Portfolio &amp; Trading (build.nvidia.com/models)."
+            title="NVIDIA NIM AI Key & Model"
+            description="Powers the AI Advisor across Manual Backtest, Automation, and Portfolio & Trading (build.nvidia.com/models)."
           />
           <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
         </section>
@@ -646,7 +659,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         {activeTab === "smtp" && (
         <section className="panel">
           <SectionHeading
-            title="Email Notifications &amp; SMTP Configuration"
+            title="Email Notifications & SMTP Configuration"
             description="Send rich HTML trade alerts for every live/algo execution, breakeven lock, trailing SL, stop loss, and emergency stop."
           />
           <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
@@ -698,7 +711,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         {!isVirtualOperator && (
           <section className="panel">
             <SectionHeading
-              title="Sign-In Methods &amp; Password"
+              title="Sign-In Methods & Password"
               description="Manage your email password and Google OAuth account connection."
             />
             <div className="stack">
@@ -752,6 +765,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         )}
         </>
         )}
+      </div>
       </div>
     </div>
   );

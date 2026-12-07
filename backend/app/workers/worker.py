@@ -29,19 +29,16 @@ worker.conf.result_expires = 86400
 worker.conf.worker_prefetch_multiplier = 1
 worker.conf.task_acks_late = True
 # Protection/algo ticks get their own queue + worker so long backtest sweeps can't starve stop losses.
-worker.conf.task_routes = {"app.workers.portfolio_tasks.*": {"queue": "realtime"}}
+# Only the 1s algo tick is latency-critical; snapshots/digests (HTTP, LLM, SMTP) go to the default queue so they
+# can never occupy the realtime slots and make algo SL/TP ticks expire.
+worker.conf.task_routes = {"app.workers.portfolio_tasks.run_active_algos": {"queue": "realtime"}}
 worker.conf.beat_schedule = {
     "track-active-portfolio-1m": {
         "task": "app.workers.portfolio_tasks.track_active_portfolios",
         "schedule": 60.0,
         "options": {"expires": 50.0},
     },
-    # Separate tasks: a slow algo pass or digest send can't hold up balance protection.
-    "check-balance-protection-1s": {
-        "task": "app.workers.portfolio_tasks.check_balance_protection",
-        "schedule": 1.0,
-        "options": {"expires": 0.9},
-    },
+    # Balance protection is not here: it runs every 250ms in its own process (app/workers/protection_loop.py).
     "run-active-algos-1s": {
         "task": "app.workers.portfolio_tasks.run_active_algos",
         "schedule": 1.0,

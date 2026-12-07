@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { downloadCsv } from "../../utils/csv";
 import { displayDate, displayMonthYear } from "./backtestDate";
 import {
   Area,
@@ -21,6 +23,8 @@ export function RunAnalytics({
   inputs?: FormData;
 }) {
   const { currency, fromInr, fromUsd, compactInr } = useBacktestCurrency();
+  const [windowSize, setWindowSize] = useState(0);
+  const [showTable, setShowTable] = useState(false);
   const trades = result.trades ?? [];
   if (!trades.length) return null;
 
@@ -63,6 +67,7 @@ export function RunAnalytics({
   }
 
   const data = Array.from(dailyTotals.values());
+  const visible = windowSize ? data.slice(-windowSize) : data;
   const months = Array.from(monthlyTotals.values());
   const premiumTotals = trades.reduce(
     (total, trade) => ({
@@ -107,13 +112,13 @@ export function RunAnalytics({
     ],
     [
       "Profit factor",
-      grossLoss ? (grossProfit / grossLoss).toFixed(2) : "—",
-      grossLoss ? "Gross profit ÷ gross loss" : "No losing trades",
+      grossLoss ? (grossProfit / grossLoss).toFixed(2) : "N/A",
+      grossLoss ? "Gross profit ÷ gross loss" : "Undefined (0 losing trades)",
     ],
     [
       "Sharpe ratio (ann.)",
-      result.sharpe_ratio != null ? result.sharpe_ratio.toFixed(2) : "—",
-      "Daily return over capital",
+      result.sharpe_ratio != null ? result.sharpe_ratio.toFixed(2) : "N/A",
+      trades.length < 10 ? `Low sample (${trades.length} trades)` : "Daily return over capital",
     ],
     [
       "Win / loss streaks",
@@ -163,8 +168,20 @@ export function RunAnalytics({
       <div className="replay-analysis">
         <figure>
           <figcaption>Cumulative {hasCosts ? "net & gross" : "gross"} P&amp;L ({currency})</figcaption>
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={data} accessibilityLayer>
+          <div className="actions"><label>Trading sessions <select value={windowSize} onChange={e => setWindowSize(Number(e.target.value))}>
+            <option value={0}>Full run</option><option value={30}>Last 30</option><option value={90}>Last 90</option>
+          </select></label>
+          <button type="button" className="secondary" aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? "Show chart" : "Show table"}</button>
+          <button type="button" className="secondary" onClick={() => downloadCsv(visible.map(row => ({
+            session_date_ist: row.date, daily_pnl_inr: row.daily, cumulative_gross_inr: row.cumulative,
+            ...(hasCosts ? { cumulative_net_inr: row.cumulativeNet } : {}),
+          })), "btc-replay-pnl-inr.csv")}>Export INR CSV</button></div>
+          {showTable ? <div className="scroll pnl-data"><table><caption>Session P&amp;L ({currency})</caption>
+            <thead><tr><th>Session (IST)</th><th>Daily {hasCosts ? "net" : "gross"}</th><th>Cumulative gross</th>{hasCosts && <th>Cumulative net</th>}</tr></thead>
+            <tbody>{visible.map(row => <tr key={row.date}><th scope="row">{row.date}</th><td className="num">{fromInr(row.daily,true)}</td>
+              <td className="num">{fromInr(row.cumulative,true)}</td>{hasCosts && <td className="num">{fromInr(row.cumulativeNet,true)}</td>}</tr>)}</tbody>
+          </table></div> : <ResponsiveContainer width="100%" height={240}>
+            <AreaChart data={visible} accessibilityLayer>
               <CartesianGrid stroke="var(--border)" vertical={false} />
               <XAxis dataKey="date" minTickGap={32} tick={{ fill: "var(--muted)", fontSize: 11 }} />
               <YAxis tickFormatter={compactInr} width={68} tick={{ fill: "var(--muted)", fontSize: 11 }} />
@@ -176,11 +193,11 @@ export function RunAnalytics({
               <Area name="Gross P&L" type="linear" dataKey="cumulative" stroke="var(--accent)"
                 fill="var(--accent)" fillOpacity={hasCosts ? 0.04 : 0.12} dot={data.length < 20} isAnimationActive={false} />
               {hasCosts && (
-                <Area name="Net P&L" type="linear" dataKey="cumulativeNet" stroke="var(--gain)"
+                <Area name="Net P&L" type="linear" dataKey="cumulativeNet" strokeDasharray="6 2" stroke="var(--gain)"
                   fill="var(--gain)" fillOpacity={0.14} dot={data.length < 20} isAnimationActive={false} />
               )}
             </AreaChart>
-          </ResponsiveContainer>
+          </ResponsiveContainer>}
         </figure>
         <section aria-labelledby="replay-outcomes-heading">
           <h3 id="replay-outcomes-heading">Trade outcomes</h3>

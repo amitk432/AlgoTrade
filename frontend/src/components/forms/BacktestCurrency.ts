@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
 
 export type Currency = "INR" | "USD";
-export const INR_PER_USD = 85;
+import { INR_PER_USD } from "../../utils/finance";
+export { INR_PER_USD };
 export const BacktestDisplayCurrency = createContext<Currency>("USD");
 
 export function convertBacktestAmount(amount: number, from: Currency, to: Currency) {

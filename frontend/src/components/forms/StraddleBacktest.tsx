@@ -1,3 +1,4 @@
+import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
 import {
@@ -8,12 +9,12 @@ import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, profileThresholds, readThreshold } from "./premiumThresholds";
 import { ReplayCalendar } from "./Calendar";
 import { scheduledExitTotals } from "./scheduledExitTotals";
-import { DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
+import { DataError, DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
 import { Icon } from "../ui/Icon";
 import { CustomSelect } from "../ui/CustomSelect";
 import { CustomTimePicker } from "../ui/TimePicker";
 import type { UserProfile } from "../../api/authApi";
-import type { AutomationSeed, ReplaySeed } from "../../navigation";
+import type { ReplaySeed } from "../../navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, type FormEvent, useEffect, useRef, useState } from "react";
 import {
@@ -92,12 +93,6 @@ const exitReasons: Record<string, string> = {
   premium_imbalance: "3× imbalance",
 };
 const SL_EXIT_REASONS = new Set(["stop_loss", "breakeven_stop", "trailing_stop_loss"]);
-const sourceLabels: Record<string, string> = {
-  ticks: "Delta Ticks",
-  hybrid: "Hybrid",
-  candles_1m: "1m Candles",
-  deribit_ticks: "Deribit Ticks",
-};
 
 function shortIstClock(stamp: string) {
   return stamp.slice(11).split(/[Z+-]/)[0].split(".")[0].slice(0, 5);
@@ -135,7 +130,6 @@ function unifiedTradeRows(trades: StraddleTradeRow[], lotSize: number, feeBps: n
     const commissionInr = estimateDeltaCommissionInr(trade, lotSize, feeBps);
     return {
       ...trade,
-      data_source: trade.data_source ?? "ticks",
       entry_combined: entryCombined,
       exit_combined: exitCombined,
       effective_pnl_inr: effectivePnl,
@@ -187,9 +181,9 @@ function DailyTrades({
   const [limit, setLimit] = useState(TRADE_BATCH_SIZE);
   const [sort, setSort] = useState({ column: 0, ascending: true });
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [filters, setFilters] = useState({ reason: "", outcome: "", source: "" });
+  const [filters, setFilters] = useState({ reason: "", outcome: "" });
   const [modalTrade, setModalTrade] = useState<UnifiedTradeRow | null>(null);
-  const { reason, outcome, source } = filters;
+  const { reason, outcome } = filters;
   const filterCount = Object.values(filters).filter(Boolean).length;
   const more = useRef<HTMLButtonElement>(null);
   const getSortValue = tradeColumns[sort.column][1];
@@ -201,7 +195,6 @@ function DailyTrades({
   const rows = allUnified
     .filter((row) =>
       (!reason || row.exit_reason === reason) &&
-      (!source || row.data_source === source) &&
       (!outcome || String(Math.sign(row.effective_pnl_inr)) === outcome)
     )
     .sort((left, right) => {
@@ -272,7 +265,6 @@ function DailyTrades({
                     sl_upper_spot: row.sl_upper_spot ?? "",
                     holding_minutes: row.holding_minutes ?? "",
                     exit_reason: row.exit_reason ?? "",
-                    data_source: row.data_source,
                     ce_entry_usd: row.ce.entry_price,
                     pe_entry_usd: row.pe.entry_price,
                     combined_entry_usd: row.entry_combined.toFixed(2),
@@ -307,21 +299,6 @@ function DailyTrades({
           />
         </label>
         <label>
-          Data source
-          <CustomSelect
-            ariaLabel="Filter by data source"
-            value={source}
-            onChange={(val) => updateFilter("source", val)}
-            options={[
-              { value: "", label: "All data sources" },
-              { value: "ticks", label: "Delta Ticks" },
-              { value: "hybrid", label: "Hybrid (Ticks + 1m)" },
-              { value: "candles_1m", label: "1m Candles" },
-              { value: "deribit_ticks", label: "Deribit 2020–23 Ticks" },
-            ]}
-          />
-        </label>
-        <label>
           Outcome
           <CustomSelect
             ariaLabel="Filter by outcome"
@@ -340,7 +317,7 @@ function DailyTrades({
             type="button"
             className="ghost"
             onClick={() => {
-              setFilters({ reason: "", outcome: "", source: "" });
+              setFilters({ reason: "", outcome: "" });
               setLimit(TRADE_BATCH_SIZE);
             }}
           >
@@ -396,11 +373,6 @@ function DailyTrades({
                   </td>
                   <td className="num">
                     <strong>{row.strike == null ? "—" : fromUsd(Number(row.strike))}</strong>
-                    <small className="sub">
-                      <span className={`source-pill src-${row.data_source}`}>
-                        {sourceLabels[row.data_source] ?? row.data_source}
-                      </span>
-                    </small>
                   </td>
                   <td className="num">{row.spot_at_entry == null ? "—" : fromUsd(Number(row.spot_at_entry))}</td>
                   <td className="num">
@@ -515,14 +487,12 @@ export default function StraddleBacktest({
   user,
   completeness,
   seed,
-  onAutomate,
   onAiContextChange,
 }: {
   operator?: boolean;
   user?: UserProfile | null;
   completeness?: CompletenessReport;
   seed?: ReplaySeed | null;
-  onAutomate?: (seed: AutomationSeed) => void;
   onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
   const queryClient = useQueryClient();
@@ -530,6 +500,7 @@ export default function StraddleBacktest({
   const prefMult = prefCur === "INR" ? Number(INR_PER_USD) : 1;
   const [currency, setCurrency] = useState<Currency>(prefCur);
   const form = useRef<HTMLFormElement>(null);
+  const [view, setView] = useState<"configure" | "results" | "saved">("configure");
   const previousSeed = useRef<ReplaySeed | null>(null);
   const [cachedRun, setCachedRun] = useState<{ backtest_id: string; cached: boolean; result: StraddleSummary } | null>(null);
   const [savedError, setSavedError] = useState("");
@@ -681,6 +652,7 @@ export default function StraddleBacktest({
       );
     },
     onSuccess: (resp) => {
+      setView("results");
       setSavedError("");
       const code = resp.backtest_id || resp.job_id;
       setActiveBacktestId(code);
@@ -748,7 +720,6 @@ export default function StraddleBacktest({
             max_drawdown_inr: result.max_drawdown_inr,
             net_drawdown_inr: result.net_drawdown_inr,
             win_rate_pct: trades.length ? Number(((100 * wins) / trades.length).toFixed(2)) : null,
-            data_sources: result.data_sources,
             entry_price_totals: result.entry_price_totals,
             sample_trades: trades.slice(-8).map((t) => ({
               date: t.date,
@@ -797,6 +768,7 @@ export default function StraddleBacktest({
     try {
       setSavedError("");
       const saved = await getSavedBacktest<StraddleSummary>(backtestId);
+      setView("results");
       setCachedRun({ backtest_id: saved.backtest_id, cached: true, result: saved.result });
       setActiveBacktestId(saved.backtest_id);
       const p = saved.params;
@@ -852,24 +824,6 @@ export default function StraddleBacktest({
     }
   }
 
-  function handleAutomate() {
-    if (!onAutomate || !form.current?.reportValidity()) return;
-    const data = new FormData(form.current);
-    onAutomate({
-      start_date: String(data.get("start_date") || dates.data?.start_date || "2024-01-01"),
-      end_date: String(data.get("end_date") || dates.data?.end_date || "2026-11-28"),
-      entry_time: entryTime || "21:30",
-      exit_time: exitTime,
-      stop_loss: stopLoss,
-      take_profit: takeProfit,
-      lot_size: Number(lotSize) || 100,
-      initial_capital_usd: currency === "INR" ? String(Number((Number(capitalVal) / INR_PER_USD).toFixed(4))) : capitalVal,
-      fee_bps: feeBps || "0",
-      slippage_points: slippagePts || "0",
-      weekdays: selectedDays.length ? selectedDays : [0, 1, 2, 3, 4, 5, 6],
-    });
-  }
-
   function exportSummary() {
     if (!result) return;
     const { trades, entry_price_totals, ...fields } = result;
@@ -905,46 +859,169 @@ export default function StraddleBacktest({
 
   return (
     <div className="stack">
-      <form ref={form} className="panel" onSubmit={onSubmit} aria-label="Straddle replay settings">
-        <SectionHeading
-          title={
-            <>
-              Replay settings{" "}
-              <InfoTip text="Replays microsecond Delta trade ticks bridged seamlessly with 1-minute option and index bars." />
-            </>
-          }
-          action={
-            <div className="header-controls">
-              <div className="inline-label">
-                <span>Costs</span>
-                <CustomSelect
-                  compact
-                  align="right"
-                  ariaLabel="Fee and slippage preset"
-                  value={costPreset}
-                  options={COST_PRESETS}
-                  onChange={applyCostPreset}
-                />
+      <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
+        options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
+      <form hidden={view !== "configure"} ref={form} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
+        <div className="stack">
+          <section className="panel replay-group">
+            <h2>Entry schedule</h2>
+            <fieldset className="replay-hours">
+              <legend>Hours (IST)</legend>
+              <div className="fields">
+                <label>
+                  Entry
+                  <CustomTimePicker name="entry_time" ariaLabel="Entry time IST" value={entryTime} onChange={setEntryTime} required />
+                </label>
+                <label>
+                  Exit
+                  <CustomTimePicker name="exit_time" ariaLabel="Exit time IST" value={exitTime} onChange={setExitTime} allowClear placeholder="17:30 expiry" contextBadge={exitBadge} />
+                </label>
               </div>
-              <div className="inline-label replay-currency">
-                <span>Currency</span>
-                <CustomSelect
-                  compact
-                  align="right"
-                  ariaLabel="Display currency"
-                  value={currency}
-                  options={[
-                    { value: "USD", label: "USD ($)" },
-                    { value: "INR", label: "INR (₹)" },
-                  ]}
-                  onChange={(v) => changeCurrency(v as Currency)}
-                />
+            </fieldset>
+            <fieldset>
+              <legend>Entry days (IST)</legend>
+              <div className="chips">
+                {weekdays.map((day, index) => (
+                  <label key={day}>
+                    <input
+                      type="checkbox"
+                      name="weekdays"
+                      value={index}
+                      checked={selectedDays.includes(index)}
+                      onChange={(e) =>
+                        setSelectedDays((cur) =>
+                          e.target.checked ? [...cur, index].sort() : cur.filter((v) => v !== index),
+                        )
+                      }
+                    />
+                    {day}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </section>
+          <section className="panel replay-group">
+            <h2>Capital &amp; risk limits</h2>
+            <fieldset className="replay-size">
+              <legend>Position size</legend>
+              <div className="replay-pair">
+                <label>
+                  Capital ({currency})
+                  <input name="initial_capital_usd" type="number" value={capitalVal} onChange={(e) => setCapitalVal(e.target.value)} min={currency === "INR" ? "0.85" : "0.01"} step="0.0001" required />
+                </label>
+                <label>
+                  Lots per leg
+                  <input name="lot_size" type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" step="1" required />
+                </label>
+              </div>
+            </fieldset>
+            <fieldset className="replay-thresholds">
+              <legend>Risk limits</legend>
+              <div className="premium-fields">
+                <PremiumField label="Stop loss" name="stop_loss" threshold={stopLoss} onChange={setStopLoss}
+                  detail={thresholdAmount(stopLoss, false)} />
+                <PremiumField label="Take profit" name="take_profit" threshold={takeProfit} onChange={setTakeProfit} takeProfit
+                  detail={thresholdAmount(takeProfit, true)} />
+              </div>
+            </fieldset>
+          </section>
+          <section className="panel">
+            <h2>Breakeven &amp; trailing stops</h2>
+            <div className="fields" style={{ marginTop: "var(--s2)" }}>
+              <div className="fields fields-2">
+                <div style={{ display: "grid", gap: "var(--s2)" }}>
+                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={breakevenEnabled}
+                      onChange={(e) => setBreakevenEnabled(e.target.checked)}
+                      style={{ width: "16px", height: "16px", margin: 0 }}
+                    />
+                    <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
+                  </label>
+                  {breakevenEnabled && (
+                    <div className="replay-pair">
+                      <label>
+                        Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
+                        <div className="input-unit-row">
+                          <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Breakeven activation unit"
+                            value={breakevenUnit}
+                            onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of TP" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        Profit Buffer (+Fees) (USD)
+                        <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: "grid", gap: "var(--s2)" }}>
+                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={trailingEnabled}
+                      onChange={(e) => setTrailingEnabled(e.target.checked)}
+                      style={{ width: "16px", height: "16px", margin: 0 }}
+                    />
+                    <span><strong>Enable Trailing Stop Loss</strong></span>
+                  </label>
+                  {trailingEnabled && (
+                    <div className="replay-pair">
+                      <label>
+                        Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
+                        <div className="input-unit-row">
+                          <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Trailing activation unit"
+                            value={trailingActivationUnit}
+                            onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of TP" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
+                        <div className="input-unit-row">
+                          <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Trailing offset unit"
+                            value={trailingOffsetUnit}
+                            onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of Peak" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-          }
-        />
 
-        <div className="replay-filters">
+          </section>
+        </div>
+        <aside className="panel replay-group gold-run-card">
+          <h2>Run configuration</h2>
           <fieldset className="replay-period">
             <legend>Period (IST)</legend>
             <ReplayCalendar
@@ -960,186 +1037,52 @@ export default function StraddleBacktest({
             {dates.isPending && <p className="hint" role="status">Checking combined archive dates…</p>}
             {dates.isError && <p className="hint">Authenticate or verify API to load saved dates.</p>}
           </fieldset>
-
-          <fieldset className="replay-hours">
-            <legend>Hours (IST)</legend>
-            <div className="fields">
-              <label>
-                Entry
-                <CustomTimePicker name="entry_time" ariaLabel="Entry time IST" value={entryTime} onChange={setEntryTime} required />
-              </label>
-              <label>
-                Exit
-                <CustomTimePicker name="exit_time" ariaLabel="Exit time IST" value={exitTime} onChange={setExitTime} allowClear placeholder="17:30 expiry" contextBadge={exitBadge} />
-              </label>
+          <div className="header-controls">
+            <div className="inline-label">
+              <span>Costs</span>
+              <CustomSelect
+                compact
+                align="right"
+                ariaLabel="Fee and slippage preset"
+                value={costPreset}
+                options={COST_PRESETS}
+                onChange={applyCostPreset}
+              />
             </div>
-          </fieldset>
-
-          <fieldset className="replay-thresholds">
-            <legend>Risk limits</legend>
-            <div className="premium-fields">
-              <PremiumField label="Stop loss" name="stop_loss" threshold={stopLoss} onChange={setStopLoss}
-                detail={thresholdAmount(stopLoss, false)} />
-              <PremiumField label="Take profit" name="take_profit" threshold={takeProfit} onChange={setTakeProfit} takeProfit
-                detail={thresholdAmount(takeProfit, true)} />
-            </div>
-          </fieldset>
-
-          <fieldset className="replay-size">
-            <legend>Position size</legend>
-            <div className="replay-pair">
-              <label>
-                Capital ({currency})
-                <input name="initial_capital_usd" type="number" value={capitalVal} onChange={(e) => setCapitalVal(e.target.value)} min={currency === "INR" ? "0.85" : "0.01"} step="0.0001" required />
-              </label>
-              <label>
-                Lots per leg
-                <input name="lot_size" type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" step="1" required />
-              </label>
-            </div>
-          </fieldset>
-        </div>
-
-        <input type="hidden" name="fee_bps" value={feeBps} />
-        <input type="hidden" name="slippage_points" value={slippagePts} />
-        {costPreset === "custom" && (
-          <div className="inline-form">
-            <label>
-              Trading fee (bps per leg notional)
-              <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
-            </label>
-            <label>
-              Slippage (BTCUSD pts per straddle)
-              <input type="number" min="0" max="10000" step="0.5" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
-            </label>
-          </div>
-        )}
-
-        <div className="fields" style={{ marginTop: "var(--s2)" }}>
-          <div className="fields fields-2">
-            <div style={{ display: "grid", gap: "var(--s2)" }}>
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={breakevenEnabled}
-                  onChange={(e) => setBreakevenEnabled(e.target.checked)}
-                  style={{ width: "16px", height: "16px", margin: 0 }}
-                />
-                <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
-              </label>
-              {breakevenEnabled && (
-                <div className="replay-pair">
-                  <label>
-                    Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
-                    <div className="input-unit-row">
-                      <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
-                      <CustomSelect
-                        compact
-                        align="right"
-                        ariaLabel="Breakeven activation unit"
-                        value={breakevenUnit}
-                        onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
-                        options={[
-                          { value: "usd", label: "USD ($)" },
-                          { value: "percent", label: "% of TP" },
-                        ]}
-                      />
-                    </div>
-                  </label>
-                  <label>
-                    Profit Buffer (+Fees) (USD)
-                    <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
-                  </label>
-                </div>
-              )}
-            </div>
-
-            <div style={{ display: "grid", gap: "var(--s2)" }}>
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={trailingEnabled}
-                  onChange={(e) => setTrailingEnabled(e.target.checked)}
-                  style={{ width: "16px", height: "16px", margin: 0 }}
-                />
-                <span><strong>Enable Trailing Stop Loss</strong></span>
-              </label>
-              {trailingEnabled && (
-                <div className="replay-pair">
-                  <label>
-                    Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
-                    <div className="input-unit-row">
-                      <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
-                      <CustomSelect
-                        compact
-                        align="right"
-                        ariaLabel="Trailing activation unit"
-                        value={trailingActivationUnit}
-                        onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
-                        options={[
-                          { value: "usd", label: "USD ($)" },
-                          { value: "percent", label: "% of TP" },
-                        ]}
-                      />
-                    </div>
-                  </label>
-                  <label>
-                    Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                    <div className="input-unit-row">
-                      <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
-                      <CustomSelect
-                        compact
-                        align="right"
-                        ariaLabel="Trailing offset unit"
-                        value={trailingOffsetUnit}
-                        onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
-                        options={[
-                          { value: "usd", label: "USD ($)" },
-                          { value: "percent", label: "% of Peak" },
-                        ]}
-                      />
-                    </div>
-                  </label>
-                </div>
-              )}
+            <div className="inline-label replay-currency">
+              <span>Currency</span>
+              <CustomSelect
+                compact
+                align="right"
+                ariaLabel="Display currency"
+                value={currency}
+                options={[
+                  { value: "USD", label: "USD ($)" },
+                  { value: "INR", label: "INR (₹)" },
+                ]}
+                onChange={(v) => changeCurrency(v as Currency)}
+              />
             </div>
           </div>
-        </div>
-
-        <div className="replay-actions">
-          <fieldset>
-            <legend>Entry days (IST)</legend>
-            <div className="chips">
-              {weekdays.map((day, index) => (
-                <label key={day}>
-                  <input
-                    type="checkbox"
-                    name="weekdays"
-                    value={index}
-                    checked={selectedDays.includes(index)}
-                    onChange={(e) =>
-                      setSelectedDays((cur) =>
-                        e.target.checked ? [...cur, index].sort() : cur.filter((v) => v !== index),
-                      )
-                    }
-                  />
-                  {day}
-                </label>
-              ))}
+          <input type="hidden" name="fee_bps" value={feeBps} />
+          <input type="hidden" name="slippage_points" value={slippagePts} />
+          {costPreset === "custom" && (
+            <div className="inline-form">
+              <label>
+                Trading fee (bps per leg notional)
+                <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
+              </label>
+              <label>
+                Slippage (BTCUSD pts per straddle)
+                <input type="number" min="0" max="10000" step="0.5" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
+              </label>
             </div>
-          </fieldset>
+          )}
 
-          <div className="actions end-actions">
-            {onAutomate && (
-              <button type="button" className="secondary" onClick={handleAutomate}>
-                <Icon name="layers" width="15" height="15" /> Automate Across Time Ranges →
-              </button>
-            )}
-            <button type="submit" disabled={busy}>
-              {run.isPending ? "Queueing…" : running ? "Running…" : "Run Backtest"}
-            </button>
-          </div>
-        </div>
+          <button type="submit" disabled={busy}>
+            {run.isPending ? "Queueing…" : running ? "Running…" : "Run Backtest"}
+          </button>
+        </aside>
       </form>
 
       <div className="results">
@@ -1155,17 +1098,8 @@ export default function StraddleBacktest({
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
         )}
-        {!result && !running && !run.isPending && !run.isError && (
-          <section className="panel">
-            <DataState
-              title="Run a manual backtest first"
-              detail="Inspect P&L, capital growth, monthly stats, and trade fills — every completed run is saved in Supabase with a unique ID for quick recall below."
-            />
-          </section>
-        )}
-
         <BacktestDisplayCurrency.Provider value={currency}>
-          {result && (
+          {view === "results" && result && (
             <section className="panel" aria-labelledby="straddle-result-heading">
               <SectionHeading
                 id="straddle-result-heading"
@@ -1175,17 +1109,6 @@ export default function StraddleBacktest({
                     {displayBacktestId && <span className="pill mono">{displayBacktestId}</span>}
                     {cachedRun?.cached && <span className="pill pill-gain">Loaded from Supabase DB</span>}
                     <span>{result.traded_sessions} of {result.requested_sessions} sessions traded</span>
-                    {result.data_sources && (
-                      <>
-                        {" · "}
-                        {result.data_sources.ticks > 0 && <span className="source-pill src-ticks">{result.data_sources.ticks} Delta Ticks</span>}{" "}
-                        {result.data_sources.hybrid > 0 && <span className="source-pill src-hybrid">{result.data_sources.hybrid} Hybrid</span>}{" "}
-                        {result.data_sources.candles_1m > 0 && <span className="source-pill src-candles_1m">{result.data_sources.candles_1m} 1m Candles</span>}{" "}
-                        {(result.data_sources.deribit_ticks ?? 0) > 0 && (
-                          <span className="source-pill src-deribit_ticks">{result.data_sources.deribit_ticks} Deribit Ticks</span>
-                        )}
-                      </>
-                    )}
                   </span>
                 }
                 action={
@@ -1251,14 +1174,14 @@ export default function StraddleBacktest({
               </Suspense>
               <p className="hint">
                 {hasCosts
-                  ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 10% of premium) and ${result.slippage_points} pts/straddle slippage.`
+                  ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 10% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
                   : "Zero-cost gross simulation. Select a Delta fee preset above to model execution costs."}
                 {" "}1 BTC lot = 0.001 BTC.
               </p>
             </section>
           )}
 
-          {result && trades.length > 0 && (
+          {view === "results" && result && trades.length > 0 && (
             <DailyTrades
               key={displayBacktestId || jobId}
               trades={trades}
@@ -1291,7 +1214,9 @@ export default function StraddleBacktest({
             />
           )}
 
-          {savedList.data && savedList.data.length > 0 && (
+          {view === "saved" && (savedList.isPending ? <DataState kind="loading" title="Loading saved runs…" /> :
+            savedList.isError ? <DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /> :
+            !savedList.data?.length ? <DataState title="No saved BTC runs" detail="Completed simulations appear here." /> : (
             <section className="panel">
               <SectionHeading
                 title={`Saved Strategy Backtests (${savedList.data.length})`}
@@ -1364,7 +1289,7 @@ export default function StraddleBacktest({
                 </table>
               </div>
             </section>
-          )}
+          ))}
         </BacktestDisplayCurrency.Provider>
       </div>
     </div>

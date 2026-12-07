@@ -22,11 +22,13 @@ router = APIRouter(prefix="/auth")
 @router.get("/session")
 def session(account: Account):
     is_op = account is None or auth_service.user_has_valid_operator_token(account)
+    user = auth_service.user_summary(account) if account is not None else auth_service.operator_virtual_profile()
     return {
         "role": "operator" if is_op else "user",
         "is_operator": is_op,
-        "execution": "paper",
-        "user": auth_service.user_summary(account) if account is not None else auth_service.operator_virtual_profile(),
+        "user": user,
+        # Real app-side trading permission (read_only | close_only | live), not a hardcoded label.
+        "execution": user["trading_mode"],
     }
 
 
@@ -132,6 +134,7 @@ async def reset_password(payload: ResetPasswordRequest, db: Database):
     await auth_service.consume_otp(db, payload.email, "password_reset", payload.otp)
     user.password_hash = auth_service.hash_password(payload.new_password)
     user.email_verified = True
+    await user_repository.revoke_all_sessions(db, user.id)  # an attacker's old session must not survive recovery
     token = await auth_service.issue_session_token(db, user, label="password-reset")
     return {
         "access_token": token,
@@ -155,12 +158,29 @@ async def google_url(
     return await auth_service.build_google_authorize_payload(redirect_uri, mode=mode)
 
 
+async def _link_by_email(db, email: str, provider_verified: bool):
+    """Find a local account to link an OAuth login to, without enabling pre-account takeover.
+
+    If the local account's email was never verified, whoever created it (possibly an attacker who signed up
+    with the victim's email) must not keep access: drop that password and revoke its sessions.
+    """
+    user = await user_repository.by_email(db, email)
+    if user is None:
+        return None
+    if not provider_verified:
+        raise HTTPException(403, "Your sign-in provider has not verified this email; verify it there first.")
+    if not user.email_verified:
+        user.password_hash = None
+        await user_repository.revoke_all_sessions(db, user.id)
+    return user
+
+
 async def _login_with_supabase_profile(db: Database, profile: dict) -> dict:
     sub = profile["sub"]
     email = profile["email"]
     user = await user_repository.by_supabase_uid(db, sub)
     if user is None:
-        user = await user_repository.by_email(db, email)
+        user = await _link_by_email(db, email, bool(profile["email_verified"]))
     if user is None:
         user = await user_repository.save(
             db,
@@ -203,7 +223,7 @@ async def google_callback(payload: GoogleCallbackRequest, db: Database):
     email = str(profile["email"]).lower().strip()
     user = await user_repository.by_google_sub(db, google_sub)
     if user is None:
-        user = await user_repository.by_email(db, email)
+        user = await _link_by_email(db, email, bool(profile.get("email_verified", False)))
     if user is None:
         user = await user_repository.save(
             db,

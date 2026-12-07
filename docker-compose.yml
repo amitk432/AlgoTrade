@@ -6,6 +6,11 @@ x-api: &api
     API_TOKEN: ${API_TOKEN:?}
     AUTH_SECRET: ${AUTH_SECRET:-}
     BACKTEST_DATA_SOURCE: ${BACKTEST_DATA_SOURCE:-auto}
+    PROTECTION_INTERVAL_MS: ${PROTECTION_INTERVAL_MS:-250}
+    OPERATOR_TRADING_MODE: ${OPERATOR_TRADING_MODE:-close_only}
+    ENTRY_PRICE_BAND_PCT: ${ENTRY_PRICE_BAND_PCT:-5}
+    GOLD_ENABLED: ${GOLD_ENABLED:-true}
+    GOLD_DATA_DIR: /srv/gold-data
     DELTA_API_KEY: ${DELTA_API_KEY:-}
     DELTA_API_SECRET: ${DELTA_API_SECRET:-}
     DELTA_URL: ${NEXT_PUBLIC_DELTA_BASE_URL:-https://api.india.delta.exchange}
@@ -38,6 +43,7 @@ services:
       - tick_cache:/srv/tick-cache:ro
       - delta_settings:/srv/delta-settings
       - backtest_exports:/srv/backtest-exports
+      - gold_data:/srv/gold-data
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -49,11 +55,26 @@ services:
       - tick_cache:/srv/tick-cache
       - delta_settings:/srv/delta-settings:ro
       - backtest_exports:/srv/backtest-exports
+      - gold_data:/srv/gold-data  # Gold paper tick runs here (simulated fills, public data only)
     command: celery -A app.workers.worker:worker worker -Q celery --concurrency=2
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
-  # Beat + balance protection / algo ticks; isolated from backtests so stop losses never queue behind sweeps.
+  # Balance protection every 250ms (PROTECTION_INTERVAL_MS) in one long-lived asyncio process.
+  protection:
+    <<: *api
+    volumes:
+      - delta_settings:/srv/delta-settings:ro
+    command: python -m app.workers.protection_loop
+    healthcheck:  # healthy only if a full protection round completed in the last 30s (work, not just a live process)
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/protection-heartbeat')<30 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+  # Beat + algo ticks, snapshots, digests; isolated from backtests so algo exits never queue behind sweeps.
   realtime-worker:
     <<: *api
     volumes:
@@ -62,6 +83,14 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
+  # Opt-in: `docker compose --profile gold up -d gold-recorder`. Public WebSocket only, no credentials.
+  gold-recorder:
+    <<: *api
+    profiles: [gold]
+    volumes:
+      - gold_data:/srv/gold-data
+    command: python -m scripts.gold_recorder --symbol XAUTUSD
+    restart: unless-stopped
   frontend:
     build: ./frontend
     ports: ["127.0.0.1:8080:80"]
@@ -71,3 +100,4 @@ volumes:
   backtest_exports:
   tick_cache:
   delta_settings:
+  gold_data:

@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { WorkspaceViews } from "../components/ui/WorkspaceViews";
+import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
+import { useCallback, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -6,20 +8,18 @@ import {
   getDashboardSummary,
   type DashboardAiInsights,
 } from "../api/dashboardApi";
+import { getGoldOptionsChain, listGoldBacktests } from "../api/goldApi";
+import { listAlgos } from "../api/algoApi";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
-import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import { formatMoney } from "../utils/finance";
+
+type AssetScope = "all" | "btc" | "gold";
 
 function fmtUsd(val: number | null | undefined, signed = false, masked = false): string {
   if (masked) return "••••••";
-  if (val == null || Number.isNaN(val)) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    signDisplay: signed ? "exceptZero" : "auto",
-  }).format(val);
+  return formatMoney(val, "USD", undefined, signed);
 }
 
 function toneClass(val: number | null | undefined): string {
@@ -27,45 +27,43 @@ function toneClass(val: number | null | undefined): string {
   return val > 0 ? "gain" : "loss";
 }
 
-export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void }) {
+export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?: () => void }) {
+  const [view, setView] = useState<"overview" | "markets" | "review">("overview");
+  const [assetScope, setAssetScope] = useState<AssetScope>("all");
   const [question, setQuestion] = useState("");
   const [insights, setInsights] = useState<DashboardAiInsights | null>(null);
   const [aiModalOpen, setAiModalOpen] = useState(false);
-
-  useEffect(() => {
-    if (!aiModalOpen) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setAiModalOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [aiModalOpen]);
-  const [hideBalances, setHideBalances] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("portfolio_hide_balances") === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  function toggleHideBalances() {
-    setHideBalances((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("portfolio_hide_balances", next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }
-
+  const aiDialogRef = useRef<HTMLElement>(null);
+  const closeAiModal = useCallback(() => setAiModalOpen(false), []);
+  useDialogA11y(aiModalOpen && Boolean(insights), closeAiModal, aiDialogRef);
+  const [hideBalances, toggleHideBalances] = useBalanceVisibility();
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
     queryFn: getDashboardSummary,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     retry: 1,
+  });
+  const goldChain = useQuery({
+    queryKey: ["gold-options", "chain", "daily"],
+    queryFn: () => getGoldOptionsChain("daily"),
+    enabled: assetScope !== "btc",
+    staleTime: 15_000,
+    retry: false,
+  });
+  const algosAll = useQuery({
+    queryKey: ["algo-strategies"],
+    queryFn: listAlgos,
+    enabled: assetScope !== "btc",
+    staleTime: 30_000,
+    retry: false,
+  });
+  const goldRuns = useQuery({
+    queryKey: ["gold", "backtests"],
+    queryFn: listGoldBacktests,
+    enabled: assetScope !== "btc",
+    staleTime: 30_000,
+    retry: false,
   });
 
   const aiMut = useMutation({
@@ -95,9 +93,9 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
 
   if (summary.isError || !summary.data) {
     return (
-      <Notice kind="error">
+      <div className="stack"><h1>Trading overview</h1><Notice kind="error">
         {requestError(summary.error, "Could not load dashboard summary.")}
-      </Notice>
+      </Notice><div className="actions"><button onClick={() => void summary.refetch()}>Retry dashboard</button></div></div>
     );
   }
 
@@ -111,24 +109,19 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
     <div className="stack">
       <div className="mode-bar">
         <div>
-          <h1>Welcome, {p.name || "Trader"}</h1>
+          <h1>Trading overview</h1>
           <p className="hint">
-            Account overview, persisted trade history, BTC sideways hedge readiness, and AI portfolio coaching.
+            Latest dashboard refresh · {new Date(summary.dataUpdatedAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" })} IST
           </p>
         </div>
         <div className="portfolio-toolbar">
-          <span className={d.delta_active ? "pill pill-gain" : "pill"}>
-            {d.delta_active ? `Delta Active · ${p.delta_key_hint ?? "Connected"}` : p.delta_configured ? "Delta Key Issue" : "No Delta Key"}
-          </span>
-          <span className={p.balance_protection_enabled ? "pill pill-gain" : "pill"}>
-            {p.balance_protection_enabled
-              ? `Protection -$${p.balance_protection_max_loss_usd || "50"}${
-                  p.balance_protection_trailing_enabled
-                    ? ` · Trail +$${p.balance_protection_trail_activation_usd || "15"}`
-                    : ""
-                }`
-              : "Protection Off"}
-          </span>
+          {d.delta_active ? (
+            <span className="pill pill-gain">Delta connected · {p.delta_key_hint ?? "Active"}</span>
+          ) : (
+            <Link className="button secondary pill-btn" to="/profile?section=delta">
+              <Icon name="key" width="14" height="14" /> {p.delta_configured ? "Review connection" : "Connect exchange"}
+            </Link>
+          )}
           <button
             type="button"
             className="secondary pill-btn"
@@ -149,26 +142,18 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
         </div>
       </div>
 
-      {d.delta_error && (
+      {p.delta_configured && d.delta_error && (
         <Notice kind="error">
           Delta Exchange sync warning: {d.delta_error}
         </Notice>
       )}
 
-      <section className="panel">
+      <WorkspaceViews label="Trading dashboard" value={view} onChange={setView}
+        options={[{ value: "overview", label: "Account overview" }, { value: "markets", label: "Market monitor" }, { value: "review", label: "Trade review" }]} />
+      {view === "overview" && <section className="panel">
         <SectionHeading
-          title="Account &amp; Trading Snapshot"
-          description={`${p.email || "Workspace Operator"} · Timezone ${p.timezone} · ${d.backtests_count} saved backtests · ${stats.total_saved_trades} trades synced in DB.`}
-          action={
-            <div className="actions">
-              <Link to="/portfolio/active" className="button secondary">
-                Open Portfolio
-              </Link>
-              <Link to="/algo-trade" className="button">
-                Open Algo Trade
-              </Link>
-            </div>
-          }
+          title="Account snapshot"
+          description={`Timezone ${p.timezone} · ${d.backtests_count} saved backtests · ${stats.total_saved_trades} synced trades.`}
         />
         <dl className="kpis">
           <div>
@@ -181,14 +166,14 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             </dd>
           </div>
           <div>
-            <dt>Active Trades P&amp;L</dt>
+            <dt>Unrealized P&amp;L</dt>
             <dd className={toneClass(snap.unrealized_pnl_usd)}>
-              {fmtUsd(snap.unrealized_pnl_usd, true, hideBalances)}
-              <small>{snap.open_positions_count} open position{snap.open_positions_count === 1 ? "" : "s"}</small>
+              {fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, hideBalances)}
+              <small>{d.delta_active ? `${snap.open_positions_count} open positions` : "Position snapshot unavailable"}</small>
             </dd>
           </div>
           <div>
-            <dt>Saved DB Trades ({stats.sampled_trades})</dt>
+            <dt>Realized net P&amp;L · {stats.sampled_trades} saved trades</dt>
             <dd className={toneClass(stats.net_pnl_usd)}>
               {fmtUsd(stats.net_pnl_usd, true, hideBalances)}
               <small>
@@ -206,22 +191,56 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             </dd>
           </div>
         </dl>
-      </section>
+      </section>}
 
-      <section className="protection-card" aria-label="Portfolio Protection Status">
+      {view !== "review" && <section className="market-launcher" aria-labelledby="market-workspaces">
+        <div className="panel-head"><h2 id="market-workspaces">Market workspaces</h2>
+          <div className="mode-tabs" role="tablist" aria-label="Filter market workspaces">
+            {([
+              ["all", "All Assets"],
+              ["btc", "BTC Options"],
+              ["gold", "Gold (XAUT)"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={assetScope === key}
+                className={assetScope === key ? "tab-pill is-active" : "tab-pill"}
+                onClick={() => { setAssetScope(key); setView("markets"); }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="market-grid">
+          {assetScope !== "gold" && <article className="market-tile">
+            <div className="market-title"><span className="market-symbol coin-btc" aria-hidden="true">₿</span><div><h3>Bitcoin</h3><span>BTC · Options</span></div></div>
+            <div className="market-quote">{fmtUsd(sideways.btc_spot_usd)}<small>Spot price</small></div>
+            <div className="market-links"><Link to="/backtesting">BTC Backtest <Icon name="arrowRight" /></Link><Link to="/algo-trade?asset=btc">Algo trading <Icon name="arrowRight" /></Link></div>
+          </article>}
+          {assetScope !== "btc" && <article className="market-tile">
+            <div className="market-title"><span className="market-symbol coin-gold" aria-hidden="true">Au</span><div><h3>Gold</h3><span>XAUT · Options &amp; Futures</span></div></div>
+            <div className="market-quote">{fmtUsd(goldChain.data?.spot_usd ?? snap.xaut_spot_usd)}<small>Spot price</small></div>
+            <div className="market-links"><Link to="/backtesting?asset=gold-options">Gold Straddle Test <Icon name="arrowRight" /></Link><Link to="/algo-trade?asset=gold">Gold Options Algo <Icon name="arrowRight" /></Link></div>
+          </article>}
+        </div>
+      </section>}
+      {view === "overview" && <section className="protection-card" aria-label="Portfolio Protection Status">
         <div className="protection-card-head">
           <div className="protection-card-title">
             <Icon name="shield" width="18" height="18" />
-            <span>Portfolio Protection</span>
+            <Link to="/risk">Portfolio Protection</Link>
           </div>
           <span className={p.balance_protection_enabled ? "pill pill-gain" : "pill"}>
-            {p.balance_protection_enabled ? "Monitoring (10s)" : "Disabled"}
+            {p.balance_protection_enabled ? "Rule enabled" : "Disabled"}
           </span>
         </div>
         <div className="protection-metrics">
           <div>
             <div className="protection-metric-label">Peak P&amp;L</div>
-            <div className="protection-metric-val gain">
+            <div className={`protection-metric-val ${(p.balance_protection_peak_pnl_usd ?? 0) > 0 ? "gain" : (p.balance_protection_peak_pnl_usd ?? 0) < 0 ? "loss" : ""}`}>
               {p.balance_protection_peak_pnl_usd != null
                 ? fmtUsd(p.balance_protection_peak_pnl_usd, true, hideBalances)
                 : "—"}
@@ -240,7 +259,7 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
           <div>
             <div className="protection-metric-label">Current P&amp;L</div>
             <div className={`protection-metric-val ${toneClass(snap.unrealized_pnl_usd)}`}>
-              {fmtUsd(snap.unrealized_pnl_usd, true, hideBalances)}
+              {fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, hideBalances)}
             </div>
           </div>
           <div>
@@ -252,16 +271,71 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             </div>
           </div>
         </div>
-      </section>
+      </section>}
 
+      {view === "markets" && assetScope !== "btc" && (
+        <section className="panel" aria-label="Gold XAUT Options Trading and Backtesting">
+          <SectionHeading
+            title="Gold (XAUT) Options Straddle · Live & Paper"
+            description="Live Delta Exchange XAUT options quotes, ATM straddle execution (Live & Paper), and historical straddle testing."
+            action={
+              <div className="actions">
+                <Link to="/backtesting?asset=gold-options" className="button secondary">Test Gold Straddle</Link>
+                <Link to="/algo-trade?asset=gold" className="button secondary">Gold Options Algo</Link>
+              </div>
+            }
+          />
+          <dl className="kpis">
+            <div>
+              <dt>Gold Options Algos</dt>
+              <dd>
+                {algosAll.data
+                  ? (() => {
+                      const xaut = algosAll.data.algos.filter((a) => a.symbol === "XAUT");
+                      return `${xaut.filter((a) => a.is_active).length} / ${xaut.length} Active`;
+                    })()
+                  : "—"}
+                <small>Live &amp; Paper XAUT straddles</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Live ATM Straddle</dt>
+              <dd>
+                {goldChain.data?.atm ? `$${goldChain.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
+                <small>{goldChain.data?.atm ? `Strike $${goldChain.data.atm.strike} · ${goldChain.data.settlement_ist}` : "Delta Exchange feed"}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Listed Contracts</dt>
+              <dd>
+                {goldChain.data ? goldChain.data.contract_count : "—"}
+                <small>{goldChain.data?.expiries.length ? `${goldChain.data.expiries.length} active expiries` : "XAUT calls & puts"}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Saved Futures Backtests</dt>
+              <dd>
+                {goldRuns.data ? goldRuns.data.length : "—"}
+                <small>XAUTUSD perpetual simulations</small>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      )}
+
+      {view === "markets" && assetScope !== "gold" && (
       <section className="panel">
         <SectionHeading
-          title="BTC Sideways &amp; Hedge Window Monitor"
-          description="Tracks recent BTC range to spot sideways windows ideal for selling both ATM Call &amp; Put legs."
+          title="BTC Sideways & Hedge Window Monitor"
+          description="Tracks recent BTC range to spot sideways windows ideal for selling both ATM Call & Put legs."
           action={
-            <span className={sideways.is_sideways ? "pill pill-gain" : "pill pill-loss"}>
-              {sideways.is_sideways ? "SIDEWAYS · Favorable for ATM Straddle" : "TRENDING · Exercise Caution"}
-            </span>
+            sideways.btc_spot_usd == null || !sideways.samples ? (
+              <span className="pill">No BTC data · state unknown</span>
+            ) : (
+              <span className={sideways.is_sideways ? "pill pill-gain" : "pill pill-loss"}>
+                {sideways.is_sideways ? "SIDEWAYS · Favorable for ATM Straddle" : "TRENDING · Exercise Caution"}
+              </span>
+            )
           }
         />
         <dl className="kpis">
@@ -303,14 +377,15 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
           </div>
         </dl>
       </section>
+      )}
 
-      <section className="panel">
+      {view === "review" && <section className="panel">
         <SectionHeading
-          title="AI Account Coach &amp; Trade Advisor (NVIDIA NIM)"
+          title="AI trade advisor"
           description="Analyzes your saved PostgreSQL trade history, mistakes, active positions (HOLD / CLOSE), account growth plan, and strategy confidence."
           action={
-            !p.nvidia_nim_configured && onOpenKeys ? (
-              <button type="button" className="secondary" onClick={onOpenKeys}>
+            !p.nvidia_nim_configured && onOpenAiSettings ? (
+              <button type="button" className="secondary" onClick={onOpenAiSettings}>
                 <Icon name="key" width="14" height="14" /> Configure NIM Key
               </button>
             ) : undefined
@@ -328,6 +403,7 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
               type="text"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
+              aria-label="Question for the trade advisor"
               placeholder="Optional: ask AI about your current straddle, sideways timing, or mistakes…"
               style={{ flex: "1 1 260px" }}
             />
@@ -348,11 +424,12 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
             {requestError(aiMut.error, "Could not generate AI insights.")}
           </Notice>
         )}
-      </section>
+      </section>}
 
       {aiModalOpen && insights && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setAiModalOpen(false); }}>
-          <section className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="dash-ai-title">
+        <div className="modal-backdrop">
+          <button type="button" className="modal-dismiss" tabIndex={-1} aria-label="Dismiss report" onClick={closeAiModal} />
+          <section ref={aiDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="dash-ai-title">
             <header className="modal-head">
               <div>
                 <h2 id="dash-ai-title" className="ai-modal-title">
@@ -360,7 +437,7 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
                   <span>{insights.overall_verdict}</span>
                 </h2>
                 <p className="hint">
-                  Model: {insights.model} · Confidence: <strong>{insights.confidence}</strong>
+                  Model: {insights.model} · Confidence: <strong>{insights.confidence}</strong> · Advisory only (never executes trades)
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close AI report" onClick={() => setAiModalOpen(false)}>
@@ -477,10 +554,10 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
         </div>
       )}
 
-      <CollapsiblePanel
-        title={`Saved Trade History in DB (${stats.total_saved_trades})`}
+      {view === "review" && <CollapsiblePanel
+        title={`Saved trade history (${stats.total_saved_trades})`}
         description="Automatically synced from Delta Exchange into PostgreSQL and passed to your AI Coach."
-        defaultOpen={false}
+        defaultOpen={true}
       >
         {stats.recent_trades.length === 0 ? (
           <DataState
@@ -529,7 +606,7 @@ export default function DashboardPage({ onOpenKeys }: { onOpenKeys?: () => void 
           />
           </>
         )}
-      </CollapsiblePanel>
+      </CollapsiblePanel>}
     </div>
   );
 }

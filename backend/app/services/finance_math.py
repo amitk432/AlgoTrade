@@ -10,6 +10,27 @@ from __future__ import annotations
 INR_PER_USD = 85.0
 DEFAULT_BTC_OPTION_CONTRACT_VALUE = 0.001
 
+# Delta Exchange India fees (delta.exchange/fees): option fee = rate x underlying notional, capped at
+# 10% of premium; 18% GST on top of every trading fee; open contracts pay the taker fee at settlement.
+# The rates are fallbacks: a position's own product.taker_commission_rate wins when Delta returns it.
+# ponytail: 1.5 bps is the conservative end of what we've seen (live code used 1.1); confirm against a real fill.
+GST_ON_FEES = 0.18
+OPTION_FEE_PREMIUM_CAP = 0.10
+DEFAULT_OPTION_TAKER_FEE_RATE = 0.00015
+DEFAULT_FUTURES_TAKER_FEE_RATE = 0.0005
+
+
+def option_fee_per_btc(spot: float, premium: float, rate: float = DEFAULT_OPTION_TAKER_FEE_RATE) -> float:
+    """One option fill's fee incl. GST, per 1 BTC of contracts.
+
+    Unknown spot charges the premium cap (the most it can be), never a made-up spot.
+    """
+    if premium <= 0:
+        return 0.0
+    cap = premium * OPTION_FEE_PREMIUM_CAP
+    fee = cap if spot <= 0 else min(spot * rate, cap)
+    return fee * (1 + GST_ON_FEES)
+
 
 def num(val: object, default: float = 0.0) -> float:
     """Safely parse a numeric value, returning `default` when missing or non-numeric."""
@@ -69,3 +90,25 @@ def aggregate_greeks(positions: list[dict]) -> dict[str, float]:
         totals["theta"] += num(g.get("theta"))
         totals["vega"] += num(g.get("vega"))
     return {k: round(v, 4) for k, v in totals.items()}
+
+
+def book_exit_price(size: float, book: dict | None) -> float | None:
+    """VWAP to close `size` contracts against an L2 book (shorts buy the asks, longs sell the bids).
+
+    Depth beyond the book is priced at the worst visible level, so thin books read conservatively.
+    """
+    levels = ((book or {}).get("sell") if size < 0 else (book or {}).get("buy")) or []
+    remaining = abs(size)
+    cost = 0.0
+    price = None
+    for level in levels:
+        price = num(level.get("price"))
+        take = min(remaining, num(level.get("size")))
+        cost += take * price
+        remaining -= take
+        if remaining <= 0:
+            break
+    if price is None or abs(size) == 0:
+        return None
+    cost += remaining * price
+    return cost / abs(size)

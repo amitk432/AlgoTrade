@@ -2,7 +2,7 @@ import asyncio
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
 from app.core.security import Account
 from app.db.dependencies import Database
@@ -73,13 +73,6 @@ async def get_history(
         side=side,
         contract_type=contract_type,
     )
-
-
-@router.get("/option-chain")
-async def get_option_chain(
-    expiry: Annotated[date | None, Query()] = None,
-):
-    return await portfolio_services.live_option_chain(expiry=expiry)
 
 
 @router.post("/orders", status_code=201)
@@ -201,7 +194,37 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     call_order, put_order = await asyncio.gather(
         client.place_order(call_body),
         client.place_order(put_body),
+        return_exceptions=True,
     )
+    failed = [r for r in (call_order, put_order) if isinstance(r, BaseException)]
+    if failed:
+        # Never leave one naked leg: undo the leg that was accepted (reduce-only market close, or cancel a resting limit).
+        undo: list[str] = []
+        for body, res in ((call_body, call_order), (put_body, put_order)):
+            if isinstance(res, BaseException):
+                continue
+            try:
+                if payload.order_type == "market_order":
+                    await client.place_order(
+                        {
+                            "product_id": body["product_id"],
+                            "side": "buy" if payload.side == "sell" else "sell",
+                            "size": payload.size,
+                            "order_type": "market_order",
+                            "reduce_only": True,
+                        }
+                    )
+                    undo.append(f"closed #{body['product_id']}")
+                elif res.get("id"):
+                    await client.cancel_order(int(res["id"]), body["product_id"])
+                    undo.append(f"cancelled #{body['product_id']}")
+            except Exception as exc:  # noqa: BLE001 - report every failure to the user
+                undo.append(f"FAILED to undo #{body['product_id']}: {exc}")
+        raise HTTPException(
+            502,
+            f"Straddle not placed: {failed[0]}. Accepted leg handling: {', '.join(undo) or 'none accepted'}. "
+            "Verify positions on Delta.",
+        )
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",

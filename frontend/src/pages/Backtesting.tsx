@@ -1,52 +1,50 @@
 import { Suspense, lazy, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import type { UserProfile } from "../api/authApi";
 import type { CompletenessReport } from "../api/backtestApi";
-import type { AutomationSeed, BacktestMode, ReplaySeed } from "../navigation";
+import type { ReplaySeed } from "../navigation";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { DataState, InfoTip, Notice } from "../components/ui/Workspace";
 
 const StraddleBacktest = lazy(() => import("../components/forms/StraddleBacktest"));
-const BacktestAutomations = lazy(() => import("./BacktestAutomations"));
+const GoldOptionsBacktest = lazy(() =>
+  import("../components/forms/GoldOptionsBacktest").then((m) => ({ default: m.GoldOptionsBacktest }))
+);
+const GoldBacktest = lazy(() =>
+  import("../components/forms/GoldBacktest").then((m) => ({ default: m.GoldBacktest }))
+);
+
+type BacktestAssetMode = "btc" | "gold-options" | "gold";
 
 export default function Backtesting({
-  mode,
   operator,
   user,
   completeness,
   completenessError,
   onRetryCompleteness,
   replaySeed,
-  automationSeed,
-  onSeedReplay,
-  onSeedAutomation,
   onRequireAccess,
-  onOpenKeys,
 }: {
-  mode: BacktestMode;
   operator: boolean;
   user?: UserProfile | null;
   completeness?: CompletenessReport;
   completenessError?: boolean;
   onRetryCompleteness?: () => void;
   replaySeed: ReplaySeed | null;
-  automationSeed: AutomationSeed | null;
-  onSeedReplay: (seed: ReplaySeed) => void;
-  onSeedAutomation: (seed: AutomationSeed) => void;
   onRequireAccess?: () => void;
-  onOpenKeys?: () => void;
 }) {
-  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawAsset = searchParams.get("asset");
+  const mode: BacktestAssetMode =
+    rawAsset === "gold-options" ? "gold-options" : rawAsset === "gold" ? "gold" : "btc";
+  const isBtc = mode === "btc";
   const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
 
-  function sendManualToAutomation(seed: AutomationSeed) {
-    onSeedAutomation(seed);
-    navigate("/automation");
-  }
-
-  function loadRunIntoManual(seed: ReplaySeed) {
-    onSeedReplay(seed);
-    navigate("/");
+  function switchAsset(next: BacktestAssetMode) {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === "btc") nextParams.delete("asset");
+    else nextParams.set("asset", next);
+    setSearchParams(nextParams, { replace: true });
   }
 
   return (
@@ -54,23 +52,66 @@ export default function Backtesting({
       <div className="mode-bar">
         <div>
           <h1>
-            {mode === "automation" ? "Automation — Multi-Range Strategy Sweep" : "BTC Options Straddle Backtest"}{" "}
+            {mode === "gold-options"
+              ? "Gold (XAUT) Options Straddle Backtest"
+              : mode === "gold"
+                ? "Gold (XAUTUSD) Candle Backtest"
+                : "BTC Options Straddle Backtest"}{" "}
             <InfoTip
               text={
-                mode === "automation"
-                  ? "Run batch backtests across multiple date ranges, entry/exit windows, weekday filters, and risk parameters."
-                  : "Replay daily BTC ATM short straddles across combined Deribit USD-converted ticks (2020–2023) and Delta ticks & 1m bars (2023–2026)."
+                mode === "gold-options"
+                  ? "Test short ATM Gold (XAUT) option straddles across historical Delta Exchange option & spot candles with 21:30 IST settlement."
+                  : mode === "gold"
+                    ? "Backtest XAUTUSD perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding."
+                    : "Replay daily BTC ATM short straddles across unified historical ticks and 1-minute bars."
               }
             />
           </h1>
+          <p className="hint">
+            {mode === "gold-options"
+              ? "XAUT options straddle · Live Delta Exchange option chain & historical 1m/5m replay."
+              : mode === "gold"
+                ? "XAUTUSD linear perpetual · Deterministic candle backtester."
+                : "BTC ATM short straddle · Tick + 1m causal candle replay in INR or USD."}
+          </p>
         </div>
 
         <div className="mode-actions">
-          <AiAdvisorControl
-            module={mode === "automation" ? "automation" : "manual_backtest"}
-            getContext={() => aiContextRef.current()}
-            onOpenKeys={onOpenKeys}
-          />
+          <div className="seg-group" role="tablist" aria-label="Backtest asset class">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "btc"}
+              className={mode === "btc" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAsset("btc")}
+            >
+              BTC Options
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "gold-options"}
+              className={mode === "gold-options" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAsset("gold-options")}
+            >
+              Gold Options
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "gold"}
+              className={mode === "gold" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAsset("gold")}
+            >
+              Gold Futures
+            </button>
+          </div>
+          {isBtc && (
+            <AiAdvisorControl
+              module="manual_backtest"
+              getContext={() => aiContextRef.current()}
+            />
+          )}
         </div>
       </div>
 
@@ -85,7 +126,7 @@ export default function Backtesting({
         </Notice>
       )}
 
-      {operator && completenessError && (
+      {operator && isBtc && completenessError && (
         <Notice kind="error">
           Could not load archive coverage.{" "}
           {onRetryCompleteness && (
@@ -97,23 +138,19 @@ export default function Backtesting({
       )}
 
       <Suspense fallback={<DataState kind="loading" title="Loading backtesting engine…" />}>
-        {mode === "manual" ? (
+        {mode === "gold-options" ? (
+          <GoldOptionsBacktest />
+        ) : mode === "gold" ? (
+          <GoldBacktest />
+        ) : (
           <StraddleBacktest
             operator={operator}
             user={user}
             completeness={completeness}
             seed={replaySeed}
-            onAutomate={sendManualToAutomation}
-            onAiContextChange={(fn) => { aiContextRef.current = fn; }}
-          />
-        ) : (
-          <BacktestAutomations
-            operator={operator}
-            user={user}
-            completeness={completeness}
-            seed={automationSeed}
-            onReplayRow={loadRunIntoManual}
-            onAiContextChange={(fn) => { aiContextRef.current = fn; }}
+            onAiContextChange={(fn) => {
+              aiContextRef.current = fn;
+            }}
           />
         )}
       </Suspense>

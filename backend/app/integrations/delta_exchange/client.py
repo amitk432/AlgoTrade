@@ -4,9 +4,51 @@ import httpx
 from fastapi import HTTPException
 
 from app.integrations.delta_exchange.authentication import INDIA_API, IndiaApiAuth
+from app.services.trading_permissions import (
+    CLOSE_ONLY,
+    READ_ONLY,
+    PermissionLoader,
+    TradingBlocked,
+    allowed,
+)
 
 _TICKER_CACHE: dict[str, tuple[float, object]] = {}
 _TICKER_TTL_SECONDS = 1.0
+
+# Delta: 20,000 units per fixed 5-min window; authenticated calls counted per user, public calls per IP.
+DELTA_QUOTA_UNITS_PER_SEC = 20000 / 300
+# Public (per-IP) budget this process may spend on order books; shared IP with API/workers, so half.
+_PUBLIC_BOOK_UNITS_PER_SEC = DELTA_QUOTA_UNITS_PER_SEC * 0.5
+_BOOK_COST = 3
+_BOOK_TTL_SECONDS = 0.2
+_BOOK_MAX_AGE_SECONDS = 2.0  # older than this is not used for stop decisions at all
+_BOOK_CACHE: dict[str, tuple[float, dict]] = {}
+_public_tokens = [_PUBLIC_BOOK_UNITS_PER_SEC, monotonic()]
+
+# Opt-in keep-alive client for long-running loops (one event loop); per-call clients elsewhere.
+_shared_client: httpx.AsyncClient | None = None
+
+
+class RateLimited(HTTPException):
+    """Delta returned 429; reset_seconds comes from X-RATE-LIMIT-RESET (ms)."""
+
+    def __init__(self, reset_seconds: float):
+        super().__init__(429, f"Delta rate limit hit; resets in {reset_seconds:.1f}s")
+        self.reset_seconds = reset_seconds
+
+
+def use_shared_http_client() -> None:
+    global _shared_client
+    _shared_client = httpx.AsyncClient(base_url=INDIA_API, timeout=10)
+
+
+def _spend_public(units: float) -> bool:
+    tokens, last = _public_tokens
+    now = monotonic()
+    tokens = min(_PUBLIC_BOOK_UNITS_PER_SEC, tokens + (now - last) * _PUBLIC_BOOK_UNITS_PER_SEC)
+    ok = tokens >= units
+    _public_tokens[:] = [tokens - units if ok else tokens, now]
+    return ok
 
 
 def _extract_error(response: httpx.Response) -> str:
@@ -43,21 +85,25 @@ async def _request(
     headers = {"User-Agent": "AlgoTrade-Delta-Platform/1.0"}
     if json_body is not None:
         headers["Content-Type"] = "application/json"
+    clean_params = {k: v for k, v in (params or {}).items() if v is not None}
     try:
-        async with httpx.AsyncClient(
-            base_url=INDIA_API,
-            auth=auth,
-            headers=headers,
-            timeout=15,
-        ) as client:
-            response = await client.request(
-                method,
-                path,
-                params={k: v for k, v in (params or {}).items() if v is not None},
-                json=json_body,
+        if _shared_client is not None:
+            response = await _shared_client.request(
+                method, path, params=clean_params, json=json_body, headers=headers, auth=auth
             )
+        else:
+            async with httpx.AsyncClient(
+                base_url=INDIA_API,
+                auth=auth,
+                headers=headers,
+                timeout=15,
+            ) as client:
+                response = await client.request(method, path, params=clean_params, json=json_body)
     except httpx.HTTPError as error:
         raise HTTPException(502, "Could not reach Delta Exchange India.") from error
+    if response.status_code == 429:
+        reset_ms = float(response.headers.get("X-RATE-LIMIT-RESET") or 1000)
+        raise RateLimited(max(0.5, reset_ms / 1000.0))
     if response.status_code in (401, 403):
         raise HTTPException(422, f"Delta rejected the API key: {_extract_error(response)}")
     if response.status_code >= 400:
@@ -71,9 +117,12 @@ async def _request(
     return data
 
 
-async def public_btc_option_tickers(*, force: bool = False) -> list[dict]:
+async def public_option_tickers(asset: str = "BTC", *, force: bool = False) -> list[dict]:
+    """Fetch all live call & put option tickers for an underlying asset (`BTC` or `XAUT`) from Delta Exchange."""
+    clean_asset = asset.strip().upper() or "BTC"
+    cache_key = f"options:{clean_asset}"
     now = monotonic()
-    cached = _TICKER_CACHE.get("btc_options")
+    cached = _TICKER_CACHE.get(cache_key)
     if not force and cached and now - cached[0] < _TICKER_TTL_SECONDS:
         return cached[1]  # type: ignore[return-value]
     data = await _request(
@@ -81,12 +130,94 @@ async def public_btc_option_tickers(*, force: bool = False) -> list[dict]:
         "/v2/tickers",
         params={
             "contract_types": "call_options,put_options",
-            "underlying_asset_symbols": "BTC",
+            "underlying_asset_symbols": clean_asset,
         },
     )
     rows = data.get("result") or []
-    _TICKER_CACHE["btc_options"] = (now, rows)
+    _TICKER_CACHE[cache_key] = (now, rows)
     return rows
+
+
+async def public_btc_option_tickers(*, force: bool = False) -> list[dict]:
+    return await public_option_tickers("BTC", force=force)
+
+
+async def public_xaut_option_tickers(*, force: bool = False) -> list[dict]:
+    return await public_option_tickers("XAUT", force=force)
+
+
+async def public_history_candles(
+    symbol: str,
+    resolution: str,
+    start_ts: int,
+    end_ts: int,
+) -> list[dict]:
+    """Fetch OHLCV/mark history candles from Delta Exchange `/v2/history/candles`."""
+    try:
+        data = await _request(
+            "GET",
+            "/v2/history/candles",
+            params={
+                "resolution": resolution,
+                "symbol": symbol,
+                "start": int(start_ts),
+                "end": int(end_ts),
+            },
+        )
+        return data.get("result") or []
+    except HTTPException:
+        return []
+
+
+async def public_spot_history_move_pct(spot_symbol: str, *, lookback_minutes: int = 120) -> float | None:
+    """Compute (high-low)/avg % move over recent 5m candles from Delta Exchange."""
+    import time as _time
+
+    now = int(_time.time())
+    start = now - lookback_minutes * 60
+    cache_key = f"spot_move:{spot_symbol}:{lookback_minutes}"
+    cached = _TICKER_CACHE.get(cache_key)
+    mono_now = monotonic()
+    if cached and mono_now - cached[0] < 15.0:
+        return cached[1]  # type: ignore[return-value]
+    bars = await public_history_candles(spot_symbol, "5m", start, now)
+    closes = [float(b["close"]) for b in bars if b.get("close") is not None and float(b["close"]) > 0]
+    if len(closes) < 2:
+        return None
+    avg = sum(closes) / len(closes)
+    pct = round(((max(closes) - min(closes)) / avg) * 100.0, 3) if avg > 0 else 0.0
+    _TICKER_CACHE[cache_key] = (mono_now, pct)
+    return pct
+
+
+_TICK_SIZES: dict[str, float] = {}
+
+
+async def public_tick_size(symbol: str) -> float:
+    """Price tick of a product (limit prices must be multiples of it); cached, it never changes for a symbol."""
+    if symbol not in _TICK_SIZES:
+        data = await _request("GET", f"/v2/products/{symbol}")
+        tick = float((data.get("result") or {}).get("tick_size") or 0)
+        if tick <= 0:
+            raise HTTPException(502, f"Delta returned no tick size for {symbol}.")
+        _TICK_SIZES[symbol] = tick
+    return _TICK_SIZES[symbol]
+
+
+async def public_l2_orderbook(symbol: str) -> dict | None:
+    """Cached L2 book shared by all users; refetched at most every 0.2s and only within the public budget."""
+    now = monotonic()
+    cached = _BOOK_CACHE.get(symbol)
+    if cached and now - cached[0] < _BOOK_TTL_SECONDS:
+        return cached[1]
+    if not _spend_public(_BOOK_COST):
+        # Out of per-IP budget: reuse only a recent book; otherwise None -> caller falls back to quoted P&L.
+        return cached[1] if cached and now - cached[0] <= _BOOK_MAX_AGE_SECONDS else None
+    data = await _request("GET", f"/v2/l2orderbook/{symbol}", params={"depth": 50})
+    book = data.get("result") or None
+    if book:
+        _BOOK_CACHE[symbol] = (now, book)
+    return book
 
 
 async def public_btc_spot() -> float | None:
@@ -122,8 +253,20 @@ async def public_xaut_spot() -> float | None:
 
 
 class DeltaClient:
-    def __init__(self, api_key: str, api_secret: str):
+    def __init__(self, api_key: str, api_secret: str, *, permission: PermissionLoader | None = None):
         self.auth = IndiaApiAuth(api_key, api_secret)
+        # No loader = no mutations. Every construction site must say whose permission governs it.
+        self._permission = permission
+
+    async def _authorize(self, action: str, *, reduce_only: bool = False, protective: bool = False) -> None:
+        try:
+            mode = await self._permission() if self._permission is not None else READ_ONLY
+        except Exception:
+            if action == "place_order" and reduce_only and self._permission is not None:
+                return  # DB unreachable: never block a protective exit because the permission row can't be read
+            raise
+        if not allowed(mode, action, reduce_only=reduce_only, protective=protective):
+            raise TradingBlocked(mode, action)
 
     async def wallet_balances(self) -> list[dict]:
         data = await _request("GET", "/v2/wallet/balances", auth=self.auth)
@@ -222,11 +365,13 @@ class DeltaClient:
         return rows
 
     async def place_order(self, payload: dict) -> dict:
+        await self._authorize("place_order", reduce_only=payload.get("reduce_only") is True)
         data = await _request("POST", "/v2/orders", auth=self.auth, json_body=payload)
         return data.get("result") or data
 
     async def set_leverage(self, product_id: int, leverage: int) -> dict | None:
         """Set order leverage for a product (best-effort; Portfolio Margin accounts may ignore)."""
+        await self._authorize("set_leverage")
         try:
             data = await _request(
                 "POST",
@@ -239,10 +384,19 @@ class DeltaClient:
             return None
 
     async def edit_order(self, payload: dict) -> dict:
+        await self._authorize("edit_order")
         data = await _request("PUT", "/v2/orders", auth=self.auth, json_body=payload)
         return data.get("result") or data
 
     async def cancel_order(self, order_id: int, product_id: int) -> dict:
+        mode = await self._permission() if self._permission is not None else READ_ONLY
+        protective = True  # unknown order: assume it guards a position
+        if mode == CLOSE_ONLY:
+            target = next((o for o in await self.open_orders() if str(o.get("id")) == str(order_id)), None)
+            if target is not None:
+                protective = bool(target.get("reduce_only")) or bool(target.get("stop_order_type"))
+        if not allowed(mode, "cancel_order", protective=protective):
+            raise TradingBlocked(mode, "cancel_order")
         data = await _request(
             "DELETE",
             "/v2/orders",

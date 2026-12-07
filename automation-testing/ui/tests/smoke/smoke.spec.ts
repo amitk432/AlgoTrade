@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../pages/local-test";
 import { BasePage } from "../../pages/BasePage";
 
 test.describe("@smoke UI Smoke Suite", () => {
@@ -11,14 +11,17 @@ test.describe("@smoke UI Smoke Suite", () => {
     expect(errors).toEqual([]);
   });
 
-  test("UI-SMOKE-002: Theme toggle updates document theme attribute", async ({ page }) => {
+  test("UI-SMOKE-002: Unified Light/Dark/System theme selector updates document attributes", async ({ page }) => {
     await page.goto("/");
-    const before = await page.evaluate(() => document.documentElement.dataset.theme);
-    const themeBtn = page.getByRole("button", { name: /Color theme:/ });
-    if (await themeBtn.isVisible()) {
-      await themeBtn.click();
-      const after = await page.evaluate(() => document.documentElement.dataset.theme);
-      expect(after).not.toBe(before);
-    }
+    const group = page.getByRole("radiogroup", { name: "Theme mode" });
+    await expect(group).toHaveCount(1);
+    await group.getByRole("radio", { name: "Light theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await expect(page.locator("html")).toHaveAttribute("data-color", "light");
+    await group.getByRole("radio", { name: "System theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "system");
+    await group.getByRole("radio", { name: "Dark theme" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(page.locator("html")).toHaveAttribute("data-color", "dark");
   });
 });

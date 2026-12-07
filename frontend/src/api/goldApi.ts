@@ -1,0 +1,294 @@
+import { api } from "./axios";
+import type { OptionsPreviewResponse } from "./algoApi";
+
+export interface GoldInstrument {
+  symbol: string;
+  version: string | null;
+  problems: string[];
+  spec: Record<string, string | number | boolean> | null;
+}
+
+export type GoldMetrics = Record<
+  string,
+  number | string | null | Record<string, number> | string[] | undefined
+>;
+
+export interface GoldTemplateParam {
+  min: number;
+  max: number;
+  default: number;
+}
+
+export interface GoldTemplate {
+  name: string;
+  title: string;
+  description: string;
+  params: Record<string, GoldTemplateParam>;
+}
+
+export interface GoldBacktestMeta {
+  symbol: string;
+  snapshot_id: string | null;
+  start_date: string | null;
+  end_date: string | null;
+  verified_days: number;
+  total_days: number;
+  timeframes: number[];
+  instrument: GoldInstrument | null;
+  templates: GoldTemplate[];
+}
+
+export type GoldDirection = "both" | "long" | "short";
+export type GoldSizingMode = "risk_pct" | "notional_pct" | "fixed_contracts";
+export type GoldStopKind = "none" | "atr" | "pct" | "usd";
+export type GoldTrailingKind = "none" | "atr" | "pct";
+export type GoldSessionPreset = "all" | "london" | "ny" | "london_ny" | "asia";
+export type GoldFundingMode = "estimated" | "none";
+
+export interface GoldBacktestRequest {
+  title?: string | null;
+  symbol?: string;
+  template: string;
+  params: Record<string, number>;
+  direction: GoldDirection;
+  signal_tf_min: number;
+  confirm_tf_min?: number | null;
+  confirm_ema?: number;
+  start_date: string;
+  end_date: string;
+  capital_usd: number;
+  leverage: number;
+  sizing_mode: GoldSizingMode;
+  sizing_value: number;
+  stop_kind: GoldStopKind;
+  stop_value: number;
+  target_kind: GoldStopKind;
+  target_value: number;
+  trailing_kind: GoldTrailingKind;
+  trailing_value: number;
+  trailing_activate_r: number;
+  breakeven_r?: number | null;
+  max_hold_bars?: number | null;
+  session_preset: GoldSessionPreset;
+  weekdays: number[];
+  half_spread_ticks: number;
+  slippage_ticks: number;
+  fee_multiplier: number;
+  funding: GoldFundingMode;
+  save_run?: boolean;
+}
+
+export interface GoldBacktestSummary {
+  trades: number;
+  net_pnl_usd: number | null;
+  total_return_pct: number | null;
+  cagr_pct: number | null;
+  sharpe: number | null;
+  sortino: number | null;
+  max_drawdown_pct: number | null;
+  calmar: number | null;
+  longest_underwater_hours: number | null;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  expectancy_usd: number | null;
+  avg_win_usd: number | null;
+  avg_loss_usd: number | null;
+  fees_usd: number | null;
+  funding_usd: number | null;
+  gross_pnl_usd: number | null;
+  exposure_pct: number | null;
+  avg_bars_held: number | null;
+  ambiguous_exits: number;
+  liquidations: number;
+  days: number;
+  daily_returns_mean: number | null;
+  daily_returns_std: number | null;
+  exit_reasons: Record<string, number>;
+  skips: Record<string, number>;
+  warnings: string[];
+  fidelity?: string | null;
+  engine?: string | null;
+}
+
+export interface GoldBacktestTrade {
+  direction: 1 | -1;
+  qty: number;
+  entry_time: number;
+  exit_time: number;
+  entry_price: number;
+  exit_price: number;
+  gross_usd: number;
+  fees_usd: number;
+  funding_usd: number;
+  net_usd: number;
+  reason: string;
+  mae_usd: number;
+  mfe_usd: number;
+  bars_held: number;
+  ambiguous: boolean;
+}
+
+export interface GoldRegimeRow {
+  regime: string;
+  trades: number;
+  win_rate_pct: number | null;
+  net_pnl_usd: number | null;
+  avg_net_usd: number | null;
+}
+
+export interface GoldBacktestResponse {
+  backtest_id: string | null;
+  title: string;
+  created_at: string;
+  symbol: string;
+  snapshot_id: string | null;
+  start_date: string;
+  end_date: string;
+  spec: Record<string, unknown>;
+  spec_hash: string;
+  instrument: GoldInstrument | null;
+  summary: GoldBacktestSummary;
+  /** Absent on runs saved before regime analysis existed. */
+  regimes?: GoldRegimeRow[];
+  equity_curve: { time: number; equity_usd: number }[];
+  daily_equity: { date: string; equity_usd: number }[];
+  trades: GoldBacktestTrade[];
+}
+
+export interface SavedGoldBacktestSummary {
+  backtest_id: string;
+  title: string;
+  created_at: string;
+  symbol: string;
+  start_date: string;
+  end_date: string;
+  spec: Record<string, unknown>;
+  spec_hash: string;
+  summary: GoldBacktestSummary;
+}
+
+export interface PaperState {
+  updated_at: number;
+  closed_trades: number;
+  equity_usd: number;
+  data_age_s: number | null;
+  open_position: {
+    direction: number;
+    qty: number;
+    entry_price: string;
+    unrealized_usd: number;
+  } | null;
+  metrics: GoldMetrics;
+  warnings: string[];
+}
+
+export interface GoldOptionsStraddleRequest {
+  start_date: string;
+  end_date: string;
+  entry_time_ist: string;
+  exit_time_ist: string | null;
+  exit_next_day: boolean;
+  weekdays: number[];
+  lots_per_leg: number;
+  initial_capital_usd: number;
+  sideways_filter_enabled: boolean;
+  max_spot_move_pct: number;
+  sl_value: number;
+  sl_unit: "percent" | "points" | "usd";
+  tp_value: number;
+  tp_unit: "percent" | "points" | "usd";
+  breakeven_enabled: boolean;
+  breakeven_activation_usd: number;
+  breakeven_activation_unit: "usd" | "percent";
+  breakeven_buffer_usd: number;
+  trailing_sl_enabled: boolean;
+  trailing_activation_usd: number;
+  trailing_activation_unit: "usd" | "percent";
+  trailing_offset_usd: number;
+  trailing_offset_unit: "usd" | "percent";
+  fee_bps: number;
+  slippage_points: number;
+}
+
+export interface GoldOptionsStraddleTimelineBar {
+  time_ist: string;
+  btc_spot: number | null;
+  call_price: number;
+  put_price: number;
+  combined_premium: number;
+  pnl_usd: number;
+  status: string;
+}
+
+export interface GoldOptionsStraddleTrade {
+  date: string;
+  strike: string;
+  spot_at_entry: string;
+  spot_at_exit: string;
+  holding_minutes: number;
+  exit_reason: string;
+  ce: { symbol: string; entry_ist: string; entry_price: string; exit_ist: string; exit_price: string };
+  pe: { symbol: string; entry_ist: string; entry_price: string; exit_ist: string; exit_price: string };
+  combined_entry_price_usd: string;
+  gross_pnl_usd: string;
+  costs_usd: string;
+  net_pnl_usd: string;
+  gross_pnl_inr: string;
+  net_pnl_inr: string;
+  return_pct: string;
+  cumulative_net_pnl_usd?: string;
+  cumulative_pnl_inr?: string;
+  timeline?: GoldOptionsStraddleTimelineBar[];
+}
+
+export interface GoldOptionsStraddleResponse {
+  symbol: "XAUT";
+  resolution: string;
+  settlement_ist: string;
+  requested_sessions: number;
+  traded_sessions: number;
+  skipped_sessions: number;
+  skipped_dates: Array<{ date: string; reason: string }>;
+  initial_capital_usd: number;
+  ending_equity_usd: number;
+  capital_return_pct: string;
+  gross_pnl_usd: string;
+  net_pnl_usd: string;
+  gross_pnl_inr: string;
+  net_pnl_inr: string;
+  max_drawdown_usd: string;
+  win_rate_pct: number | null;
+  wins: number;
+  losses: number;
+  sharpe_ratio: number | null;
+  exit_counts: Record<string, number>;
+  equity_curve: Array<{ date: string; pnl_usd: number; cumulative_pnl_usd: number; equity_usd: number }>;
+  trades: GoldOptionsStraddleTrade[];
+}
+
+export interface GoldOptionsStraddleDates {
+  symbol: "XAUT";
+  start_date: string;
+  end_date: string;
+  settlement_ist: string;
+  live_contracts: number;
+  spot_usd: number | null;
+}
+
+export const goldBacktestMeta = async (symbol = "XAUTUSD") =>
+  (await api.get<GoldBacktestMeta>("/gold/backtest/dates", { params: { symbol } })).data;
+export const runGoldBacktest = async (payload: GoldBacktestRequest) =>
+  (await api.post<GoldBacktestResponse>("/gold/backtest", payload)).data;
+export const listGoldBacktests = async () =>
+  (await api.get<SavedGoldBacktestSummary[]>("/gold/backtests")).data;
+export const getGoldBacktest = async (backtestId: string) =>
+  (await api.get<GoldBacktestResponse>(`/gold/backtests/${encodeURIComponent(backtestId)}`)).data;
+export const deleteGoldBacktest = async (backtestId: string) =>
+  (await api.delete<{ deleted: string }>(`/gold/backtests/${encodeURIComponent(backtestId)}`)).data;
+
+export const getGoldOptionsStraddleDates = async () =>
+  (await api.get<GoldOptionsStraddleDates>("/gold/options/straddle-dates")).data;
+export const getGoldOptionsChain = async (expiry_mode: "daily" | "next_day" | "weekly" = "daily") =>
+  (await api.get<OptionsPreviewResponse>("/gold/options/chain", { params: { expiry_mode } })).data;
+export const runGoldOptionsStraddleBacktest = async (payload: GoldOptionsStraddleRequest) =>
+  (await api.post<GoldOptionsStraddleResponse>("/gold/options/straddle-backtest", payload)).data;

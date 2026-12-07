@@ -3,6 +3,10 @@ set -euo pipefail
 
 # Usage:
 #   OCI_HOST=ubuntu@<OCI_PUBLIC_IP> SSH_KEY=~/.ssh/oci_algo bash deploy/oci/deploy.sh
+# Optional:
+#   COMPOSE_FILE=deploy/oci/docker-compose.micro.yml   1 GB Always Free VM override (Caddy HTTPS)
+#   GOLD_SYNC=1   after start, download/refresh XAUTUSD 1m history into the VM's gold_data volume and pin a
+#                 snapshot (public Delta candles API, no credentials; first run takes several minutes)
 
 : "${OCI_HOST:?Set OCI_HOST=ubuntu@<YOUR_OCI_PUBLIC_IP>}"
 SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
@@ -19,6 +23,9 @@ rsync -azP --delete \
   --exclude 'backend/.venv' \
   --exclude '__pycache__' \
   --exclude 'options-data' \
+  --exclude 'backend/gold-data' \
+  --exclude 'gold-*.log' \
+  --exclude 'docs/ui-ux/screenshots' \
   -e "ssh ${SSH_OPTS[*]}" \
   "$ROOT_DIR/" "${OCI_HOST}:${REMOTE_DIR}/"
 
@@ -31,5 +38,10 @@ COMPOSE_FILE="${COMPOSE_FILE:-deploy/oci/docker-compose.prod.yml}"
 
 echo "[3/3] Building & starting Docker Compose stack on OCI VM (${COMPOSE_FILE})..."
 ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && docker compose -f docker-compose.yml -f ${COMPOSE_FILE} up -d --build --remove-orphans"
+
+if [[ "${GOLD_SYNC:-0}" == "1" ]]; then
+  echo "[4/4] Syncing XAUTUSD history into the gold_data volume (public market data only)..."
+  ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && docker compose -f docker-compose.yml -f ${COMPOSE_FILE} run --rm --no-deps backend sh -c 'python -m scripts.gold_data spec && python -m scripts.gold_data sync && python -m scripts.gold_data snapshot && python -m scripts.gold_data audit'"
+fi
 
 echo "Done! Check status with: ssh -i ${SSH_KEY} ${OCI_HOST} 'cd ${REMOTE_DIR} && docker compose ps'"

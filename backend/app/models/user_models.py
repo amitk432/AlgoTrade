@@ -33,6 +33,8 @@ class User(Base):
     default_take_profit: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     delta_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     delta_key_hint: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # read_only | close_only | live — app-side permission for using the Delta key; never defaults to live.
+    trading_mode: Mapped[str] = mapped_column(String(16), default="close_only", server_default="close_only", nullable=False)
     balance_protection_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     balance_protection_max_loss_usd: Mapped[str] = mapped_column(String(32), default="50", nullable=False)
     balance_protection_breakeven_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -46,6 +48,8 @@ class User(Base):
     balance_protection_trail_offset_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     balance_protection_peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     balance_protection_locked_floor_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # symbol:size set the peak/floor belong to; a different set starts a fresh trailing cycle
+    balance_protection_position_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     balance_protection_last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     balance_protection_last_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
     nvidia_nim_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -90,4 +94,17 @@ class EmailOtp(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class AuditEvent(Base):
+    """Append-only record of security/trading-relevant changes (permission changes, etc.). Never holds secrets."""
+
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    detail: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

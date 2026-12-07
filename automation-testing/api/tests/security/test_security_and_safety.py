@@ -5,7 +5,7 @@ import pytest
 def test_security_protected_endpoints_reject_missing_or_bad_token(raw_client):
     for method, path in [
         ("GET", "/api/algos"),
-        ("GET", "/api/journal"),
+        ("GET", "/api/gold/options/chain"),
         ("GET", "/api/portfolio/overview"),
         ("POST", "/api/algos/emergency-stop"),
     ]:

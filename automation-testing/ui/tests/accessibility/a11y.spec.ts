@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../pages/local-test";
 
 test.describe("@accessibility WCAG 2.2 AA Checks", () => {
   test("A11Y-001: Entry route has zero critical accessibility violations", async ({ page }) => {

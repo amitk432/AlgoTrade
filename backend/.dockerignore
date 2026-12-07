@@ -4,3 +4,5 @@
 .ruff_cache
 
 straddle-sweep-*.csv.gz
+gold-data
+gold-*.log

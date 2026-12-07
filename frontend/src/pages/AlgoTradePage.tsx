@@ -1,4 +1,6 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { WorkspaceViews } from "../components/ui/WorkspaceViews";
+import { Link, useSearchParams } from "react-router-dom";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Area,
@@ -13,8 +15,8 @@ import {
 import {
   createAlgo,
   deleteAlgo,
-  emergencyStopAlgos,
   evaluateAlgoNow,
+  getOptionsPreview,
   listAlgos,
   setAlgoMode,
   toggleAlgo,
@@ -23,11 +25,13 @@ import {
   type AlgoStrategy,
   type AlgoTradeCycle,
 } from "../api/algoApi";
+import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
-import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import { formatMoney } from "../utils/finance";
 
 const WEEKDAYS = [
   { idx: 0, label: "Mon" },
@@ -39,14 +43,14 @@ const WEEKDAYS = [
   { idx: 6, label: "Sun" },
 ];
 
-const DEFAULT_FORM: AlgoPayload = {
-  name: "Sideways BTC ATM Straddle",
-  strategy_type: "btc_atm_straddle",
+const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC"): AlgoPayload => ({
+  name: symbol === "XAUT" ? "Sideways Gold (XAUT) ATM Straddle" : "Sideways BTC ATM Straddle",
+  strategy_type: symbol === "XAUT" ? "xaut_atm_straddle" : "btc_atm_straddle",
   execution_mode: "paper",
-  symbol: "BTC",
+  symbol,
   expiry_mode: "daily",
-  entry_time_ist: "21:30",
-  exit_time_ist: "17:20",
+  entry_time_ist: symbol === "XAUT" ? "22:00" : "21:30",
+  exit_time_ist: symbol === "XAUT" ? "21:15" : "17:20",
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: 100,
@@ -68,17 +72,12 @@ const DEFAULT_FORM: AlgoPayload = {
   move_sl_to_breakeven_usd: 10,
   breakeven_unit: "usd",
   breakeven_buffer_usd: 1,
-};
+});
+const DEFAULT_FORM: AlgoPayload = defaultFormFor("BTC");
 
-function fmtUsd(val: number | null | undefined, signed = false) {
-  if (val == null || Number.isNaN(val)) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-    signDisplay: signed ? "exceptZero" : "auto",
-  }).format(val);
+function fmtUsd(val: number | null | undefined, signed = false, masked = false) {
+  if (masked) return "••••••";
+  return formatMoney(val, "USD", undefined, signed);
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -139,39 +138,67 @@ function formatTimeUntilNextEntry(entryTimeIst: string, activeDays: number[], no
   return "waiting_window";
 }
 
-export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void }) {
+/** Number fields stay empty while being edited (NaN); `required` stops the form saving them empty. */
+const readNumber = (e: { target: { value: string } }) => (e.target.value === "" ? Number.NaN : Number(e.target.value));
+const shownNumber = (v: number) => (Number.isNaN(v) ? "" : v);
+
+export default function AlgoTradePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [workspace, setWorkspace] = useState<"strategies" | "performance" | "activity">("strategies");
+  const rawAsset = searchParams.get("asset");
+  const assetTab: "all" | "btc" | "gold" = rawAsset === "btc" || rawAsset === "gold" ? rawAsset : "all";
   const qc = useQueryClient();
+  const [hideBalances] = useBalanceVisibility();
+  const fmtSignedUsd = (val: number | null | undefined, signed = false) => fmtUsd(val, signed, hideBalances);
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [chainOpen, setChainOpen] = useState(false);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const [viewCycle, setViewCycle] = useState<AlgoTradeCycle | null>(null);
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
+  const builderDialogRef = useRef<HTMLElement>(null);
+  const detailDialogRef = useRef<HTMLElement>(null);
+  const cycleDialogRef = useRef<HTMLElement>(null);
+  const closeBuilder = useCallback(() => setBuilderOpen(false), []);
+  const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
+  const closeViewCycle = useCallback(() => setViewCycle(null), []);
+
+  useDialogA11y(builderOpen && !selectedAlgo && !viewCycle, closeBuilder, builderDialogRef);
+  useDialogA11y(Boolean(selectedAlgo) && !viewCycle, closeSelectedAlgo, detailDialogRef);
+  useDialogA11y(Boolean(viewCycle), closeViewCycle, cycleDialogRef);
+
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        if (viewCycle) setViewCycle(null);
-        else if (selectedAlgo) setSelectedAlgo(null);
-        else if (builderOpen) setBuilderOpen(false);
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selectedAlgo, viewCycle, builderOpen]);
-
   function openCreateModal() {
     setEditingId(null);
-    setForm(DEFAULT_FORM);
+    setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC"));
     setBuilderOpen(true);
   }
+
+  const activeFeedSymbol: "BTC" | "XAUT" = assetTab === "gold" ? "XAUT" : "BTC";
+  const previewQuery = useQuery({
+    queryKey: ["algo-options-preview", activeFeedSymbol, "daily"],
+    queryFn: () => getOptionsPreview(activeFeedSymbol, "daily"),
+    enabled: assetTab === "btc" || assetTab === "gold",
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
+
+  const modalPreviewQuery = useQuery({
+    queryKey: ["algo-options-preview", form.symbol, form.expiry_mode],
+    queryFn: () => getOptionsPreview(form.symbol, form.expiry_mode),
+    enabled: builderOpen,
+    staleTime: 5_000,
+    retry: 1,
+  });
 
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
@@ -286,13 +313,48 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
     });
   }
 
-  const algos = algosQuery.data?.algos ?? [];
-  const cycles = algosQuery.data?.cycles ?? [];
-  const mainChartRaw = algosQuery.data?.main_chart ?? [];
-  const perf = algosQuery.data?.performance;
-  const logs = algosQuery.data?.logs ?? [];
+  const matchAsset = useCallback(
+    (sym?: string | null) => {
+      const upper = (sym || "BTC").toUpperCase();
+      if (assetTab === "btc") return upper === "BTC";
+      if (assetTab === "gold") return upper === "XAUT";
+      return true;
+    },
+    [assetTab],
+  );
 
-  const algosTable = useTableData(algos, {
+  const allAlgos = algosQuery.data?.algos ?? [];
+  const algos = useMemo(() => allAlgos.filter((a) => matchAsset(a.symbol)), [allAlgos, matchAsset]);
+  const cycles = useMemo(
+    () => (algosQuery.data?.cycles ?? []).filter((c) => matchAsset(c.symbol ?? (c.call_symbol?.includes("-XAUT-") ? "XAUT" : "BTC"))),
+    [algosQuery.data?.cycles, matchAsset],
+  );
+  const mainChartRaw = useMemo(
+    () => (algosQuery.data?.main_chart ?? []).filter((pt) => matchAsset(pt.symbol)),
+    [algosQuery.data?.main_chart, matchAsset],
+  );
+  const logs = useMemo(
+    () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
+    [algosQuery.data?.logs, matchAsset],
+  );
+  const perf = useMemo(() => {
+    if (assetTab === "all" && algosQuery.data?.performance) return algosQuery.data.performance;
+    const closed = cycles.filter((c) => c.status === "closed");
+    const wins = closed.filter((c) => c.net_pnl_usd > 0).length;
+    const losses = closed.filter((c) => c.net_pnl_usd < 0).length;
+    return {
+      total_cycles: cycles.length,
+      closed_cycles: closed.length,
+      wins,
+      losses,
+      win_rate_pct: wins + losses ? Number(((wins / (wins + losses)) * 100).toFixed(1)) : null,
+      total_net_pnl_usd: Number(closed.reduce((s, c) => s + (c.net_pnl_usd || 0), 0).toFixed(2)),
+    };
+  }, [algosQuery.data?.performance, assetTab, cycles]);
+
+  const [algoSearch, setAlgoSearch] = useState("");
+  const matchingAlgos = algos.filter(algo => [algo.name, algo.symbol, algo.execution_mode, algo.last_status].join(" ").toLowerCase().includes(algoSearch.trim().toLowerCase()));
+  const algosTable = useTableData(matchingAlgos, {
     defaultSort: { key: "net_pnl", dir: "desc" },
     accessors: {
       name: (a) => a.name,
@@ -392,345 +454,48 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
     [algos, cycles, form, perf],
   );
 
-  return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>Algo Trading</h1>
-          <p className="hint">
-            Build, save, and activate hedged BTC ATM short straddle strategies with per-strategy P&amp;L statements, sideways filtering, and trailing stop-loss.
-          </p>
-        </div>
-        <div className="portfolio-toolbar">
-          <span className="pill pill-gain">{algos.filter((a) => a.is_active).length} Active</span>
-          <span className="pill">{algos.length} Saved</span>
-          {algos.some((a) => a.is_active) && (
-            <button
-              type="button"
-              className="secondary pill-btn loss"
-              onClick={async () => {
-                if (!window.confirm("Pause all active Algo Trading strategies? (Open exchange positions will remain untouched.)")) return;
-                const res = await emergencyStopAlgos();
-                setNotice({ kind: "success", text: `Emergency Stop paused ${res.paused_count} active strategy(s).` });
-                void qc.invalidateQueries({ queryKey: ["algos"] });
-              }}
-            >
-              Emergency Stop
-            </button>
-          )}
-          <button
-            type="button"
-            className="pill-btn"
-            onClick={openCreateModal}
-          >
-            <Icon name="plus" width="14" height="14" /> Create Algo
-          </button>
-          <AiAdvisorControl module="algo_trade" getContext={getAiContext} onOpenKeys={onOpenKeys} />
-        </div>
-      </div>
-
-      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
-
-      {perf && (
-        <section className="panel">
-          <dl className="kpis">
-            <div>
-              <dt>Algo Trade Cycles</dt>
-              <dd>
-                {perf.total_cycles}
-                <small>{perf.closed_cycles} closed</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Algo Win Rate</dt>
-              <dd>
-                {perf.win_rate_pct != null ? `${perf.win_rate_pct}%` : "—"}
-                <small>{perf.wins}W / {perf.losses}L</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Total Algo Net P&amp;L</dt>
-              <dd className={perf.total_net_pnl_usd > 0 ? "gain" : perf.total_net_pnl_usd < 0 ? "loss" : ""}>
-                {fmtUsd(perf.total_net_pnl_usd, true)}
-                <small>Across closed algo cycles</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Portfolio Risk Guard</dt>
-              <dd>
-                Trailing + Breakeven
-                <small>Evaluated every 10s</small>
-              </dd>
-            </div>
-          </dl>
-        </section>
-      )}
-
-      {/* COMPLETE ALGO PERFORMANCE GRAPH ON MAIN PAGE */}
-      <section className="panel">
-        <SectionHeading
-          title={`Algo Performance Curve · ${mainChartTitleName}`}
-          description="Cumulative P&L across executed algo trade cycles. Select an algo or click any strategy below for its dedicated P&L statement."
-          action={
-            algos.length > 0 ? (
-              <CustomSelect
-                compact
-                ariaLabel="Filter performance chart by algo"
-                value={chartAlgoFilter}
-                onChange={setChartAlgoFilter}
-                options={[
-                  { value: "", label: `All Algos (${algos.length})` },
-                  ...algos.map((a) => ({ value: String(a.id), label: a.name })),
-                ]}
-              />
-            ) : undefined
-          }
-        />
-        {mainChartFiltered.length > 0 ? (
-          <div className="chart-frame" aria-label="Algo performance cumulative P&L chart">
-            <ResponsiveContainer width="100%" height={250}>
-              <AreaChart data={mainChartFiltered}>
-                <defs>
-                  <linearGradient id="algoMainSplit" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset={mainChartOffset} stopColor="#10b981" stopOpacity={0.34} />
-                    <stop offset={mainChartOffset} stopColor="#ef4444" stopOpacity={0.32} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                <XAxis dataKey="time" tickFormatter={fmtShortTime} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtUsd(Number(v), true)} />
-                <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
-                <Tooltip
-                  content={({ active, payload }) => {
-                    if (!active || !payload?.length) return null;
-                    const pt = payload[0].payload as { algo_name: string; time: string; pnl_usd: number; cumulative_pnl_usd: number; status: string };
-                    return (
-                      <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px" }}>
-                        <div style={{ fontWeight: 700 }}>{pt.algo_name}</div>
-                        <div className="hint" style={{ margin: "2px 0" }}>{fmtShortTime(pt.time)} · {pt.status}</div>
-                        <div>Cycle P&amp;L: <strong className={pt.pnl_usd >= 0 ? "gain" : "loss"}>{fmtUsd(pt.pnl_usd, true)}</strong></div>
-                        <div>Cumulative: <strong className={pt.cumulative_pnl_usd >= 0 ? "gain" : "loss"}>{fmtUsd(pt.cumulative_pnl_usd, true)}</strong></div>
-                      </div>
-                    );
-                  }}
-                />
-                <Area type="monotone" dataKey="cumulative_pnl_usd" stroke="#10b981" strokeWidth={2} fill="url(#algoMainSplit)" isAnimationActive={false} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
-          <DataState
-            title={`Awaiting completed cycles for ${mainChartTitleName}`}
-            detail="Once your active algo enters and closes a straddle cycle (or logs P&L samples), its cumulative equity curve appears here."
-          />
-        )}
-      </section>
-
-      {/* SAVED ALGOS TABLE (NO HORIZONTAL SCROLL ON DESKTOP, ICON ACTIONS + TOOLTIPS) */}
-      <section className="panel">
-        <SectionHeading
-          title={`Saved Algos (${algos.length})`}
-          description="Hover any row for full parameters, or click to open its P&L statement, equity graph, cycles, and logs."
-          action={
-            <button type="button" className="secondary" onClick={openCreateModal}>
-              <Icon name="plus" width="14" height="14" /> Create Algo
-            </button>
-          }
-        />
-        {algosQuery.isPending ? (
-          <DataState kind="loading" title="Loading saved algos…" />
-        ) : algos.length === 0 ? (
-          <DataState
-            title="No saved algos yet"
-            detail="Click Create Algo to configure your first BTC sideways ATM straddle strategy."
-          />
-        ) : (
-          <>
-          <div className="scroll">
-            <table className="mobile-cards algo-saved-table">
-              <thead>
-                <tr>
-                  <SortTh label="Strategy" sortKey="name" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <SortTh label="Execution Mode" sortKey="execution_mode" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <SortTh label="Status" sortKey="status" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <SortTh label="Window (IST)" sortKey="window" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <SortTh label="Size" sortKey="size" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <SortTh label="Net P&L" sortKey="net_pnl" sort={algosTable.sort} onSort={algosTable.toggleSort} num />
-                  <SortTh label="Activity" sortKey="activity" sort={algosTable.sort} onSort={algosTable.toggleSort} />
-                  <th className="num">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {algosTable.pagedRows.map((a) => {
-                  const st = a.stats;
-                  const configTooltip = [
-                    `Name: ${a.name}`,
-                    `Mode: ${a.execution_mode.toUpperCase()} · Margin: ${a.margin_mode} · Expiry: ${a.expiry_mode}`,
-                    `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
-                    `Sizing: ${a.lots_per_leg} lots/leg · ${a.leverage ?? 100}x leverage`,
-                    `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
-                    `Hard SL / TP: -${a.combined_sl_unit === "percent" ? `${a.combined_stop_loss_usd}%` : a.combined_sl_unit === "points" ? `${a.combined_stop_loss_usd} pts` : `$${a.combined_stop_loss_usd}`} / +${a.combined_tp_unit === "percent" ? `${a.combined_take_profit_usd}%` : a.combined_tp_unit === "points" ? `${a.combined_take_profit_usd} pts` : `$${a.combined_take_profit_usd}`}`,
-                    `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
-                    `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
-                  ].join("\n");
-                  return (
-                    <tr
-                      key={a.id}
-                      className="clickable-row"
-                      onClick={() => setSelectedAlgo(a)}
-                    >
-                      <td data-label="Strategy" className="mobile-span-2" title={configTooltip}>
-                        <strong>{a.name}</strong>
-                        <div className="hint" style={{ margin: 0 }}>
-                          {a.margin_mode} margin · {a.expiry_mode}
-                        </div>
-                      </td>
-                      <td
-                        data-label="Execution Mode"
-                        className={`algo-mode-cell ${a.execution_mode === "live" ? "is-live" : "is-paper"}`}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <CustomSelect
-                          compact
-                          ariaLabel={`Execution mode for ${a.name}`}
-                          value={a.execution_mode}
-                          disabled={modeMut.isPending}
-                          onChange={(v) =>
-                            modeMut.mutate({ id: a.id, execution_mode: v as "paper" | "live" })
-                          }
-                          options={[
-                            { value: "paper", label: "Paper" },
-                            { value: "live", label: "Live" },
-                          ]}
-                        />
-                      </td>
-                      <td data-label="Status">
-                        <span className={a.is_active ? "pill pill-gain" : "pill"}>
-                          {a.is_active ? "ACTIVE" : "PAUSED"}
-                        </span>
-                      </td>
-                      <td data-label="Window (IST)" className="mono" title={`Entry ${a.entry_time_ist} IST → Exit ${a.exit_time_ist} IST`}>
-                        {a.entry_time_ist}→{a.exit_time_ist}
-                        {a.exit_next_day ? " (+1d)" : ""}
-                      </td>
-                      <td data-label="Size" className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
-                        {a.lots_per_leg} · {a.leverage ?? 100}x
-                      </td>
-                      <td
-                        data-label="Net P&L"
-                        className={["num mono", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}
-                        title={`${st?.total_cycles ?? 0} cycles · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
-                      >
-                        <strong>{fmtUsd(st?.net_pnl_usd ?? 0, true)}</strong>
-                      </td>
-                      <td data-label="Activity" title={a.last_message || a.last_status || "saved"}>
-                        <span className="pill">
-                          {a.is_active && a.last_status === "waiting_window"
-                            ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick)
-                            : a.last_status || "saved"}
-                        </span>
-                      </td>
-                      <td className="num actions-cell" onClick={(e) => e.stopPropagation()}>
-                        <div className="actions" style={{ justifyContent: "flex-end", gap: "4px", flexWrap: "nowrap" }}>
-                          <button
-                            type="button"
-                            className="icon-button"
-                            title="View P&L Statement & Graphs"
-                            aria-label={`View details for ${a.name}`}
-                            onClick={() => setSelectedAlgo(a)}
-                          >
-                            <Icon name="eye" width="15" height="15" />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-button"
-                            title={a.is_active ? "Deactivate Algo" : "Activate Algo"}
-                            aria-label={a.is_active ? `Deactivate ${a.name}` : `Activate ${a.name}`}
-                            disabled={toggleMut.isPending}
-                            onClick={() => toggleMut.mutate(a.id)}
-                          >
-                            <Icon name={a.is_active ? "pause" : "play"} width="15" height="15" />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-button"
-                            title="Check & Evaluate Now"
-                            aria-label={`Evaluate ${a.name} now`}
-                            disabled={evalMut.isPending}
-                            onClick={() => evalMut.mutate(a.id)}
-                          >
-                            <Icon name="refresh" width="15" height="15" />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-button"
-                            title="Edit Algo Strategy"
-                            aria-label={`Edit ${a.name}`}
-                            onClick={() => startEdit(a)}
-                          >
-                            <Icon name="edit" width="15" height="15" />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-button loss"
-                            title="Delete Algo Strategy"
-                            aria-label={`Delete ${a.name}`}
-                            disabled={delMut.isPending}
-                            onClick={() => {
-                              if (window.confirm(`Delete algo "${a.name}"?`)) delMut.mutate(a.id);
-                            }}
-                          >
-                            <Icon name="trash" width="15" height="15" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <TablePagination
-            page={algosTable.page}
-            totalPages={algosTable.totalPages}
-            totalRows={algosTable.totalRows}
-            pageSize={algosTable.pageSize}
-            onPageChange={algosTable.setPage}
-            onPageSizeChange={algosTable.setPageSize}
-          />
-        </>
-        )}
-      </section>
-
-      {/* CREATE / EDIT ALGO POP-UP MODAL */}
-      {builderOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setBuilderOpen(false);
-          }}
-        >
-        <section className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
-          <header className="modal-head">
-            <div>
-              <h2 id="algo-builder-title">{editingId != null ? "Edit Algo Strategy" : "Create & Save Algo Strategy"}</h2>
-              <p>Sells both ATM Call &amp; Put of BTC during sideways windows and protects combined portfolio P&amp;L with a trailing stop-loss.</p>
-            </div>
-            <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
-              <Icon name="close" width="18" height="18" />
-            </button>
-          </header>
+  const builderForm = (
           <form
             className="form"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
+              if (form.execution_mode === "live" && !window.confirm(`Save live execution settings for "${form.name}"? Active live strategies can submit real orders under your account permission.`)) return;
               saveMut.mutate();
             }}
           >
             <div className="algo-form-section">
-              <h3>1. Strategy Identity &amp; Schedule (IST)</h3>
+              <h3>1. Asset, Identity &amp; Schedule (IST)</h3>
               <div className="algo-form-grid">
+                <label>
+                  Underlying Asset
+                  <CustomSelect
+                    ariaLabel="Underlying option asset"
+                    value={form.symbol}
+                    disabled={editingId != null}
+                    onChange={(v) => {
+                      const nextSym = v as "BTC" | "XAUT";
+                      if (editingId == null) {
+                        setForm((prev) => ({
+                          ...defaultFormFor(nextSym),
+                          execution_mode: prev.execution_mode,
+                          lots_per_leg: prev.lots_per_leg,
+                          leverage: prev.leverage,
+                          margin_mode: prev.margin_mode,
+                        }));
+                      } else {
+                        setForm((prev) => ({
+                          ...prev,
+                          symbol: nextSym,
+                          strategy_type: nextSym === "XAUT" ? "xaut_atm_straddle" : "btc_atm_straddle",
+                        }));
+                      }
+                    }}
+                    options={[
+                      { value: "BTC", label: "BTC Options (17:30 IST exp)" },
+                      { value: "XAUT", label: "Gold · XAUT Options (21:30 IST exp)" },
+                    ]}
+                  />
+                </label>
                 <label>
                   Algo Name
                   <input
@@ -738,7 +503,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     required
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Night Sideways BTC Straddle"
+                    placeholder={form.symbol === "XAUT" ? "e.g. Sideways Gold (XAUT) Straddle" : "e.g. Night Sideways BTC Straddle"}
                   />
                 </label>
                 <label>
@@ -825,8 +590,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     type="number"
                     min="1"
                     required
-                    value={form.lots_per_leg}
-                    onChange={(e) => setForm({ ...form, lots_per_leg: Number(e.target.value) || 100 })}
+                    value={shownNumber(form.lots_per_leg)}
+                    onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e) })}
                   />
                 </label>
                 <label>
@@ -836,8 +601,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                     min="1"
                     max="200"
                     required
-                    value={form.leverage}
-                    onChange={(e) => setForm({ ...form, leverage: Number(e.target.value) || 100 })}
+                    value={shownNumber(form.leverage)}
+                    onChange={(e) => setForm({ ...form, leverage: readNumber(e) })}
                   />
                 </label>
                 <label>
@@ -862,20 +627,21 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       checked={form.sideways_filter_enabled}
                       onChange={(e) => setForm({ ...form, sideways_filter_enabled: e.target.checked })}
                     />
-                    <span>Require Sideways BTC Filter</span>
+                    <span>Require Sideways {form.symbol} Filter</span>
                   </label>
-                  <small className="muted">Skips entry if BTC moved sharply over the last 2 hours</small>
+                  <small className="muted">Skips entry if {form.symbol} moved sharply over the last 2 hours</small>
                 </div>
                 <div className="algo-form-grid-2">
                   <label>
-                    Max BTC Move % (Sideways)
+                    Max {form.symbol} Move % (Sideways)
                     <input
                       type="number"
                       min="0.1"
                       step="0.1"
-                      value={form.max_spot_move_pct}
+                      required
+                      value={shownNumber(form.max_spot_move_pct)}
                       disabled={!form.sideways_filter_enabled}
-                      onChange={(e) => setForm({ ...form, max_spot_move_pct: Number(e.target.value) || 1.2 })}
+                      onChange={(e) => setForm({ ...form, max_spot_move_pct: readNumber(e) })}
                     />
                   </label>
                   <label>
@@ -884,8 +650,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       type="number"
                       min="0"
                       step="5"
-                      value={form.min_combined_premium_usd}
-                      onChange={(e) => setForm({ ...form, min_combined_premium_usd: Number(e.target.value) || 0 })}
+                      required
+                      value={shownNumber(form.min_combined_premium_usd)}
+                      onChange={(e) => setForm({ ...form, min_combined_premium_usd: readNumber(e) })}
                     />
                   </label>
                 </div>
@@ -903,8 +670,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       min="1"
                       step="1"
                       required
-                      value={form.combined_stop_loss_usd}
-                      onChange={(e) => setForm({ ...form, combined_stop_loss_usd: Number(e.target.value) || 50 })}
+                      value={shownNumber(form.combined_stop_loss_usd)}
+                      onChange={(e) => setForm({ ...form, combined_stop_loss_usd: readNumber(e) })}
                     />
                     <CustomSelect
                       compact
@@ -935,8 +702,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       max={form.combined_tp_unit === "percent" ? 100 : undefined}
                       step="1"
                       required
-                      value={form.combined_take_profit_usd}
-                      onChange={(e) => setForm({ ...form, combined_take_profit_usd: Number(e.target.value) || 50 })}
+                      value={shownNumber(form.combined_take_profit_usd)}
+                      onChange={(e) => setForm({ ...form, combined_take_profit_usd: readNumber(e) })}
                     />
                     <CustomSelect
                       compact
@@ -981,8 +748,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         min="0"
                         step="0.5"
                         disabled={!form.breakeven_enabled}
-                        value={form.move_sl_to_breakeven_usd}
-                        onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: Number(e.target.value) || 0 })}
+                        required
+                        value={shownNumber(form.move_sl_to_breakeven_usd)}
+                        onChange={(e) => setForm({ ...form, move_sl_to_breakeven_usd: readNumber(e) })}
                       />
                       <CustomSelect
                         compact
@@ -1005,8 +773,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       min="0"
                       step="0.5"
                       disabled={!form.breakeven_enabled}
-                      value={form.breakeven_buffer_usd}
-                      onChange={(e) => setForm({ ...form, breakeven_buffer_usd: Number(e.target.value) || 0 })}
+                      required
+                      value={shownNumber(form.breakeven_buffer_usd)}
+                      onChange={(e) => setForm({ ...form, breakeven_buffer_usd: readNumber(e) })}
                     />
                   </label>
                 </div>
@@ -1033,8 +802,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         min="0"
                         step="1"
                         disabled={!form.trailing_sl_enabled}
-                        value={form.trailing_sl_activate_usd}
-                        onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: Number(e.target.value) || 0 })}
+                        required
+                        value={shownNumber(form.trailing_sl_activate_usd)}
+                        onChange={(e) => setForm({ ...form, trailing_sl_activate_usd: readNumber(e) })}
                       />
                       <CustomSelect
                         compact
@@ -1058,8 +828,9 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                         min="1"
                         step="1"
                         disabled={!form.trailing_sl_enabled}
-                        value={form.trailing_sl_offset_usd}
-                        onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: Number(e.target.value) || 10 })}
+                        required
+                        value={shownNumber(form.trailing_sl_offset_usd)}
+                        onChange={(e) => setForm({ ...form, trailing_sl_offset_usd: readNumber(e) })}
                       />
                       <CustomSelect
                         compact
@@ -1079,6 +850,19 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               </div>
             </div>
 
+            {modalPreviewQuery.data?.atm && (
+              <Notice kind="info">
+                <strong>Live Delta {modalPreviewQuery.data.symbol} ATM Straddle:</strong>{" "}
+                Spot ${modalPreviewQuery.data.spot_usd?.toLocaleString() ?? "—"} · Strike ${modalPreviewQuery.data.atm.strike} ·{" "}
+                {modalPreviewQuery.data.atm.call?.symbol} + {modalPreviewQuery.data.atm.put?.symbol} ·{" "}
+                Combined Mark <strong>${modalPreviewQuery.data.atm.combined_mark_usd.toFixed(2)}</strong> ({form.lots_per_leg || 100} lots credit ${(modalPreviewQuery.data.atm.combined_mark_usd * (form.lots_per_leg || 100) * 0.001).toFixed(2)}) · Settles {modalPreviewQuery.data.settlement_ist}
+              </Notice>
+            )}
+
+            <details><summary>Review strategy configuration</summary>
+              <p>{form.symbol} · {form.execution_mode} · {form.lots_per_leg} lots per leg · {form.entry_time_ist} to {form.exit_time_ist} IST</p>
+              <pre className="strategy-config">{JSON.stringify(form, null, 2)}</pre>
+            </details>
             <div className="actions end">
               {editingId != null && (
                 <button
@@ -1097,15 +881,525 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               </button>
             </div>
           </form>
+  );
+  function switchAssetTab(next: "all" | "btc" | "gold") {
+    const nextParams = new URLSearchParams(searchParams);
+    setWorkspace("strategies");
+    if (next === "all") nextParams.delete("asset");
+    else nextParams.set("asset", next);
+    setSearchParams(nextParams, { replace: true });
+  }
+
+  return (
+    <div className="stack">
+      <div className="mode-bar">
+        <div>
+          <h1>Algo &amp; Paper Trading</h1>
+          <p className="hint">
+            Manage Live &amp; Paper options straddle algorithms across BTC and Gold (XAUT) via Delta Exchange API.
+          </p>
+        </div>
+        <div className="portfolio-toolbar">
+          <div className="seg-group" role="tablist" aria-label="Algo asset filter">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={assetTab === "all"}
+              className={assetTab === "all" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAssetTab("all")}
+            >
+              All Assets
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={assetTab === "btc"}
+              className={assetTab === "btc" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAssetTab("btc")}
+            >
+              BTC Options
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={assetTab === "gold"}
+              className={assetTab === "gold" ? "btn-sm active" : "btn-sm secondary"}
+              onClick={() => switchAssetTab("gold")}
+            >
+              Gold Options
+            </button>
+          </div>
+          <span className="pill pill-gain">{algos.filter((a) => a.is_active).length} Active</span>
+          {assetTab === "all" && (
+            <Link className="button secondary btn-sm" to="/backtesting">
+              Test Straddle
+            </Link>
+          )}
+          <button
+            type="button"
+            className="pill-btn"
+            onClick={openCreateModal}
+          >
+            <Icon name="plus" width="14" height="14" />{" "}
+            {assetTab === "gold" ? "New Gold Options Algo" : assetTab === "btc" ? "New BTC Options Algo" : "New Options Algo"}
+          </button>
+          <AiAdvisorControl module="algo_trade" getContext={getAiContext} />
+        </div>
+      </div>
+
+      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
+
+      {(assetTab === "gold" || assetTab === "btc") && (
+        <section className="panel" aria-label={`Live Delta Exchange ${activeFeedSymbol} Options Feed`}>
+          <SectionHeading
+            title={`Delta Exchange India · Live ${activeFeedSymbol === "XAUT" ? "Gold (XAUT)" : "BTC"} Options Feed`}
+            description={`Real-time Spot, ATM straddle bid/mark/ask, IV, Greeks, and ${activeFeedSymbol === "XAUT" ? "21:30 IST" : "17:30 IST"} daily expiry chain.`}
+            action={
+              <div className="actions">
+                <Link
+                  className="button secondary btn-sm"
+                  to={activeFeedSymbol === "XAUT" ? "/backtesting?asset=gold-options" : "/backtesting"}
+                >
+                  Test {activeFeedSymbol} Straddle →
+                </Link>
+                <button
+                  type="button"
+                  className="secondary btn-sm"
+                  onClick={() => setChainOpen((o) => !o)}
+                  disabled={!previewQuery.data?.chain.length}
+                >
+                  {chainOpen ? "Hide Option Chain" : `Option Chain (${previewQuery.data?.chain.length ?? 0})`}
+                </button>
+              </div>
+            }
+          />
+          {previewQuery.isError ? (
+            <DataError error={previewQuery.error} retry={() => void previewQuery.refetch()} title={`Could not fetch Delta ${activeFeedSymbol} options`} />
+          ) : previewQuery.isPending ? (
+            <DataState kind="loading" title={`Fetching live ${activeFeedSymbol} options from Delta Exchange…`} />
+          ) : previewQuery.data ? (
+            <div className="stack">
+              <dl className="kpis">
+                <div>
+                  <dt>{activeFeedSymbol} Spot</dt>
+                  <dd className="mono">
+                    {previewQuery.data.spot_usd != null ? `$${previewQuery.data.spot_usd.toLocaleString()}` : "—"}
+                    <small>{previewQuery.data.contract_count} listed contracts · {previewQuery.data.settlement_ist}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>ATM Straddle Strike</dt>
+                  <dd className="mono">
+                    {previewQuery.data.atm?.strike != null ? `$${previewQuery.data.atm.strike.toLocaleString()}` : "—"}
+                    <small>Expiry {previewQuery.data.atm?.expiry_date ?? previewQuery.data.active_expiry ?? "—"}</small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Combined ATM Premium</dt>
+                  <dd className="mono">
+                    {previewQuery.data.atm ? `$${previewQuery.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
+                    <small>
+                      {previewQuery.data.atm
+                        ? `Bid $${previewQuery.data.atm.combined_bid_usd.toFixed(2)} · 100 lots = $${previewQuery.data.atm.credit_100_lots_usd.toFixed(2)}`
+                        : "Waiting for ATM pair"}
+                    </small>
+                  </dd>
+                </div>
+                <div>
+                  <dt>ATM Legs (Mark · IV)</dt>
+                  <dd className="mono" style={{ fontSize: "0.95rem" }}>
+                    {previewQuery.data.atm?.call && previewQuery.data.atm?.put
+                      ? `CE $${previewQuery.data.atm.call.mark_price.toFixed(2)} · PE $${previewQuery.data.atm.put.mark_price.toFixed(2)}`
+                      : "—"}
+                    <small>
+                      {previewQuery.data.atm?.call && previewQuery.data.atm?.put
+                        ? `IV ${previewQuery.data.atm.call.mark_iv ?? "—"}% / ${previewQuery.data.atm.put.mark_iv ?? "—"}%`
+                        : "—"}
+                    </small>
+                  </dd>
+                </div>
+              </dl>
+              {chainOpen && previewQuery.data.chain.length > 0 && (
+                <div className="scroll">
+                  <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
+                    <thead>
+                      <tr>
+                        <th className="num">CE Bid / Ask</th>
+                        <th className="num">CE Mark</th>
+                        <th className="num">CE IV%</th>
+                        <th className="num">Strike</th>
+                        <th className="num">PE IV%</th>
+                        <th className="num">PE Mark</th>
+                        <th className="num">PE Bid / Ask</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {previewQuery.data.chain.map((row) => (
+                        <tr key={row.strike} className={row.strike === previewQuery.data.atm?.strike ? "is-selected" : undefined}>
+                          <td className="num mono">{row.call?.best_bid != null ? `${row.call.best_bid.toFixed(2)} / ${row.call.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
+                          <td className="num mono"><strong>{row.call ? row.call.mark_price.toFixed(2) : "—"}</strong></td>
+                          <td className="num mono">{row.call?.mark_iv != null ? `${row.call.mark_iv}%` : "—"}</td>
+                          <td className="num mono"><strong>${row.strike}</strong></td>
+                          <td className="num mono">{row.put?.mark_iv != null ? `${row.put.mark_iv}%` : "—"}</td>
+                          <td className="num mono"><strong>{row.put ? row.put.mark_price.toFixed(2) : "—"}</strong></td>
+                          <td className="num mono">{row.put?.best_bid != null ? `${row.put.best_bid.toFixed(2)} / ${row.put.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </section>
+      )}
+
+      <WorkspaceViews label="Strategy workspace" value={workspace} onChange={setWorkspace}
+        options={[
+          { value: "strategies", label: "Strategies" },
+          { value: "performance", label: assetTab === "gold" ? "Gold performance" : assetTab === "btc" ? "BTC performance" : "Overall performance" },
+          { value: "activity", label: assetTab === "gold" ? "Gold execution history" : assetTab === "btc" ? "BTC execution history" : "Execution history" },
+        ]} />
+      {workspace !== "strategies" && algosQuery.isError && (
+        <DataError title="Strategy activity unavailable" error={algosQuery.error} retry={() => void algosQuery.refetch()} />
+      )}
+      {workspace !== "strategies" && algosQuery.isPending && (
+        <DataState kind="loading" title="Loading strategy activity…" />
+      )}
+          {workspace === "performance" && perf && (
+            <section className="panel">
+          <dl className="kpis">
+            <div>
+              <dt>Algo Trade Cycles</dt>
+              <dd>
+                {perf.total_cycles}
+                <small>{perf.closed_cycles} closed</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Algo Win Rate</dt>
+              <dd>
+                {perf.win_rate_pct != null ? `${perf.win_rate_pct}%` : "—"}
+                <small>{perf.wins}W / {perf.losses}L</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Total Algo Net P&amp;L</dt>
+              <dd className={perf.total_net_pnl_usd > 0 ? "gain" : perf.total_net_pnl_usd < 0 ? "loss" : ""}>
+                {fmtSignedUsd(perf.total_net_pnl_usd, true)}
+                <small>Across closed algo cycles</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Portfolio Risk Guard</dt>
+              <dd>
+                Trailing + Breakeven
+                <small>Evaluated every 250 ms</small>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      )}
+
+      {workspace === "strategies" && <section className="panel">
+        <SectionHeading
+          title={`Saved Algos (${algos.length})`}
+          description="Select a row to open its parameters, P&L statement, equity graph, cycles and logs."
+          action={
+            algos.length > 0 ? (
+              <div className="table-search">
+                <Icon name="search" width="14" height="14" className="table-search-icon" />
+                <input
+                  type="search"
+                  aria-label="Filter strategies"
+                  value={algoSearch}
+                  placeholder="Filter strategies…"
+                  onChange={(e) => {
+                    setAlgoSearch(e.target.value);
+                    algosTable.setPage(1);
+                  }}
+                />
+                {algoSearch && (
+                  <button
+                    type="button"
+                    className="table-search-clear"
+                    aria-label="Clear strategy filter"
+                    onClick={() => {
+                      setAlgoSearch("");
+                      algosTable.setPage(1);
+                    }}
+                  >
+                    <Icon name="close" width="12" height="12" />
+                  </button>
+                )}
+              </div>
+            ) : undefined
+          }
+        />
+        {algosQuery.isPending ? (
+          <DataState kind="loading" title="Loading saved algos…" />
+        ) : algosQuery.isError ? <DataError error={algosQuery.error} retry={() => void algosQuery.refetch()} title="Saved strategies unavailable" /> : algos.length === 0 ? (
+          <DataState
+            title={`No saved ${assetTab === "gold" ? "Gold (XAUT) Options " : assetTab === "btc" ? "BTC Options " : ""}algos yet`}
+            detail={`Click New ${assetTab === "gold" ? "Gold Options " : ""}Algo to configure a Live or Paper ATM straddle strategy.`}
+          />
+        ) : (
+          <>
+          {!matchingAlgos.length && <p className="hint">No strategies match “{algoSearch}”.</p>}
+          <div className="scroll">
+            <table className="mobile-cards algo-saved-table">
+              <thead>
+                <tr>
+                  <SortTh label="Strategy" sortKey="name" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Execution Mode" sortKey="execution_mode" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Status" sortKey="status" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Window (IST)" sortKey="window" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Size" sortKey="size" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <SortTh label="Net P&L" sortKey="net_pnl" sort={algosTable.sort} onSort={algosTable.toggleSort} num />
+                  <SortTh label="Activity" sortKey="activity" sort={algosTable.sort} onSort={algosTable.toggleSort} />
+                  <th className="num">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {algosTable.pagedRows.map((a) => {
+                  const st = a.stats;
+                  const configTooltip = [
+                    `Name: ${a.name}`,
+                    `Mode: ${a.execution_mode.toUpperCase()} · Margin: ${a.margin_mode} · Expiry: ${a.expiry_mode}`,
+                    `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
+                    `Sizing: ${a.lots_per_leg} lots/leg · ${a.leverage ?? 100}x leverage`,
+                    `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
+                    `Hard SL / TP: -${a.combined_sl_unit === "percent" ? `${a.combined_stop_loss_usd}%` : a.combined_sl_unit === "points" ? `${a.combined_stop_loss_usd} pts` : `$${a.combined_stop_loss_usd}`} / +${a.combined_tp_unit === "percent" ? `${a.combined_take_profit_usd}%` : a.combined_tp_unit === "points" ? `${a.combined_take_profit_usd} pts` : `$${a.combined_take_profit_usd}`}`,
+                    `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
+                    `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
+                  ].join("\n");
+                  return (
+                    <tr
+                      key={a.id}
+                      className="clickable-row"
+                      onClick={() => setSelectedAlgo(a)}
+                    >
+                      <td data-label="Strategy" className="mobile-span-2" title={configTooltip}>
+                        <strong>{a.name}</strong>{" "}
+                        <span className={a.symbol === "XAUT" ? "pill pill-gold" : "pill"}>{a.symbol}</span>
+                        <div className="hint" style={{ margin: 0 }}>
+                          {a.margin_mode} margin · {a.expiry_mode}
+                        </div>
+                      </td>
+                      <td
+                        data-label="Execution Mode"
+                        className={`algo-mode-cell ${a.execution_mode === "live" ? "is-live" : "is-paper"}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <CustomSelect
+                          compact
+                          ariaLabel={`Execution mode for ${a.name}`}
+                          value={a.execution_mode}
+                          disabled={modeMut.isPending}
+                          onChange={(v) => {
+                            if (
+                              v === "live" &&
+                              !window.confirm(
+                                `Switch "${a.name}" to LIVE? It will place real-money orders on Delta in its entry window ` +
+                                  "(only while header trading mode is LIVE TRADING ON).",
+                              )
+                            )
+                              return;
+                            modeMut.mutate({ id: a.id, execution_mode: v as "paper" | "live" });
+                          }}
+                          options={[
+                            { value: "paper", label: "Paper" },
+                            { value: "live", label: "Live" },
+                          ]}
+                        />
+                      </td>
+                      <td data-label="Status">
+                        <span className={a.is_active ? "pill pill-gain" : "pill"}>
+                          {a.is_active ? "ACTIVE" : "PAUSED"}
+                        </span>
+                      </td>
+                      <td data-label="Window (IST)" className="mono" title={`Entry ${a.entry_time_ist} IST → Exit ${a.exit_time_ist} IST`}>
+                        {a.entry_time_ist}→{a.exit_time_ist}
+                        {a.exit_next_day ? " (+1d)" : ""}
+                      </td>
+                      <td data-label="Size" className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
+                        {a.lots_per_leg} · {a.leverage ?? 100}x
+                      </td>
+                      <td
+                        data-label="Net P&L"
+                        className={["num mono", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}
+                        title={`${st?.total_cycles ?? 0} cycles · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
+                      >
+                        <strong>{fmtSignedUsd(st?.net_pnl_usd ?? 0, true)}</strong>
+                      </td>
+                      <td data-label="Activity" title={a.last_message || a.last_status || "saved"}>
+                        <span className="pill">
+                          {a.is_active && a.last_status === "waiting_window"
+                            ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick)
+                            : a.last_status || "saved"}
+                        </span>
+                      </td>
+                      <td className="num actions-cell" onClick={(e) => e.stopPropagation()}>
+                        <div className="actions" style={{ justifyContent: "flex-end", gap: "4px", flexWrap: "nowrap" }}>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="View P&L Statement & Graphs"
+                            aria-label={`View details for ${a.name}`}
+                            onClick={() => setSelectedAlgo(a)}
+                          >
+                            <Icon name="eye" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title={a.is_active ? "Deactivate Algo" : "Activate Algo"}
+                            aria-label={a.is_active ? `Deactivate ${a.name}` : `Activate ${a.name}`}
+                            disabled={toggleMut.isPending}
+                            onClick={() => { if (a.execution_mode === "live" && !a.is_active && !window.confirm(`Activate "${a.name}" for real-money entries on Delta?`)) return; toggleMut.mutate(a.id); }}
+                          >
+                            <Icon name={a.is_active ? "pause" : "play"} width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="Check & Evaluate Now"
+                            aria-label={`Evaluate ${a.name} now`}
+                            disabled={evalMut.isPending}
+                            onClick={() => { if (a.execution_mode === "live" && !window.confirm(`Evaluate live strategy "${a.name}" now? Eligible signals may submit real orders.`)) return; evalMut.mutate(a.id); }}
+                          >
+                            <Icon name="refresh" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="Edit Algo Strategy"
+                            aria-label={`Edit ${a.name}`}
+                            onClick={() => startEdit(a)}
+                          >
+                            <Icon name="edit" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button loss"
+                            title="Delete Algo Strategy"
+                            aria-label={`Delete ${a.name}`}
+                            disabled={delMut.isPending}
+                            onClick={() => {
+                              if (window.confirm(`Delete algo "${a.name}"?`)) delMut.mutate(a.id);
+                            }}
+                          >
+                            <Icon name="trash" width="15" height="15" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <TablePagination
+            page={algosTable.page}
+            totalPages={algosTable.totalPages}
+            totalRows={algosTable.totalRows}
+            pageSize={algosTable.pageSize}
+            onPageChange={algosTable.setPage}
+            onPageSizeChange={algosTable.setPageSize}
+          />
+        </>
+        )}
+      </section>}
+
+      {workspace === "performance" && algosQuery.isSuccess && <section className="panel">
+        <SectionHeading
+          title={`Algo Performance Curve · ${mainChartTitleName}`}
+          description="Cumulative P&L across executed algo trade cycles. Select an algo or click any strategy below for its dedicated P&L statement."
+          action={
+            algos.length > 0 ? (
+              <CustomSelect
+                compact
+                ariaLabel="Filter performance chart by algo"
+                value={chartAlgoFilter}
+                onChange={setChartAlgoFilter}
+                options={[
+                  { value: "", label: `All Algos (${algos.length})` },
+                  ...algos.map((a) => ({ value: String(a.id), label: a.name })),
+                ]}
+              />
+            ) : undefined
+          }
+        />
+        {mainChartFiltered.length > 0 ? (
+          <div className="chart-frame" aria-label="Algo performance cumulative P&L chart">
+            <ResponsiveContainer width="100%" height={250}>
+              <AreaChart data={mainChartFiltered}>
+                <defs>
+                  <linearGradient id="algoMainSplit" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset={mainChartOffset} stopColor="var(--gain)" stopOpacity={0.34} />
+                    <stop offset={mainChartOffset} stopColor="var(--loss)" stopOpacity={0.32} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+                <XAxis dataKey="time" tickFormatter={fmtShortTime} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
+                <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtSignedUsd(Number(v), true)} />
+                <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (!active || !payload?.length) return null;
+                    const pt = payload[0].payload as { algo_name: string; time: string; pnl_usd: number; cumulative_pnl_usd: number; status: string };
+                    return (
+                      <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px" }}>
+                        <div style={{ fontWeight: 700 }}>{pt.algo_name}</div>
+                        <div className="hint" style={{ margin: "2px 0" }}>{fmtShortTime(pt.time)} · {pt.status}</div>
+                        <div>Cycle P&amp;L: <strong className={pt.pnl_usd >= 0 ? "gain" : "loss"}>{fmtSignedUsd(pt.pnl_usd, true)}</strong></div>
+                        <div>Cumulative: <strong className={pt.cumulative_pnl_usd >= 0 ? "gain" : "loss"}>{fmtSignedUsd(pt.cumulative_pnl_usd, true)}</strong></div>
+                      </div>
+                    );
+                  }}
+                />
+                <Area type="monotone" dataKey="cumulative_pnl_usd" stroke="var(--gain)" strokeWidth={2} fill="url(#algoMainSplit)" isAnimationActive={false} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <DataState
+            title={`Awaiting completed cycles for ${mainChartTitleName}`}
+            detail="Once your active algo enters and closes a straddle cycle (or logs P&L samples), its cumulative equity curve appears here."
+          />
+        )}
+      </section>}
+
+      {/* CREATE / EDIT ALGO POP-UP MODAL */}
+      {builderOpen && (
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBuilderOpen(false);
+          }}
+        >
+        <section ref={builderDialogRef} className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
+          <header className="modal-head">
+            <div>
+              <h2 id="algo-builder-title">{editingId != null ? "Edit Algo Strategy" : "Create & Save Options Straddle Algo"}</h2>
+              <p>Sells both ATM Call &amp; Put of {form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
+            </div>
+            <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
+              <Icon name="close" width="18" height="18" />
+            </button>
+          </header>
+          {builderForm}
         </section>
         </div>
       )}
 
+      {workspace === "activity" && algosQuery.isSuccess && <>
       {/* SAVED ALGO TRADE HISTORY */}
       <CollapsiblePanel
         title={`Saved Algo Trade History (${cycles.length})`}
         description="Persisted algo cycles in PostgreSQL showing capital performance and orders placed. Click View for full breakdown."
-        defaultOpen={false}
+        defaultOpen={true}
       >
         {cycles.length === 0 ? (
           <DataState title="No algo trade cycles recorded yet" detail="Entries and exits from your algos are saved here automatically." />
@@ -1138,13 +1432,13 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       <div style={{ fontSize: "0.82rem" }}>{c.put_symbol}</div>
                     </td>
                     <td data-label="Capital Start → End" className="num">
-                      {fmtUsd(c.starting_capital_usd)} → {fmtUsd(c.ending_capital_usd)}
+                      {fmtSignedUsd(c.starting_capital_usd)} → {fmtSignedUsd(c.ending_capital_usd)}
                       {c.capital_return_pct != null && (
                         <div className="hint" style={{ margin: 0 }}>{c.capital_return_pct > 0 ? `+${c.capital_return_pct}%` : `${c.capital_return_pct}%`}</div>
                       )}
                     </td>
                     <td data-label="Net P&L" className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
-                      <strong>{fmtUsd(c.net_pnl_usd, true)}</strong>
+                      <strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong>
                     </td>
                     <td className="num actions-cell">
                       <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>
@@ -1171,7 +1465,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       <CollapsiblePanel
         title={`Algo Execution Logs (${logs.length})`}
         description="Chronological audit trail of sideways checks, entries, and trailing stop-loss triggers."
-        defaultOpen={false}
+        defaultOpen={true}
       >
         {logs.length === 0 ? (
           <DataState title="No execution logs yet" detail="Logs appear once an algo is activated or checked." />
@@ -1184,7 +1478,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                   <SortTh label="Time (IST)" sortKey="time" sort={logsTable.sort} onSort={logsTable.toggleSort} />
                   <SortTh label="Event" sortKey="event" sort={logsTable.sort} onSort={logsTable.toggleSort} />
                   <SortTh label="Mode" sortKey="mode" sort={logsTable.sort} onSort={logsTable.toggleSort} />
-                  <SortTh label="BTC Spot" sortKey="spot" sort={logsTable.sort} onSort={logsTable.toggleSort} num />
+                  <SortTh label="Spot (USD)" sortKey="spot" sort={logsTable.sort} onSort={logsTable.toggleSort} num />
                   <SortTh label="Combined P&L" sortKey="pnl" sort={logsTable.sort} onSort={logsTable.toggleSort} num />
                   <th>Details</th>
                 </tr>
@@ -1215,10 +1509,11 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
         )}
       </CollapsiblePanel>
 
+      </>}
       {/* POPUP 1: CLICKED ALGO STRATEGY DETAILS, P&L STATEMENT & EQUITY GRAPH */}
       {activeModalAlgo && (
         <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setSelectedAlgo(null); }}>
-          <section className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-detail-title">
+          <section ref={detailDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-detail-title">
             <header className="modal-head">
               <div>
                 <h2 id="algo-detail-title">{activeModalAlgo.name}</h2>
@@ -1243,15 +1538,15 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                 <div>
                   <dt>Gross P&amp;L</dt>
                   <dd className={(activeModalAlgo.stats?.gross_pnl_usd ?? 0) >= 0 ? "gain" : "loss"}>
-                    {fmtUsd(activeModalAlgo.stats?.gross_pnl_usd ?? 0, true)}
-                    <small>Fees: {fmtUsd(activeModalAlgo.stats?.fees_usd ?? 0)}</small>
+                    {fmtSignedUsd(activeModalAlgo.stats?.gross_pnl_usd ?? 0, true)}
+                    <small>Fees: {fmtSignedUsd(activeModalAlgo.stats?.fees_usd ?? 0)}</small>
                   </dd>
                 </div>
                 <div>
                   <dt>Net P&amp;L Statement</dt>
                   <dd className={(activeModalAlgo.stats?.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss"}>
-                    {fmtUsd(activeModalAlgo.stats?.net_pnl_usd ?? 0, true)}
-                    <small>Best {fmtUsd(activeModalAlgo.stats?.best_cycle_usd, true)} · Worst {fmtUsd(activeModalAlgo.stats?.worst_cycle_usd, true)}</small>
+                    {fmtSignedUsd(activeModalAlgo.stats?.net_pnl_usd ?? 0, true)}
+                    <small>Best {fmtSignedUsd(activeModalAlgo.stats?.best_cycle_usd, true)} · Worst {fmtSignedUsd(activeModalAlgo.stats?.worst_cycle_usd, true)}</small>
                   </dd>
                 </div>
                 <div>
@@ -1271,20 +1566,20 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                       <AreaChart data={modalAlgoCurve}>
                         <defs>
                           <linearGradient id="algoModalSplit" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset={modalAlgoOffset} stopColor="#10b981" stopOpacity={0.34} />
-                            <stop offset={modalAlgoOffset} stopColor="#ef4444" stopOpacity={0.32} />
+                            <stop offset={modalAlgoOffset} stopColor="var(--gain)" stopOpacity={0.34} />
+                            <stop offset={modalAlgoOffset} stopColor="var(--loss)" stopOpacity={0.32} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
                         <XAxis dataKey="time" tickFormatter={fmtShortTime} minTickGap={20} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtUsd(Number(v), true)} />
+                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtSignedUsd(Number(v), true)} />
                         <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
                         <Tooltip
                           contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
                           labelFormatter={(l) => fmtShortTime(String(l))}
-                          formatter={(v: number) => [fmtUsd(v, true), `${activeModalAlgo.name} Cumulative P&L`]}
+                          formatter={(v: number) => [fmtSignedUsd(v, true), `${activeModalAlgo.name} Cumulative P&L`]}
                         />
-                        <Area type="monotone" dataKey="cumulative_pnl_usd" stroke="#10b981" strokeWidth={2} fill="url(#algoModalSplit)" isAnimationActive={false} />
+                        <Area type="monotone" dataKey="cumulative_pnl_usd" stroke="var(--gain)" strokeWidth={2} fill="url(#algoModalSplit)" isAnimationActive={false} />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -1318,8 +1613,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
                               <td>{fmtShortTime(c.entry_time_utc || "")}</td>
                               <td><span className="pill">{c.status.toUpperCase()}</span></td>
                               <td>{c.call_symbol} / {c.put_symbol}</td>
-                              <td className="num">{fmtUsd(c.starting_capital_usd)} → {fmtUsd(c.ending_capital_usd)}</td>
-                              <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtUsd(c.net_pnl_usd, true)}</strong></td>
+                              <td className="num">{fmtSignedUsd(c.starting_capital_usd)} → {fmtSignedUsd(c.ending_capital_usd)}</td>
+                              <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
                               <td className="num">
                                 <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>View</button>
                               </td>
@@ -1343,7 +1638,7 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
       {/* POPUP 2: INDIVIDUAL CYCLE ORDERS & CAPITAL BREAKDOWN */}
       {viewCycle && (
         <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setViewCycle(null); }}>
-          <section className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
+          <section ref={cycleDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
             <header className="modal-head">
               <div>
                 <h2 id="cycle-detail-title">{viewCycle.algo_name} · Cycle #{viewCycle.id}</h2>
@@ -1359,12 +1654,12 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
             <dl className="kpis">
               <div>
                 <dt>Starting Capital</dt>
-                <dd>{fmtUsd(viewCycle.starting_capital_usd)}</dd>
+                <dd>{fmtSignedUsd(viewCycle.starting_capital_usd)}</dd>
               </div>
               <div>
                 <dt>Ending Capital</dt>
                 <dd>
-                  {fmtUsd(viewCycle.ending_capital_usd)}
+                  {fmtSignedUsd(viewCycle.ending_capital_usd)}
                   {viewCycle.capital_return_pct != null && (
                     <small>{viewCycle.capital_return_pct > 0 ? `+${viewCycle.capital_return_pct}%` : `${viewCycle.capital_return_pct}%`} return</small>
                   )}
@@ -1373,8 +1668,8 @@ export default function AlgoTradePage({ onOpenKeys }: { onOpenKeys?: () => void 
               <div>
                 <dt>Net P&amp;L</dt>
                 <dd className={viewCycle.net_pnl_usd > 0 ? "gain" : viewCycle.net_pnl_usd < 0 ? "loss" : ""}>
-                  {fmtUsd(viewCycle.net_pnl_usd, true)}
-                  <small>Peak: {fmtUsd(viewCycle.peak_pnl_usd, true)}</small>
+                  {fmtSignedUsd(viewCycle.net_pnl_usd, true)}
+                  <small>Peak: {fmtSignedUsd(viewCycle.peak_pnl_usd, true)}</small>
                 </dd>
               </div>
               <div>

@@ -1,20 +1,15 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type AiAdviceResponse, type AiModule, getNimModels, requestAiAdvice } from "../../api/aiApi";
 import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
-import { DataState, Notice, requestError } from "../ui/Workspace";
+import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
 
 const QUICK_PROMPTS: Record<AiModule, string[]> = {
   manual_backtest: [
     "Is this backtest robust enough or curve-fit?",
     "Suggest SL/TP or entry-time tweaks to cut drawdown.",
     "What alternative strategy variations should I test next?",
-  ],
-  automation: [
-    "Which ranked config looks most stable, not an outlier?",
-    "Should I change SL/TP range or step interval?",
-    "What parameter sensitivity risks do you see?",
   ],
   algo_trade: [
     "Are my entry/exit IST times and sideways % optimal for BTC?",
@@ -33,10 +28,6 @@ const QUICK_PROMPTS: Record<AiModule, string[]> = {
     "Where am I losing edge — fees, sizing, or contract type?",
     "How can I improve win/loss expectancy?",
   ],
-  portfolio_chain: [
-    "Are ATM IV & Greeks favorable to sell a straddle right now?",
-    "Sell straddle, buy protection, or stay flat?",
-  ],
 };
 
 function stanceTone(stance: string) {
@@ -52,17 +43,18 @@ export function AiAdvisorModal({
   onClose,
   module,
   context,
-  onOpenKeys,
 }: {
   open: boolean;
   onClose: () => void;
   module: AiModule;
   context: Record<string, unknown>;
-  onOpenKeys?: () => void;
 }) {
   const [question, setQuestion] = useState("");
   const [modelOverride, setModelOverride] = useState("");
   const [advice, setAdvice] = useState<AiAdviceResponse | null>(null);
+  const dialogRef = useRef<HTMLElement>(null);
+
+  useDialogA11y(open, onClose, dialogRef);
 
   const catalog = useQuery({
     queryKey: ["nvidia-nim-models", false],
@@ -125,14 +117,14 @@ export function AiAdvisorModal({
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="panel modal-dialog modal-wide ai-modal" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
+      <section ref={dialogRef} className="panel modal-dialog modal-wide ai-modal" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
         <header className="modal-head">
           <div>
             <h2 id="ai-modal-title" className="ai-modal-title">
               <Icon name="sparkles" width="18" height="18" />
               <span>NVIDIA NIM AI Advisor</span>
             </h2>
-            <p>{advice?.module_title || "Analyzes live module metrics for concrete next actions & strategy ideas."}</p>
+            <p>{advice?.module_title || "Advisory analysis of module metrics. AI output never places or triggers orders."}</p>
           </div>
           <button type="button" className="icon-button" aria-label="Close AI Advisor" onClick={onClose}>
             <Icon name="close" width="18" height="18" />
@@ -146,18 +138,17 @@ export function AiAdvisorModal({
             title="Connect your NVIDIA NIM API Key"
             detail="Add your nvapi-... key and pick a model from build.nvidia.com/models in Profile & Keys to unlock tailored buy/sell/hold and strategy reviews across every module."
             action={
-              onOpenKeys ? (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenKeys();
-                  }}
-                >
-                  <Icon name="key" width="16" height="16" /> Open API Keys &amp; Models
-                </button>
-              ) : undefined
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  onClose();
+                  // The AI tab, not the Delta keys tab that pages pass as onOpenKeys.
+                  window.dispatchEvent(new CustomEvent("open-profile-modal", { detail: "ai" }));
+                }}
+              >
+                <Icon name="key" width="16" height="16" /> Open AI Keys &amp; Models
+              </button>
             }
           />
         ) : (
@@ -288,12 +279,10 @@ export function AiAdvisorModal({
 export function AiAdvisorControl({
   module,
   getContext,
-  onOpenKeys,
   label = "AI Advisor",
 }: {
   module: AiModule;
   getContext: () => Record<string, unknown>;
-  onOpenKeys?: () => void;
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -318,7 +307,6 @@ export function AiAdvisorControl({
           onClose={() => setOpen(false)}
           module={module}
           context={snapshot}
-          onOpenKeys={onOpenKeys}
         />
       )}
     </>

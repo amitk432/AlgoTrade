@@ -46,7 +46,7 @@ function buildMonthCells(year: number, monthIndex: number) {
   return cells;
 }
 
-export type DayCoverageStatus = "ticks" | "hybrid" | "candles_1m" | "deribit_ticks" | "partial";
+export type DayCoverageStatus = "available" | "ticks" | "hybrid" | "candles_1m" | "deribit_ticks" | "partial";
 
 export function ReplayCalendar({
   initialStart,
@@ -259,11 +259,14 @@ export function ReplayCalendar({
               const isEnd = cell.iso === end;
               const disabled = Boolean((minDate && cell.iso < minDate) || (maxDate && cell.iso > maxDate));
               const inRange = Boolean(previewStart && previewEnd && cell.iso >= previewStart && cell.iso <= previewEnd);
-              const title = status === "ticks" ? `${cell.iso}: Delta raw ticks (17:30 IST expiry)`
-                : status === "hybrid" ? `${cell.iso}: Delta ticks + 1m candle fallback`
-                : status === "candles_1m" ? `${cell.iso}: Delta 1m option candles`
-                : status === "deribit_ticks" ? `${cell.iso}: Deribit USD-converted ticks (13:30 IST expiry)`
-                : dateStatus ? `${cell.iso}: Outside archive` : cell.iso;
+              const title = status === "partial"
+                ? `${cell.iso}: Partial coverage`
+                : status
+                  ? `${cell.iso}: Market data available`
+                  : dateStatus
+                    ? `${cell.iso}: Outside archive`
+                    : cell.iso;
+              const dotClass = status === "partial" ? "cov-partial" : "cov-available";
               return (
                 <button
                   key={cell.iso}
@@ -275,17 +278,14 @@ export function ReplayCalendar({
                   onClick={() => { if (!disabled) handleDayClick(cell.iso); }}
                 >
                   <span>{cell.day}</span>
-                  {status && <i className={`cov-dot cov-${status}`} aria-hidden="true" />}
+                  {status && <i className={`cov-dot ${dotClass}`} aria-hidden="true" />}
                 </button>
               );
             })}
           </div>
           {dateStatus && (
             <div className="ccal-legend">
-              <span><i className="cov-dot cov-deribit_ticks" /> Deribit (2020–23)</span>
-              <span><i className="cov-dot cov-ticks" /> Delta Ticks</span>
-              <span><i className="cov-dot cov-hybrid" /> Hybrid</span>
-              <span><i className="cov-dot cov-candles_1m" /> 1m Candles</span>
+              <span><i className="cov-dot cov-available" /> Market data available</span>
               <span className="ccal-pick-state">{picking === "start" ? "Pick start" : "Pick end"}</span>
             </div>
           )}

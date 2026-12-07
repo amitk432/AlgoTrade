@@ -38,6 +38,7 @@ def _completeness_fingerprint(base: Path) -> tuple[tuple[str, int, int], ...]:
     refreshed = option_ticks.cache_directory() / "trades.duckdb"
     trades_path = refreshed if refreshed.is_file() else base / "trades.duckdb"
     files = (
+        ("unified", base / "btc_archive.duckdb"),
         ("trades", trades_path),
         ("candles", base / "delta_candles_1m.duckdb"),
         ("deribit_daily", base / "deribit_daily_usd.duckdb"),
@@ -96,55 +97,58 @@ def archive_completeness():
 
     with closing(option_ticks.connect()) as store:
         first, last = option_ticks.coverage(store)
-        has_c = option_ticks.has_candles(store)
+        c_table = option_ticks.candles_table(store, "candles_1m")
+        idx_table = option_ticks.candles_table(store, "index_1m")
         has_d = option_ticks.has_deribit(store)
+        tick_where = "" if has_d else "WHERE expiry >= ?"
+        tick_args = [] if has_d else [option_ticks.DERIBIT_CUTOFF_EXPIRY]
         tick_rows = store.execute(
-            """
+            f"""
             SELECT traded_at::DATE AS d, count(DISTINCT time_bucket(INTERVAL '15 minutes', traded_at)) AS b
-            FROM ticks GROUP BY 1 ORDER BY 1
-            """
+            FROM ticks {tick_where} GROUP BY 1 ORDER BY 1
+            """,
+            tick_args,
         ).fetchall()
         tick_days = {d.isoformat(): int(b) for d, b in tick_rows}
         total_ticks = int(store.execute("SELECT count(*) FROM ticks").fetchone()[0])
 
-        candle_days = set()
+        candle_days: set[str] = set()
         index_bars = option_bars = 0
-        if has_c:
-            index_bars = int(store.execute("SELECT count(*) FROM candles.index_1m").fetchone()[0])
-            option_bars = int(store.execute("SELECT count(*) FROM candles.candles_1m").fetchone()[0])
+        if idx_table is not None:
+            index_bars = int(store.execute(f"SELECT count(*) FROM {idx_table}").fetchone()[0])
+        if c_table is not None:
+            option_bars = int(store.execute(f"SELECT count(*) FROM {c_table}").fetchone()[0])
             candle_days = {
                 r[0].isoformat()
                 for r in store.execute(
-                    "SELECT DISTINCT (time_utc + INTERVAL '5 hours 30 minutes')::DATE FROM candles.candles_1m"
+                    f"SELECT DISTINCT (time_utc + INTERVAL '5 hours 30 minutes')::DATE FROM {c_table}"
                 ).fetchall()
             }
 
         deribit_daily_ticks = deribit_index_bars = 0
-        deribit_daily_days: set[str] = set()
+        contract_days: set[str] = set()
         if has_d:
             deribit_daily_ticks = int(store.execute("SELECT count(*) FROM deribit.ticks").fetchone()[0])
             deribit_index_bars = int(store.execute("SELECT count(*) FROM deribit.index_1m").fetchone()[0])
-            deribit_daily_days = {
+            contract_days = {
                 r[0].isoformat()
                 for r in store.execute(
                     "SELECT DISTINCT expiry FROM deribit.contracts ORDER BY 1"
                 ).fetchall()
             }
+        elif option_ticks.has_table(store, "contracts"):
+            contract_days = {
+                r[0].isoformat()
+                for r in store.execute(
+                    "SELECT DISTINCT expiry FROM contracts WHERE expiry < ? ORDER BY 1",
+                    [option_ticks.DERIBIT_CUTOFF_EXPIRY],
+                ).fetchall()
+            }
 
-    all_days = set(tick_days) | candle_days | deribit_daily_days
-    date_status = {}
-    for d in sorted(all_days):
-        b = tick_days.get(d, 0)
-        if b >= 96:
-            date_status[d] = "ticks"
-        elif b > 0 and d in candle_days:
-            date_status[d] = "hybrid"
-        elif d in candle_days:
-            date_status[d] = "candles_1m"
-        elif d in deribit_daily_days:
-            date_status[d] = "deribit_ticks"
-        else:
-            date_status[d] = "partial"
+    all_days = set(tick_days) | candle_days | contract_days
+    date_status = {d: "available" for d in sorted(all_days)}
+    total_option_records = total_ticks + deribit_daily_ticks + option_bars
+    total_index_bars = index_bars + deribit_index_bars
 
     payload = {
         "start_date": first.replace(tzinfo=UTC).astimezone(IST).date().isoformat() if first else None,
@@ -156,10 +160,8 @@ def archive_completeness():
         "delta_option_1m_bars": option_bars,
         "deribit_daily_ticks": deribit_daily_ticks,
         "deribit_index_1m_bars": deribit_index_bars,
-        "days_deribit_ticks": sum(1 for v in date_status.values() if v == "deribit_ticks"),
-        "days_full_ticks": sum(1 for v in date_status.values() if v == "ticks"),
-        "days_hybrid": sum(1 for v in date_status.values() if v == "hybrid"),
-        "days_candles_1m": sum(1 for v in date_status.values() if v == "candles_1m"),
+        "total_option_records": total_option_records,
+        "total_index_bars": total_index_bars,
         "total_covered_days": len(date_status),
         "date_status": date_status,
         **summary_meta,

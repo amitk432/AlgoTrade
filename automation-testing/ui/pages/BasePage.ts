@@ -27,22 +27,15 @@ export class ShellPage extends BasePage {
     await btn.click();
   }
 
-  async toggleTheme() {
-    await this.page.getByRole("button", { name: /Color theme:/ }).click();
+  async selectTheme(mode: "Light" | "Dark" | "System") {
+    await this.page.getByRole("radiogroup", { name: "Theme mode" }).getByRole("radio", { name: `${mode} theme` }).click();
   }
 }
 
 export class AlgoTradePage extends BasePage {
   async openCreateModal() {
     await this.goto("/algo-trade");
-    await this.page.getByRole("button", { name: /\+ Create Algo/i }).first().click();
+    await this.page.getByRole("button", { name: /Create BTC Algo/i }).first().click();
     await expect(this.page.getByRole("dialog")).toBeVisible();
-  }
-}
-
-export class OptionBuyingPage extends BasePage {
-  async open() {
-    await this.goto("/option-buying");
-    await expect(this.page.getByRole("heading", { name: /Option Buying Backtest/i })).toBeVisible();
   }
 }

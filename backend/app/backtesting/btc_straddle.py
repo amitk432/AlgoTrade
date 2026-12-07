@@ -10,6 +10,7 @@ from app.backtesting.portfolio import Portfolio
 from app.backtesting.reports import percentages
 from app.core.exceptions import InsufficientHistory
 from app.services import option_ticks
+from app.services.finance_math import DEFAULT_OPTION_TAKER_FEE_RATE
 from app.strategies import btc_atm_straddle as strategy
 from app.strategies.btc_atm_straddle import (
     BTC_PER_LOT,
@@ -20,7 +21,7 @@ from app.strategies.btc_atm_straddle import (
 )
 
 INR_PER_USD = Decimal(85)
-DEFAULT_DELTA_FEE_BPS = Decimal("1.5")
+DEFAULT_DELTA_FEE_BPS = Decimal(str(DEFAULT_OPTION_TAKER_FEE_RATE * 10_000))  # shared with live
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def fill_clock(stamp):
 
 
 def select_straddle_opening(store, expiry_day, start):
-    if option_ticks.use_deribit(store, expiry_day) or option_ticks.has_candles(store):
+    if option_ticks.is_legacy_session(store, expiry_day) or option_ticks.has_candles(store):
         return option_ticks.select_pair_with_context(store, expiry_day, start)
     picked = option_ticks.select_pair(
         option_ticks.recent_prices(store, expiry_day, start), start
@@ -89,7 +90,7 @@ def straddle_entry_reference(start, end, rules, weekdays):
             return None
         latest_ist = data_end.replace(tzinfo=UTC).astimezone(strategy.IST)
         last_day = min(end, latest_ist.date())
-        has_deribit = option_ticks.has_deribit(store)
+        has_deribit = option_ticks.has_legacy_archive(store)
         for offset in range(min(14, (last_day - start).days + 1)):
             day = last_day - timedelta(days=offset)
             entry = datetime.combine(day, rules.entry_time, strategy.IST)
@@ -117,7 +118,7 @@ async def find_trade(
     end = option_ticks.utc_time(exit_at)
     if data_end is None or start >= data_end:
         return None
-    is_deribit = option_ticks.use_deribit(store, expiry_day)
+    is_deribit = option_ticks.is_legacy_session(store, expiry_day)
     has_candles = option_ticks.has_candles(store)
     chosen = select_straddle_opening(store, expiry_day, start)
     if chosen is None:
@@ -326,7 +327,7 @@ async def replay_sessions(
 ):
     with closing(option_ticks.connect(archive_root)) as store:
         data_end = option_ticks.replay_end(store, cutoff=cutoff)
-        has_deribit = option_ticks.has_deribit(store)
+        has_deribit = option_ticks.has_legacy_archive(store)
         covered_buckets = None
         if data_end is not None and option_ticks.has_candles(store):
             span_start = datetime.combine(start, clock, strategy.IST) - option_ticks.FRESHNESS
@@ -945,7 +946,7 @@ async def replay_day_timeline(
         data_end = option_ticks.replay_end(store, cutoff=cutoff)
         if data_end is None:
             raise InsufficientHistory("No BTC archive coverage is available.")
-        has_deribit = option_ticks.has_deribit(store)
+        has_deribit = option_ticks.has_legacy_archive(store)
         expiry_day, _, exit_at = option_ticks.session_schedule(
             target_date, clock, rules, has_deribit_archive=has_deribit
         )
@@ -953,7 +954,7 @@ async def replay_day_timeline(
         start_utc = option_ticks.utc_time(entry_dt.timestamp())
         end_utc = option_ticks.utc_time(exit_at)
         spot_times, spot_prices = option_ticks.spot_series(
-            store, start_utc, min(end_utc, data_end), prefer_deribit=option_ticks.use_deribit(store, expiry_day)
+            store, start_utc, min(end_utc, data_end), prefer_deribit=option_ticks.is_legacy_session(store, expiry_day)
         )
         fallback_spot: list[Decimal | None] = [None]
 

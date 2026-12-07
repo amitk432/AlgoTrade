@@ -2,11 +2,9 @@ import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic
 
 from redis import Redis
 
-from app.backtesting.automation import EXPORT_ROOT, clock_grid_for, run_batch
 from app.backtesting.btc_straddle import (
     INR_PER_USD,
     build_straddle_rules,
@@ -16,22 +14,17 @@ from app.core.config import settings
 from app.db.database import sessions
 from app.repositories import backtest_repository
 from app.schemas.backtest_schemas import (
-    StraddleAutomationRequest,
     StraddleBacktestRequest,
     StraddleSummaryRequest,
     StraddleSweepRequest,
 )
-from app.services.automation_exports import create_export
 from app.services.backtest_services import run_straddle
 from app.services.tick_preflight import (
-    grid_windows,
     straddle_session_coverage,
     timed_windows,
 )
 from app.workers.worker import worker
 from scripts.sweep_straddle import run as run_sweep
-
-MAX_DB_RUNS_GZ_BYTES = 4_000_000
 
 
 async def _persist_backtest_record(
@@ -192,89 +185,3 @@ def backtest_straddle_sweep(self, options):
                 output.read_bytes(),
             )
     return result
-
-
-def progress_reporter(task):
-    next_update = 0
-
-    def report(progress):
-        nonlocal next_update
-        now = monotonic()
-        if now >= next_update:
-            task.update_state(state="STARTED", meta={"progress": progress})
-            next_update = now + 0.5
-
-    return report
-
-
-@worker.task(bind=True, track_started=True)
-def backtest_straddle_automation(
-    self,
-    options,
-    *,
-    backtest_code: str | None = None,
-    params_hash: str | None = None,
-    user_id: int | None = None,
-):
-    request = StraddleAutomationRequest.model_validate(options)
-    EXPORT_ROOT.mkdir(exist_ok=True)
-    batch_key = backtest_code or self.request.id
-    destination = EXPORT_ROOT / batch_key
-    if (report := destination / "result.json").is_file():
-        return json.loads(report.read_text())
-    progress = progress_reporter(self)
-    entries, exits = clock_grid_for(request)
-    periods = request.resolved_periods
-    all_windows = [
-        win
-        for period in periods
-        for win in grid_windows(period.start_date, period.end_date, entries, exits, set().union(*request.weekday_groups))
-    ]
-    straddle_session_coverage(
-        all_windows,
-        progress=lambda phase: self.update_state(state="STARTED", meta={"progress": {"phase": phase}}),
-    )
-    with TemporaryDirectory(dir=EXPORT_ROOT) as directory:
-        staged = Path(directory) / "batch"
-        staged.mkdir()
-        result = run_batch(request, staged, progress)
-        if backtest_code:
-            result["backtest_id"] = backtest_code
-        (staged / "result.json").write_text(json.dumps(result))
-        staged.rename(destination)
-
-    if backtest_code and params_hash:
-        runs_path = destination / "runs.jsonl.gz"
-        runs_bytes = runs_path.read_bytes() if runs_path.is_file() else None
-        if runs_bytes and len(runs_bytes) > MAX_DB_RUNS_GZ_BYTES:
-            runs_bytes = None
-        top_row = (result.get("top") or [None])[0]
-        cap_usd = float(request.initial_capital_usd) or 1.0
-        best_net = float(top_row["net_usd"] if top_row and top_row.get("net_usd") is not None else (top_row.get("gross_usd") if top_row else 0.0) or 0.0)
-        best_dd = float((top_row.get("drawdown_usd") if top_row else 0.0) or 0.0)
-        best_ret_pct = round((best_net / cap_usd) * 100, 2)
-        best_dd_pct = round((best_dd / cap_usd) * 100, 2)
-        asyncio.run(
-            _persist_backtest_record(
-                backtest_code=backtest_code,
-                mode="automation",
-                params_hash=params_hash,
-                user_id=user_id,
-                params=request.model_dump(mode="json"),
-                result=result,
-                return_pct=best_ret_pct,
-                drawdown_pct=best_dd_pct,
-                net_pnl_usd=round(best_net, 2),
-                trades_count=int(result.get("combinations") or 0),
-                runs_gz=runs_bytes,
-            )
-        )
-    return result
-
-
-@worker.task(bind=True, track_started=True)
-def export_straddle_automation(self, batch_id, kind, run_id):
-    report = progress_reporter(self)
-    report({"phase": "Preparing export"})
-    create_export(batch_id, kind, run_id, report)
-    return {"ready": True}

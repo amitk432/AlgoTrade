@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAuthProviders, getGoogleAuthorizeUrl } from "../../api/authApi";
 import {
@@ -17,7 +17,7 @@ import { PremiumField } from "../forms/PremiumField";
 import { profileThresholds } from "../forms/premiumThresholds";
 import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
-import { DataState, Notice, requestError } from "../ui/Workspace";
+import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
 
 export type ProfileModalSection = "profile" | "protection" | "delta" | "ai" | "smtp" | "security";
 
@@ -73,6 +73,8 @@ export function ProfileSettingsModal({
   onProfileUpdated?: () => void;
 }) {
   const qc = useQueryClient();
+  const dialogRef = useRef<HTMLElement>(null);
+  useDialogA11y(true, onClose, dialogRef);
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
   const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
 
@@ -290,7 +292,7 @@ export function ProfileSettingsModal({
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <section ref={dialogRef} className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
         <header className="modal-head">
           <div>
             <h2 id="profile-modal-title">{MODAL_META[section].title}</h2>

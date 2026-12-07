@@ -49,7 +49,6 @@ def _init_isolated_db():
     # Ensure all models are imported before create_all
     import app.models.algo_models  # noqa: F401
     import app.models.backtest_models  # noqa: F401
-    import app.models.journal_models  # noqa: F401
     import app.models.portfolio_models  # noqa: F401
     import app.models.strategy_models  # noqa: F401
     import app.models.user_models  # noqa: F401

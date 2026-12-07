@@ -46,6 +46,14 @@ class Settings(BaseSettings):
     auth_secret: SecretStr | None = None
     session_ttl_days: int = 30
     redis_url: str = "redis://redis:6379/0"
+    protection_interval_ms: int = 250
+    # Algo entries sell with an IOC limit no worse than mark minus this %; anything that can't fill inside it is
+    # cancelled and the entry is abandoned (filled legs unwound). Exits stay market: getting out beats price.
+    entry_price_band_pct: float = 5.0
+    # Gold / XAUT research module. Data lives apart from the read-only BTC archives.
+    gold_data_dir: Path = Path("gold-data")
+    gold_enabled: bool = True  # research/paper only; live Gold execution has no code path yet (see docs/gold)
+    operator_trading_mode: str = "close_only"  # env OPERATOR_TRADING_MODE for headless API_TOKEN use of env Delta keys
     backtest_data_source: str = "auto"
 
     delta_api_key: SecretStr | None = None

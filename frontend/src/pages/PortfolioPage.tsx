@@ -1,5 +1,8 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { WorkspaceViews } from "../components/ui/WorkspaceViews";
+import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
+import { isAxiosError } from "axios";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Area,
@@ -18,17 +21,14 @@ import {
 import {
   closeLivePosition,
   getActiveTrades,
-  getOptionChain,
   getPortfolioDayDetail,
   getPortfolioIntraday,
   getPortfolioOverview,
   getTradeHistory,
   placeLiveOrder,
-  placeLiveStraddle,
   sendActiveTradeEmail,
   type DailyLedgerRow,
   type LivePosition,
-  type OptionQuote,
 } from "../api/portfolioApi";
 import type { UserProfile } from "../api/authApi";
 import { INR_PER_USD } from "../components/forms/BacktestCurrency";
@@ -40,8 +40,8 @@ import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import type { AiModule } from "../api/aiApi";
-import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
-import type { PortfolioTab, ReplaySeed } from "../navigation";
+import { DataError, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import type { PortfolioTab } from "../navigation";
 import { downloadCsv } from "../utils/csv";
 
 type DisplayCurrency = "INR" | "USD";
@@ -110,15 +110,12 @@ function MissingDeltaKeyCard({ onOpenKeys }: { onOpenKeys?: () => void }) {
 export default function PortfolioPage({
   tab,
   user,
-  onSeedReplay,
   onOpenKeys,
 }: {
   tab: PortfolioTab;
   user?: UserProfile | null;
-  onSeedReplay?: (seed: ReplaySeed) => void;
   onOpenKeys?: () => void;
 }) {
-  const navigate = useNavigate();
   const qc = useQueryClient();
   const [currency, setCurrency] = useState<DisplayCurrency>(() => user?.preferred_currency ?? "USD");
   const hasDelta = user ? user.delta_configured : true;
@@ -128,6 +125,15 @@ export default function PortfolioPage({
   const [selectedDaySymbol, setSelectedDaySymbol] = useState("");
   const [intradayDate, setIntradayDate] = useState("");
   const [intradaySymbol, setIntradaySymbol] = useState("");
+  const [params, setParams] = useSearchParams();
+  const chosenView = params.get("view");
+  const activeView = chosenView === "timeline" || chosenView === "ticket" ? chosenView : "positions";
+  const overviewView = chosenView === "ledger" || chosenView === "wallets" ? chosenView : "performance";
+  function selectView(value: string) {
+    const next = new URLSearchParams(params);
+    next.set("view", value);
+    setParams(next);
+  }
   const [histStart, setHistStart] = useState("");
   const [histEnd, setHistEnd] = useState("");
   const [histSymbol, setHistSymbol] = useState("");
@@ -135,26 +141,8 @@ export default function PortfolioPage({
   const [histContractType, setHistContractType] = useState("");
   const [histTab, setHistTab] = useState<"orders" | "fills">("orders");
 
-  const [selectedExpiry, setSelectedExpiry] = useState("");
   const [actionNotice, setActionNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
-  const [hideBalances, setHideBalances] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("portfolio_hide_balances") === "1";
-    } catch {
-      return false;
-    }
-  });
-  function toggleHideBalances() {
-    setHideBalances((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("portfolio_hide_balances", next ? "1" : "0");
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  }
+  const [hideBalances, toggleHideBalances] = useBalanceVisibility();
   const fmtAcct = (usdAmount: number | null | undefined, signed = false) =>
     hideBalances ? "••••••" : formatMoney(usdAmount, currency, signed);
 
@@ -173,11 +161,12 @@ export default function PortfolioPage({
   const [ticketLimit, setTicketLimit] = useState("");
   const [ticketReduce, setTicketReduce] = useState(false);
 
-  // Quick Straddle order modal (Option Chain)
-  const [straddleModal, setStraddleModal] = useState(false);
-  const [straddleSide, setStraddleSide] = useState<"sell" | "buy">("sell");
-  const [straddleSize, setStraddleSize] = useState(String(user?.default_lot_size ?? 100));
-  const [straddleType, setStraddleType] = useState<"market_order" | "limit_order">("market_order");
+  const closePosDialogRef = useRef<HTMLElement>(null);
+  const dayDialogRef = useRef<HTMLElement>(null);
+  const closePosModalFn = useCallback(() => setCloseModal(null), []);
+  const closeDayModalFn = useCallback(() => setSelectedDay(null), []);
+  useDialogA11y(Boolean(closeModal), closePosModalFn, closePosDialogRef);
+  useDialogA11y(Boolean(selectedDay), closeDayModalFn, dayDialogRef);
 
   const overview = useQuery({
     queryKey: ["portfolio-overview"],
@@ -247,14 +236,6 @@ export default function PortfolioPage({
     retry: false,
   });
 
-  const chain = useQuery({
-    queryKey: ["portfolio-option-chain", selectedExpiry],
-    queryFn: () => getOptionChain(selectedExpiry || undefined),
-    enabled: tab === "chain" || tab === "active",
-    refetchInterval: tab === "chain" ? 5_000 : false,
-    refetchIntervalInBackground: false,
-  });
-
   function invalidatePortfolio() {
     void qc.invalidateQueries({ queryKey: ["portfolio-overview"] });
     void qc.invalidateQueries({ queryKey: ["portfolio-active"] });
@@ -262,6 +243,17 @@ export default function PortfolioPage({
     void qc.invalidateQueries({ queryKey: ["portfolio-history"] });
   }
 
+  const [unconfirmedTicket, setUnconfirmedTicket] = useState(false);
+  const ticketBlocked = unconfirmedTicket ? "Reconcile the previous submission before placing another order." : !user?.delta_configured ? "Connect Delta credentials to submit an order."
+    : user.trading_mode === "read_only" ? "Read Only blocks order submission."
+    : user.trading_mode !== "live" && !ticketReduce ? "Close Only permits reduce-only orders." : "";
+  function orderError(error: unknown, fallback: string) {
+    invalidatePortfolio();
+    const status = isAxiosError(error) ? error.response?.status : undefined;
+    return !status || status >= 500
+      ? "Order outcome unconfirmed. Reconcile orders, fills and open positions on Delta before another submission."
+      : requestError(error, fallback);
+  }
   const placeMut = useMutation({
     mutationFn: placeLiveOrder,
     onSuccess: () => {
@@ -269,7 +261,11 @@ export default function PortfolioPage({
       setTicketLimit("");
       invalidatePortfolio();
     },
-    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Order submission failed.") }),
+    onError: (error) => {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if (!status || status >= 500) setUnconfirmedTicket(true);
+      setActionNotice({ kind: "error", text: orderError(error, "Order submission failed.") });
+    },
   });
 
   const closeMut = useMutation({
@@ -279,17 +275,7 @@ export default function PortfolioPage({
       setActionNotice({ kind: "success", text: "Close order placed for position." });
       invalidatePortfolio();
     },
-    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not close position.") }),
-  });
-
-  const straddleMut = useMutation({
-    mutationFn: placeLiveStraddle,
-    onSuccess: () => {
-      setStraddleModal(false);
-      setActionNotice({ kind: "success", text: "ATM Straddle 2-leg order placed on Delta Exchange India." });
-      invalidatePortfolio();
-    },
-    onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not place ATM straddle.") }),
+    onError: (e) => setActionNotice({ kind: "error", text: orderError(e, "Could not close position.") }),
   });
 
   const sendAiEmailMut = useMutation({
@@ -303,49 +289,38 @@ export default function PortfolioPage({
     onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not send active trade AI email.") }),
   });
 
-  const chainContractOptions = useMemo(() => {
-    const opts: { value: string; label: string }[] = [];
-    for (const row of chain.data?.rows ?? []) {
-      if (row.call) opts.push({ value: String(row.call.product_id), label: `${row.call.symbol} (Mark ${formatMoney(row.call.mark_price, "USD")})` });
-      if (row.put) opts.push({ value: String(row.put.product_id), label: `${row.put.symbol} (Mark ${formatMoney(row.put.mark_price, "USD")})` });
-    }
-    return opts;
-  }, [chain.data]);
-
-  function pickOptionLeg(q: OptionQuote) {
-    setTicketProductId(String(q.product_id));
-    setTicketLimit(q.mark_price.toFixed(2));
-    setTicketType("limit_order");
-    navigate("/portfolio/active");
-  }
+  const activeContractOptions = useMemo(
+    () =>
+      (active.data?.positions ?? []).map((pos) => ({
+        value: String(pos.product_id),
+        label: `${pos.symbol} (${pos.side.toUpperCase()} ${pos.abs_size} @ $${pos.mark_price.toFixed(2)})`,
+      })),
+    [active.data?.positions],
+  );
 
   const isRefreshing =
     (tab === "overview" && overview.isFetching) ||
-    (tab === "active" && (active.isFetching || intraday.isFetching || chain.isFetching)) ||
-    (tab === "history" && history.isFetching) ||
-    (tab === "chain" && chain.isFetching);
+    (tab === "active" && (active.isFetching || intraday.isFetching)) ||
+    (tab === "history" && history.isFetching);
 
   const hasSyncError =
     (tab === "overview" && overview.isError) ||
-    (tab === "active" && (active.isError || intraday.isError || chain.isError)) ||
-    (tab === "history" && history.isError) ||
-    (tab === "chain" && chain.isError);
+    (tab === "active" && (active.isError || intraday.isError)) ||
+    (tab === "history" && history.isError);
 
   function refreshActiveTab() {
     if (tab === "overview") void overview.refetch({ cancelRefetch: true });
     if (tab === "active") {
       void active.refetch({ cancelRefetch: true });
       void intraday.refetch({ cancelRefetch: true });
-      void chain.refetch({ cancelRefetch: true });
     }
     if (tab === "history") void history.refetch({ cancelRefetch: true });
-    if (tab === "chain") void chain.refetch({ cancelRefetch: true });
   }
 
   const spotDisplay =
-    overview.data?.btc_spot_usd ?? active.data?.btc_spot_usd ?? chain.data?.btc_spot_usd ?? null;
+    overview.data?.btc_spot_usd ?? active.data?.btc_spot_usd ?? null;
   const xautSpotDisplay =
-    overview.data?.xaut_spot_usd ?? active.data?.xaut_spot_usd ?? chain.data?.xaut_spot_usd ?? null;
+    overview.data?.xaut_spot_usd ?? active.data?.xaut_spot_usd ?? null;
   const fallbackDayRow: DailyLedgerRow | undefined = selectedDay
     ? overview.data?.daily_ledger.find((r) => r.date === selectedDay)
     : undefined;
@@ -479,9 +454,9 @@ export default function PortfolioPage({
     }
     return { entries, exits };
   }, [activeTradeSpans]);
-  const latestPortfolioSample = intraday.data?.portfolio_series.at(-1);
+  const latestPortfolioSample = intraday.data?.portfolio_series?.at(-1);
   const daySummary = intraday.data?.day_summary;
-  const openingBalanceUsd = daySummary?.opening_balance_usd ?? intraday.data?.portfolio_series[0]?.total_balance_usd ?? null;
+  const openingBalanceUsd = daySummary?.opening_balance_usd ?? intraday.data?.portfolio_series?.[0]?.total_balance_usd ?? null;
   const dayFeesUsd = daySummary?.fees_usd ?? 0;
   const dayGrossRealizedUsd = daySummary?.gross_realized_usd ?? 0;
   const dayNetRealizedUsd = daySummary?.net_realized_usd ?? latestPortfolioSample?.realized_today_usd ?? 0;
@@ -557,9 +532,7 @@ export default function PortfolioPage({
       ? "portfolio_active"
       : tab === "history"
         ? "portfolio_history"
-        : tab === "chain"
-          ? "portfolio_chain"
-          : "portfolio_overview";
+        : "portfolio_overview";
 
   function getAiContext(): Record<string, unknown> {
     if (tab === "active") {
@@ -582,16 +555,6 @@ export default function PortfolioPage({
         summary: history.data?.summary ?? null,
         recent_orders: (history.data?.orders ?? []).slice(0, 12),
         recent_fills: (history.data?.fills ?? []).slice(0, 12),
-      };
-    }
-    if (tab === "chain") {
-      return {
-        btc_spot_usd: chain.data?.btc_spot_usd ?? spotDisplay,
-        selected_expiry: chain.data?.selected_expiry ?? null,
-        atm_straddle: chain.data?.atm_straddle ?? null,
-        nearby_strikes: (chain.data?.rows ?? [])
-          .filter((r) => chain.data?.atm_straddle ? Math.abs(r.strike - chain.data.atm_straddle.strike) <= 1500 : true)
-          .slice(0, 9),
       };
     }
     return {
@@ -617,24 +580,21 @@ export default function PortfolioPage({
     <div className="stack">
       <div className="mode-bar">
         <div>
-          <h1>Portfolio &amp; Live Delta Trading</h1>
+          <h1>{tab === "overview" ? "Account overview" : tab === "active" ? "Open positions" : "Trade history"}</h1>
           <p className="hint">
-            Reconciled day-wise balance ledger, 1-minute active trade P&amp;L tracking, fills, and BTC options chain via Delta Exchange India.
+            {tab === "overview" ? "Balances, exposure, and daily account performance." : tab === "active" ? "Monitor open Delta positions and intraday P&L." : "Review executed fills and their realized P&L."}
           </p>
         </div>
         <div className="portfolio-controls-row">
           <nav className="mode-tabs" aria-label="Portfolio sub-modules">
-            <Link to="/portfolio" className={tab === "overview" ? "tab-pill is-active" : "tab-pill"}>
+            <Link to="/portfolio" aria-current={tab === "overview" ? "page" : undefined} className={tab === "overview" ? "tab-pill is-active" : "tab-pill"}>
               <Icon name="portfolio" width="14" height="14" /> Overview
             </Link>
-            <Link to="/portfolio/active" className={tab === "active" ? "tab-pill is-active" : "tab-pill"}>
-              <Icon name="activity" width="14" height="14" /> Live Positions
+            <Link to="/portfolio/active" aria-current={tab === "active" ? "page" : undefined} className={tab === "active" ? "tab-pill is-active" : "tab-pill"}>
+              <Icon name="activity" width="14" height="14" /> Open Positions
             </Link>
-            <Link to="/portfolio/history" className={tab === "history" ? "tab-pill is-active" : "tab-pill"}>
+            <Link to="/portfolio/history" aria-current={tab === "history" ? "page" : undefined} className={tab === "history" ? "tab-pill is-active" : "tab-pill"}>
               <Icon name="history" width="14" height="14" /> Trade History
-            </Link>
-            <Link to="/portfolio/chain" className={tab === "chain" ? "tab-pill is-active" : "tab-pill"}>
-              Option Chain
             </Link>
           </nav>
           <div className="portfolio-toolbar">
@@ -683,7 +643,7 @@ export default function PortfolioPage({
               />
               <Icon name="refresh" width="14" height="14" /> Refresh
             </button>
-            <AiAdvisorControl module={aiModule} getContext={getAiContext} onOpenKeys={onOpenKeys} />
+            <AiAdvisorControl module={aiModule} getContext={getAiContext} />
           </div>
         </div>
       </div>
@@ -702,8 +662,8 @@ export default function PortfolioPage({
           <div className="stack">
             <section className="panel">
               <SectionHeading
-                title="Account &amp; Reconciled Ledger Summary"
-                description={`Wallet ledger + ${overview.data.summary.orders_sampled} synced orders (${overview.data.summary.fills_sampled} recent fills). Click any day below for full trade breakdown.`}
+                title="Account & Reconciled Ledger Summary"
+                description={`Wallet ledger + ${overview.data.summary.orders_sampled} synced orders (${overview.data.summary.fills_sampled} recent fills). Open the daily ledger to inspect a trading day.`}
               />
               <dl className="kpis">
                 <div>
@@ -753,14 +713,20 @@ export default function PortfolioPage({
                 <div>
                   <dt>Net Portfolio Greeks</dt>
                   <dd>
-                    Δ {overview.data.net_greeks.delta.toFixed(4)}
-                    <small>Θ {overview.data.net_greeks.theta.toFixed(2)} · ν {overview.data.net_greeks.vega.toFixed(2)}</small>
+                    {overview.data.net_greeks ? `Δ ${(overview.data.net_greeks.delta ?? 0).toFixed(4)}` : "—"}
+                    <small>
+                      {overview.data.net_greeks
+                        ? `Θ ${(overview.data.net_greeks.theta ?? 0).toFixed(2)} · ν ${(overview.data.net_greeks.vega ?? 0).toFixed(2)}`
+                        : "No active options"}
+                    </small>
                   </dd>
                 </div>
               </dl>
             </section>
 
-            {overview.data.charts.equity_curve.length > 0 ? (
+            <WorkspaceViews label="Portfolio analysis" value={overviewView} onChange={selectView}
+        options={[{ value: "performance", label: "Performance" }, { value: "ledger", label: "Daily ledger" }, { value: "wallets", label: "Wallets & contracts" }]} />
+            {overviewView === "performance" && (overview.data.charts.equity_curve.length > 0 ? (
               <>
                 <section className="panel">
                   <div className="monthly-head">
@@ -772,8 +738,8 @@ export default function PortfolioPage({
                       <AreaChart data={overview.data.charts.balance_curve}>
                         <defs>
                           <linearGradient id="portBalGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.32} />
-                            <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.02} />
+                            <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.32} />
+                            <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -784,7 +750,7 @@ export default function PortfolioPage({
                           labelFormatter={(l) => displayDate(String(l))}
                           formatter={(v: number) => [fmtAcct(v), "Closing Balance"]}
                         />
-                        <Area type="monotone" dataKey="closing_balance_usd" stroke="#3b82f6" strokeWidth={2} fill="url(#portBalGrad)" isAnimationActive={false} />
+                        <Area type="monotone" dataKey="closing_balance_usd" stroke="var(--accent)" strokeWidth={2} fill="url(#portBalGrad)" isAnimationActive={false} />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
@@ -815,7 +781,7 @@ export default function PortfolioPage({
                         />
                         <Bar dataKey="net_pnl_usd" radius={[4, 4, 0, 0]} cursor="pointer" isAnimationActive={false}>
                           {overview.data.charts.daily_pnl.map((entry) => (
-                            <Cell key={entry.date} fill={entry.net_pnl_usd >= 0 ? "#10b981" : "#ef4444"} />
+                            <Cell key={entry.date} fill={entry.net_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"} />
                           ))}
                         </Bar>
                       </BarChart>
@@ -827,13 +793,12 @@ export default function PortfolioPage({
               <section className="panel">
                 <DataState title="No ledger activity synced yet" detail="Once deposits or trades occur on Delta Exchange, your daily balance and P&L curves appear automatically." />
               </section>
-            )}
+            ))}
 
-            <CollapsiblePanel
-              title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
+            {overviewView === "ledger" && <section className="panel">
+              <SectionHeading title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
               description="Daily opening/closing wallet balances reconciled with deposits, settlements, order P&L, and fees. Click any date to inspect that day's trades and 1-minute equity timeline."
-              defaultOpen={false}
-            >
+              />
               {overview.data.daily_ledger.length === 0 ? (
                 <DataState title="No daily records yet" />
               ) : (
@@ -906,11 +871,11 @@ export default function PortfolioPage({
                 />
                 </>
               )}
-            </CollapsiblePanel>
+            </section>}
 
-            <section className="panel">
+            {overviewView === "wallets" && <section className="panel">
               <SectionHeading
-                title="Wallet Balances &amp; Contract Breakdown"
+                title="Wallet Balances & Contract Breakdown"
                 description="Current Delta wallet assets and cumulative performance by contract type."
               />
               <div className="scroll">
@@ -943,7 +908,7 @@ export default function PortfolioPage({
                   </tbody>
                 </table>
               </div>
-            </section>
+            </section>}
           </div>
         )
       )}
@@ -958,7 +923,9 @@ export default function PortfolioPage({
           <DataError error={active.error} retry={() => void active.refetch()} title="Could not load active trades" />
         ) : active.data && (
           <div className="stack">
-            <section className="panel">
+            <WorkspaceViews label="Live trading workspace" value={activeView} onChange={selectView}
+        options={[{ value: "positions", label: "Positions" }, { value: "timeline", label: "Intraday P&L" }, { value: "ticket", label: "Order ticket" }]} />
+            {activeView === "positions" && <section className="panel">
               <SectionHeading
                 title={`Active Positions (${active.data.positions.length})`}
                 description="Click any open trade row (or 1m Graph) to inspect its dedicated minute-by-minute profit & loss curve."
@@ -1074,9 +1041,9 @@ export default function PortfolioPage({
                 />
                 </>
               )}
-            </section>
+            </section>}
 
-            <section className="panel">
+            {activeView === "timeline" && <section className="panel">
               <SectionHeading
                 title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Current Day Portfolio Balance"}
                 description={
@@ -1173,12 +1140,12 @@ export default function PortfolioPage({
                     <AreaChart data={activeSeriesRaw}>
                       <defs>
                         <linearGradient id="intradaySplit" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset={activeIntradayOffset} stopColor="#10b981" stopOpacity={0.34} />
-                          <stop offset={activeIntradayOffset} stopColor="#ef4444" stopOpacity={0.32} />
+                          <stop offset={activeIntradayOffset} stopColor="var(--gain)" stopOpacity={0.34} />
+                          <stop offset={activeIntradayOffset} stopColor="var(--loss)" stopOpacity={0.32} />
                         </linearGradient>
                         <linearGradient id="balanceFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284c7" stopOpacity={0.22} />
-                          <stop offset="100%" stopColor="#0284c7" stopOpacity={0.02} />
+                          <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.22} />
+                          <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -1187,7 +1154,7 @@ export default function PortfolioPage({
                           key={i}
                           x1={sp.start}
                           x2={sp.end}
-                          fill="#10b981"
+                          fill="var(--gain)"
                           fillOpacity={0.13}
                           strokeOpacity={0}
                         />
@@ -1253,17 +1220,17 @@ export default function PortfolioPage({
                       <Area
                         type="monotone"
                         dataKey={seriesMetricKey}
-                        stroke={!intradaySymbol ? "#0284c7" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "#10b981" : "#ef4444")}
+                        stroke={!intradaySymbol ? "var(--accent)" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "var(--gain)" : "var(--loss)")}
                         strokeWidth={2.2}
                         fill={!intradaySymbol ? "url(#balanceFill)" : "url(#intradaySplit)"}
                         dot={(props: { cx?: number; cy?: number; index?: number }) => {
                           const { cx, cy, index } = props;
                           if (cx == null || cy == null || index == null || intradaySymbol) return <g key={index} />;
                           if (spanBoundarySet.entries.has(index)) {
-                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="#10b981" stroke="var(--surface)" strokeWidth={1.75} />;
+                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--gain)" stroke="var(--surface)" strokeWidth={1.75} />;
                           }
                           if (spanBoundarySet.exits.has(index)) {
-                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="#f59e0b" stroke="var(--surface)" strokeWidth={1.75} />;
+                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--warn)" stroke="var(--surface)" strokeWidth={1.75} />;
                           }
                           return <g key={index} />;
                         }}
@@ -1278,9 +1245,9 @@ export default function PortfolioPage({
                   detail="When trades are open, intraday mark-to-market points accumulate automatically every minute."
                 />
               )}
-            </section>
+            </section>}
 
-            <section className="panel">
+            {activeView === "ticket" && <section className="panel">
               <SectionHeading
                 title="Place Live Order Ticket"
                 description="Submit an order directly to Delta Exchange India using your saved API key."
@@ -1289,11 +1256,21 @@ export default function PortfolioPage({
                 className="form"
                 onSubmit={(e: FormEvent) => {
                   e.preventDefault();
+                  if (ticketBlocked || placeMut.isPending) return;
                   const pid = Number(ticketProductId);
                   if (!pid) {
                     setActionNotice({ kind: "error", text: "Select an active BTC option or enter a numeric product ID." });
                     return;
                   }
+                  const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
+                  const priceText = ticketType === "limit_order" ? `limit USD ${ticketLimit}` : "MARKET price";
+                  if (
+                    !window.confirm(
+                      `REAL MONEY: ${ticketSide.toUpperCase()} ${ticketSize} contract(s) of ${contract || "product"} #${pid} at ${priceText} · leverage ${ticketLeverage}×` +
+                        `${ticketReduce ? " (reduce-only)" : ""} on Delta Exchange. Submit this live order?`,
+                    )
+                  )
+                    return;
                   placeMut.mutate({
                     product_id: pid,
                     side: ticketSide,
@@ -1307,12 +1284,12 @@ export default function PortfolioPage({
               >
                 <div className="fields">
                   <label>
-                    BTC Option Contract
+                    Active Position Contract
                     <CustomSelect
-                      ariaLabel="Select BTC contract"
+                      ariaLabel="Select active position contract"
                       value={ticketProductId}
-                      options={chainContractOptions}
-                      placeholder="Select from live chain…"
+                      options={activeContractOptions}
+                      placeholder={activeContractOptions.length ? "Select open position…" : "No open positions — enter ID"}
                       onChange={setTicketProductId}
                     />
                   </label>
@@ -1364,12 +1341,31 @@ export default function PortfolioPage({
                     <input type="checkbox" checked={ticketReduce} onChange={(e) => setTicketReduce(e.target.checked)} />
                     Reduce-only
                   </label>
-                  <button type="submit" disabled={placeMut.isPending}>
+                  {(() => {
+                    const pid = Number(ticketProductId);
+                    const qty = Math.max(0, Number(ticketSize) || 0);
+                    const matched = Number.isFinite(pid)
+                      ? active.data?.positions?.find((p) => p.product_id === pid)
+                      : undefined;
+                    if (ticketReduce && matched && qty > 0) {
+                      const remaining = Math.max(0, matched.abs_size - qty);
+                      return (
+                        <span className="hint">
+                          Intended remaining position on {matched.symbol}:{" "}
+                          <strong>{remaining === 0 ? "0 (Flat)" : `${matched.side} ${remaining}`}</strong>
+                        </span>
+                      );
+                    }
+                    return null;
+                  })()}
+                  {ticketBlocked && <span className="hint">{ticketBlocked}</span>}
+                  {unconfirmedTicket && <button type="button" className="secondary" onClick={() => setUnconfirmedTicket(false)}>I checked the order outcome on Delta</button>}
+                  <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending}>
                     {placeMut.isPending ? "Submitting…" : "Submit Live Order"}
                   </button>
                 </div>
               </form>
-            </section>
+            </section>}
           </div>
         )
       )}
@@ -1382,7 +1378,7 @@ export default function PortfolioPage({
           <div className="stack">
             <section className="panel">
               <SectionHeading
-                title="Trade &amp; Order History"
+                title="Trade & Order History"
                 description="Filter executed fills & closed orders synced from Delta Exchange India and export to CSV."
                 action={
                   history.data && (
@@ -1401,6 +1397,10 @@ export default function PortfolioPage({
                   )
                 }
               />
+              <WorkspaceViews label="History records" value={histTab} onChange={setHistTab}
+        options={[{ value: "orders", label: "Trades & orders" }, { value: "fills", label: "Execution fills" }]} />
+              <details className="filter-disclosure">
+                <summary>Filter history{[histStart || histEnd, histSymbol, histSide, histContractType].filter(Boolean).length > 0 ? " · filters applied" : ""}</summary>
               <div className="filter-bar">
                 <div className="filter-cal">
                   <ReplayCalendar
@@ -1451,6 +1451,7 @@ export default function PortfolioPage({
                 )}
               </div>
 
+              </details>
               {history.isPending ? (
                 <DataState kind="loading" title="Loading Delta Exchange trade history…" />
               ) : history.isError ? (
@@ -1480,17 +1481,6 @@ export default function PortfolioPage({
                       </dd>
                     </div>
                   </dl>
-
-                  <div className="actions">
-                    <div className="mode-tabs">
-                      <button type="button" className={histTab === "orders" ? "tab-pill is-active" : "tab-pill"} onClick={() => setHistTab("orders")}>
-                        Trades &amp; Orders ({history.data.orders.length})
-                      </button>
-                      <button type="button" className={histTab === "fills" ? "tab-pill is-active" : "tab-pill"} onClick={() => setHistTab("fills")}>
-                        Execution Fills ({history.data.fills.length})
-                      </button>
-                    </div>
-                  </div>
 
                   {histTab === "fills" ? (
                     <>
@@ -1594,157 +1584,11 @@ export default function PortfolioPage({
         )
       )}
 
-      {/* SUB-MODULE 4: LIVE OPTION CHAIN & ATM STRADDLE */}
-      {tab === "chain" && (
-        chain.isPending ? (
-          <DataState kind="loading" title="Loading live Delta India BTC option chain…" />
-        ) : chain.isError ? (
-          <DataError error={chain.error} retry={() => void chain.refetch()} title="Could not load option chain" />
-        ) : chain.data && (
-          <div className="stack">
-            {chain.data.atm_straddle && (
-              <section className="panel">
-                <SectionHeading
-                  title={`Live ATM Straddle · Strike ${chain.data.atm_straddle.strike.toLocaleString()}`}
-                  description={`Expiry ${chain.data.selected_expiry ? displayDate(chain.data.selected_expiry) : "—"} · Real-time combined CE+PE pricing and Greeks around BTC spot ${formatMoney(chain.data.btc_spot_usd, "USD")}.`}
-                  action={
-                    <div className="actions">
-                      {onSeedReplay && (
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => {
-                            const today = new Date().toISOString().slice(0, 10);
-                            onSeedReplay({
-                              start_date: "2025-01-01",
-                              end_date: today,
-                              entry_time: "21:30",
-                              exit_time: "",
-                              lot_size: user?.default_lot_size ?? 100,
-                              initial_capital_usd: user?.default_capital_usd ?? "100",
-                              ...profileThresholds(user),
-                            });
-                            navigate("/backtesting");
-                          }}
-                        >
-                          Backtest ATM Straddle →
-                        </button>
-                      )}
-                      {hasDelta && (
-                        <button type="button" onClick={() => setStraddleModal(true)}>
-                          Execute Live Straddle
-                        </button>
-                      )}
-                    </div>
-                  }
-                />
-                <dl className="kpis">
-                  <div>
-                    <dt>Combined Mark</dt>
-                    <dd>{formatMoney(chain.data.atm_straddle.combined_mark_usd, currency)}<small>Bid {formatMoney(chain.data.atm_straddle.combined_bid_usd, currency)} / Ask {formatMoney(chain.data.atm_straddle.combined_ask_usd, currency)}</small></dd>
-                  </div>
-                  <div>
-                    <dt>Call ({chain.data.atm_straddle.call.symbol})</dt>
-                    <dd>{formatMoney(chain.data.atm_straddle.call.mark_price, currency)}<small>IV {chain.data.atm_straddle.call.mark_iv ?? "—"}% · Δ {chain.data.atm_straddle.call.delta ?? "—"}</small></dd>
-                  </div>
-                  <div>
-                    <dt>Put ({chain.data.atm_straddle.put.symbol})</dt>
-                    <dd>{formatMoney(chain.data.atm_straddle.put.mark_price, currency)}<small>IV {chain.data.atm_straddle.put.mark_iv ?? "—"}% · Δ {chain.data.atm_straddle.put.delta ?? "—"}</small></dd>
-                  </div>
-                  <div>
-                    <dt>Straddle Greeks</dt>
-                    <dd>Θ {chain.data.atm_straddle.combined_theta}<small>Δ {chain.data.atm_straddle.net_delta} · ν {chain.data.atm_straddle.combined_vega}</small></dd>
-                  </div>
-                </dl>
-              </section>
-            )}
-
-            <section className="panel">
-              <SectionHeading
-                title="BTC Options Chain"
-                description="Click any Bid/Mark price to prefill the live order ticket. Shaded cells indicate In-The-Money (ITM) strikes."
-                action={
-                  <div className="actions">
-                    <span className="status-pill is-ok">
-                      {chain.isFetching ? "Refreshing…" : "Live · 5s poll"}
-                    </span>
-                    <div className="chain-expiry-picker">
-                      <CustomSelect
-                        compact
-                        ariaLabel="Select option expiry"
-                        value={chain.data.selected_expiry || ""}
-                        onChange={setSelectedExpiry}
-                        options={chain.data.expiries.map((exp) => ({ value: exp, label: displayDate(exp) }))}
-                      />
-                    </div>
-                  </div>
-                }
-              />
-              <div className="scroll">
-                <table className="chain-table">
-                  <thead>
-                    <tr>
-                      <th className="num">CE OI</th>
-                      <th className="num">CE IV%</th>
-                      <th className="num">CE Δ</th>
-                      <th className="num">CE Bid / Ask</th>
-                      <th className="num">CE Mark</th>
-                      <th className="chain-strike-col">Strike</th>
-                      <th className="num">PE Mark</th>
-                      <th className="num">PE Bid / Ask</th>
-                      <th className="num">PE Δ</th>
-                      <th className="num">PE IV%</th>
-                      <th className="num">PE OI</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {chain.data.rows.map((r) => {
-                      const spot = chain.data?.btc_spot_usd ?? 0;
-                      const callItm = spot > 0 && r.strike < spot ? "chain-itm-call" : "";
-                      const putItm = spot > 0 && r.strike > spot ? "chain-itm-put" : "";
-                      return (
-                      <tr key={r.strike} className={r.is_atm ? "chain-atm-row" : undefined}>
-                        <td className={`num ${callItm}`}>{r.call?.oi_contracts ?? "—"}</td>
-                        <td className={`num ${callItm}`}>{r.call?.mark_iv != null ? `${r.call.mark_iv}%` : "—"}</td>
-                        <td className={`num ${callItm}`}>{r.call?.delta ?? "—"}</td>
-                        <td className={`num ${callItm}`}>{r.call ? `${r.call.best_bid != null ? formatMoney(r.call.best_bid, currency) : "—"} / ${r.call.best_ask != null ? formatMoney(r.call.best_ask, currency) : "—"}` : "—"}</td>
-                        <td className={`num ${callItm}`}>
-                          {r.call ? (
-                            <button type="button" className="link" onClick={() => pickOptionLeg(r.call!)}>
-                              {formatMoney(r.call.mark_price, currency)}
-                            </button>
-                          ) : "—"}
-                        </td>
-                        <td className="chain-strike-col">
-                          <strong>{r.strike.toLocaleString()}</strong>
-                          {r.is_atm && <small className="atm-badge">ATM</small>}
-                        </td>
-                        <td className={`num ${putItm}`}>
-                          {r.put ? (
-                            <button type="button" className="link" onClick={() => pickOptionLeg(r.put!)}>
-                              {formatMoney(r.put.mark_price, currency)}
-                            </button>
-                          ) : "—"}
-                        </td>
-                        <td className={`num ${putItm}`}>{r.put ? `${r.put.best_bid != null ? formatMoney(r.put.best_bid, currency) : "—"} / ${r.put.best_ask != null ? formatMoney(r.put.best_ask, currency) : "—"}` : "—"}</td>
-                        <td className={`num ${putItm}`}>{r.put?.delta ?? "—"}</td>
-                        <td className={`num ${putItm}`}>{r.put?.mark_iv != null ? `${r.put.mark_iv}%` : "—"}</td>
-                        <td className={`num ${putItm}`}>{r.put?.oi_contracts ?? "—"}</td>
-                      </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </div>
-        )
-      )}
-
       {/* Close Position Confirmation Modal */}
       {closeModal && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setCloseModal(null); }}>
-          <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
+        <div className="modal-backdrop">
+          <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss close confirmation" onClick={() => setCloseModal(null)} />
+          <section ref={closePosDialogRef} className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
             <header className="modal-head">
               <div>
                 <h2 id="close-pos-title">Close {closeModal.symbol}</h2>
@@ -1802,80 +1646,11 @@ export default function PortfolioPage({
         </div>
       )}
 
-      {/* Execute 2-Leg ATM Straddle Confirmation Modal */}
-      {straddleModal && chain.data?.atm_straddle && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setStraddleModal(false); }}>
-          <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="straddle-exec-title">
-            <header className="modal-head">
-              <div>
-                <h2 id="straddle-exec-title">Execute ATM Straddle · Strike {chain.data.atm_straddle.strike}</h2>
-                <p>Places live paired orders on {chain.data.atm_straddle.call.symbol} and {chain.data.atm_straddle.put.symbol}.</p>
-              </div>
-              <button type="button" className="icon-button" aria-label="Close modal" onClick={() => setStraddleModal(false)}>
-                <Icon name="close" width="18" height="18" />
-              </button>
-            </header>
-            <form
-              className="form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const s = chain.data!.atm_straddle!;
-                straddleMut.mutate({
-                  call_product_id: s.call.product_id,
-                  put_product_id: s.put.product_id,
-                  side: straddleSide,
-                  size: Number(straddleSize),
-                  order_type: straddleType,
-                  call_limit_price: straddleType === "limit_order" ? String(s.call.mark_price) : undefined,
-                  put_limit_price: straddleType === "limit_order" ? String(s.put.mark_price) : undefined,
-                });
-              }}
-            >
-              <div className="fields">
-                <label>
-                  Direction
-                  <CustomSelect
-                    ariaLabel="Straddle direction"
-                    value={straddleSide}
-                    onChange={(v) => setStraddleSide(v as "sell" | "buy")}
-                    options={[
-                      { value: "sell", label: "Sell Straddle (Short CE + PE)" },
-                      { value: "buy", label: "Buy Straddle (Long CE + PE)" },
-                    ]}
-                  />
-                </label>
-                <label>
-                  Lots per leg
-                  <input type="number" min="1" required value={straddleSize} onChange={(e) => setStraddleSize(e.target.value)} />
-                </label>
-                <label>
-                  Execution Type
-                  <CustomSelect
-                    ariaLabel="Straddle execution type"
-                    value={straddleType}
-                    onChange={(v) => setStraddleType(v as "market_order" | "limit_order")}
-                    options={[
-                      { value: "market_order", label: "Market Order" },
-                      { value: "limit_order", label: "Limit at Mark Price" },
-                    ]}
-                  />
-                </label>
-              </div>
-              <div className="actions end">
-                <button type="button" className="secondary" onClick={() => setStraddleModal(false)}>Cancel</button>
-                <button type="submit" disabled={straddleMut.isPending}>
-                  {straddleMut.isPending ? "Executing…" : "Confirm Live Straddle"}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
-
       {/* Day-Wise Balance & Trade Breakdown Modal */}
       {selectedDay && modalDay && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setSelectedDay(null); }}>
-          <section className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="day-detail-title">
+        <div className="modal-backdrop">
+          <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss day details" onClick={() => setSelectedDay(null)} />
+          <section ref={dayDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="day-detail-title">
             <header className="modal-head">
               <div>
                 <h2 id="day-detail-title">Trading Day Breakdown · {displayDate(modalDay.date)} (IST)</h2>
@@ -1955,8 +1730,8 @@ export default function PortfolioPage({
                       <AreaChart data={pts}>
                         <defs>
                           <linearGradient id="dayIntradaySplit" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset={doffset} stopColor="#10b981" stopOpacity={0.32} />
-                            <stop offset={doffset} stopColor="#ef4444" stopOpacity={0.30} />
+                            <stop offset={doffset} stopColor="var(--gain)" stopOpacity={0.32} />
+                            <stop offset={doffset} stopColor="var(--loss)" stopOpacity={0.30} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
@@ -1971,7 +1746,7 @@ export default function PortfolioPage({
                         <Area
                           type="monotone"
                           dataKey="unrealized_pnl_usd"
-                          stroke={(pts.at(-1)?.unrealized_pnl_usd ?? 0) >= 0 ? "#10b981" : "#ef4444"}
+                          stroke={(pts.at(-1)?.unrealized_pnl_usd ?? 0) >= 0 ? "var(--gain)" : "var(--loss)"}
                           strokeWidth={2}
                           fill="url(#dayIntradaySplit)"
                           isAnimationActive={false}

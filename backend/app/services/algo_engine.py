@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
+from decimal import ROUND_CEILING, Decimal
 from json import dumps, loads
 from typing import Any
 
@@ -12,10 +13,15 @@ import httpx
 from fastapi import HTTPException
 from sqlalchemy import desc, select
 
+from app.core.config import settings
 from app.integrations.delta_exchange.client import (
     DeltaClient,
     public_btc_option_tickers,
     public_btc_spot,
+    public_option_tickers,
+    public_spot_history_move_pct,
+    public_tick_size,
+    public_xaut_spot,
 )
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.models.portfolio_models import ActiveTradeSnapshot
@@ -26,14 +32,17 @@ from app.services.delta_credentials import (
 )
 from app.services.email_notifications import fire_action_email
 from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
+from app.services.finance_math import option_exit_price as _option_exit_price
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
     _estimate_positions_roundtrip_fee_usd,
     _num,
     _to_usd,
+    client_order_id,
     close_all_active_positions,
 )
+from app.services.trading_permissions import LIVE, permission_for
 
 logger = logging.getLogger(__name__)
 
@@ -249,13 +258,56 @@ async def _add_log(
     )
 
 
-def _pick_atm_straddle(tickers: list[dict], spot: float) -> tuple[dict, dict, float] | None:
+DELTA_SETTLEMENT_UTC = time(12, 0)  # BTC options settle 17:30 IST
+GOLD_SETTLEMENT_UTC = time(16, 0)  # XAUT options settle 21:30 IST
+MIN_TIME_TO_SETTLEMENT = timedelta(minutes=10)
+
+
+def settlement_utc_for(asset: str = "BTC") -> time:
+    return GOLD_SETTLEMENT_UTC if (asset or "BTC").upper() == "XAUT" else DELTA_SETTLEMENT_UTC
+
+
+def _target_expiry(tickers: list[dict], expiry_mode: str, now_utc: datetime, asset: str = "BTC"):
+    """Pick ONE expiry for the straddle per the algo's expiry_mode; never one about to settle."""
+    from app.services.portfolio_services import _parse_symbol_expiry
+
+    settle_t = settlement_utc_for(asset)
+    live = sorted(
+        {
+            d
+            for t in tickers
+            if (d := _parse_symbol_expiry(t.get("symbol")))
+            and datetime.combine(d, settle_t, UTC) - now_utc > MIN_TIME_TO_SETTLEMENT
+        }
+    )
+    if not live:
+        return None
+    if expiry_mode == "next_day":
+        return next((d for d in live if d > now_utc.date()), None)
+    if expiry_mode == "weekly":
+        return next((d for d in live if d.weekday() == 4), None)  # Delta weeklies expire Friday
+    return live[0]
+
+
+def _pick_atm_straddle(
+    tickers: list[dict],
+    spot: float,
+    expiry_mode: str = "daily",
+    now_utc: datetime | None = None,
+    asset: str = "BTC",
+) -> tuple[dict, dict, float] | None:
+    """ATM call + put of the SAME expiry. Keying by strike alone mixed expiries (e.g. daily call + quarterly put)."""
+    from app.services.portfolio_services import _parse_symbol_expiry
+
+    expiry = _target_expiry(tickers, expiry_mode, now_utc or datetime.now(UTC), asset=asset)
+    if expiry is None:
+        return None
     calls: dict[float, dict] = {}
     puts: dict[float, dict] = {}
     for t in tickers:
         sym = str(t.get("symbol") or "")
         strike = _num(t.get("strike_price"))
-        if strike <= 0 or not t.get("product_id"):
+        if strike <= 0 or not t.get("product_id") or _parse_symbol_expiry(sym) != expiry:
             continue
         if sym.startswith("C-"):
             calls[strike] = t
@@ -270,7 +322,10 @@ def _pick_atm_straddle(tickers: list[dict], spot: float) -> tuple[dict, dict, fl
     return call_t, put_t, round(combined, 2)
 
 
-async def _recent_spot_move_pct(db, owner_key: str, live_spot: float | None) -> float:
+async def _recent_spot_move_pct(db, owner_key: str, live_spot: float | None, asset: str = "BTC") -> float:
+    if (asset or "BTC").upper() == "XAUT":
+        move = await public_spot_history_move_pct(".DEXAUTUSD", lookback_minutes=120)
+        return move if move is not None else 0.0
     since = datetime.now(UTC) - timedelta(hours=2)
     spots = list(
         (
@@ -338,7 +393,56 @@ def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> lis
     if cycle is None:
         return []
     symbols = {cycle.call_symbol, cycle.put_symbol}
-    return [p for p in positions if p.get("symbol") in symbols]
+    lots = abs(_num(cycle.lots_per_leg)) if getattr(cycle, "lots_per_leg", None) else None
+    out = []
+    for p in positions:
+        if p.get("symbol") not in symbols:
+            continue
+        size = _num(p.get("size"))
+        if lots and abs(size) > lots:
+            # Same strike also held manually or by another algo: this cycle owns (and may close) only its lots.
+            ratio = lots / abs(size)
+            p = {
+                **p,
+                "size": lots if size > 0 else -lots,
+                "abs_size": lots,
+                "unrealized_pnl_usd": round(_num(p.get("unrealized_pnl_usd")) * ratio, 4),
+                **(
+                    {"realizable_pnl_usd": round(_num(p["realizable_pnl_usd"]) * ratio, 4)}
+                    if "realizable_pnl_usd" in p
+                    else {}
+                ),
+            }
+        out.append(p)
+    return out
+
+
+def _leg_outcome(res: Any, lots: int) -> str:
+    filled = _filled_lots(res, lots)
+    if filled is None:
+        return str(res)
+    return "ok" if filled == lots else f"filled {filled}/{lots} inside price band"
+
+
+def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None:
+    """Worst acceptable sell price: mark minus band, rounded UP to the tick (never below the band). None = no mark."""
+    mark = Decimal(str(_num(ticker.get("mark_price"))))
+    if mark <= 0:
+        return None
+    step = Decimal(str(tick))
+    floor = mark * (1 - Decimal(str(band_pct)) / 100)
+    return str(max(step, (floor / step).to_integral_value(ROUND_CEILING) * step))
+
+
+def _filled_lots(res: Any, lots: int) -> int | None:
+    """Lots Delta reports filled for an order; None if the call raised (fill unknown: ask the exchange).
+    A response without `unfilled_size` is taken as fully filled, as market orders always were."""
+    if isinstance(res, BaseException):
+        return None
+    unfilled = (res or {}).get("unfilled_size")
+    if unfilled in (None, ""):
+        return lots
+    return max(0, min(lots, int(_num(res.get("size"), lots) - _num(unfilled))))
 
 
 def _legs_to_unwind(
@@ -346,27 +450,88 @@ def _legs_to_unwind(
 ) -> list[dict]:
     """Pick legs of a half-done straddle entry to flatten.
 
-    A leg whose order returned is filled. A leg whose order raised may still have filled (timeout after send),
-    so it is flattened only if the exchange shows a short on that symbol. Never closes more than our own lots.
+    A returned order is flattened by what Delta says filled (an IOC can fill partly). A leg whose order raised may
+    still have filled (timeout after send), so it is flattened only if the exchange shows a short on that symbol.
+    Never closes more than our own lots.
     """
     live_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in live_positions if _num(p.get("size")) < 0}
     out = []
     for ticker, res in legs:
         sym = ticker["symbol"]
-        qty = lots if not isinstance(res, BaseException) else min(lots, live_short.get(sym, 0))
+        filled = _filled_lots(res, lots)
+        qty = filled if filled is not None else min(lots, live_short.get(sym, 0))
         if qty > 0:
             out.append({"symbol": sym, "product_id": ticker["product_id"], "size": -qty, "abs_size": qty})
     return out
 
 
-async def _unwind_failed_entry(client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol) -> list[dict]:
+async def _unwind_failed_entry(client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol, tag=None) -> list[dict]:
     try:
         live = _enrich_positions(await client.margined_positions(), ticker_by_symbol)
     except Exception:
         logger.exception("Could not fetch positions while unwinding failed straddle entry")
         live = []
     legs = _legs_to_unwind([(call_t, call_res), (put_t, put_res)], lots, live)
-    return await close_all_active_positions(client, legs) if legs else []
+    closed = await close_all_active_positions(client, legs, tag=tag) if legs else []
+    return legs, closed
+
+
+def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, *, orders) -> AlgoTradeCycle:
+    paper = algo.execution_mode == "paper"
+    return AlgoTradeCycle(
+        algo_id=algo.id,
+        algo_name=algo.name,
+        owner_key=algo.owner_key,
+        mode=algo.execution_mode,
+        status="open",
+        leverage=getattr(algo, "leverage", 100),
+        margin_mode=getattr(algo, "margin_mode", "portfolio"),
+        entry_time_utc=now_utc,
+        entry_spot_usd=round(spot, 2) if spot else None,
+        starting_capital_usd=start_capital,
+        ending_capital_usd=start_capital if paper else None,
+        capital_return_pct=0.0 if paper else None,
+        call_symbol=call_t["symbol"],
+        put_symbol=put_t["symbol"],
+        lots_per_leg=algo.lots_per_leg,
+        entry_combined_premium_usd=combined_prem,
+        orders_json=dumps(orders, default=str),
+    )
+
+
+def _sell_fill_price(ticker: dict, order: dict | None = None) -> float:
+    """Entry price actually received selling one leg: Delta's average_fill_price for a live order,
+    else the best bid (what a market sell gets, used for paper), else mark."""
+    filled = _num((order or {}).get("average_fill_price"))
+    if filled > 0:
+        return filled
+    return _option_exit_price(1, _num(ticker.get("mark_price")), ticker.get("quotes"))
+
+
+async def _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital) -> int:
+    """Insert the open cycle in its own committed transaction (FK key-share lock is compatible with the caller's
+    pending UPDATE of the algo row, so this cannot deadlock against the evaluating transaction)."""
+    from app.db.database import sessions
+
+    async with sessions.begin() as tx:
+        cycle = _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, orders=[])
+        tx.add(cycle)
+        await tx.flush()
+        return cycle.id
+
+
+RECONCILE_GRACE = timedelta(minutes=2)  # entry fills visible in positions well within this
+
+
+def _is_orphaned_live_cycle(cycle, active_mode, client, now_utc) -> bool:
+    """True for an open live cycle, older than the grace period, whose legs a successful positions fetch
+    no longer shows (the caller only gets here with no positions for the cycle)."""
+    if cycle is None or cycle.status != "open" or active_mode != "live" or client is None:
+        return False
+    entered = cycle.entry_time_utc
+    if entered.tzinfo is None:
+        entered = entered.replace(tzinfo=UTC)
+    return now_utc - entered > RECONCILE_GRACE
 
 
 def _minutes_of_day(hhmm: str) -> int:
@@ -411,14 +576,15 @@ async def evaluate_algo_cycle(
         return {"status": "waiting_window", "message": algo.last_message}
 
     active_mode = open_cycle.mode if open_cycle is not None else algo.execution_mode
+    asset = (getattr(algo, "symbol", "BTC") or "BTC").upper()
     creds = resolve_user_delta_credentials(account) if active_mode == "live" else None
-    client = DeltaClient(*creds) if creds is not None else None
+    client = DeltaClient(*creds, permission=permission_for(account)) if creds is not None else None
 
-    tickers = await public_btc_option_tickers()
+    tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
     if spot is None:
-        spot = await public_btc_spot()
+        spot = await (public_xaut_spot() if asset == "XAUT" else public_btc_spot())
 
     positions: list[dict] = []
     paper_expired = False
@@ -510,7 +676,31 @@ async def evaluate_algo_cycle(
         if action != "hold" and (active_mode == "paper" or (active_mode == "live" and client is not None)):
             end_bal: float | None = None
             if active_mode == "live" and client is not None:
-                closed = await close_all_active_positions(client, positions)
+                closed = await close_all_active_positions(
+                    client, positions, tag=f"dr{open_cycle.id}-x" if open_cycle is not None else None
+                )
+                if len(closed) < len(positions):
+                    # Never mark the cycle closed while legs are still open: it is what scopes this
+                    # algo's ownership, so closing it would orphan the legs with no algo stop.
+                    prev_status = algo.last_status
+                    algo.last_status = "exit_failed"
+                    algo.last_message = (
+                        f"[LIVE] {decision['reason']} — exit orders failed for "
+                        f"{len(positions) - len(closed)}/{len(positions)} legs; retrying. Check Delta and trading mode."
+                    )[:500]
+                    if prev_status != "exit_failed":
+                        await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=total_upnl)
+                        fire_action_email(
+                            account,
+                            event_type="ALGO ERROR",
+                            title=f"{algo.name} · Exit Failed",
+                            subtitle=algo.last_message,
+                            mode="LIVE",
+                            spot_usd=spot,
+                            details={"Algo": algo.name, "Open legs": ", ".join(str(p.get("symbol")) for p in positions)},
+                        )
+                    await db.flush()
+                    return {"status": "exit_failed", "message": algo.last_message}
                 try:
                     bals = await client.wallet_balances()
                     end_bal = round(
@@ -527,7 +717,7 @@ async def evaluate_algo_cycle(
                             "id": f"PAPER-EXIT-{idx + 1}",
                             "side": "buy" if _num(p.get("size")) < 0 else "sell",
                             "size": abs(int(_num(p.get("size")))),
-                            "price": round(_num(p.get("mark_price")), 2),
+                            "price": round(_num(p.get("exit_price") or p.get("mark_price")), 2),
                             "state": "closed",
                         },
                     }
@@ -540,7 +730,7 @@ async def evaluate_algo_cycle(
                     .order_by(desc(AlgoTradeCycle.entry_time_utc))
                     .limit(1)
                 )
-            net_pnl_val = round(total_upnl - est_fees_usd, 2) if active_mode == "paper" else round(total_upnl, 2)
+            net_pnl_val = round(total_upnl - est_fees_usd, 2)  # live pays the same fees as paper
             if open_cycle is not None:
                 try:
                     existing_orders = loads(open_cycle.orders_json or "[]")
@@ -563,7 +753,7 @@ async def evaluate_algo_cycle(
                 open_cycle.status = "closed"
                 open_cycle.exit_time_utc = now_utc
                 open_cycle.exit_spot_usd = round(spot, 2) if spot else None
-                open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+                open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("exit_price") or p.get("mark_price")) for p in positions), 2)
                 open_cycle.gross_pnl_usd = round(total_upnl, 2)
                 open_cycle.fees_usd = round(est_fees_usd, 2)
                 open_cycle.net_pnl_usd = net_pnl_val
@@ -667,12 +857,12 @@ async def evaluate_algo_cycle(
             )
 
         if open_cycle is not None:
-            mtm_net = round(total_upnl - est_fees_usd, 2) if active_mode == "paper" else round(total_upnl, 2)
+            mtm_net = round(total_upnl - est_fees_usd, 2)
             open_cycle.gross_pnl_usd = round(total_upnl, 2)
             open_cycle.fees_usd = round(est_fees_usd, 2)
             open_cycle.net_pnl_usd = mtm_net
             open_cycle.peak_pnl_usd = decision["peak_pnl_usd"]
-            open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+            open_cycle.exit_combined_premium_usd = round(sum(_num(p.get("exit_price") or p.get("mark_price")) for p in positions), 2)
             if active_mode == "paper":
                 if open_cycle.starting_capital_usd is None:
                     open_cycle.starting_capital_usd = 100.0
@@ -692,7 +882,41 @@ async def evaluate_algo_cycle(
     algo.trailing_peak_pnl_usd = None
     algo.trailing_floor_pnl_usd = None
 
-    # 2. Entry check
+    # Live cycle with none of its legs on Delta (closed by hand or elsewhere, or settled): reaching here means
+    # the positions fetch succeeded, so close the record instead of leaving it "open" forever.
+    if _is_orphaned_live_cycle(open_cycle, active_mode, client, now_utc):
+        open_cycle.status = "closed"
+        open_cycle.exit_time_utc = now_utc
+        open_cycle.exit_spot_usd = round(spot, 2) if spot else None
+        open_cycle.close_reason = (
+            "Reconciled: legs no longer on Delta (closed outside this algo or settled). "
+            "P&L is the last mark-to-market, not the realized fill."
+        )[:256]
+        algo.last_status = "reconciled"
+        algo.last_message = (
+            f"Cycle #{open_cycle.id} closed: {open_cycle.call_symbol} / {open_cycle.put_symbol} no longer open on Delta. "
+            f"Last MTM net ${open_cycle.net_pnl_usd:.2f}; check Delta for the realized result."
+        )[:500]
+        await _add_log(db, algo, "reconciled", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=open_cycle.net_pnl_usd)
+        await db.flush()
+        fire_action_email(
+            account,
+            event_type="POSITION CLOSED",
+            title=f"{algo.name} · Cycle Reconciled",
+            subtitle=algo.last_message,
+            mode="LIVE",
+            pnl_usd=open_cycle.net_pnl_usd,
+            spot_usd=spot,
+            details={"Algo": algo.name, "Call": open_cycle.call_symbol, "Put": open_cycle.put_symbol},
+        )
+        return {"status": "reconciled", "message": algo.last_message}
+
+    # 2. Entry check (paused / emergency-stopped algos still manage exits above, but never enter)
+    if not algo.is_active:
+        algo.last_status = "paused"
+        algo.last_message = "Paused: no new entries."
+        await db.flush()
+        return {"status": "paused", "message": algo.last_message}
     try:
         active_days = loads(algo.active_days_json or "[0,1,2,3,4,5,6]")
     except ValueError:
@@ -704,7 +928,7 @@ async def evaluate_algo_cycle(
 
     if not force_check and (now_ist.weekday() not in active_days or not in_entry_window):
         algo.last_status = "waiting_window"
-        algo.last_message = f"Waiting for {algo.entry_time_ist} IST entry window (BTC ${spot:,.0f})" if spot else "Waiting for entry window"
+        algo.last_message = f"Waiting for {algo.entry_time_ist} IST entry window ({asset} ${spot:,.2f})" if spot else "Waiting for entry window"
         await db.flush()
         return {"status": "waiting_window", "message": algo.last_message}
 
@@ -715,24 +939,24 @@ async def evaluate_algo_cycle(
         return {"status": "entered_today", "message": algo.last_message}
 
     # Sideways filter
-    move_pct = await _recent_spot_move_pct(db, algo.owner_key, spot)
+    move_pct = await _recent_spot_move_pct(db, algo.owner_key, spot, asset=asset)
     if algo.sideways_filter_enabled and move_pct > algo.max_spot_move_pct:
         algo.last_status = "skipped_not_sideways"
-        algo.last_message = f"Skipped: BTC moved {move_pct:.2f}% > sideways limit {algo.max_spot_move_pct:.2f}%."
+        algo.last_message = f"Skipped: {asset} moved {move_pct:.2f}% > sideways limit {algo.max_spot_move_pct:.2f}%."
         await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
         await db.flush()
         return {"status": "skipped_not_sideways", "message": algo.last_message}
 
     if spot is None:
         algo.last_status = "error"
-        algo.last_message = "BTC spot unavailable for ATM straddle selection."
+        algo.last_message = f"{asset} spot unavailable for ATM straddle selection."
         await db.flush()
         return {"status": "error", "message": algo.last_message}
 
-    picked = _pick_atm_straddle(tickers, spot)
+    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc, asset=asset)
     if picked is None:
         algo.last_status = "error"
-        algo.last_message = "No matching ATM Call & Put pair found on Delta Exchange."
+        algo.last_message = f"No matching {asset} ATM Call & Put pair found on Delta Exchange."
         await db.flush()
         return {"status": "error", "message": algo.last_message}
 
@@ -753,6 +977,25 @@ async def evaluate_algo_cycle(
             await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "error", "message": algo.last_message}
+        if force_check:
+            # Manual "evaluate now" bypasses window/day/once-per-day checks, so it must never send real orders.
+            algo.last_status = "dry_run"
+            algo.last_message = (
+                f"Dry run: would sell {call_t['symbol']} + {put_t['symbol']} ({algo.lots_per_leg} lots/leg, "
+                f"combined ${combined_prem:.2f}). Live entries happen only in the scheduled window."
+            )
+            await db.flush()
+            return {"status": "dry_run", "message": algo.last_message}
+        trading_mode = await permission_for(account)()
+        if trading_mode != LIVE:
+            # Not marked entered: if the owner enables live trading inside the window, entry can still happen.
+            prev_status = algo.last_status
+            algo.last_status = "blocked_trading_disabled"
+            algo.last_message = f"Entry blocked: trading mode is {trading_mode.upper()} (enable LIVE TRADING to allow entries)."
+            if prev_status != "blocked_trading_disabled":
+                await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "blocked_trading_disabled", "message": algo.last_message}
         try:
             bals = await client.wallet_balances()
             start_capital = round(
@@ -761,6 +1004,27 @@ async def evaluate_algo_cycle(
             )
         except (httpx.HTTPError, HTTPException, ValueError, TypeError):
             start_capital = None
+        try:
+            ticks = await asyncio.gather(public_tick_size(call_t["symbol"]), public_tick_size(put_t["symbol"]))
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+            ticks = None
+            tick_error = exc
+        band = settings.entry_price_band_pct
+        limits = [_entry_limit_price(t, tk, band) for t, tk in zip((call_t, put_t), ticks, strict=True)] if ticks else []
+        if not ticks or None in limits:
+            # Nothing sent yet, so nothing to unwind; the next tick in the window retries (logged once).
+            prev_status = algo.last_status
+            algo.last_status = "entry_not_sent"
+            algo.last_message = (
+                f"Entry not sent: no price band ({tick_error if not ticks else 'missing mark price'})."
+            )[:500]
+            if prev_status != "entry_not_sent":
+                await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "error", "message": algo.last_message}
+        # Commit the intent BEFORE any order: if this process dies after the exchange fills but before the
+        # main transaction commits, the open cycle still exists, so the next tick manages it instead of re-entering.
+        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital)
         lev = getattr(algo, "leverage", 100)
         await asyncio.gather(
             client.set_leverage(int(call_t["product_id"]), lev),
@@ -772,7 +1036,10 @@ async def evaluate_algo_cycle(
                     "product_id": int(call_t["product_id"]),
                     "side": "sell",
                     "size": algo.lots_per_leg,
-                    "order_type": "market_order",
+                    "order_type": "limit_order",
+                    "limit_price": limits[0],
+                    "time_in_force": "ioc",
+                    "client_order_id": client_order_id(f"dr{intent_id}-e", call_t["product_id"]),
                 }
             ),
             client.place_order(
@@ -780,19 +1047,31 @@ async def evaluate_algo_cycle(
                     "product_id": int(put_t["product_id"]),
                     "side": "sell",
                     "size": algo.lots_per_leg,
-                    "order_type": "market_order",
+                    "order_type": "limit_order",
+                    "limit_price": limits[1],
+                    "time_in_force": "ioc",
+                    "client_order_id": client_order_id(f"dr{intent_id}-e", put_t["product_id"]),
                 }
             ),
             return_exceptions=True,
         )
-        if isinstance(call_res, BaseException) or isinstance(put_res, BaseException):
-            unwound = await _unwind_failed_entry(client, call_t, put_t, algo.lots_per_leg, call_res, put_res, ticker_by_symbol)
+        lots = algo.lots_per_leg
+        if _filled_lots(call_res, lots) != lots or _filled_lots(put_res, lots) != lots:
+            legs, unwound = await _unwind_failed_entry(
+                client, call_t, put_t, algo.lots_per_leg, call_res, put_res, ticker_by_symbol, tag=f"dr{intent_id}-u"
+            )
+            intent = await db.get(AlgoTradeCycle, intent_id)
+            if intent is not None and len(unwound) >= len(legs):
+                intent.status = "entry_failed"  # flat again; nothing left for this cycle to manage
+                intent.exit_time_utc = now_utc
+                intent.close_reason = "Entry failed; filled legs unwound."
+            # else: legs may still be open -> keep the cycle open so this algo's exits manage them
             # One attempt per day: never re-fire market orders every tick after a failed entry.
             algo.last_entered_date_ist = today_ist_str
             algo.last_status = "error"
             algo.last_message = (
-                f"Straddle entry failed (CALL: {'ok' if not isinstance(call_res, BaseException) else call_res}; "
-                f"PUT: {'ok' if not isinstance(put_res, BaseException) else put_res}). "
+                f"Straddle entry failed (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
+                f"limit {band:g}% under mark). "
                 f"Unwound {len(unwound)} leg(s): {', '.join(u['symbol'] for u in unwound) or 'none'}. "
                 "Verify positions on Delta."
             )[:500]
@@ -808,46 +1087,38 @@ async def evaluate_algo_cycle(
                 details={"Algo": algo.name, "Call": call_t["symbol"], "Put": put_t["symbol"]},
             )
             return {"status": "error", "message": algo.last_message}
+        call_px, put_px = _sell_fill_price(call_t, call_res), _sell_fill_price(put_t, put_res)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "client_order_id": (call_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
         default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
         start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
+        call_px, put_px = _sell_fill_price(call_t), _sell_fill_price(put_t)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
         ]
 
-    db.add(
-        AlgoTradeCycle(
-            algo_id=algo.id,
-            algo_name=algo.name,
-            owner_key=algo.owner_key,
-            mode=algo.execution_mode,
-            status="open",
-            leverage=getattr(algo, "leverage", 100),
-            margin_mode=getattr(algo, "margin_mode", "portfolio"),
-            entry_time_utc=now_utc,
-            entry_spot_usd=round(spot, 2) if spot else None,
-            starting_capital_usd=start_capital,
-            ending_capital_usd=start_capital if algo.execution_mode == "paper" else None,
-            capital_return_pct=0.0 if algo.execution_mode == "paper" else None,
-            call_symbol=call_t["symbol"],
-            put_symbol=put_t["symbol"],
-            lots_per_leg=algo.lots_per_leg,
-            entry_combined_premium_usd=combined_prem,
-            orders_json=dumps(entry_orders, default=str),
+    # The cycle records the credit actually received; combined_prem (mark) only gated the entry decision.
+    filled_prem = round(call_px + put_px, 2)
+    if algo.execution_mode == "live":
+        intent = await db.get(AlgoTradeCycle, intent_id)
+        if intent is not None:
+            intent.orders_json = dumps(entry_orders, default=str)
+            intent.entry_combined_premium_usd = filled_prem
+    else:
+        db.add(
+            _new_cycle(algo, call_t, put_t, filled_prem, spot, now_utc, start_capital, orders=entry_orders)
         )
-    )
 
     algo.last_entered_date_ist = today_ist_str
     algo.total_runs += 1
     algo.last_status = "entered"
     algo.last_message = (
-        f"[{algo.execution_mode.upper()}] Sold ATM straddle {call_t['symbol']} + {put_t['symbol']} "
-        f"({algo.lots_per_leg} lots/leg, combined ${combined_prem:.2f}, BTC move {move_pct:.2f}%)"
+        f"[{algo.execution_mode.upper()}] Sold {asset} ATM straddle {call_t['symbol']} + {put_t['symbol']} "
+        f"({algo.lots_per_leg} lots/leg, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
     )
     await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
     await db.flush()
@@ -858,11 +1129,11 @@ async def evaluate_algo_cycle(
             "product_id": t.get("product_id"),
             "product_symbol": t["symbol"],
             "size": -abs(int(algo.lots_per_leg)),
-            "entry_price": _num(t.get("mark_price")),
+            "entry_price": px,
             "mark_price": _num(t.get("mark_price")),
             "contract_value": _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
         }
-        for t in (call_t, put_t)
+        for t, px in ((call_t, call_px), (put_t, put_px))
     ]
     entry_positions = _enrich_positions(
         raw_entry_positions,
@@ -874,12 +1145,12 @@ async def evaluate_algo_cycle(
         ep["unrealized_pnl_usd"] = 0.0
     est_fees = _estimate_positions_roundtrip_fee_usd(entry_positions)
     hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, entry_positions)
-    combined_credit_usd = round(combined_prem * algo.lots_per_leg * DEFAULT_BTC_OPTION_CONTRACT_VALUE, 2)
+    combined_credit_usd = round(filled_prem * algo.lots_per_leg * DEFAULT_BTC_OPTION_CONTRACT_VALUE, 2)
 
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
-        title=f"{algo.name} · ATM Straddle Entered",
+        title=f"{algo.name} · {asset} ATM Straddle Entered",
         subtitle=algo.last_message,
         mode=algo.execution_mode.upper(),
         pnl_usd=0.0,
@@ -894,7 +1165,7 @@ async def evaluate_algo_cycle(
             "Put Leg": put_t["symbol"],
             "Lots Per Leg": algo.lots_per_leg,
             "Leverage": f"{getattr(algo, 'leverage', 100)}x",
-            "Combined Credit": f"${combined_credit_usd:,.2f} ({combined_prem:.2f} pts)",
+            "Combined Credit": f"${combined_credit_usd:,.2f} ({filled_prem:.2f} pts filled, {combined_prem:.2f} mark)",
             "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
             "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
             "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
@@ -914,7 +1185,7 @@ async def _run_one_algo(algo_id: int) -> bool:
         if not await try_xact_lock(db, LOCK_ALGO, algo_id):
             return False
         algo = await db.get(AlgoStrategy, algo_id)
-        if algo is None or not algo.is_active:
+        if algo is None:
             return False
         account = await db.get(User, algo.user_id) if algo.user_id is not None else None
         if account is None and algo.execution_mode == "live" and (
@@ -935,7 +1206,15 @@ async def run_active_algos_tick() -> int:
     from app.db.database import sessions
 
     async with sessions() as db:
-        algo_ids = list((await db.scalars(select(AlgoStrategy.id).where(AlgoStrategy.is_active.is_(True)))).all())
+        active = set((await db.scalars(select(AlgoStrategy.id).where(AlgoStrategy.is_active.is_(True)))).all())
+        with_open_cycle = set(
+            (
+                await db.scalars(
+                    select(AlgoTradeCycle.algo_id).where(AlgoTradeCycle.status.in_(("open", "paper"))).distinct()
+                )
+            ).all()
+        )
+        algo_ids = sorted(active | with_open_cycle)
     sem = asyncio.Semaphore(TICK_CONCURRENCY)
 
     async def guarded(algo_id: int) -> bool:

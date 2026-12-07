@@ -60,6 +60,7 @@ def local_archives_present(root=None) -> bool:
     refreshed = cache_directory(root) / "trades.duckdb"
     return (
         refreshed.is_file()
+        or (base / "btc_archive.duckdb").is_file()
         or (base / "trades.duckdb").is_file()
         or (base / "deribit_daily_usd.duckdb").is_file()
     )
@@ -121,6 +122,9 @@ def connect(root=None):
         return _connect_supabase_memory()
     base = archive_directory(root)
     refreshed = cache_directory(root) / "trades.duckdb"
+    unified = base / "btc_archive.duckdb"
+    if not refreshed.is_file() and unified.is_file():
+        return duckdb.connect(str(unified), read_only=True, config={"threads": 2})
     path = refreshed if refreshed.is_file() else base / "trades.duckdb"
     candles = base / "delta_candles_1m.duckdb"
     deribit = base / "deribit_daily_usd.duckdb"
@@ -141,11 +145,19 @@ def connect(root=None):
     return db
 
 
-def has_candles(db):
-    return any(
+def candles_table(db, table_name="candles_1m"):
+    if has_table(db, table_name):
+        return table_name
+    if any(
         row[0] == "candles"
         for row in db.execute("SELECT database_name FROM duckdb_databases()").fetchall()
-    )
+    ):
+        return f"candles.{table_name}"
+    return None
+
+
+def has_candles(db):
+    return candles_table(db, "candles_1m") is not None
 
 
 def has_deribit(db):
@@ -155,18 +167,38 @@ def has_deribit(db):
     )
 
 
+def has_legacy_archive(db):
+    if has_deribit(db):
+        return True
+    if has_table(db, "contracts"):
+        return (
+            db.execute(
+                "SELECT 1 FROM contracts WHERE expiry < ? LIMIT 1",
+                [DERIBIT_CUTOFF_EXPIRY],
+            ).fetchone()
+            is not None
+        )
+    return False
+
+
 def has_deribit_file(root=None):
-    return (archive_directory(root) / "deribit_daily_usd.duckdb").is_file()
+    base = archive_directory(root)
+    return (base / "btc_archive.duckdb").is_file() or (base / "deribit_daily_usd.duckdb").is_file()
 
 
 def use_deribit(db, expiry: date) -> bool:
     return has_deribit(db) and expiry < DERIBIT_CUTOFF_EXPIRY
 
 
+def is_legacy_session(db, expiry: date) -> bool:
+    return expiry < DERIBIT_CUTOFF_EXPIRY and has_legacy_archive(db)
+
+
 def has_table(db, table_name):
     return (
         db.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_schema = 'main' AND table_name = ?",
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_catalog = current_database() AND table_schema = 'main' AND table_name = ?",
             [table_name],
         ).fetchone()
         is not None
@@ -204,9 +236,9 @@ def select_pair(latest, at):
 
 
 def recent_prices(db, expiry, at):
-    is_deribit = use_deribit(db, expiry)
-    table = "deribit.ticks" if is_deribit else "ticks"
-    fresh = DERIBIT_FRESHNESS if is_deribit else FRESHNESS
+    is_legacy = is_legacy_session(db, expiry)
+    table = "deribit.ticks" if use_deribit(db, expiry) else "ticks"
+    fresh = DERIBIT_FRESHNESS if is_legacy else FRESHNESS
     return {
         symbol: (stamp, Decimal(str(price)))
         for symbol, stamp, price in db.execute(
@@ -241,22 +273,25 @@ def coverage(db):
     first, last = db.execute(
         "SELECT min(first_trade), max(last_trade) FROM source_files"
     ).fetchone()
-    if has_candles(db):
+    c_table = candles_table(db, "candles_1m")
+    if c_table is not None:
         c_first, c_last = db.execute(
-            "SELECT min(time_utc), max(time_utc) + INTERVAL '1 minute' FROM candles.candles_1m"
+            f"SELECT min(time_utc), max(time_utc) + INTERVAL '1 minute' FROM {c_table}"
         ).fetchone()
         if c_first is not None and (first is None or c_first < first):
             first = c_first
         if c_last is not None and (last is None or c_last > last):
             last = c_last
-    if has_deribit(db):
+    is_unified = has_table(db, "candles_1m") and has_table(db, "index_1m")
+    contracts_tbl = "deribit.contracts" if has_deribit(db) else ("contracts" if is_unified and has_table(db, "contracts") else None)
+    if contracts_tbl is not None:
         min_exp, d_last = db.execute(
-            "SELECT min(expiry), max(last_trade) FROM deribit.contracts"
+            f"SELECT min(expiry), max(last_trade) FROM {contracts_tbl}"
         ).fetchone()
         if min_exp is not None:
             # Start coverage strictly from first daily-expiry session (no pre-2020 weekly-only dates)
             daily_floor = datetime.combine(min_exp, time(0, 0))
-            if first is None or daily_floor < first:
+            if first is None or (has_deribit(db) and daily_floor < first) or (is_unified and first < daily_floor):
                 first = daily_floor
         if d_last is not None and (last is None or d_last > last):
             last = d_last
@@ -264,10 +299,11 @@ def coverage(db):
 
 
 def spot_at(db, at):
-    if has_candles(db):
+    idx_table = candles_table(db, "index_1m")
+    if idx_table is not None:
         row = db.execute(
-            """
-            SELECT close FROM candles.index_1m
+            f"""
+            SELECT close FROM {idx_table}
             WHERE time_utc <= ? AND time_utc >= ?
             ORDER BY time_utc DESC LIMIT 1
             """,
@@ -275,6 +311,17 @@ def spot_at(db, at):
         ).fetchone()
         if row and row[0] is not None:
             return Decimal(str(row[0]))
+        if idx_table == "index_1m":
+            row = db.execute(
+                """
+                SELECT close FROM index_1m
+                WHERE time_utc <= ? AND time_utc >= ?
+                ORDER BY time_utc DESC LIMIT 1
+                """,
+                [at, at - timedelta(minutes=15)],
+            ).fetchone()
+            if row and row[0] is not None:
+                return Decimal(str(row[0]))
     if has_deribit(db):
         row = db.execute(
             """
@@ -291,11 +338,12 @@ def spot_at(db, at):
 
 def spot_series(db, start, end, *, prefer_deribit: bool = False):
     """Return sorted (utc_timestamps, prices) index points covering [start, end]."""
+    idx_table = candles_table(db, "index_1m")
     table = None
     if prefer_deribit and has_deribit(db):
         table = "deribit.index_1m"
-    elif has_candles(db):
-        table = "candles.index_1m"
+    elif idx_table is not None:
+        table = idx_table
     elif has_deribit(db):
         table = "deribit.index_1m"
     if table is None:
@@ -341,14 +389,15 @@ def covered_tick_buckets(db, start, end):
 
 
 def recent_candle_prices(db, expiry, at):
-    if not has_candles(db):
+    c_table = candles_table(db, "candles_1m")
+    if c_table is None:
         return {}
     rows = db.execute(
-        """
+        f"""
         SELECT symbol, candle_type,
                CASE WHEN time_utc = ? THEN time_utc ELSE time_utc + INTERVAL '1 minute' END AS obs_at,
                CASE WHEN time_utc = ? THEN open ELSE close END AS px
-        FROM candles.candles_1m
+        FROM {c_table}
         WHERE expiry = ?
           AND time_utc >= ? AND time_utc <= ?
         ORDER BY obs_at DESC, CASE WHEN candle_type = 'trade' THEN 0 ELSE 1 END
@@ -370,29 +419,29 @@ def recent_candle_prices(db, expiry, at):
 def select_pair_with_context(db, expiry, at, latest_ticks=None):
     from app.strategies.btc_atm_straddle import atm_strike
 
-    is_deribit = use_deribit(db, expiry)
+    is_legacy = is_legacy_session(db, expiry)
     tick_map = latest_ticks if latest_ticks is not None else recent_prices(db, expiry, at)
-    oldest = at - (DERIBIT_FRESHNESS if is_deribit else FRESHNESS)
+    oldest = at - (DERIBIT_FRESHNESS if is_legacy else FRESHNESS)
     combined = {}
     sources = {}
-    tick_label = "deribit_ticks" if is_deribit else "ticks"
+    tick_label = "deribit_ticks" if is_legacy else "ticks"
     for symbol, (stamp, price) in tick_map.items():
         if stamp >= oldest and price > 0:
             combined[symbol] = (stamp, price)
             sources[symbol] = tick_label
-    if not is_deribit and has_candles(db):
+    if not is_legacy and has_candles(db):
         candle_map = recent_candle_prices(db, expiry, at)
         for symbol, (obs_at, price, ctype) in candle_map.items():
             if symbol not in combined:
                 combined[symbol] = (obs_at, price)
                 sources[symbol] = f"candle_{ctype}"
-    pairs = paired_prices(combined, at, freshness=(DERIBIT_FRESHNESS if is_deribit else FRESHNESS))
+    pairs = paired_prices(combined, at, freshness=(DERIBIT_FRESHNESS if is_legacy else FRESHNESS))
     if not pairs:
         return None
     index_spot = spot_at(db, at)
     if index_spot is not None and index_spot > 0:
         spot = index_spot
-        spot_source = "deribit_index" if is_deribit else "index_1m"
+        spot_source = "deribit_index" if is_legacy else "index_1m"
     else:
         spot = median(strike + call[1] - put[1] for strike, (call, put) in pairs.items())
         spot_source = "parity"
@@ -416,7 +465,8 @@ def select_pair_with_context(db, expiry, at, latest_ticks=None):
 
 
 def candle_events(db, expiry, start, end, symbols=None):
-    if not has_candles(db):
+    c_table = candles_table(db, "candles_1m")
+    if c_table is None:
         return []
     cond = "expiry = ? AND (time_utc + INTERVAL '1 minute') > ? AND (time_utc + INTERVAL '1 minute') <= ?"
     args = [expiry, start, end]
@@ -427,7 +477,7 @@ def candle_events(db, expiry, start, end, symbols=None):
         f"""
         SELECT time_utc + INTERVAL '1 minute' AS quote_at,
                symbol, candle_type, close
-        FROM candles.candles_1m
+        FROM {c_table}
         WHERE {cond}
         ORDER BY quote_at, CASE WHEN candle_type = 'trade' THEN 0 ELSE 1 END
         """,

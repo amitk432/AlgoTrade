@@ -21,29 +21,11 @@ export function CommandPalette({
   extraCommands?: PaletteCommand[];
 }) {
   const [query, setQuery] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
 
-  const commands = useMemo<PaletteCommand[]>(() => [
-    { id: "nav-dash", label: "Dashboard", group: "Navigation", icon: "grid", to: "/" },
-    { id: "nav-bt", label: "Strategy Backtest", group: "Research", icon: "sliders", to: "/backtesting" },
-    { id: "nav-ob", label: "Option Buying", group: "Research", icon: "zap", to: "/option-buying" },
-    { id: "nav-opt", label: "Parameter Optimization", group: "Research", icon: "layers", to: "/automation" },
-    { id: "nav-cmp", label: "Strategy Comparison", group: "Research", icon: "activity", to: "/compare" },
-    { id: "nav-qlab", label: "Quantitative Research Lab", group: "Research", icon: "sliders", to: "/quant-lab" },
-    { id: "nav-data", label: "Historical Data Explorer", group: "Research", icon: "database", to: "/data-explorer" },
-    { id: "nav-algo", label: "Algo Trading", group: "Trading", icon: "zap", to: "/algo-trade" },
-    { id: "nav-port", label: "Portfolio Overview", group: "Portfolio", icon: "portfolio", to: "/portfolio" },
-    { id: "nav-pos", label: "Live Positions", group: "Portfolio", icon: "activity", to: "/portfolio/active" },
-    { id: "nav-hist", label: "Trade History", group: "Portfolio", icon: "history", to: "/portfolio/history" },
-    { id: "nav-chain", label: "Option Chain", group: "Portfolio", icon: "search", to: "/portfolio/chain" },
-    { id: "nav-risk", label: "Portfolio Risk Center", group: "Portfolio", icon: "shield", to: "/risk" },
-    { id: "nav-jrn", label: "Trading Journal", group: "Portfolio", icon: "edit", to: "/journal" },
-    { id: "nav-prof", label: "Settings & Protection", group: "Settings", icon: "shield", to: "/profile" },
-    { id: "nav-health", label: "System Health", group: "Settings", icon: "server", to: "/system-health" },
-    ...extraCommands,
-  ], [extraCommands]);
-
+  const commands = extraCommands;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands;
@@ -57,16 +39,11 @@ export function CommandPalette({
       setQuery("");
       return;
     }
-    const timer = setTimeout(() => inputRef.current?.focus(), 20);
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, onClose]);
+    const dialog = inputRef.current?.closest("dialog");
+    dialog?.showModal();
+    inputRef.current?.focus();
+    return () => dialog?.close();
+  }, [open]);
 
   if (!open) return null;
 
@@ -77,21 +54,26 @@ export function CommandPalette({
   }
 
   return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <section className="panel modal-dialog palette-dialog" role="dialog" aria-modal="true" aria-label="Command Palette">
+    <dialog className="panel modal-dialog palette-dialog command-dialog" aria-label="Command palette"
+      onCancel={onClose} onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
+      }}>
         <div className="palette-search">
           <Icon name="search" width="16" height="16" />
           <input
             ref={inputRef}
-            type="search"
+            type="search" aria-label="Search workspaces and actions"
             placeholder="Jump to module or action… (Esc to close)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                listRef.current?.querySelector("button")?.focus();
+              }
               if (e.key === "Enter" && filtered.length > 0) {
                 e.preventDefault();
                 runCommand(filtered[0]);
@@ -99,7 +81,14 @@ export function CommandPalette({
             }}
           />
         </div>
-        <div className="palette-list">
+        <div className="palette-list" ref={listRef} onKeyDown={event => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+          const index = buttons.indexOf(event.target as HTMLButtonElement);
+          const next = index + (event.key === "ArrowDown" ? 1 : -1);
+          (buttons[next] ?? inputRef.current)?.focus();
+        }}>
           {filtered.length === 0 ? (
             <p className="hint" style={{ padding: "var(--s3)" }}>No matching commands.</p>
           ) : (
@@ -117,7 +106,6 @@ export function CommandPalette({
             ))
           )}
         </div>
-      </section>
-    </div>
+    </dialog>
   );
 }

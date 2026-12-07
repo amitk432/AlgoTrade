@@ -19,6 +19,7 @@ export interface UserProfile {
   default_take_profit?: PremiumThreshold | null;
   delta_configured: boolean;
   delta_key_hint: string | null;
+  trading_mode?: "read_only" | "close_only" | "live";
   balance_protection_enabled?: boolean;
   balance_protection_max_loss_usd?: string;
   balance_protection_breakeven_enabled?: boolean;

@@ -14,13 +14,20 @@ from app.integrations.delta_exchange.client import (
     DeltaClient,
     public_btc_option_tickers,
     public_btc_spot,
+    public_l2_orderbook,
+    public_option_tickers,
     public_xaut_spot,
 )
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
 from app.services.finance_math import (
+    DEFAULT_FUTURES_TAKER_FEE_RATE,
+    DEFAULT_OPTION_TAKER_FEE_RATE,
+    GST_ON_FEES,
     INR_PER_USD,
+    book_exit_price,
+    option_fee_per_btc,
 )
 from app.services.finance_math import (
     is_option as _is_option,
@@ -37,6 +44,7 @@ from app.services.finance_math import (
 from app.services.finance_math import (
     to_usd as _to_usd,
 )
+from app.services.trading_permissions import CLOSE_ONLY, READ_ONLY, permission_for
 
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -71,6 +79,25 @@ def _parse_symbol_expiry(symbol: str | None) -> date | None:
         return None
 
 
+def _symbol_settlement_utc(symbol: str | None) -> time:
+    """Delta Exchange daily/weekly settlement clock: 16:00 UTC (21:30 IST) for XAUT, 12:00 UTC (17:30 IST) for BTC."""
+    parts = (symbol or "").upper().split("-")
+    if len(parts) >= 2 and parts[1] == "XAUT":
+        return time(16, 0)
+    return time(12, 0)
+
+
+async def _option_tickers_for_positions(positions_raw: list[dict], *, always_include_xaut: bool = False) -> list[dict]:
+    has_xaut = always_include_xaut or any(
+        "-XAUT-" in str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
+        for p in positions_raw
+    )
+    if has_xaut:
+        btc_t, xaut_t = await asyncio.gather(public_option_tickers("BTC"), public_option_tickers("XAUT"))
+        return [*btc_t, *xaut_t]
+    return await public_option_tickers("BTC")
+
+
 def owner_key_for(account) -> str:
     return f"user:{account.id}" if account is not None else "operator"
 
@@ -82,7 +109,7 @@ def require_delta_client(account) -> DeltaClient:
             400,
             "Connect your Delta Exchange India API key & secret in API Keys to view and manage live portfolio data.",
         )
-    return DeltaClient(*creds)
+    return DeltaClient(*creds, permission=permission_for(account))
 
 
 def _snapshot_position_pnl(position):
@@ -127,7 +154,7 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
         else:
             unrealized = _to_usd(_num(raw_upnl), asset)
         exp_date = _parse_symbol_expiry(symbol)
-        expiry_utc = datetime.combine(exp_date, time(12, 0), UTC) if exp_date else None
+        expiry_utc = datetime.combine(exp_date, _symbol_settlement_utc(symbol), UTC) if exp_date else None
         mins_left = int((expiry_utc - now_utc).total_seconds() // 60) if expiry_utc else None
         if mins_left is None:
             exp_rem = None
@@ -149,12 +176,14 @@ def _enrich_positions(positions: list[dict], ticker_by_symbol: dict[str, dict]) 
                 "abs_size": abs(int(size)) if float(size).is_integer() else abs(size),
                 "entry_price": round(entry_px, 4),
                 "mark_price": round(mark_px, 4),
+                "exit_price": round(exit_px, 4),  # realizable close price (bid/ask) used for unrealized P&L
                 "spot_price": _num(ticker.get("spot_price")) or None,
                 "unrealized_pnl_usd": round(unrealized, 4),
                 "realized_pnl_usd": round(_num(pos.get("realized_pnl")), 4),
                 "margin_usd": round(_num(pos.get("margin")), 4),
                 "liquidation_price": _num(pos.get("liquidation_price")) or None,
                 "contract_value": contract_val,
+                "taker_fee_rate": _num(product.get("taker_commission_rate")) or None,
                 "settlement_asset": asset,
                 "expiry_date": exp_date.isoformat() if exp_date else None,
                 "minutes_to_expiry": mins_left,
@@ -597,11 +626,16 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
             if (datetime.now(UTC) - last_ts).total_seconds() < 50:
                 return None
 
-    balances_raw, positions_raw, tickers = await asyncio.gather(
+    balances_raw, positions_raw, btc_tickers = await asyncio.gather(
         client.wallet_balances(),
         client.margined_positions(),
         public_btc_option_tickers(),
     )
+    has_xaut_pos = any(
+        "-XAUT-" in str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
+        for p in positions_raw
+    )
+    tickers = [*btc_tickers, *(await public_option_tickers("XAUT"))] if has_xaut_pos else btc_tickers
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
     await _attach_position_entry_meta(db, account, positions, client)
@@ -896,7 +930,7 @@ async def portfolio_overview(account, db=None) -> dict:
     async def _empty():
         return []
 
-    balances_raw, positions_raw, orders_raw, fills_raw, txs_raw, order_hist_raw, tickers = await asyncio.gather(
+    balances_raw, positions_raw, orders_raw, fills_raw, txs_raw, order_hist_raw, btc_tickers = await asyncio.gather(
         client.wallet_balances(),
         client.margined_positions(),
         client.open_orders(),
@@ -905,6 +939,11 @@ async def portfolio_overview(account, db=None) -> dict:
         fetch_orders(max_pages=15) if callable(fetch_orders) else _empty(),
         public_btc_option_tickers(),
     )
+    has_xaut_pos = any(
+        "-XAUT-" in str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
+        for p in positions_raw
+    )
+    tickers = [*btc_tickers, *(await public_option_tickers("XAUT"))] if has_xaut_pos else btc_tickers
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
     await _attach_position_entry_meta(db, account, positions, client)
@@ -1060,8 +1099,36 @@ async def portfolio_day_detail(account, day: date, db=None) -> dict:
     return {**match, "intraday": intraday}
 
 
-async def close_all_active_positions(client: DeltaClient, positions: list[dict]) -> list[dict]:
-    """Close every open position via market reduce-only orders."""
+def client_order_id(tag: str, product_id, *, unique: bool = False) -> str:
+    """Delta client_order_id (<= 32 chars) tying an exchange order to the cycle that sent it.
+    `unique` adds a time suffix for orders that may be re-sent (exit retries), so an id is never reused."""
+    suffix = f"-{time_mod.time_ns() // 1_000_000 % 10**8}" if unique else ""
+    return f"{tag}-{product_id}{suffix}"[:32]
+
+
+def is_protective_order(order: dict) -> bool:
+    """Reduce-only and stop orders guard a position; an emergency stop must leave them working."""
+    return bool(order.get("reduce_only")) or bool(order.get("stop_order_type"))
+
+
+async def cancel_opening_orders(client: DeltaClient) -> tuple[list[dict], list[str]]:
+    """Cancel every resting order that could open or add to a position. Returns (cancelled, errors)."""
+    targets = [o for o in await client.open_orders() if not is_protective_order(o)]
+    results = await asyncio.gather(
+        *(client.cancel_order(int(o["id"]), int(o["product_id"])) for o in targets), return_exceptions=True
+    )
+    cancelled, errors = [], []
+    for order, res in zip(targets, results, strict=True):
+        label = f"{order.get('product_symbol') or order.get('product_id')} #{order.get('id')}"
+        if isinstance(res, Exception):
+            errors.append(f"cancel {label}: {getattr(res, 'detail', res)}")
+        else:
+            cancelled.append({"id": order.get("id"), "symbol": order.get("product_symbol"), "side": order.get("side"), "size": order.get("size")})
+    return cancelled, errors
+
+
+async def close_all_active_positions(client: DeltaClient, positions: list[dict], *, tag: str | None = None) -> list[dict]:
+    """Close every open position via market reduce-only orders (`tag` labels them with a client_order_id)."""
     close_specs: list[tuple[dict, dict]] = []
     for pos in positions:
         product_id = pos.get("product_id")
@@ -1077,6 +1144,8 @@ async def close_all_active_positions(client: DeltaClient, positions: list[dict])
             "order_type": "market_order",
             "reduce_only": True,
         }
+        if tag:
+            body["client_order_id"] = client_order_id(tag, product_id, unique=True)
         close_specs.append((pos, body))
     if not close_specs:
         return []
@@ -1085,12 +1154,23 @@ async def close_all_active_positions(client: DeltaClient, positions: list[dict])
         return_exceptions=True,
     )
     closed: list[dict] = []
-    for (pos, _), res in zip(close_specs, results, strict=False):
+    for (pos, body), res in zip(close_specs, results, strict=False):
+        if isinstance(res, HTTPException) and "client_order_id" in body and res.status_code not in (403, 429):
+            # An exit must never fail over a label: resend once untagged. 403 (trading mode) and 429 would fail again.
+            untagged = {k: v for k, v in body.items() if k != "client_order_id"}
+            try:
+                res = await client.place_order(untagged)
+            except Exception as exc:  # noqa: BLE001 - logged below like the first failure
+                res = exc
         if isinstance(res, Exception):
             logger.error("Balance protection failed to close %s: %s", pos.get("symbol"), res)
         else:
             closed.append({"symbol": pos.get("symbol"), "product_id": pos.get("product_id"), "order": res})
     return closed
+
+
+def _position_set_key(positions: list[dict]) -> str:
+    return ",".join(sorted(f"{p.get('symbol')}:{_num(p.get('size')):g}" for p in positions))[:512]
 
 
 async def _reset_protection_trail_state(db, account) -> None:
@@ -1115,14 +1195,13 @@ def _estimate_positions_roundtrip_fee_usd(positions: list[dict]) -> float:
             continue
         entry_px = _num(p.get("entry_price"))
         mark_px = _num(p.get("mark_price") or entry_px)
+        rate = _num(p.get("taker_fee_rate"))
         if _is_option(p.get("contract_type"), p.get("symbol")):
-            spot = _num(p.get("spot_price")) or 60000.0
-            notional_fee = spot * qty * 0.00011
-            entry_fee = min(notional_fee, entry_px * qty * 0.10)
-            exit_fee = min(notional_fee, mark_px * qty * 0.10)
-            total_fee += entry_fee + exit_fee
+            spot = _num(p.get("spot_price"))
+            rate = rate or DEFAULT_OPTION_TAKER_FEE_RATE
+            total_fee += (option_fee_per_btc(spot, entry_px, rate) + option_fee_per_btc(spot, mark_px, rate)) * qty
         else:
-            total_fee += (entry_px + mark_px) * qty * 0.0005
+            total_fee += (entry_px + mark_px) * qty * (rate or DEFAULT_FUTURES_TAKER_FEE_RATE) * (1 + GST_ON_FEES)
     return round(total_fee, 4)
 
 
@@ -1154,10 +1233,27 @@ async def evaluate_balance_protection(
     trigger_detail: str = ""
     new_peak: float | None = None
     new_floor: float | None = None
-    if hard_loss_enabled and max_loss > 0 and total_upnl <= -max_loss:
+    # Judge the hard limit on what closing now would actually realize: walked-book exit price
+    # (slippage beyond top-of-book) minus round-trip fees, not the quoted unrealized P&L.
+    realizable = round(sum(_num(p.get("realizable_pnl_usd", p.get("unrealized_pnl_usd"))) for p in positions), 4)
+    exit_fees = _estimate_positions_roundtrip_fee_usd(positions)
+    net_exit_pnl = round(realizable - exit_fees, 4)
+    if hard_loss_enabled and max_loss > 0 and net_exit_pnl <= -max_loss:
         trigger_kind = "max_loss"
-        trigger_detail = f"combined P&L ${total_upnl:.2f} (limit -${max_loss:.2f})"
+        trigger_detail = (
+            f"net exit P&L ${net_exit_pnl:.2f} (quoted ${total_upnl:.2f}, book slippage "
+            f"${total_upnl - realizable:.2f}, fees ${exit_fees:.2f}; limit -${max_loss:.2f})"
+        )
     elif breakeven_enabled or trailing_enabled:
+        position_key = _position_set_key(positions)
+        stored_key = getattr(account, "balance_protection_position_key", None)
+        if stored_key is not None and stored_key != position_key:
+            # Different positions than the peak/floor were earned on (algo exited, roll, partial close):
+            # an old +$40 floor must not instantly market-close a fresh position set.
+            account.balance_protection_peak_pnl_usd = None
+            account.balance_protection_locked_floor_usd = None
+        if stored_key != position_key and hasattr(account, "balance_protection_position_key"):
+            account.balance_protection_position_key = position_key
         prev_peak = getattr(account, "balance_protection_peak_pnl_usd", None)
         prev_floor = getattr(account, "balance_protection_locked_floor_usd", None)
         new_peak = round(max(float(prev_peak) if prev_peak is not None else total_upnl, total_upnl), 4)
@@ -1288,7 +1384,7 @@ async def evaluate_balance_protection(
         creds = resolve_user_delta_credentials(account)
         if creds is None:
             return None
-        client = DeltaClient(*creds)
+        client = DeltaClient(*creds, permission=permission_for(account))
 
     account_id = int(getattr(account, "id", 0) or 0)
     lock = _PROTECTION_LOCKS.setdefault(account_id, asyncio.Lock())
@@ -1311,15 +1407,23 @@ async def evaluate_balance_protection(
                     select(AlgoTradeCycle).where(
                         AlgoTradeCycle.owner_key == owner_key,
                         AlgoTradeCycle.status == "open",
+                        AlgoTradeCycle.mode == "live",  # paper cycles hold no exchange positions
                     )
                 )
             ).all()
+            from app.services.algo_engine import _cycle_positions
+
             for cyc in open_cycles:
+                own = _cycle_positions(cyc, positions)  # each cycle books only its own legs/lots
+                if not own:
+                    continue
+                gross = round(sum(_num(p.get("unrealized_pnl_usd")) for p in own), 2)
+                fees = _estimate_positions_roundtrip_fee_usd(own)
                 cyc.status = "closed"
                 cyc.exit_time_utc = now_utc
-                cyc.gross_pnl_usd = round(total_upnl, 2)
-                cyc.fees_usd = round(est_fees_val, 2)
-                cyc.net_pnl_usd = round(total_upnl - est_fees_val, 2)
+                cyc.gross_pnl_usd = gross
+                cyc.fees_usd = round(fees, 2)
+                cyc.net_pnl_usd = round(gross - fees, 2)
                 cyc.close_reason = reason[:500]
                 if cyc.starting_capital_usd is not None:
                     cyc.ending_capital_usd = round(float(cyc.starting_capital_usd) + cyc.net_pnl_usd, 2)
@@ -1386,34 +1490,53 @@ async def check_account_balance_protection(db, account) -> dict | None:
         or getattr(account, "balance_protection_trailing_enabled", False)
     ):
         return None
+    if getattr(account, "trading_mode", CLOSE_ONLY) == READ_ONLY:
+        return None  # strict read-only: app-managed exits cannot execute (surfaced as PROTECTION DEGRADED)
     creds = resolve_user_delta_credentials(account)
     if creds is None:
         return None
-    client = DeltaClient(*creds)
+    client = DeltaClient(*creds, permission=permission_for(account))
     positions_raw = await client.margined_positions()
     has_open = any(_num(p.get("size")) != 0 for p in positions_raw)
     if not has_open:
         await _reset_protection_trail_state(db, account)
         return None
-    tickers = await public_btc_option_tickers()
+    tickers = await _option_tickers_for_positions(positions_raw)
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
+    await _attach_realizable_exit(positions)
     await _attach_position_entry_meta(db, account, positions, client)
     return await evaluate_balance_protection(db, account, positions, client)
 
 
+async def _attach_realizable_exit(positions: list[dict]) -> None:
+    """Set realizable_pnl_usd: P&L if closed now by market order, walking the live L2 book for our size."""
+    books = await asyncio.gather(
+        *(public_l2_orderbook(p["symbol"]) for p in positions), return_exceptions=True
+    )
+    for pos, book in zip(positions, books, strict=True):
+        if isinstance(book, BaseException):
+            continue  # incl. public 429: fall back to quoted P&L rather than pausing this account's protection
+        exit_px = book_exit_price(_num(pos.get("size")), book)
+        if exit_px is not None:
+            pnl = _mark_pnl(_num(pos.get("entry_price")), exit_px, _num(pos.get("size")), _num(pos.get("contract_value"), 0.001))
+            pos["realizable_pnl_usd"] = round(_to_usd(pnl, pos.get("settlement_asset") or "USD"), 4)
+
+
 async def active_trades(account, db=None) -> dict:
     client = require_delta_client(account)
-    positions_raw, orders_raw, tickers, xaut_spot = await asyncio.gather(
+    positions_raw, orders_raw, btc_tickers, xaut_tickers, xaut_spot = await asyncio.gather(
         client.margined_positions(),
         client.open_orders(),
         public_btc_option_tickers(),
+        public_option_tickers("XAUT"),
         public_xaut_spot(),
     )
+    tickers = [*btc_tickers, *xaut_tickers]
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
     await _attach_position_entry_meta(db, account, positions, client)
-    protection_event = await evaluate_balance_protection(db, account, positions, client)
+    protection_event = None  # enforced only by the protection service (locked, book-aware); never by a GET
     if db is not None and positions:
         await capture_active_snapshot(db, account)
     orders = []
@@ -1557,108 +1680,6 @@ async def trade_history(
         },
         "fills": fills,
         "orders": orders,
-    }
-
-
-async def live_option_chain(expiry: date | None = None) -> dict:
-    tickers, xaut_spot = await asyncio.gather(public_btc_option_tickers(), public_xaut_spot())
-    by_expiry: dict[date, list[dict]] = defaultdict(list)
-    spot = None
-    for t in tickers:
-        if spot is None and t.get("spot_price"):
-            spot = _num(t.get("spot_price"))
-        exp = _parse_symbol_expiry(t.get("symbol"))
-        if exp is not None:
-            by_expiry[exp].append(t)
-    if spot is None:
-        spot = await public_btc_spot()
-    expiries = sorted(by_expiry)
-    if not expiries:
-        return {
-            "btc_spot_usd": round(spot, 2) if spot is not None else None,
-            "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
-            "expiries": [],
-            "selected_expiry": None,
-            "rows": [],
-            "atm_straddle": None,
-        }
-    today_ist = datetime.now(IST).date()
-    chosen_expiry = expiry if expiry in by_expiry else next((d for d in expiries if d >= today_ist), expiries[0])
-
-    strikes: dict[float, dict] = defaultdict(dict)
-    for t in by_expiry[chosen_expiry]:
-        strike = _num(t.get("strike_price"))
-        if strike <= 0:
-            continue
-        side = "call" if t.get("contract_type") == "call_options" else "put"
-        quotes = t.get("quotes") or {}
-        greeks = t.get("greeks") or {}
-        strikes[strike][side] = {
-            "product_id": t.get("product_id"),
-            "symbol": t.get("symbol"),
-            "mark_price": round(_num(t.get("mark_price")), 2),
-            "best_bid": _num(quotes.get("best_bid")) or None,
-            "best_ask": _num(quotes.get("best_ask")) or None,
-            "mark_iv": round(_num(quotes.get("mark_iv")) * 100, 2) if quotes.get("mark_iv") else None,
-            "oi_contracts": _num(t.get("oi_contracts")),
-            "volume_usd": round(_num(t.get("turnover_usd")), 2),
-            "delta": round(_num(greeks.get("delta")), 4) if greeks else None,
-            "gamma": round(_num(greeks.get("gamma")), 6) if greeks else None,
-            "theta": round(_num(greeks.get("theta")), 2) if greeks else None,
-            "vega": round(_num(greeks.get("vega")), 2) if greeks else None,
-        }
-
-    sorted_strikes = sorted(strikes)
-    atm_strike = (
-        min(sorted_strikes, key=lambda k: abs(k - spot))
-        if spot and sorted_strikes
-        else (sorted_strikes[len(sorted_strikes) // 2] if sorted_strikes else None)
-    )
-    if atm_strike is not None and len(sorted_strikes) > 25:
-        idx = sorted_strikes.index(atm_strike)
-        lo = max(0, idx - 10)
-        hi = min(len(sorted_strikes), lo + 21)
-        lo = max(0, hi - 21)
-        window = sorted_strikes[lo:hi]
-    else:
-        window = sorted_strikes
-
-    rows = [
-        {
-            "strike": k,
-            "is_atm": k == atm_strike,
-            "distance_pct": round((k - spot) / spot * 100, 2) if spot else None,
-            "call": strikes[k].get("call"),
-            "put": strikes[k].get("put"),
-        }
-        for k in window
-    ]
-
-    atm_straddle = None
-    if atm_strike is not None and "call" in strikes[atm_strike] and "put" in strikes[atm_strike]:
-        c = strikes[atm_strike]["call"]
-        p = strikes[atm_strike]["put"]
-        atm_straddle = {
-            "strike": atm_strike,
-            "combined_mark_usd": round(c["mark_price"] + p["mark_price"], 2),
-            "combined_bid_usd": round((c["best_bid"] or c["mark_price"]) + (p["best_bid"] or p["mark_price"]), 2),
-            "combined_ask_usd": round((c["best_ask"] or c["mark_price"]) + (p["best_ask"] or p["mark_price"]), 2),
-            "combined_theta": round((c["theta"] or 0) + (p["theta"] or 0), 2),
-            "combined_vega": round((c["vega"] or 0) + (p["vega"] or 0), 2),
-            "net_delta": round((c["delta"] or 0) + (p["delta"] or 0), 4),
-            "call": c,
-            "put": p,
-        }
-
-    return {
-        "inr_per_usd": INR_PER_USD,
-        "btc_spot_usd": round(spot, 2) if spot is not None else None,
-        "xaut_spot_usd": round(xaut_spot, 2) if xaut_spot is not None else None,
-        "expiries": [d.isoformat() for d in expiries],
-        "selected_expiry": chosen_expiry.isoformat(),
-        "atm_strike": atm_strike,
-        "atm_straddle": atm_straddle,
-        "rows": rows,
     }
 
 

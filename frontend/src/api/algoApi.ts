@@ -3,10 +3,10 @@ import { api } from "./axios";
 export interface AlgoStrategy {
   id: number;
   name: string;
-  strategy_type: "btc_atm_straddle";
+  strategy_type: "btc_atm_straddle" | "xaut_atm_straddle";
   is_active: boolean;
   execution_mode: "paper" | "live";
-  symbol: "BTC";
+  symbol: "BTC" | "XAUT";
   expiry_mode: "daily" | "next_day" | "weekly";
   entry_time_ist: string;
   exit_time_ist: string;
@@ -65,6 +65,7 @@ export interface AlgoChartPoint {
   cycle_id: number;
   algo_id: number;
   algo_name: string;
+  symbol?: "BTC" | "XAUT" | string;
   time: string;
   pnl_usd: number;
   cumulative_pnl_usd: number;
@@ -74,6 +75,7 @@ export interface AlgoChartPoint {
 export interface AlgoExecutionLog {
   id: number;
   algo_id: number;
+  symbol?: "BTC" | "XAUT" | string;
   event_type: string;
   mode: string;
   btc_spot_usd: number | null;
@@ -98,6 +100,7 @@ export interface AlgoTradeCycle {
   id: number;
   algo_id: number;
   algo_name: string;
+  symbol?: "BTC" | "XAUT" | string;
   mode: string;
   status: string;
   leverage: number;
@@ -133,9 +136,9 @@ export interface AlgoPerformance {
 
 export interface AlgoPayload {
   name: string;
-  strategy_type: "btc_atm_straddle";
+  strategy_type: "btc_atm_straddle" | "xaut_atm_straddle";
   execution_mode: "paper" | "live";
-  symbol: "BTC";
+  symbol: "BTC" | "XAUT";
   expiry_mode: "daily" | "next_day" | "weekly";
   entry_time_ist: string;
   exit_time_ist: string;
@@ -204,6 +207,70 @@ export async function deleteAlgo(id: number): Promise<{ deleted: number }> {
   return (await api.delete<{ deleted: number }>(`/algos/${id}`)).data;
 }
 
-export async function emergencyStopAlgos(): Promise<{ paused_count: number }> {
-  return (await api.post<{ paused_count: number }>("/algos/emergency-stop")).data;
+export type EmergencyStopResult = {
+  paused_count: number;
+  paused: string[];
+  cancelled: { id: number; symbol: string | null; side: string | null; size: number | null }[];
+  closed: { symbol: string }[];
+  positions_found: number;
+  flatten: boolean;
+  errors: string[];
+};
+
+export interface OptionPreviewLeg {
+  product_id: number;
+  symbol: string;
+  strike_price: number;
+  mark_price: number;
+  best_bid: number | null;
+  best_ask: number | null;
+  bid_size: number | null;
+  ask_size: number | null;
+  mark_iv: number | null;
+  delta: number | null;
+  theta: number | null;
+  vega: number | null;
+  oi: number | null;
+  volume: number | null;
+  tick_size: number;
+  contract_value: number;
+}
+
+export interface OptionPreviewChainRow {
+  strike: number;
+  call: OptionPreviewLeg | null;
+  put: OptionPreviewLeg | null;
+}
+
+export interface OptionsPreviewResponse {
+  symbol: "BTC" | "XAUT";
+  spot_usd: number | null;
+  settlement_ist: string;
+  contract_count: number;
+  expiries: string[];
+  active_expiry: string | null;
+  atm: {
+    expiry_date: string | null;
+    strike: number | null;
+    combined_mark_usd: number;
+    combined_bid_usd: number;
+    credit_100_lots_usd: number;
+    est_fee_100_lots_usd: number;
+    call: OptionPreviewLeg | null;
+    put: OptionPreviewLeg | null;
+  } | null;
+  chain: OptionPreviewChainRow[];
+  fetched_at_utc: string;
+}
+
+export async function getOptionsPreview(
+  symbol: "BTC" | "XAUT" = "XAUT",
+  expiry_mode: "daily" | "next_day" | "weekly" = "daily",
+): Promise<OptionsPreviewResponse> {
+  return (await api.get<OptionsPreviewResponse>("/algos/options-preview", { params: { symbol, expiry_mode } })).data;
+}
+
+/** Pause every algo and cancel resting orders that could open positions; `flatten` also closes all positions. */
+export async function emergencyStop(flatten: boolean): Promise<EmergencyStopResult> {
+  return (await api.post<EmergencyStopResult>("/algos/emergency-stop", { flatten })).data;
 }

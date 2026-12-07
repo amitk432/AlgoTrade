@@ -3,7 +3,6 @@ from types import SimpleNamespace
 import pytest
 from app.services.algo_engine import evaluate_trailing_stop_loss, resolve_algo_sl_tp_usd
 from app.services.finance_math import mark_pnl, option_exit_price
-from app.services.quant_research import run_monte_carlo
 from hypothesis import given
 from hypothesis import strategies as st
 from oracle import (
@@ -69,14 +68,8 @@ def test_oracle_parity_trailing_protection_sequence():
             assert floor == o_floor
 
 
-@pytest.mark.financial_accuracy
-@given(
-    pnls=st.lists(st.floats(min_value=-50.0, max_value=50.0, allow_nan=False, allow_infinity=False), min_size=5, max_size=30)
-)
-def test_monte_carlo_percentile_monotonic_invariant(pnls):
-    mc = run_monte_carlo(pnls, initial_capital=100.0, simulations=100, seed=7)
-    p = mc["return_pct_percentiles"]
-    assert p["p5"] <= p["p25"] <= p["p50"] <= p["p75"] <= p["p95"]
-    assert 0.0 <= mc["depletion_probability_pct"] <= 100.0
+@given(st.lists(st.floats(min_value=-200.0, max_value=200.0, allow_nan=False, allow_infinity=False), min_size=1, max_size=50))
+def test_oracle_portfolio_metrics_bounds(pnls: list[float]):
     m = oracle_portfolio_metrics(pnls, 100.0)
     assert 0.0 <= m["win_rate_pct"] <= 100.0
+    assert m["max_drawdown_pct"] >= 0.0

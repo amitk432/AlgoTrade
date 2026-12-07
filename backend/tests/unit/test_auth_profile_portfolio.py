@@ -186,10 +186,6 @@ def test_portfolio_overview_and_option_chain_aggregation(monkeypatch):
     assert overview["summary"]["unrealized_pnl_usd"] == 5.8
     assert len(overview["charts"]["equity_curve"]) == 2
 
-    chain = asyncio.run(portfolio_services.live_option_chain())
-    assert chain["atm_strike"] == 60000.0
-    assert chain["atm_straddle"]["combined_mark_usd"] == 370.0
-
 
 def test_normalize_supabase_url_with_at_and_pgbouncer():
     from app.core.config import normalize_async_db_url

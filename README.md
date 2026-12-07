@@ -30,18 +30,15 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
   │ (Supabase) ││  (Broker) │       │ (Ticks + 1m Candles)│  │   & NVIDIA NIM API  │
   └────────────┘└─────┬─────┘       └─────────────────────┘  └─────────────────────┘
                       │
-                      ▼
-         ┌─────────────────────────┐
-     ┌────────────────┴───────────────┐
-     ▼                                ▼
-┌──────────────────────┐  ┌─────────────────────────┐
-│ worker  (queue celery)│  │ realtime-worker + Beat  │
-│ • Backtests & Sweeps  │  │ (queue realtime)        │
-│ • Exports             │  │ • 1s Balance Protection │
-└──────────────────────┘  │ • 1s Algo Trade Engine  │
-                          │ • 1m Active Snapshots   │
-                          │ • 1m Digest Emails      │
-                          └─────────────────────────┘
+     ┌────────────────┼─────────────────────────┐
+     ▼                ▼                         ▼
+┌────────────────┐ ┌────────────────────────┐ ┌──────────────────────────┐
+│ worker         │ │ realtime-worker + Beat │ │ protection (asyncio loop)│
+│ queue: celery  │ │ queue: realtime        │ │ • every 250ms per account│
+│ • Backtests    │ │ • 1s Algo Engine       │ │ • L2-book exit valuation │
+│ • Sweeps       │ │ • 1m Active Snapshots  │ │ • 429 back-off           │
+│ • Exports      │ │ • 1m Digest Emails     │ │                          │
+└────────────────┘ └────────────────────────┘ └──────────────────────────┘
 ```
 
 ---
@@ -54,7 +51,7 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **AI Account Coach & Trade Advisor (NVIDIA NIM)**: Analyzes saved PostgreSQL trade history, open positions (`HOLD` / `CLOSE` decisions), historical mistakes, and account growth recommendations inside an interactive modal.
 - **Saved Trade History**: Automatically synced order & fill ledger with balance visibility masking (`eye` toggle).
 
-### 2. Research & Backtesting (`/backtesting`, `/option-buying`, `/automation`, `/compare`, `/data-explorer`)
+### 2. Research & Backtesting (`/backtesting`, `/gold/backtest`, `/option-buying`, `/automation`, `/data-explorer`)
 - **Strategy Backtest (`/backtesting`)** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
   - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb` and `deribit.duckdb`.
   - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) to select the nearest traded ATM strike, falling back to put-call parity median when index history is unavailable.
@@ -63,10 +60,11 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **Option Buying (`/option-buying`)** (`backend/app/services/option_buying.py`, `frontend/src/pages/OptionBuyingPage.tsx`):
   - Scans historical option ticks/bars across selectable **Sunday–Saturday** days for low-cost premiums (`$2–$10`) after `14:30 IST` that surge `20x+` before expiry, with 1m BTC spot movement & move-reason analysis, multi-column sorting, and CSV export.
 - **Parameter Optimization (`/automation`)**: Multi-range sweeps (`Split yearly`, `Last 4 quarters`, custom ranges), ranked by Net Return %, Net P&L, Sharpe, or Drawdown with `.csv.gz` export and one-click `Replay →`.
-- **Strategy Comparison (`/compare`) & Historical Data Explorer (`/data-explorer`)**: Side-by-side comparison of up to 4 saved backtests and dynamic DuckDB archive coverage inspection.
+- **Gold (XAUTUSD) Candle Backtester (`/gold/backtest`, or Gold switcher in `/backtesting`)** (`backend/app/routes/gold_route.py`, `backend/app/gold/engine.py`, `frontend/src/components/forms/GoldBacktest.tsx`): Simulates XAUTUSD perpetual futures templates over verified 1m archive bars (`POST /api/gold/backtest`, `GET /api/gold/backtest/dates`, `GET|DELETE /api/gold/backtests*`) with risk sizing, stops/targets/trailing/breakeven, spread/slippage/funding modeling, Recharts equity curve (+ CSV/table export), simulated trade log, and one-click Paper Draft creation.
+- **Historical Data Explorer (`/data-explorer`)**: Dynamic DuckDB archive coverage inspection across Deribit & Delta datasets.
 
-### 3. Algo Trading (`/algo-trade`)
-- **Strategy Builder Modal & Compact Table**: Configure and save hedged BTC ATM short straddle strategies with:
+### 3. Combined Algo & Paper Trading (`/algo-trade`)
+Unified execution workspace managing **BTC Options Algos (`Paper` / `Live`)** and **Gold `XAUTUSD` Algos (`Paper Only`)** with asset tabs (`All Assets`, `BTC Options`, `Gold Paper` / `?asset=gold`):
   - Execution Mode (`Paper` dry-run default or `Live` Delta execution)
   - Expiry Cycle (`Daily 0DTE`, etc.), IST Entry/Exit windows (including next-day exit), weekday toggles
   - Position sizing (`Lots per Leg`), `Leverage (1x–200x)`, `Margin Mode` (`Portfolio` / `Cross` / `Isolated`)
@@ -90,12 +88,20 @@ Four integrated sub-modules:
 
 ### 5. Portfolio Balance Protection & Trailing Stoploss
 Configured in **Profile & Trading Defaults** (`/profile` or header modal):
-- **Max Combined Loss Limit (USD)**: Automatically closes all active Delta positions when combined unrealized loss hits your threshold (checked every **1 second** by the `realtime-worker` and on live refresh; accounts are checked concurrently).
+- **Max Combined Loss Limit (USD)**: Automatically closes all active Delta positions when combined unrealized loss hits your threshold (checked every **250 ms** by the `protection` service and on live refresh). The limit is judged on **net exit P&L**: what closing now would realize after walking the live L2 order book for your size, minus estimated round-trip fees — not the top-of-book quote, which understates the loss on thin option books. The poll rate is capped to ≤30% of Delta's per-user quota (20,000 units / 5 min) and pauses per account on HTTP 429 until `X-RATE-LIMIT-RESET`. Tune with `PROTECTION_INTERVAL_MS` (floor 150 ms). Protection resets its peak/floor when the set of open positions changes, and only closes live algo cycles it owns.
 - **Portfolio Trailing Stoploss & Breakeven Lock**:
   - Monitors your complete portfolio combined unrealized P&L **without modifying any SL/TP orders on Delta Exchange**.
   - **Activation Profit (USD)**: Once combined P&L reaches this threshold (e.g. `+$15`), trailing protection activates.
   - **Breakeven Lock Profit (USD)**: Immediately locks a minimum profit floor above breakeven (e.g. `+$2`) so a winning portfolio never turns into a loss.
   - **Trailing Offset from Peak (USD)**: Trails the stop floor upward (`max(breakeven_profit, peak_pnl - trail_offset)`) as portfolio profit rises, closing all positions automatically if P&L pulls back to the locked floor.
+
+### 5a. Trading Mode (global live-trading switch)
+Shown in the header on every page. Enforced server-side in `DeltaClient` on **every** order, cancel, edit and leverage call, read fresh from the database each time, and fail-closed:
+- **Read Only** — no orders of any kind; protection does not act.
+- **Close Only** (default for every account, including after migration `020`) — only reduce-only orders and cancels of non-protective orders. Balance protection, algo exits and manual closes still work; algos do **not** open new cycles (`blocked_trading_disabled`).
+- **Live** — everything allowed. Turning it on requires the user's own Delta key, a successful credential check, and typing `ENABLE LIVE TRADING`. Every change is written to `audit_events`.
+- **Disconnected** — no Delta key saved.
+The workspace operator's mode comes from `OPERATOR_TRADING_MODE` (default `close_only`).
 
 ### 6. Authentication, Profiles & Encrypted Credentials
 - Supports Email/Password signup with OTP verification, Google OAuth / Supabase Auth linking (incl. PKCE), and Workspace Operator Token access.
@@ -106,11 +112,21 @@ Configured in **Profile & Trading Defaults** (`/profile` or header modal):
 - **Action emails** on algo entry/exit (SL, TP, trailing SL, scheduled exit), entry failures, exchange errors, and balance-protection closes, with NVIDIA NIM analysis when configured.
 - **Scheduled AI account digests** every `5 min`–`7 days` (`digest_interval_minutes`, default `60`), or on demand via `POST /api/profile/smtp/digest-now`.
 
-### 8. Quant Lab, Journal, Risk & System Health
-- **Quant Lab (`/quant-lab`)**: Monte Carlo resampling of a saved backtest's trade P&Ls (`POST /api/backtests/monte-carlo`), walk-forward window stats (`POST /api/backtests/walk-forward`), and sweep parameter heatmaps (`GET /api/backtests/automation/{batch_id}/heatmap`).
+### 8. Journal, Risk & System Health
 - **Trading Journal (`/journal`)**: Per-trade entries with strategy/mistake tags, P&L, entry/exit rationale, and lessons learned (`/api/journal`).
 - **Portfolio Risk Center (`/risk`)**: Risk summary built from live overview and active positions.
 - **System Health (`/system-health`)**: Execution mode, Delta connectivity, archive status, worker schedule, and protection status.
+
+### 9. Gold (XAUT) Workspace (`/gold`, `/gold/backtest`)
+Market data, candle backtesting and **paper-only** trading for the Delta India `XAUTUSD` linear perpetual (0.001 XAUT/contract, tick 0.01):
+- **Data (`/gold`)**: full public 1-minute history (trade, mark, funding, index) from listing (2026-04-17) via
+  `python -m scripts.gold_data sync|snapshot|audit` (resumable, checksummed Parquet snapshots, per-day coverage audit).
+  Delta publishes no historical ticks; `python -m scripts.gold_recorder` records public WebSocket ticks going forward.
+- **Backtest engine (`/gold/backtest`)** (`app/gold/engine.py`, `POST /api/gold/backtest`): causal bars, next-candle fills with spread/slippage, conservative
+  stop/target rules, Decimal ledger with taker fee + 18% GST and estimated funding (% per 4h), saved per-owner run library and one-click Paper Draft generation.
+- **Paper algos (`/algo-trade?asset=gold`)**: disabled drafts (`enabled: false`, `mode: "paper"`) created from Gold backtests or directly on the Algo & Paper page; paper replays the same engine on live public data
+  (simulated fills, never an order route). Legacy `/gold/paper` redirects cleanly to `/algo-trade?asset=gold`. There is no live Gold execution.
+- API under `/api/gold/*`. Disable with `GOLD_ENABLED=false`.
 
 ---
 
@@ -128,7 +144,7 @@ Configured in **Profile & Trading Defaults** (`/profile` or header modal):
 ```
 ├── backend/
 │   ├── alembic/
-│   │   └── versions/             # Migrations 001–019 (users, portfolio, backtests, NIM AI, protection, algo, journal, SMTP/digests, SL/TP units)
+│   │   └── versions/             # Migrations 001–020 (users, portfolio, backtests, NIM AI, protection, algo, journal, SMTP/digests, SL/TP units, trading modes + audit events)
 │   ├── app/
 │   │   ├── backtesting/          # Hybrid straddle simulator, multi-range automation, reports
 │   │   ├── core/                 # Config, security, encryption, logging, exceptions
@@ -253,12 +269,14 @@ Protected endpoints accept session cookies, user bearer tokens, or `Authorizatio
   pytest && ruff check .
   uvicorn app.main:app --reload --port 8000
   ```
-- **Celery Worker + Beat** — the worker **must** consume the `realtime` queue, or balance protection and algos never run:
+- **Workers** — run all three, or balance protection / algos never run:
   ```bash
   cd backend
-  # one process for local dev:
+  # balance protection loop (250ms):
+  python -m app.workers.protection_loop
+  # Celery: one process for local dev (must include the realtime queue)...
   celery -A app.workers.worker:worker worker -B -Q celery,realtime --loglevel=info
-  # or split like production (backtests can't starve stop losses):
+  # ...or split like production (backtests can't starve algo exits):
   celery -A app.workers.worker:worker worker -Q celery --concurrency=2
   celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2
   ```
@@ -279,7 +297,7 @@ Production deployment scripts and compose overrides live under `deploy/oci/`:
 - `deploy/oci/bootstrap-vm.sh` — Provisions Docker, swap, and firewall rules on an OCI Ubuntu VM.
 - `deploy/oci/Caddyfile` — Automatic HTTPS reverse proxy (`algotradedelta.duckdns.org`).
 - `deploy/oci/docker-compose.micro.yml` — Memory-tuned compose override for micro instances.
-- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker` (backtests), `realtime-worker` (Beat, protection, algos, digests), `frontend`, and `caddy`.
+- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker` (backtests), `realtime-worker` (Beat, algos, snapshots, digests), `protection` (250 ms balance protection loop), `frontend`, and `caddy`. Production runs the micro override: `COMPOSE_FILE=deploy/oci/docker-compose.micro.yml` (the default `docker-compose.prod.yml` has no Caddy, and `--remove-orphans` would remove it).
 
 ---
 
@@ -299,3 +317,9 @@ make backtest-preview    # Preview 1,932 valid + 2,100 negative matrix counts
 make backtest-day DAY=Monday
 make backtest-exhaustive CONFIRM=1 WORKERS=2
 ```
+
+## Terminal navigation and verification
+
+The workspace groups BTC research, Gold validation, execution, portfolio and system tools by task. Ctrl/Cmd+K searches these destinations. Settings includes table density. Replay results offer a session range, an accessible P&L table and an INR CSV download. The read-only automated testing directory is at `/testing`. Implementation and verification records are in [docs/ui-ux](docs/ui-ux/PROGRESS.md).
+
+Open `/strategy-builder` to configure a BTC strategy directly. New strategies default to paper and are saved inactive. A lost order-ticket response prompts reconciliation with Delta before the ticket can submit again in that view.

@@ -94,3 +94,14 @@ export async function getDashboardSummary(): Promise<DashboardSummary> {
 export async function fetchDashboardAiInsights(question?: string): Promise<DashboardAiInsights> {
   return (await api.post<DashboardAiInsights>("/dashboard/ai-insights", { question: question || null })).data;
 }
+
+export interface MarketTicker {
+  btc_spot_usd: number | null;
+  xaut_spot_usd: number | null;
+  at: string;
+}
+
+/** Public spot prices for the header market strip (shared server cache; no account data). */
+export async function getMarketTicker(): Promise<MarketTicker> {
+  return (await api.get<MarketTicker>("/dashboard/ticker")).data;
+}

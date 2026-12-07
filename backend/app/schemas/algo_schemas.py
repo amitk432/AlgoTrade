@@ -8,9 +8,9 @@ TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
 class AlgoStrategyPayload(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    strategy_type: Literal["btc_atm_straddle"] = "btc_atm_straddle"
+    strategy_type: Literal["btc_atm_straddle", "xaut_atm_straddle"] = "btc_atm_straddle"
     execution_mode: Literal["paper", "live"] = "paper"
-    symbol: Literal["BTC"] = "BTC"
+    symbol: Literal["BTC", "XAUT"] = "BTC"
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
     entry_time_ist: str = Field(default="21:30")
     exit_time_ist: str = Field(default="17:20")
@@ -64,4 +64,5 @@ class AlgoStrategyPayload(BaseModel):
     def validate_units(self):
         if self.combined_tp_unit == "percent" and self.combined_take_profit_usd > 100:
             raise ValueError("Take profit percentage cannot exceed 100% of entry premium.")
+        self.strategy_type = "xaut_atm_straddle" if self.symbol == "XAUT" else "btc_atm_straddle"
         return self

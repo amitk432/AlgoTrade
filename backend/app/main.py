@@ -8,7 +8,7 @@ from app.routes import (
     auth_route,
     backtest_route,
     dashboard_route,
-    journal_route,
+    gold_route,
     portfolio_route,
     profile_route,
     settings_route,
@@ -26,7 +26,7 @@ app.include_router(
     dashboard_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
 app.include_router(
-    journal_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
+    gold_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
 app.include_router(
     backtest_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
@@ -40,7 +40,6 @@ app.include_router(
 app.include_router(
     settings_route.router, prefix="/api", dependencies=[Depends(authorize)]
 )
-app.include_router(backtest_route.download_router, prefix="/api")
 app.include_router(auth_route.router, prefix="/api")
 
 

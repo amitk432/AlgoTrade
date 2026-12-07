@@ -113,3 +113,9 @@ export async function sendDigestNow(): Promise<{ status: string; recipient?: str
 export async function deleteSmtpConfig(): Promise<UserProfile> {
   return (await api.delete<UserProfile>("/profile/smtp")).data;
 }
+
+export type TradingMode = "read_only" | "close_only" | "live";
+
+export async function setTradingMode(mode: TradingMode, confirmation?: string): Promise<{ trading_mode: TradingMode }> {
+  return (await api.put("/profile/trading-mode", { mode, confirmation })).data;
+}

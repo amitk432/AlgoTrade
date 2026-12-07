@@ -1,8 +1,12 @@
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from app.core.security import Account, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
+from app.models.user_models import AuditEvent
 from app.schemas.auth_schemas import (
     GoogleCallbackRequest,
     SupabasePkceRequest,
@@ -21,6 +25,7 @@ from app.services.delta_credentials import (
     encrypt_delta_pair,
     encrypt_secret,
     remove_credentials,
+    resolve_user_delta_credentials,
     save_credentials,
 )
 from app.services.email_notifications import (
@@ -33,6 +38,8 @@ from app.services.nvidia_nim import (
     save_operator_nim,
     verify_nim_key,
 )
+from app.services.portfolio_services import owner_key_for
+from app.services.trading_permissions import LIVE, LIVE_CONFIRMATION, normalize_mode
 
 router = APIRouter(prefix="/profile")
 
@@ -369,3 +376,37 @@ async def delete_smtp_config(account: Account, db: Database):
     account.digest_interval_minutes = 60
     await db.flush()
     return auth_service.user_summary(account)
+
+
+class TradingModeRequest(BaseModel):
+    mode: Literal["read_only", "close_only", "live"]
+    confirmation: str | None = None
+
+
+@router.put("/trading-mode")
+async def set_trading_mode(payload: TradingModeRequest, account: Account, db: Database):
+    """Change this account's app-side trading permission. Enabling LIVE requires typed confirmation and a working key."""
+    if account is None:
+        raise HTTPException(400, "Operator trading mode is set by the OPERATOR_TRADING_MODE environment variable.")
+    if payload.mode == LIVE:
+        if (payload.confirmation or "").strip() != LIVE_CONFIRMATION:
+            raise HTTPException(400, f'Type "{LIVE_CONFIRMATION}" to enable live trading.')
+        if not account.delta_key_encrypted:
+            raise HTTPException(400, "Connect your own Delta Exchange API key before enabling live trading.")
+        creds = resolve_user_delta_credentials(account)
+        if creds is None:
+            raise HTTPException(400, "Your saved Delta key could not be decrypted; re-enter it.")
+        await verify_delta_credentials(*creds)  # raises 422 with Delta's reason if the key does not work
+    previous = normalize_mode(account.trading_mode)
+    account.trading_mode = payload.mode
+    if previous != payload.mode:
+        db.add(
+            AuditEvent(
+                user_id=account.id,
+                owner_key=owner_key_for(account),
+                kind="trading_mode_changed",
+                detail=f"{previous} -> {payload.mode}",
+            )
+        )
+    await db.flush()
+    return {"trading_mode": payload.mode, "previous": previous}

@@ -61,7 +61,8 @@ def tick_exits(
     for stamp, call, put in option_ticks.paired_quotes(opening, ticks, timed_quotes):
         quote = call + put
         if quote >= stop or quote <= target:
-            fill = (stop if quote >= stop else target) if cap is not None else quote
+            # stop fills at the observed quote (a gap goes through it); a capped target fills at the target
+            fill = target if (cap is not None and quote <= target) else quote
             for clock, offset in scheduled.items():
                 if clock >= stamp:
                     yield offset, float(credit - fill)

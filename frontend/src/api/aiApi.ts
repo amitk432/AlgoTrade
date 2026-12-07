@@ -2,12 +2,10 @@ import { api } from "./axios";
 
 export type AiModule =
   | "manual_backtest"
-  | "automation"
   | "algo_trade"
   | "portfolio_overview"
   | "portfolio_active"
-  | "portfolio_history"
-  | "portfolio_chain";
+  | "portfolio_history";
 
 export interface NimModelOption {
   id: string;

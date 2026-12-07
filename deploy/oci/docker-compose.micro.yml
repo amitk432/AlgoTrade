@@ -13,6 +13,9 @@ services:
     restart: unless-stopped
     command: celery -A app.workers.worker:worker worker -Q celery --concurrency=1 --max-tasks-per-child=200
 
+  protection:
+    restart: unless-stopped
+
   realtime-worker:
     restart: unless-stopped
     command: celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2 --max-tasks-per-child=2000 -s /tmp/celerybeat-schedule

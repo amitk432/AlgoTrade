@@ -167,15 +167,17 @@ export interface CompletenessReport {
   end_date: string | null;
   first_utc: string | null;
   last_utc: string | null;
-  delta_ticks: number;
-  delta_index_1m_bars: number;
-  delta_option_1m_bars: number;
+  delta_ticks?: number;
+  delta_index_1m_bars?: number;
+  delta_option_1m_bars?: number;
   deribit_daily_ticks?: number;
   deribit_index_1m_bars?: number;
   days_deribit_ticks?: number;
-  days_full_ticks: number;
-  days_hybrid: number;
-  days_candles_1m: number;
+  days_full_ticks?: number;
+  days_hybrid?: number;
+  days_candles_1m?: number;
+  total_option_records?: number;
+  total_index_bars?: number;
   total_covered_days: number;
   total_real_option_ticks?: number;
   total_1m_bars?: number;
@@ -217,80 +219,7 @@ export async function straddleJob(jobId: string) {
   return (await api.get<StraddleJob>(`/backtests/jobs/${jobId}`)).data;
 }
 
-export interface DatePeriodPayload {
-  label?: string;
-  start_date: string;
-  end_date: string;
-}
-
-export interface AutomationRow {
-  run_id: number;
-  period_label?: string;
-  start_date?: string;
-  end_date?: string;
-  entry_ist: string;
-  exit_ist?: string;
-  exit_next_day?: boolean;
-  weekday_group?: string;
-  stop_usd?: number;
-  take_usd?: number;
-  stop_value?: number;
-  take_value?: number;
-  stop_unit?: PremiumUnit;
-  take_unit?: PremiumUnit;
-  lot_size?: number;
-  requested?: number;
-  trades?: number;
-  win_rate?: number;
-  gross_usd?: number;
-  fees_usd?: number;
-  net_usd?: number;
-  net_inr?: number;
-  ending_equity_usd?: number;
-  capital_return?: number;
-  drawdown_usd?: number;
-  profit_factor?: number;
-}
-
-export type AutomationSort =
-  | "run_id" | "period_label" | "time" | "weekday_group" | "thresholds" | "trades"
-  | "win_rate" | "gross_usd" | "net_usd" | "ending_equity_usd" | "capital_return" | "drawdown_usd" | "profit_factor";
-
-interface AutomationJob {
-  status: string;
-  backtest_id?: string;
-  error?: string;
-  progress?: {
-    phase: string;
-    completed?: number;
-    total?: number;
-    prepared?: number;
-    prepare_total?: number;
-    current?: AutomationRow;
-  };
-  result?: {
-    backtest_id?: string;
-    combinations: number;
-    combinations_with_trades: number;
-    top: AutomationRow[];
-  };
-}
-
-export async function automationDates() {
-  return (await api.get<{ start_date: string; end_date: string; data_end_utc: string }>(
-    "/backtests/automation/dates",
-  )).data;
-}
-
-export async function submitAutomation(options: Record<string, unknown>, forceRerun = false) {
-  return (await api.post<SubmitBacktestResponse<AutomationJob["result"]>>(
-    "/backtests/automation",
-    options,
-    { params: forceRerun ? { force_rerun: true } : undefined },
-  )).data;
-}
-
-export async function listSavedBacktests(mode?: "manual" | "automation") {
+export async function listSavedBacktests(mode?: "manual") {
   return (await api.get<SavedBacktestItem[]>(
     "/backtests/saved",
     { params: mode ? { mode } : undefined },
@@ -342,149 +271,6 @@ export function backtestConfigTooltip(item: SavedBacktestItem): string {
     lines.push(`Costs: fee ${String(p.fee_bps ?? 0)} bps · slip ${String(p.slippage_points ?? 0)} pts`);
   }
   return lines.join("\n");
-}
-
-export async function automationJob(id: string) {
-  return (await api.get<AutomationJob>(`/backtests/jobs/${id}`)).data;
-}
-
-export async function requestAutomationExport(
-  batch: string,
-  kind: "zip" | "xlsx",
-  runId?: number,
-) {
-  return (await api.post<{ job_id?: string; url?: string }>(
-    `/backtests/automation/${batch}/export`,
-    null,
-    { params: { kind, run_id: runId } },
-  )).data;
-}
-
-export async function previewAutomation(grid: Record<string, unknown>) {
-  return (await api.post<{ entry_slots: number; exit_slots: number; time_pairs: number; periods?: number; configurations: number }>(
-    "/backtests/automation/preview",
-    grid,
-  )).data;
-}
-
-export async function automationRuns(
-  id: string, offset: number, limit: number, sort: AutomationSort, direction: "asc" | "desc",
-) {
-  return (await api.get<{ total: number; rows: AutomationRow[] }>(
-    `/backtests/automation/${id}/runs`,
-    { params: { offset, limit, sort, direction } },
-  )).data;
-}
-
-export interface OptionBuyingRequest {
-  start_date: string;
-  end_date: string;
-  weekdays: number[];
-  after_time: string;
-  min_premium_usd: number;
-  max_premium_usd: number;
-  min_multiplier: number;
-  lot_size: number;
-  option_type: "both" | "call" | "put";
-}
-
-export interface OptionBuyingTrade {
-  trade_date: string;
-  expiry_date: string;
-  symbol: string;
-  option_type: "call" | "put" | "unknown";
-  entry_time_ist: string | null;
-  entry_price_usd: number;
-  peak_price_usd: number;
-  peak_time_ist: string | null;
-  exit_price_usd: number;
-  peak_multiple: number;
-  hit_target: boolean;
-  cost_usd: number;
-  target_exit_pnl_usd: number;
-  peak_pnl_usd: number;
-  btc_entry_usd: number | null;
-  btc_peak_usd: number | null;
-  btc_move_pts: number | null;
-  btc_move_pct: number | null;
-  move_reason: string;
-  source: string;
-}
-
-export interface OptionBuyingResponse {
-  summary: {
-    days_scanned: number;
-    days_with_signals: number;
-    total_qualifying_contracts: number;
-    target_hits_count: number;
-    hit_rate_pct: number;
-    best_multiple: number;
-    avg_peak_multiple: number;
-    total_cost_usd: number;
-    target_exit_net_pnl_usd: number;
-    peak_net_pnl_usd: number;
-  };
-  trades: OptionBuyingTrade[];
-}
-
-export async function runOptionBuyingBacktest(payload: OptionBuyingRequest) {
-  return (await api.post<OptionBuyingResponse>("/backtests/option-buying", payload)).data;
-}
-
-export interface MonteCarloResponse {
-  simulations: number;
-  seed: number;
-  trades_per_path: number;
-  initial_capital_usd: number;
-  depletion_probability_pct: number;
-  equity_percentiles: { p5: number; p25: number; p50: number; p75: number; p95: number };
-  return_pct_percentiles: { p5: number; p25: number; p50: number; p75: number; p95: number };
-  max_drawdown_pct_percentiles: { p5: number; p50: number; p95: number };
-  histogram: Array<{ range_label: string; count: number }>;
-  sample_paths: number[][];
-  assumptions: string;
-}
-
-export interface WalkForwardResponse {
-  folds: Array<{
-    fold: number;
-    is_trades: number;
-    oos_trades: number;
-    is_return_pct: number;
-    oos_return_pct: number;
-    is_win_rate_pct: number;
-    oos_win_rate_pct: number;
-    is_sharpe: number;
-    oos_sharpe: number;
-  }>;
-  avg_is_return_pct: number;
-  avg_oos_return_pct: number;
-  oos_efficiency_ratio: number;
-  positive_oos_folds: number;
-}
-
-export interface ParameterHeatmapResponse {
-  x_axis: string;
-  y_axis: string;
-  metric: string;
-  x_values: string[];
-  y_values: string[];
-  cells: Array<{ x: string; y: string; value: number | null; count: number }>;
-}
-
-export async function runMonteCarlo(payload: { backtest_id: string; simulations: number; seed: number }) {
-  return (await api.post<MonteCarloResponse>("/backtests/monte-carlo", payload)).data;
-}
-
-export async function runWalkForward(payload: { backtest_id: string; folds: number; in_sample_ratio: number }) {
-  return (await api.post<WalkForwardResponse>("/backtests/walk-forward", payload)).data;
-}
-
-export async function getAutomationHeatmap(
-  batchId: string,
-  params: { x_axis: string; y_axis: string; metric: string },
-) {
-  return (await api.get<ParameterHeatmapResponse>(`/backtests/automation/${batchId}/heatmap`, { params })).data;
 }
 
 export interface StraddleTimelineInterval {

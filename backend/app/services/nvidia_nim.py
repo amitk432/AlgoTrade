@@ -174,16 +174,6 @@ MODULE_SPECS: dict[str, dict[str, str]] = {
         ),
         "stance_hint": "OPTIMIZE | HOLD | BUY | SELL | CAUTION",
     },
-    "automation": {
-        "title": "Automation Sweep & Parameter Selection",
-        "focus": (
-            "Evaluate the ranked sweep configurations from this automation batch. Check whether top configurations form a "
-            "stable plateau across neighboring entry times and SL/TP settings or look like isolated outliers. Compare net P&L, "
-            "profit factor, capital return, drawdown, and trade execution ratio. Recommend which specific configuration(s) "
-            "to inspect in Manual Backtest, whether to narrow or expand the sweep grid, and alternative strategy rules to test next."
-        ),
-        "stance_hint": "OPTIMIZE | CAUTION | HOLD | BUY | SELL",
-    },
     "algo_trade": {
         "title": "Algo Trade Strategy & Trailing SL Coach",
         "focus": (

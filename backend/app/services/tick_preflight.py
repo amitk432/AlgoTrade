@@ -124,20 +124,22 @@ def missing_buckets(required, root=None, *, session_ends=None):
         covered = {
             bucket for (bucket,) in store.execute(query, [first, last]).fetchall()
         }
-        if option_ticks.has_candles(store):
+        c_table = option_ticks.candles_table(store, "candles_1m")
+        if c_table is not None:
             covered.update(
                 bucket
                 for (bucket,) in store.execute(
-                    "SELECT DISTINCT time_bucket(INTERVAL '15 minutes', time_utc) "
-                    "FROM candles.candles_1m WHERE time_utc >= ? AND time_utc < ?",
+                    f"SELECT DISTINCT time_bucket(INTERVAL '15 minutes', time_utc) "
+                    f"FROM {c_table} WHERE time_utc >= ? AND time_utc < ?",
                     [first, last],
                 ).fetchall()
             )
-        if option_ticks.has_deribit(store):
+        if option_ticks.has_legacy_archive(store):
+            contracts_tbl = "deribit.contracts" if option_ticks.has_deribit(store) else "contracts"
             deribit_days = {
                 d
                 for (d,) in store.execute(
-                    "SELECT DISTINCT expiry FROM deribit.contracts WHERE expiry >= ? AND expiry <= ?",
+                    f"SELECT DISTINCT expiry FROM {contracts_tbl} WHERE expiry >= ? AND expiry <= ?",
                     [first.date() - timedelta(days=1), last.date() + timedelta(days=1)],
                 ).fetchall()
             }

@@ -1,15 +1,22 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
+import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
+import TradingModeControl from "./components/ui/TradingModeControl";
+import EmergencyStopControl from "./components/ui/EmergencyStopControl";
+import { ThemeSwitch } from "./components/ui/ThemeSwitch";
+import { THEME_MODES, setThemeMode } from "./theme";
+import { isAxiosError } from "axios";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSession, logoutSession } from "./api/authApi";
 import { saveAuthToken, storedToken } from "./api/axios";
 import { archiveCompleteness } from "./api/backtestApi";
-import type { AutomationSeed, BacktestMode, ReplaySeed } from "./navigation";
-import { Icon } from "./components/ui/Icon";
+import type { ReplaySeed } from "./navigation";
+import { Icon, type IconName } from "./components/ui/Icon";
 import { displayDate } from "./components/forms/backtestDate";
 import { ProfileSettingsModal, type ProfileModalSection } from "./components/modals/ProfileModals";
 import { CommandPalette } from "./components/ui/CommandPalette";
-import { DataState, Notice, requestError } from "./components/ui/Workspace";
+import { MarketTicker } from "./components/ui/MarketTicker";
+import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
@@ -18,73 +25,183 @@ const AlgoTradePage = lazy(() => import("./pages/AlgoTradePage"));
 const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
-const StrategyComparePage = lazy(() => import("./pages/StrategyComparePage"));
 const PortfolioRiskPage = lazy(() => import("./pages/PortfolioRiskPage"));
-const DataExplorerPage = lazy(() => import("./pages/DataExplorerPage"));
-const OptionBuyingPage = lazy(() => import("./pages/OptionBuyingPage"));
-const QuantLabPage = lazy(() => import("./pages/QuantLabPage"));
-const JournalPage = lazy(() => import("./pages/JournalPage"));
+const GoldPage = lazy(() => import("./pages/GoldPage"));
 
-type Theme = "dark" | "light" | "system";
-const themes: Theme[] = ["dark", "light", "system"];
-const themeIcons = { system: "screen", light: "sun", dark: "moon" } as const;
+type NavItem = {
+  to: string;
+  label: string;
+  icon: IconName;
+  asset?: "btc" | "gold";
+  match?: (path: string, search: URLSearchParams) => boolean;
+};
 
-function preference(): Theme {
-  const value = document.documentElement.dataset.theme;
-  return value === "dark" || value === "light" || value === "system" ? value : "dark";
+const NAV: { title: string; items: NavItem[] }[] = [
+  {
+    title: "Overview",
+    items: [
+      { to: "/", label: "Dashboard", icon: "grid", match: (p) => p === "/" || p === "/dashboard" },
+    ],
+  },
+  {
+    title: "Research",
+    items: [
+      {
+        to: "/backtesting",
+        label: "BTC Options Backtest",
+        icon: "sliders",
+        asset: "btc",
+        match: (p, q) => p === "/backtesting" && q.get("asset") !== "gold" && q.get("asset") !== "gold-options",
+      },
+      {
+        to: "/backtesting?asset=gold-options",
+        label: "Gold (XAUT) Backtest",
+        icon: "sliders",
+        asset: "gold",
+        match: (p, q) =>
+          p === "/gold" ||
+          p === "/gold/backtest" ||
+          (p === "/backtesting" && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
+      },
+    ],
+  },
+  {
+    title: "Trading",
+    items: [
+      {
+        to: "/algo-trade?asset=btc",
+        label: "BTC Algo Trading",
+        icon: "zap",
+        asset: "btc",
+        match: (p, q) => p === "/algo-trade" && q.get("asset") !== "gold",
+      },
+      {
+        to: "/algo-trade?asset=gold",
+        label: "Gold Options Algo",
+        icon: "play",
+        asset: "gold",
+        match: (p, q) => p === "/algo-trade" && q.get("asset") === "gold",
+      },
+      { to: "/portfolio/active", label: "Open Positions", icon: "activity" },
+    ],
+  },
+  {
+    title: "Portfolio",
+    items: [
+      { to: "/portfolio", label: "Account Overview", icon: "portfolio", match: (p) => p === "/portfolio" },
+      { to: "/portfolio/history", label: "Trade History", icon: "history" },
+      { to: "/risk", label: "Risk Center", icon: "shield" },
+    ],
+  },
+  {
+    title: "Account",
+    items: [
+      { to: "/profile", label: "Settings & Protection", icon: "key" },
+      { to: "/system-health", label: "System Health", icon: "server" },
+    ],
+  },
+];
+
+const BOTTOM_NAV: NavItem[] = [
+  { ...NAV[0].items[0], label: "Home" },
+  { ...NAV[1].items[0], label: "Backtest", match: (p) => p === "/backtesting" || p.startsWith("/gold") },
+  { ...NAV[2].items[0], label: "Trade", match: (p) => p === "/algo-trade" },
+  { ...NAV[3].items[0], label: "Portfolio", match: (p) => p.startsWith("/portfolio") || p === "/risk" },
+];
+
+function navActive(item: NavItem, path: string, search: URLSearchParams) {
+  return item.match ? item.match(path, search) : path === item.to;
 }
 
-function applyColor(theme: Theme) {
-  document.documentElement.dataset.color = theme === "system"
-    ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-    : theme;
-}
+const PAGE_TITLES: Record<string, string> = {
+  "/dashboard": "Dashboard",
+  "/backtesting": "Options & Gold Backtest",
+  "/gold": "Gold (XAUT) Options Backtest",
+  "/gold/backtest": "Gold (XAUT) Options Backtest",
+  "/algo-trade": "Algo & Paper Trading",
+  "/portfolio": "Account Overview",
+  "/portfolio/active": "Open Positions",
+  "/portfolio/history": "Trade History",
+  "/risk": "Risk Center",
+  "/system-health": "System Health",
+  "/profile": "Settings & Protection",
+};
 
 export default function App() {
-  const [theme, setTheme] = useState<Theme>(preference);
+  const [hideBalances, toggleBalances] = useBalanceVisibility();
   const [showCoverage, setShowCoverage] = useState(false);
+  const coverageDialogRef = useRef<HTMLElement>(null);
+  const closeCoverage = useCallback(() => setShowCoverage(false), []);
+  useDialogA11y(showCoverage, closeCoverage, coverageDialogRef);
+
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem("delta-sidebar-collapsed") === "1"; } catch { return false; }
+    try {
+      return localStorage.getItem("delta-sidebar-collapsed") === "1";
+    } catch {
+      return false;
+    }
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const drawer = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 64rem)").matches);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 64rem)");
+    const sync = () => {
+      setNarrow(media.matches);
+      if (!media.matches) setMobileNavOpen(false);
+    };
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
   const [notifOpen, setNotifOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
+  useEffect(() => {
+    const open = (e: Event) => setProfileModal((e as CustomEvent<ProfileModalSection>).detail);
+    window.addEventListener("open-profile-modal", open);
+    return () => window.removeEventListener("open-profile-modal", open);
+  }, []);
+
   const [sessionVersion, setSessionVersion] = useState(0);
   const [hasToken, setHasToken] = useState(() => Boolean(storedToken()));
   const [replaySeed, setReplaySeed] = useState<ReplaySeed | null>(null);
-  const [automationSeed, setAutomationSeed] = useState<AutomationSeed | null>(null);
   const main = useRef<HTMLElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const cache = useQueryClient();
   const location = useLocation();
-  const nextTheme = themes[(themes.indexOf(theme) + 1) % themes.length];
+  const searchParams = new URLSearchParams(location.search);
 
-  const isDashboardRoute = location.pathname === "/" || location.pathname === "/dashboard";
-  const isAlgoRoute = location.pathname === "/algo-trade";
-  const isAutomationRoute =
-    location.pathname === "/automation" ||
-    new URLSearchParams(location.search).get("strategy") === "automations" ||
-    new URLSearchParams(location.search).get("mode") === "automation";
-  const isBacktestRoute = location.pathname === "/backtesting" || isAutomationRoute;
-  const isPortfolioRoute = location.pathname.startsWith("/portfolio");
-  const isProfileRoute = location.pathname === "/profile";
+  useEffect(() => {
+    if (!mobileNavOpen || !drawer.current) return;
+    const previous = document.activeElement;
+    const content = drawer.current.parentElement?.querySelector<HTMLElement>(".app-main");
+    if (content) content.inert = true;
+    drawer.current.querySelector<HTMLButtonElement>(".drawer-close")?.focus();
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => {
+      document.removeEventListener("keydown", dismiss);
+      if (content) content.inert = false;
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, [mobileNavOpen]);
+
   const isGoogleCallback =
     location.pathname === "/auth/google/callback" ||
     new URLSearchParams(location.search).has("code") ||
     /(?:^|[#&])(?:access_token|error)=/.test(location.hash);
-  const activeMode: BacktestMode = isAutomationRoute ? "automation" : "manual";
 
   const portfolioTab =
     location.pathname === "/portfolio/active"
       ? "active"
       : location.pathname === "/portfolio/history"
         ? "history"
-        : location.pathname === "/portfolio/chain"
-          ? "chain"
-          : "overview";
+        : "overview";
 
   const session = useQuery({
     queryKey: ["session-status", sessionVersion],
@@ -96,7 +213,7 @@ export default function App() {
   const user = session.data?.user ?? null;
 
   const completeness = useQuery({
-    queryKey: ["archive-completeness", sessionVersion],
+    queryKey: ["archive-completeness"],
     queryFn: archiveCompleteness,
     enabled: authenticated,
     retry: 1,
@@ -104,26 +221,10 @@ export default function App() {
   });
 
   useEffect(() => {
-    const title = isDashboardRoute
-      ? "Dashboard"
-      : isAlgoRoute
-        ? "Algo Trade"
-        : isPortfolioRoute
-          ? "Portfolio & Trading"
-          : isProfileRoute
-            ? "Profile & API Keys"
-            : activeMode === "automation"
-              ? "Backtest Automation"
-              : "Manual Backtest";
+    const path = location.pathname;
+    const title = PAGE_TITLES[path] ?? "Dashboard";
     document.title = `${title} · Delta Research Terminal`;
-  }, [activeMode, isAlgoRoute, isDashboardRoute, isPortfolioRoute, isProfileRoute]);
-
-  useEffect(() => {
-    const system = matchMedia("(prefers-color-scheme: dark)");
-    function refresh() { applyColor(theme); }
-    system.addEventListener("change", refresh);
-    return () => system.removeEventListener("change", refresh);
-  }, [theme]);
+  }, [location.pathname]);
 
   useEffect(() => {
     function onGlobalKey(e: KeyboardEvent) {
@@ -176,18 +277,26 @@ export default function App() {
     };
   }, [notifOpen]);
 
-  function chooseTheme(value: Theme) {
-    setTheme(value);
-    document.documentElement.dataset.theme = value;
-    applyColor(value);
-    try { localStorage.setItem("delta-theme", value); } catch { /* storage unavailable */ }
-  }
-
   function refreshAuth() {
+    setReplaySeed(null);
+    setProfileModal(null);
+    setProfileMenuOpen(false);
+    setPaletteOpen(false);
+    setMobileNavOpen(false);
+    setNotifOpen(false);
+    setShowCoverage(false);
     cache.clear();
     setSessionVersion((v) => v + 1);
     setHasToken(Boolean(storedToken()));
   }
+
+  useEffect(() => {
+    const syncAccount = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === "auth_token" || event.key === null)) refreshAuth();
+    };
+    window.addEventListener("storage", syncAccount);
+    return () => window.removeEventListener("storage", syncAccount);
+  }, [cache]);
 
   async function handleSignOut() {
     try {
@@ -199,7 +308,6 @@ export default function App() {
     refreshAuth();
   }
 
-  // Handle Google OAuth callback before checking auth gate
   if (isGoogleCallback) {
     return (
       <main className="page">
@@ -208,28 +316,35 @@ export default function App() {
     );
   }
 
-  // Clear invalid/expired stored token cleanly and return to login screen
+  if (hasToken && session.isError && !(isAxiosError(session.error) && session.error.response?.status === 401)) {
+    return (
+      <main className="page">
+        <Notice kind="error">Your session could not be verified.</Notice>
+        <div className="actions">
+          <button type="button" onClick={() => void session.refetch()} disabled={session.isFetching}>
+            Retry connection
+          </button>
+          <button className="secondary" onClick={handleSignOut}>
+            Sign out
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   if (!hasToken || session.isError) {
     if (hasToken && session.isError) {
       saveAuthToken("");
     }
     return (
       <>
-        <header className="topbar">
+        <header className="topbar auth-topbar">
           <div className="brand">
             <Icon name="brand" width="20" height="20" />
             <span>Delta Research</span>
           </div>
           <div className="topbar-end">
-            <button
-              type="button"
-              className="icon-button"
-              onClick={() => chooseTheme(nextTheme)}
-              aria-label={`Color theme: ${theme}. Switch to ${nextTheme}.`}
-              title={`Theme: ${theme}`}
-            >
-              <Icon name={themeIcons[theme]} width="18" height="18" />
-            </button>
+            <ThemeSwitch />
           </div>
         </header>
         <main className="page">
@@ -248,95 +363,121 @@ export default function App() {
   }
 
   const workspaceProps = {
-    mode: activeMode,
     operator: authenticated,
     user,
     completeness: completeness.data,
     completenessError: authenticated && completeness.isError,
     onRetryCompleteness: () => void completeness.refetch(),
     replaySeed,
-    automationSeed,
-    onSeedReplay: setReplaySeed,
-    onSeedAutomation: setAutomationSeed,
-    onOpenKeys: () => setProfileModal("delta"),
   };
 
   function toggleSidebar() {
     setSidebarCollapsed((prev) => {
       const next = !prev;
-      try { localStorage.setItem("delta-sidebar-collapsed", next ? "1" : "0"); } catch {}
+      try {
+        localStorage.setItem("delta-sidebar-collapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   }
 
   const notifications = [
     ...(user?.balance_protection_locked_floor_usd != null
-      ? [{
-          id: "prot-floor-lock",
-          title: (user.balance_protection_peak_pnl_usd ?? 0) >= Number(user.balance_protection_trail_activation_usd || 20) && user.balance_protection_trailing_enabled
-            ? "Trailing SL Active"
-            : "Breakeven Floor Locked",
-          detail: `Peak +$${(user.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor +$${user.balance_protection_locked_floor_usd.toFixed(2)}`,
-          time: "Live lock",
-        }]
+      ? [
+          {
+            id: "prot-floor-lock",
+            title:
+              (user.balance_protection_peak_pnl_usd ?? 0) >= Number(user.balance_protection_trail_activation_usd || 20) &&
+              user.balance_protection_trailing_enabled
+                ? "Trailing SL Active"
+                : "Breakeven Floor Locked",
+            detail: `Peak +$${(user.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor +$${user.balance_protection_locked_floor_usd.toFixed(2)}`,
+            time: "Live lock",
+          },
+        ]
       : []),
     ...(user?.balance_protection_last_triggered_at
-      ? [{
-          id: "prot-trigger",
-          title: "Portfolio Protection Triggered",
-          detail: user.balance_protection_last_reason || "Positions closed by protection rule.",
-          time: new Date(user.balance_protection_last_triggered_at).toLocaleString(),
-        }]
+      ? [
+          {
+            id: "prot-trigger",
+            title: "Portfolio Protection Triggered",
+            detail: user.balance_protection_last_reason || "Protection triggered. Review positions and fills for the outcome.",
+            time: new Date(user.balance_protection_last_triggered_at).toLocaleString(),
+          },
+        ]
       : []),
     {
       id: "prot-status",
-      title: user?.balance_protection_enabled || user?.balance_protection_breakeven_enabled || user?.balance_protection_trailing_enabled
-        ? "Portfolio Protection Armed"
-        : "Portfolio Protection Off",
-      detail: user?.balance_protection_enabled || user?.balance_protection_breakeven_enabled || user?.balance_protection_trailing_enabled
-        ? [
-            user?.balance_protection_enabled ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}` : null,
-            user?.balance_protection_breakeven_enabled
-              ? `BE ${
-                  user?.balance_protection_breakeven_unit === "percent"
-                    ? `${user.balance_protection_breakeven_activation_usd || "10"}% of TP`
-                    : `+$${user.balance_protection_breakeven_activation_usd || "10"}`
-                }`
-              : null,
-            user?.balance_protection_trailing_enabled
-              ? `Trail ${
-                  user?.balance_protection_trail_activate_unit === "percent"
-                    ? `${user.balance_protection_trail_activation_usd || "20"}% of TP`
-                    : `+$${user.balance_protection_trail_activation_usd || "20"}`
-                }`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")
-        : "Configure hard loss, breakeven & trailing SL in Settings.",
-      time: "3s monitor",
+      title:
+        user?.balance_protection_enabled ||
+        user?.balance_protection_breakeven_enabled ||
+        user?.balance_protection_trailing_enabled
+          ? "Portfolio Protection Configured"
+          : "Portfolio Protection Off",
+      detail:
+        user?.balance_protection_enabled ||
+        user?.balance_protection_breakeven_enabled ||
+        user?.balance_protection_trailing_enabled
+          ? [
+              user?.balance_protection_enabled ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}` : null,
+              user?.balance_protection_breakeven_enabled
+                ? `BE ${
+                    user?.balance_protection_breakeven_unit === "percent"
+                      ? `${user.balance_protection_breakeven_activation_usd || "10"}% of TP`
+                      : `+$${user.balance_protection_breakeven_activation_usd || "10"}`
+                  }`
+                : null,
+              user?.balance_protection_trailing_enabled
+                ? `Trail ${
+                    user?.balance_protection_trail_activate_unit === "percent"
+                      ? `${user.balance_protection_trail_activation_usd || "20"}% of TP`
+                      : `+$${user.balance_protection_trail_activation_usd || "20"}`
+                  }`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "Configure hard loss, breakeven & trailing SL in Settings.",
+      time: "Account settings",
     },
     {
       id: "delta-conn",
-      title: user?.delta_configured ? "Delta Exchange Connected" : "Delta Exchange Not Connected",
+      title: user?.delta_configured ? "Delta Credentials Saved" : "Delta Exchange Not Connected",
       detail: user?.delta_configured
-        ? `Key ${user.delta_key_hint ?? "active"} ready for live sync & orders.`
+        ? `Key ${user.delta_key_hint ?? "saved"} · Check the dashboard for the latest sync result.`
         : "Add your Delta Exchange India API key in Settings.",
       time: "Exchange",
     },
   ];
 
-  const isLiveExecution = (session.data?.execution || "").toLowerCase() === "live" && Boolean(user?.delta_configured);
-
   return (
-    <div className={sidebarCollapsed ? "app-shell is-collapsed" : "app-shell"}>
-      <a className="skip-link" href="#workspace">Skip to content</a>
+    <div className={sidebarCollapsed && !narrow ? "app-shell is-collapsed" : "app-shell"}>
+      <a className="skip-link" href="#workspace">
+        Skip to content
+      </a>
 
       {mobileNavOpen && (
-        <div className="sidebar-backdrop" role="presentation" onClick={() => setMobileNavOpen(false)} />
+        <button type="button" className="sidebar-backdrop" tabIndex={-1} aria-label="Dismiss navigation" onClick={() => setMobileNavOpen(false)} />
       )}
 
-      <aside className={mobileNavOpen ? "sidebar is-mobile-open" : "sidebar"} aria-label="Primary navigation">
+      <aside
+        ref={drawer}
+        id="workspace-navigation"
+        className={mobileNavOpen ? "sidebar is-mobile-open" : "sidebar"}
+        aria-label="Primary navigation"
+      >
+        <div className="sidebar-head">
+          <Link to="/" className="sidebar-brand" aria-label="Delta Research dashboard" onClick={() => setMobileNavOpen(false)}>
+            <Icon name="brand" /><span>Delta Research</span>
+          </Link>
+        </div>
+        {mobileNavOpen && (
+          <button type="button" className="secondary drawer-close" onClick={() => setMobileNavOpen(false)}>
+            Close navigation
+          </button>
+        )}
         <button
           type="button"
           className="icon-button sidebar-toggle"
@@ -348,315 +489,230 @@ export default function App() {
         </button>
 
         <nav className="sidebar-groups" aria-label="Workspace modules">
-          <div>
-            <div className="sidebar-group-title">Overview</div>
-            <div className="sidebar-list">
-              <Link className="sidebar-link" to="/" title={sidebarCollapsed ? "Dashboard" : undefined} aria-current={isDashboardRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="grid" width="16" height="16" />
-                <span>Dashboard</span>
-              </Link>
+          {NAV.map((group) => (
+            <div key={group.title}>
+              <div className="sidebar-group-title">{group.title}</div>
+              <div className="sidebar-list">
+                {group.items.map((item) => (
+                  <Link
+                    key={item.to}
+                    className="sidebar-link"
+                    data-asset={item.asset}
+                    to={item.to}
+                    aria-label={item.label}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
+                    onClick={() => setMobileNavOpen(false)}
+                  >
+                    <Icon name={item.icon} width="16" height="16" />
+                    <span>{item.label}</span>
+                  </Link>
+                ))}
+              </div>
             </div>
-          </div>
-
-          <div>
-            <div className="sidebar-group-title">Research &amp; Backtesting</div>
-            <div className="sidebar-list">
-              <Link className="sidebar-link" to="/backtesting" title={sidebarCollapsed ? "Strategy Backtest" : undefined} aria-current={isBacktestRoute && activeMode === "manual" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="sliders" width="16" height="16" />
-                <span>Strategy Backtest</span>
-              </Link>
-              <Link className="sidebar-link" to="/option-buying" title={sidebarCollapsed ? "Option Buying" : undefined} aria-current={location.pathname === "/option-buying" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="zap" width="16" height="16" />
-                <span>Option Buying</span>
-              </Link>
-              <Link className="sidebar-link" to="/automation" title={sidebarCollapsed ? "Parameter Optimization" : undefined} aria-current={isBacktestRoute && activeMode === "automation" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="layers" width="16" height="16" />
-                <span>Parameter Optimization</span>
-              </Link>
-              <Link className="sidebar-link" to="/compare" title={sidebarCollapsed ? "Strategy Comparison" : undefined} aria-current={location.pathname === "/compare" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="activity" width="16" height="16" />
-                <span>Strategy Comparison</span>
-              </Link>
-              <Link className="sidebar-link" to="/quant-lab" title={sidebarCollapsed ? "Quant Lab" : undefined} aria-current={location.pathname === "/quant-lab" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="sliders" width="16" height="16" />
-                <span>Quant Lab</span>
-              </Link>
-              <Link className="sidebar-link" to="/data-explorer" title={sidebarCollapsed ? "Data Explorer" : undefined} aria-current={location.pathname === "/data-explorer" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="database" width="16" height="16" />
-                <span>Data Explorer</span>
-              </Link>
-            </div>
-          </div>
-
-          <div>
-            <div className="sidebar-group-title">Algo Trading</div>
-            <div className="sidebar-list">
-              <Link className="sidebar-link" to="/algo-trade" title={sidebarCollapsed ? "Algo Trading" : undefined} aria-current={isAlgoRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="zap" width="16" height="16" />
-                <span>Algo Trading</span>
-              </Link>
-            </div>
-          </div>
-
-          <div>
-            <div className="sidebar-group-title">Portfolio</div>
-            <div className="sidebar-list">
-              <Link className="sidebar-link" to="/portfolio" title={sidebarCollapsed ? "Portfolio Overview" : undefined} aria-current={location.pathname === "/portfolio" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="portfolio" width="16" height="16" />
-                <span>Portfolio Overview</span>
-              </Link>
-              <Link className="sidebar-link" to="/portfolio/active" title={sidebarCollapsed ? "Live Positions" : undefined} aria-current={location.pathname === "/portfolio/active" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="activity" width="16" height="16" />
-                <span>Live Positions</span>
-              </Link>
-              <Link className="sidebar-link" to="/portfolio/history" title={sidebarCollapsed ? "Trade History" : undefined} aria-current={location.pathname === "/portfolio/history" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="history" width="16" height="16" />
-                <span>Trade History</span>
-              </Link>
-              <Link className="sidebar-link" to="/portfolio/chain" title={sidebarCollapsed ? "Option Chain" : undefined} aria-current={location.pathname === "/portfolio/chain" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="search" width="16" height="16" />
-                <span>Option Chain</span>
-              </Link>
-              <Link className="sidebar-link" to="/risk" title={sidebarCollapsed ? "Risk Center" : undefined} aria-current={location.pathname === "/risk" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="shield" width="16" height="16" />
-                <span>Risk Center</span>
-              </Link>
-              <Link className="sidebar-link" to="/journal" title={sidebarCollapsed ? "Trading Journal" : undefined} aria-current={location.pathname === "/journal" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="edit" width="16" height="16" />
-                <span>Trading Journal</span>
-              </Link>
-            </div>
-          </div>
-
-          <div>
-            <div className="sidebar-group-title">Settings &amp; Ops</div>
-            <div className="sidebar-list">
-              <Link className="sidebar-link" to="/profile" title={sidebarCollapsed ? "Settings & Protection" : undefined} aria-current={isProfileRoute ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="shield" width="16" height="16" />
-                <span>Settings &amp; Protection</span>
-              </Link>
-              <Link className="sidebar-link" to="/system-health" title={sidebarCollapsed ? "System Health" : undefined} aria-current={location.pathname === "/system-health" ? "page" : undefined} onClick={() => setMobileNavOpen(false)}>
-                <Icon name="server" width="16" height="16" />
-                <span>System Health</span>
-              </Link>
-            </div>
-          </div>
+          ))}
         </nav>
+        <div className="rail-tools">
+          {narrow && <ThemeSwitch />}
+          <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }} aria-label="Open Command Palette">
+            <Icon name="search" width="16" height="16" /><span>Find a feature</span><kbd>⌘ K</kbd>
+          </button>
+          <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setShowCoverage(true); }} title="Inspect BTC historical archive coverage" aria-label="Inspect archive coverage">
+            <Icon name="database" width="16" height="16" /><span>Archive coverage</span>
+          </button>
+        </div>
       </aside>
 
       <div className="app-main">
-      <header className="topbar">
-        <button
-          type="button"
-          className="icon-button mobile-menu-btn"
-          aria-label="Open navigation menu"
-          onClick={() => setMobileNavOpen((o) => !o)}
-        >
-          <Icon name="menu" width="18" height="18" />
-        </button>
-
-        <Link className="topbar-brand" to="/" onClick={() => setMobileNavOpen(false)}>
-          <Icon name="brand" width="20" height="20" />
-          <span>Delta Research</span>
-        </Link>
-
-        <div className="topbar-end">
+        <header className="topbar">
           <button
             type="button"
-            className="secondary pill-btn"
-            onClick={() => setPaletteOpen(true)}
-            title="Open Command Palette (Cmd+K / Ctrl+K)"
-            aria-label="Open Command Palette"
+            className="icon-button mobile-menu-btn"
+            aria-label="Open navigation menu"
+            aria-controls="workspace-navigation"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((o) => !o)}
           >
-            <Icon name="search" width="14" height="14" />
-            <span>⌘K</span>
-          </button>
-          <button
-            type="button"
-            className="secondary pill-btn"
-            onClick={() => setShowCoverage(true)}
-            title="Inspect combined Deribit + Delta archive completeness"
-          >
-            <Icon name="database" width="15" height="15" />
-            <span>
-              {completeness.data
-                ? `${completeness.data.total_covered_days.toLocaleString()} Days · ${(
-                    ((completeness.data.delta_ticks + (completeness.data.deribit_daily_ticks ?? 0)) / 1e6)
-                  ).toFixed(1)}M Ticks`
-                : "Data Completeness"}
-            </span>
+            <Icon name="menu" width="18" height="18" />
           </button>
 
-          <div className="notif-wrap" ref={notifRef}>
+          <div className="workspace-location">
+            <span>{NAV.find(group => group.items.some(item => navActive(item, location.pathname, searchParams)))?.title ?? "Overview"}</span>
+            <Icon name="chevronRight" width="13" height="13" />
+            <strong>{PAGE_TITLES[location.pathname] ?? "Dashboard"}</strong>
+          </div>
+          <MarketTicker />
+          <div className="topbar-end">
             <button
               type="button"
-              className="icon-button"
-              onClick={() => setNotifOpen((o) => !o)}
-              aria-label="Notifications"
-              title="Notifications & Protection Alerts"
+              className="icon-button hide-mobile"
+              aria-pressed={hideBalances}
+              aria-label="Mask account balances"
+              title="Mask account balances"
+              onClick={toggleBalances}
             >
-              <Icon name="bell" width="18" height="18" />
-              {user?.balance_protection_last_triggered_at && <span className="notif-badge">1</span>}
+              <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
             </button>
-            {notifOpen && (
-              <div className="notif-popover" role="region" aria-label="Notifications">
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <strong style={{ fontSize: "var(--text-sm)" }}>Alerts &amp; Protection Status</strong>
-                  <button type="button" className="icon-button" aria-label="Close notifications" onClick={() => setNotifOpen(false)}>
-                    <Icon name="close" width="14" height="14" />
+            <TradingModeControl
+              user={user}
+              isOperator={Boolean(session.data?.is_operator)}
+              onChanged={() => void session.refetch()}
+            />
+            <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
+
+            <div className="notif-wrap notification-center" ref={notifRef}>
+              <button
+                type="button"
+                className="icon-button"
+                onClick={() => setNotifOpen((o) => !o)}
+                aria-label="Notifications"
+                title="Notifications & Protection Alerts"
+              >
+                <Icon name="bell" width="18" height="18" />
+                {user?.balance_protection_last_triggered_at && <span className="notif-badge">1</span>}
+              </button>
+              {notifOpen && (
+                <div className="notif-popover" role="region" aria-label="Notifications">
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <strong style={{ fontSize: "var(--text-sm)" }}>Alerts &amp; Protection Status</strong>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label="Close notifications"
+                      onClick={() => setNotifOpen(false)}
+                    >
+                      <Icon name="close" width="14" height="14" />
+                    </button>
+                  </div>
+                  {notifications.map((n) => (
+                    <div key={n.id} className="notif-item">
+                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
+                        <strong>{n.title}</strong>
+                        <span className="muted">{n.time}</span>
+                      </div>
+                      <span className="muted">
+                        {hideBalances && n.id.startsWith("prot-") ? "Protection details hidden" : n.detail}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {!narrow && <ThemeSwitch />}
+
+            <div className="profile-menu-wrap" ref={profileMenuRef}>
+              <button
+                type="button"
+                className="profile-trigger"
+                aria-haspopup="menu"
+                aria-expanded={profileMenuOpen}
+                aria-label="Account and API key settings"
+                onClick={() => setProfileMenuOpen((open) => !open)}
+              >
+                {user?.avatar_url ? (
+                  <img src={user.avatar_url} alt="" className="profile-avatar" />
+                ) : (
+                  <span className="profile-avatar profile-avatar-fallback" aria-hidden="true">
+                    {(user?.name || (session.data?.is_operator ? "OP" : "U")).slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                <span className="profile-trigger-name">
+                  {user?.name || (session.data?.is_operator ? "Operator" : "Account")}
+                </span>
+                <Icon name="chevronDown" width="14" height="14" />
+              </button>
+
+              {profileMenuOpen && (
+                <div className="profile-dropdown" role="menu">
+                  <div className="profile-drop-head">
+                    <strong>{user?.name || "Workspace Account"}</strong>
+                    <span>{user?.email || (session.data?.is_operator ? "Operator Token" : "Signed in")}</span>
+                  </div>
+                  {([
+                    ["/profile", "Workspace settings", "user"],
+                    ["/profile?section=delta", "Exchange connection", "key"],
+                    ["/profile?section=security", "Account security", "lock"],
+                  ] as const).map(([to, label, icon]) => (
+                    <Link key={to} to={to} className="profile-drop-item" role="menuitem"
+                      onClick={() => setProfileMenuOpen(false)}>
+                      <Icon name={icon} width="15" height="15" /> {label}
+                    </Link>
+                  ))}
+                  <div className="profile-drop-sep" />
+                  <button
+                    type="button"
+                    className="profile-drop-item is-danger"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      void handleSignOut();
+                    }}
+                  >
+                    <Icon name="logout" width="15" height="15" />
+                    <span>Sign Out</span>
                   </button>
                 </div>
-                {notifications.map((n) => (
-                  <div key={n.id} className="notif-item">
-                    <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-                      <strong>{n.title}</strong>
-                      <span className="muted">{n.time}</span>
-                    </div>
-                    <span className="muted">{n.detail}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+              )}
+            </div>
           </div>
+        </header>
 
+        <main id="workspace" className="page" tabIndex={-1} ref={main}>
+          <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
+            <Routes>
+              <Route path="/" element={<DashboardPage onOpenAiSettings={() => setProfileModal("ai")} />} />
+              <Route path="/dashboard" element={<DashboardPage onOpenAiSettings={() => setProfileModal("ai")} />} />
+              <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
+              <Route path="/gold" element={<Navigate to="/gold/backtest" replace />} />
+              <Route path="/gold/backtest" element={<GoldPage />} />
+              <Route path="/gold/paper" element={<Navigate to="/algo-trade?asset=gold" replace />} />
+              <Route path="/algo-trade" element={<AlgoTradePage />} />
+              <Route
+                path="/portfolio"
+                element={<PortfolioPage tab={portfolioTab} user={user} onOpenKeys={() => setProfileModal("delta")} />}
+              />
+              <Route
+                path="/portfolio/active"
+                element={<PortfolioPage tab="active" user={user} onOpenKeys={() => setProfileModal("delta")} />}
+              />
+              <Route
+                path="/portfolio/history"
+                element={<PortfolioPage tab="history" user={user} onOpenKeys={() => setProfileModal("delta")} />}
+              />
+              <Route path="/risk" element={<PortfolioRiskPage user={user} />} />
+              <Route
+                path="/system-health"
+                element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />}
+              />
+              <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
+        </main>
+
+        <nav className="bottom-nav" aria-label="Primary destinations">
+          {BOTTOM_NAV.map((item) => (
+            <Link
+              key={item.to}
+              to={item.to}
+              aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
+              onClick={() => setMobileNavOpen(false)}
+            >
+              <Icon name={item.icon} width="20" height="20" />
+              <span>{item.label}</span>
+            </Link>
+          ))}
           <button
             type="button"
-            className="icon-button"
-            onClick={() => chooseTheme(nextTheme)}
-            aria-label={`Color theme: ${theme}. Switch to ${nextTheme}.`}
-            title={`Theme: ${theme}`}
+            aria-controls="workspace-navigation"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((o) => !o)}
           >
-            <Icon name={themeIcons[theme]} width="18" height="18" />
+            <Icon name="menu" width="20" height="20" />
+            <span>More</span>
           </button>
-
-          <div className="profile-menu-wrap" ref={profileMenuRef}>
-            <button
-              type="button"
-              className="profile-trigger"
-              aria-haspopup="menu"
-              aria-expanded={profileMenuOpen}
-              aria-label="Account and API key settings"
-              onClick={() => setProfileMenuOpen((open) => !open)}
-            >
-              {user?.avatar_url ? (
-                <img src={user.avatar_url} alt="" className="profile-avatar" />
-              ) : (
-                <span className="profile-avatar profile-avatar-fallback" aria-hidden="true">
-                  {(user?.name || (session.data?.is_operator ? "OP" : "U")).slice(0, 2).toUpperCase()}
-                </span>
-              )}
-              <span className="profile-trigger-name">
-                {user?.name || (session.data?.is_operator ? "Operator" : "Account")}
-              </span>
-              <Icon name="chevronDown" width="14" height="14" />
-            </button>
-
-            {profileMenuOpen && (
-              <div className="profile-dropdown" role="menu" aria-label="Account menu">
-                <div className="profile-drop-head">
-                  <strong>{user?.name || "Workspace Operator"}</strong>
-                  <span>{user?.email || (session.data?.is_operator ? "Headless Operator Session" : "")}</span>
-                  <div className="profile-drop-badges">
-                    <span className={user?.delta_configured ? "pill pill-gain" : "pill"}>
-                      {user?.delta_configured ? `Delta · ${user.delta_key_hint}` : "No Delta Key"}
-                    </span>
-                    {user?.preferred_currency && <span className="pill">{user.preferred_currency}</span>}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("profile"); }}
-                >
-                  <Icon name="user" width="15" height="15" />
-                  <span>Profile &amp; Trading Defaults</span>
-                </button>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("protection"); }}
-                >
-                  <Icon name="shield" width="15" height="15" />
-                  <span>Portfolio Balance Protection</span>
-                </button>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("delta"); }}
-                >
-                  <Icon name="key" width="15" height="15" />
-                  <span>Delta Exchange API</span>
-                </button>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("ai"); }}
-                >
-                  <Icon name="sparkles" width="15" height="15" />
-                  <span>AI API Configs</span>
-                </button>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("smtp"); }}
-                >
-                  <Icon name="bell" width="15" height="15" />
-                  <span>SMTP &amp; Email Alerts</span>
-                </button>
-                <button
-                  type="button"
-                  className="profile-drop-item"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); setProfileModal("security"); }}
-                >
-                  <Icon name="lock" width="15" height="15" />
-                  <span>Security &amp; Operator</span>
-                </button>
-                <div className="profile-drop-sep" />
-                <button
-                  type="button"
-                  className="profile-drop-item is-danger"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); void handleSignOut(); }}
-                >
-                  <Icon name="logout" width="15" height="15" />
-                  <span>Sign Out</span>
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <main id="workspace" className="page" tabIndex={-1} ref={main}>
-        <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
-          <Routes>
-            <Route path="/" element={<DashboardPage onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/dashboard" element={<DashboardPage onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
-            <Route path="/option-buying" element={<OptionBuyingPage />} />
-            <Route path="/automation" element={<Backtesting {...workspaceProps} mode="automation" />} />
-            <Route path="/algo-trade" element={<AlgoTradePage onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/portfolio" element={<PortfolioPage tab={portfolioTab} user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/portfolio/active" element={<PortfolioPage tab="active" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/portfolio/history" element={<PortfolioPage tab="history" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/portfolio/chain" element={<PortfolioPage tab="chain" user={user} onSeedReplay={setReplaySeed} onOpenKeys={() => setProfileModal("delta")} />} />
-            <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
-            <Route path="/compare" element={<StrategyComparePage />} />
-            <Route path="/quant-lab" element={<QuantLabPage />} />
-            <Route path="/data-explorer" element={<DataExplorerPage />} />
-            <Route path="/risk" element={<PortfolioRiskPage user={user} />} />
-            <Route path="/journal" element={<JournalPage />} />
-            <Route path="/system-health" element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </Suspense>
-      </main>
+        </nav>
       </div>
 
       {profileModal && (
@@ -669,12 +725,24 @@ export default function App() {
       )}
 
       {showCoverage && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setShowCoverage(false); }}>
-          <section className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="cov-title">
+        <div
+          className="modal-backdrop"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCoverage(false);
+          }}
+        >
+          <section
+            ref={coverageDialogRef}
+            className="panel modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cov-title"
+          >
             <div className="panel-head">
               <div>
-                <h2 id="cov-title">Combined Offline Archive Completeness</h2>
-                <p>Verified daily-expiry BTC options data from 04-Feb-2020 through 28-Nov-2026.</p>
+                <h2 id="cov-title">Historical Market Archive Coverage</h2>
+                <p>Unified BTC options &amp; spot dataset ready for daily strategy replay.</p>
               </div>
               <button type="button" className="icon-button" aria-label="Close" onClick={() => setShowCoverage(false)}>
                 <Icon name="close" width="18" height="18" />
@@ -684,24 +752,46 @@ export default function App() {
               <div className="stack">
                 <dl className="kpis">
                   <div>
-                    <dt>Deribit 2020–23 Daily</dt>
-                    <dd>{(completeness.data.deribit_daily_ticks ?? 0).toLocaleString()}<small>USD-converted · {completeness.data.days_deribit_ticks ?? 0} days (13:30 IST exp)</small></dd>
+                    <dt>Archive Span</dt>
+                    <dd>
+                      {displayDate(completeness.data.start_date)}
+                      <small>Through {displayDate(completeness.data.end_date)}</small>
+                    </dd>
                   </div>
                   <div>
-                    <dt>Delta India Options</dt>
-                    <dd>{completeness.data.delta_ticks.toLocaleString()}<small>{completeness.data.days_full_ticks} full days (17:30 IST exp)</small></dd>
+                    <dt>Covered Sessions</dt>
+                    <dd>
+                      {completeness.data.total_covered_days.toLocaleString()}
+                      <small>Daily expiry sessions</small>
+                    </dd>
                   </div>
                   <div>
-                    <dt>Delta 1m Candles</dt>
-                    <dd>{completeness.data.delta_option_1m_bars.toLocaleString()}<small>{completeness.data.days_hybrid + completeness.data.days_candles_1m} hybrid/candle days</small></dd>
+                    <dt>Option Records</dt>
+                    <dd>
+                      {(
+                        completeness.data.total_option_records ??
+                        (completeness.data.delta_ticks ?? 0) +
+                          (completeness.data.deribit_daily_ticks ?? 0) +
+                          (completeness.data.delta_option_1m_bars ?? 0)
+                      ).toLocaleString()}
+                      <small>Trades &amp; 1m option quotes</small>
+                    </dd>
                   </div>
                   <div>
                     <dt>Spot Index 1m Bars</dt>
-                    <dd>{(completeness.data.delta_index_1m_bars + (completeness.data.deribit_index_1m_bars ?? 0)).toLocaleString()}<small>.DEXBTUSD + Deribit index</small></dd>
+                    <dd>
+                      {(
+                        completeness.data.total_index_bars ??
+                        (completeness.data.delta_index_1m_bars ?? 0) + (completeness.data.deribit_index_1m_bars ?? 0)
+                      ).toLocaleString()}
+                      <small>Continuous 1-minute BTC spot</small>
+                    </dd>
                   </div>
                 </dl>
                 <Notice kind="info">
-                  Combined daily-expiry replay spans <strong>{displayDate(completeness.data.start_date)}</strong> → <strong>{displayDate(completeness.data.end_date)}</strong> ({completeness.data.total_covered_days.toLocaleString()} daily sessions). Pre-2020 weekly-only data is excluded, and each venue uses its real settlement clock (13:30 IST Deribit / 17:30 IST Delta).
+                  Unified archive spans <strong>{displayDate(completeness.data.start_date)}</strong> →{" "}
+                  <strong>{displayDate(completeness.data.end_date)}</strong> across{" "}
+                  {completeness.data.total_covered_days.toLocaleString()} daily sessions.
                 </Notice>
               </div>
             ) : completeness.isError ? (
@@ -722,9 +812,39 @@ export default function App() {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         extraCommands={[
-          { id: "act-theme", label: `Switch Theme (next: ${nextTheme})`, group: "Actions", icon: themeIcons[nextTheme], action: () => chooseTheme(nextTheme) },
-          { id: "act-sidebar", label: sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar", group: "Actions", icon: sidebarCollapsed ? "chevronRight" : "chevronLeft", action: toggleSidebar },
-          { id: "act-keys", label: "Manage API Keys", group: "Settings", icon: "key", action: () => setProfileModal("delta") },
+          ...NAV.flatMap((group) =>
+            group.items.map((item) => ({
+              id: item.to,
+              label: item.label,
+              group: group.title,
+              icon: item.icon,
+              to: item.to,
+            })),
+          ),
+          { id: "ticket", label: "Open live order ticket", group: "Trading", icon: "portfolio", to: "/portfolio/active?view=ticket" },
+          { id: "ledger", label: "Inspect daily balance ledger", group: "Portfolio", icon: "history", to: "/portfolio?view=ledger" },
+          { id: "protection", label: "Configure balance protection", group: "Account", icon: "shield", to: "/profile?section=protection" },
+          ...THEME_MODES.map((m) => ({
+            id: `act-theme-${m}`,
+            label: `Theme: ${m[0].toUpperCase() + m.slice(1)}`,
+            group: "Appearance",
+            icon: (m === "light" ? "sun" : m === "dark" ? "moon" : "screen") as IconName,
+            action: () => setThemeMode(m),
+          })),
+          {
+            id: "act-sidebar",
+            label: sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar",
+            group: "Actions",
+            icon: sidebarCollapsed ? "chevronRight" : "chevronLeft",
+            action: toggleSidebar,
+          },
+          {
+            id: "act-keys",
+            label: "Manage API Keys",
+            group: "Settings",
+            icon: "key",
+            action: () => setProfileModal("delta"),
+          },
         ]}
       />
     </div>

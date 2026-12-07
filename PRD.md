@@ -34,8 +34,8 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 
 - **Frontend:** React 18, TypeScript, Vite, TanStack React Query, Recharts, custom accessible UI controls (`CustomSelect`, `TimePicker`, `Calendar`), served via Nginx.
 - **Backend API:** FastAPI (Python 3.12, async ASGI), Pydantic v2 schemas, SQLAlchemy 2.0 (async `asyncpg`).
-- **Database:** PostgreSQL (Supabase) with Alembic migrations (`001`–`019`).
-- **Task Queue & Scheduler:** Celery + Redis broker/backend, with two workers: `worker` (queue `celery`: backtests, sweeps, exports) and `realtime-worker` (queue `realtime`, runs Celery Beat: `check-balance-protection-1s` and `run-active-algos-1s` every 1s, `track-active-portfolio-1m` and `send-scheduled-digests-1m` every 60s).
+- **Database:** PostgreSQL (Supabase) with Alembic migrations (`001`–`020`).
+- **Task Queue & Scheduler:** Celery + Redis broker/backend, with two workers: `worker` (queue `celery`: backtests, sweeps, exports) and `realtime-worker` (queue `realtime`, runs Celery Beat: `run-active-algos-1s` every 1s, `track-active-portfolio-1m` and `send-scheduled-digests-1m` every 60s). Balance protection runs in a separate always-on `protection` asyncio process every 250 ms.
 - **Historical Market Data Store:** DuckDB (`trades.duckdb`, `delta_candles_1m.duckdb`, `deribit.duckdb`) attached in `READ_ONLY` mode.
 - **External Integrations:**
   - **Delta Exchange India REST API** (HMAC-SHA256 signed requests for balances, margined positions, open/stop orders, fills, option chain, order placement/cancellation, and position closing).
@@ -104,21 +104,31 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 - **FR-6.4 Option Chain (`/portfolio/chain`):** Live Delta BTC options chain with bid/ask/mark, IV, Greeks, and quick order/straddle entry.
 
 ### 4.7 Portfolio Balance Protection & Trailing Stoploss
-- **FR-7.1 Hard Combined Loss Limit:** Monitor combined unrealized P&L across all open Delta positions every **1 second** (`realtime-worker`, accounts checked concurrently) and on live refresh. If `combined_upnl <= -max_loss_usd`, automatically close all open positions.
+- **FR-7.1 Hard Combined Loss Limit:** Monitor combined unrealized P&L across all open Delta positions every **250 ms** (`protection` service, accounts checked concurrently, ≤30% of each user's Delta API quota, per-account pause on HTTP 429 until `X-RATE-LIMIT-RESET`) and on live refresh. Trigger on **net exit P&L** — realizable P&L from walking the live L2 order book for the position size, minus estimated round-trip fees: if `net_exit_pnl <= -max_loss_usd`, automatically close all open positions.
 - **FR-7.2 Portfolio Trailing Stoploss & Breakeven Profit Lock:**
   - Operates purely at the portfolio monitoring level **without modifying any SL/TP orders on Delta Exchange**.
   - Parameters: `Activation Profit (USD)`, `Breakeven Lock Profit (USD)`, and `Trailing Offset from Peak (USD)`.
   - Once combined unrealized P&L reaches `Activation Profit`, persist `peak_pnl_usd` and set `locked_floor_usd = max(breakeven_profit_usd, peak_pnl_usd - trail_offset_usd, prev_floor)`.
   - As profit grows, the floor trails upward monotonically; if combined P&L drops to or below `locked_floor_usd`, automatically close all open positions and reset the cycle's `peak_pnl_usd` and `locked_floor_usd`.
 
+### 4.7a Trading Mode & Execution Safety
+- Global per-account mode: `read_only`, `close_only` (default), `live`; `disconnected` when no Delta key. Enforced in `DeltaClient._authorize` on every mutating call, fail-closed; a reduce-only close is still allowed if the mode lookup itself fails.
+- Enabling `live` (`PUT /api/profile/trading-mode`) requires the user's own Delta key, a successful credential check and the typed confirmation `ENABLE LIVE TRADING`; changes are recorded in `audit_events`.
+- Live algos commit the open cycle before placing orders, unwind partially filled entries, keep a cycle open if an exit only partly closes, and keep managing exits when paused.
+- Backtests book stop-loss, breakeven and trailing exits at the observed premium (a gap fills through the stop), take-profit at the target.
+
 ### 4.8 NVIDIA NIM AI Advisor (`/api/ai/*`, `AiAdvisorModal`)
 - **FR-8.1 Context-Aware Modal Advisor:** Clicking the **AI Advisor** button in any module opens a pop-up modal sending module-specific live/backtest context to the user's selected NVIDIA NIM model and rendering structured actionable insights, risks, and follow-up Q&A.
 
-### 4.9 Notifications, Research & Journaling
+### 4.9 Notifications & Journaling
 - **FR-9.1 Email Notifications:** Per-user SMTP config (`/api/profile/smtp*`) sends action emails on algo entry/exit/error and protection closes, plus scheduled AI account digests every `5 min`–`7 days`.
-- **FR-9.2 Quant Lab (`/quant-lab`):** Monte Carlo and walk-forward analysis of saved backtests and parameter heatmaps of sweep batches.
-- **FR-9.3 Trading Journal (`/journal`, `/api/journal`):** CRUD journal entries with strategy/mistake tags, P&L, rationale, and lessons learned.
-- **FR-9.4 Risk Center (`/risk`) & System Health (`/system-health`):** Portfolio risk summary and platform status views.
+- **FR-9.2 Trading Journal (`/journal`, `/api/journal`):** CRUD journal entries with strategy/mistake tags, P&L, rationale, and lessons learned.
+- **FR-9.3 Risk Center (`/risk`) & System Health (`/system-health`):** Portfolio risk summary and platform status views.
+
+### 4.10 Gold (XAUT) Backtesting & Paper Trading (`/gold`, `/gold/backtest`, `/algo-trade?asset=gold`, `/api/gold/*`)
+- **FR-10.1 Instrument & data:** Verified XAUTUSD spec from the public catalog; full available 1m history (trade, mark, funding, index) with pinned, checksummed snapshots and a per-day coverage audit; forward-only WebSocket tick recording. No fabricated or back-filled history.
+- **FR-10.2 Gold Candle Backtesting (`/gold/backtest`, `/backtesting?asset=gold`, `POST /api/gold/backtest`):** Causal, deterministic candle replay over local XAUTUSD snapshots with spread, slippage, taker fees + GST, estimated funding, sizing rules, saved run library, equity chart + CSV/table export, and simulated trade log.
+- **FR-10.3 Combined BTC & Gold Algo / Paper Trading (`/algo-trade`):** Unified execution workspace managing BTC Options Algos (`Paper`/`Live`) and Gold Paper Algos (`Paper Only`, disabled drafts by default, simulated fills and append-only ledger). Live Gold execution remains disabled out of scope.
 
 ---
 
@@ -126,7 +136,7 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 
 - **NFR-1 Exchange Calculation Parity:** Option unrealized P&L must match Delta Exchange India's UI (`best_bid` for long options, `best_ask` for short options, `contract_value = 0.001`), and `take_profit_order` triggers must never be mislabeled as Stop Loss orders.
 - **NFR-2 Responsive UI/UX:** All pages, sub-tabs, toolbars, KPI grids, charts, and modals must render cleanly across desktop (`>= 1024px`), tablet, and mobile (`375px–430px`) viewports without horizontal page overflow (`grid-template-columns: minmax(0, 1fr)` on page/panel/stack grids, `overflow-x: clip`, wrapping toolbars).
-- **NFR-3 Reliability & Concurrency:** Async SQLAlchemy with `NullPool` for PgBouncer/Supabase compatibility; separate `celery` and `realtime` queues/workers so long backtests/sweeps never block API responses, 1s balance protection, or algo ticks.
+- **NFR-3 Reliability & Concurrency:** Async SQLAlchemy with `NullPool` for PgBouncer/Supabase compatibility; separate `celery` and `realtime` queues/workers plus a dedicated `protection` process so long backtests/sweeps never block API responses, balance protection, or algo ticks; Delta API usage stays within the 20,000 units / 5 min quota with 429 back-off.
 - **NFR-4 Security:** Encrypted API secrets at rest, HTTPS via Caddy TLS in production, strict CORS/session cookie handling, and operator token isolation.
 
 ---
@@ -134,5 +144,11 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 ## 6. Success Metrics
 
 - **Data Fidelity:** `0` invalid rows in `trades.duckdb` (`64.8M+` ticks), `0` duplicate `trade_id`s in `deribit.duckdb`, and `< 1%` UPNL variance vs Delta Exchange India live UI.
-- **Protection Latency:** Balance protection & trailing SL evaluated every `1s` by the `realtime-worker` + immediately on `/api/portfolio/active` refresh.
+- **Protection Latency:** Balance protection & trailing SL evaluated every `250ms` by the `protection` service + immediately on `/api/portfolio/active` refresh.
 - **Build & Deployment Health:** Zero TypeScript/Vite build errors, passing pytest suite, and `HTTP/2 200` health on `https://algotradedelta.duckdns.org`.
+
+## Implemented terminal interactions
+
+The workspace groups BTC research, Gold market/backtesting, unified BTC & Gold execution, portfolio and system tools by task. Ctrl/Cmd+K searches these destinations. Settings includes table density. Replay results offer a session range, an accessible P&L table and CSV downloads. The read-only automated testing directory is at `/testing`. Implementation and verification records are in [docs/ui-ux](docs/ui-ux/PROGRESS.md).
+
+The BTC strategy builder shares configuration with the algo editor. The live order ticket explains account permission restrictions and requires reconciliation after an indeterminate submission. Automated tests exercise the two-step Read Only change, explicit paper start and indeterminate order response against local fixtures.

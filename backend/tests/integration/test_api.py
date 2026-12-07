@@ -10,5 +10,5 @@ def test_session_requires_operator():
             client.get(
                 "/api/auth/session", headers={"Authorization": "Bearer test-token"}
             ).json()["execution"]
-            == "paper"
+            == "close_only"  # real operator trading permission; live is never the default
         )

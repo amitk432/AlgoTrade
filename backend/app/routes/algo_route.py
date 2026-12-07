@@ -3,11 +3,14 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, text
 
 from app.core.security import Account
+from app.db.database import LOCK_ALGO, sessions, try_xact_lock
 from app.db.dependencies import Database
+from app.integrations.delta_exchange.client import DeltaClient
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
+from app.models.user_models import AuditEvent
 from app.schemas.algo_schemas import AlgoStrategyPayload
 from app.services.algo_engine import (
     evaluate_algo_cycle,
@@ -16,7 +19,13 @@ from app.services.algo_engine import (
 )
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
-from app.services.portfolio_services import owner_key_for
+from app.services.portfolio_services import (
+    _enrich_positions,
+    cancel_opening_orders,
+    close_all_active_positions,
+    owner_key_for,
+)
+from app.services.trading_permissions import permission_for
 
 router = APIRouter(prefix="/algos")
 
@@ -76,16 +85,19 @@ async def list_algos(account: Account, db: Database):
     for log in logs:
         logs_by_algo.setdefault(log.algo_id, []).append(log)
 
+    algo_symbol_by_id = {a.id: (getattr(a, "symbol", "BTC") or "BTC").upper() for a in algos}
     serialized_algos = []
     main_chart: list[dict] = []
     running_total = 0.0
     for c in sorted(cycles, key=lambda x: x.entry_time_utc or x.id):
         running_total = round(running_total + (c.net_pnl_usd or 0.0), 2)
+        sym = algo_symbol_by_id.get(c.algo_id) or ("XAUT" if "-XAUT-" in (c.call_symbol or "") else "BTC")
         main_chart.append(
             {
                 "cycle_id": c.id,
                 "algo_id": c.algo_id,
                 "algo_name": c.algo_name,
+                "symbol": sym,
                 "time": (c.exit_time_utc or c.entry_time_utc).isoformat() if (c.exit_time_utc or c.entry_time_utc) else "",
                 "pnl_usd": round(c.net_pnl_usd or 0.0, 2),
                 "cumulative_pnl_usd": running_total,
@@ -144,9 +156,14 @@ async def list_algos(account: Account, db: Database):
         }
         serialized_algos.append(item)
 
+    def _serialize_cycle_with_symbol(c: AlgoTradeCycle) -> dict:
+        row = serialize_cycle(c)
+        row["symbol"] = algo_symbol_by_id.get(c.algo_id) or ("XAUT" if "-XAUT-" in (c.call_symbol or "") else "BTC")
+        return row
+
     return {
         "algos": serialized_algos,
-        "cycles": [serialize_cycle(c) for c in cycles],
+        "cycles": [_serialize_cycle_with_symbol(c) for c in cycles],
         "main_chart": main_chart,
         "performance": {
             "total_cycles": len(cycles),
@@ -160,6 +177,7 @@ async def list_algos(account: Account, db: Database):
             {
                 "id": log.id,
                 "algo_id": log.algo_id,
+                "symbol": algo_symbol_by_id.get(log.algo_id, "BTC"),
                 "event_type": log.event_type,
                 "mode": log.mode,
                 "btc_spot_usd": log.btc_spot_usd,
@@ -169,6 +187,118 @@ async def list_algos(account: Account, db: Database):
             }
             for log in logs
         ],
+    }
+
+
+@router.get("/options-preview")
+async def get_options_preview(
+    account: Account,
+    symbol: Literal["BTC", "XAUT"] = "XAUT",
+    expiry_mode: Literal["daily", "next_day", "weekly"] = "daily",
+):
+    """Fetch live Delta Exchange India option chain, ATM straddle quote, Greeks, and contract specs."""
+    from datetime import UTC, datetime
+
+    from app.integrations.delta_exchange.client import (
+        public_btc_spot,
+        public_option_tickers,
+        public_xaut_spot,
+    )
+    from app.services.algo_engine import _pick_atm_straddle, settlement_utc_for
+    from app.services.finance_math import (
+        DEFAULT_BTC_OPTION_CONTRACT_VALUE,
+        num,
+        option_fee_per_btc,
+    )
+    from app.services.portfolio_services import IST, _parse_symbol_expiry
+
+    tickers = await public_option_tickers(symbol)
+    spot = next((num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    if spot is None or spot <= 0:
+        spot = await (public_xaut_spot() if symbol == "XAUT" else public_btc_spot())
+    now_utc = datetime.now(UTC)
+    settle_utc = settlement_utc_for(symbol)
+    settle_ist = datetime.combine(now_utc.date(), settle_utc, UTC).astimezone(IST).strftime("%H:%M IST")
+
+    picked = _pick_atm_straddle(tickers, spot or 0.0, expiry_mode, now_utc, asset=symbol) if spot else None
+
+    def _leg_info(t: dict | None):
+        if not t:
+            return None
+        q = t.get("quotes") or {}
+        g = t.get("greeks") or {}
+        return {
+            "product_id": t.get("product_id"),
+            "symbol": t.get("symbol"),
+            "strike_price": num(t.get("strike_price")),
+            "mark_price": round(num(t.get("mark_price")), 4),
+            "best_bid": round(num(q.get("best_bid")), 4) if q.get("best_bid") is not None else None,
+            "best_ask": round(num(q.get("best_ask")), 4) if q.get("best_ask") is not None else None,
+            "bid_size": num(q.get("bid_size")) if q.get("bid_size") is not None else None,
+            "ask_size": num(q.get("ask_size")) if q.get("ask_size") is not None else None,
+            "mark_iv": round(num(q.get("mark_iv")) * 100.0, 2) if q.get("mark_iv") is not None else None,
+            "delta": round(num(g.get("delta")), 4) if g.get("delta") is not None else None,
+            "theta": round(num(g.get("theta")), 4) if g.get("theta") is not None else None,
+            "vega": round(num(g.get("vega")), 4) if g.get("vega") is not None else None,
+            "oi": round(num(t.get("oi")), 4) if t.get("oi") is not None else None,
+            "volume": round(num(t.get("volume")), 4) if t.get("volume") is not None else None,
+            "tick_size": num(t.get("tick_size"), 0.01),
+            "contract_value": num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
+        }
+
+    atm_summary = None
+    if picked:
+        call_t, put_t, combined_mark = picked
+        ce_info = _leg_info(call_t)
+        pe_info = _leg_info(put_t)
+        cv = num(call_t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+        bid_sum = round(((ce_info or {}).get("best_bid") or (ce_info or {}).get("mark_price") or 0) + ((pe_info or {}).get("best_bid") or (pe_info or {}).get("mark_price") or 0), 2)
+        fee_per_btc = option_fee_per_btc(spot or 0.0, (ce_info or {}).get("mark_price") or 0.0) + option_fee_per_btc(spot or 0.0, (pe_info or {}).get("mark_price") or 0.0)
+        atm_exp = _parse_symbol_expiry(call_t.get("symbol"))
+        atm_summary = {
+            "expiry_date": atm_exp.isoformat() if atm_exp else None,
+            "strike": (ce_info or {}).get("strike_price"),
+            "combined_mark_usd": combined_mark,
+            "combined_bid_usd": bid_sum,
+            "credit_100_lots_usd": round(combined_mark * 100 * cv, 2),
+            "est_fee_100_lots_usd": round(fee_per_btc * (100 * cv), 4),
+            "call": ce_info,
+            "put": pe_info,
+        }
+
+    expiries = sorted(
+        {
+            d.isoformat()
+            for t in tickers
+            if (d := _parse_symbol_expiry(t.get("symbol")))
+        }
+    )
+    target_exp = (atm_summary or {}).get("expiry_date") or (expiries[0] if expiries else None)
+    by_strike: dict[float, dict] = {}
+    for t in tickers:
+        d = _parse_symbol_expiry(t.get("symbol"))
+        if not d or d.isoformat() != target_exp:
+            continue
+        strike = num(t.get("strike_price"))
+        if strike <= 0:
+            continue
+        row = by_strike.setdefault(strike, {"strike": strike, "call": None, "put": None})
+        if str(t.get("symbol") or "").startswith("C-"):
+            row["call"] = _leg_info(t)
+        elif str(t.get("symbol") or "").startswith("P-"):
+            row["put"] = _leg_info(t)
+    chain = [by_strike[k] for k in sorted(by_strike)]
+
+    return {
+        "symbol": symbol,
+        "spot_usd": round(spot, 2) if spot else None,
+        "settlement_ist": settle_ist,
+        "contract_count": len(tickers),
+        "expiries": expiries,
+        "active_expiry": target_exp,
+        "atm": atm_summary,
+        "chain": chain,
+        "fetched_at_utc": now_utc.isoformat(),
     }
 
 
@@ -311,54 +441,112 @@ async def set_algo_mode(algo_id: int, payload: AlgoModePayload, account: Account
 @router.post("/{algo_id}/evaluate")
 async def evaluate_now(algo_id: int, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
+    if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+        raise HTTPException(409, "This algo is being evaluated right now; try again in a moment.")
+    # force_check never places live entries (dry run); exits/monitoring behave as on the scheduled tick
     res = await evaluate_algo_cycle(db, algo, account, force_check=True)
     return {"algo": serialize_algo(algo), "evaluation": res}
 
 
+class EmergencyStopRequest(BaseModel):
+    flatten: bool = False  # also close every open position on the account (reduce-only market orders)
+
+
+async def _pause_all_algos(owner_key: str, message: str) -> list[str]:
+    """Pause in its own committed transaction BEFORE touching the exchange. Taking each algo's lock (blocking)
+    waits out a tick that is mid-entry, so no entry can land after the stop."""
+    async with sessions.begin() as tx:
+        algos = list(
+            await tx.scalars(
+                select(AlgoStrategy).where(AlgoStrategy.owner_key == owner_key, AlgoStrategy.is_active.is_(True))
+            )
+        )
+        for algo in algos:
+            if tx.bind.dialect.name == "postgresql":
+                await tx.execute(text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": LOCK_ALGO, "key": algo.id})
+            algo.is_active = False
+            algo.last_status = "emergency_stopped"
+            algo.last_message = message
+            tx.add(
+                AlgoExecutionLog(
+                    algo_id=algo.id, owner_key=owner_key, event_type="emergency_stop", mode=algo.execution_mode, details=message
+                )
+            )
+        return [a.name for a in algos]
+
+
 @router.post("/emergency-stop")
-async def emergency_stop_all(account: Account, db: Database):
-    """Immediately pause all active algos for the authenticated owner without closing exchange positions."""
+async def emergency_stop_all(account: Account, db: Database, body: EmergencyStopRequest | None = None):
+    """Pause every algo, cancel resting orders that could open positions (stops and reduce-only orders stay),
+    and optionally close all open positions. Each step reports its own failures; none is skipped silently."""
+    flatten = bool(body and body.flatten)
     owner_key = owner_key_for(account)
-    active_algos = list(
-        await db.scalars(
-            select(AlgoStrategy).where(
-                AlgoStrategy.owner_key == owner_key,
-                AlgoStrategy.is_active.is_(True),
-            )
-        )
+    paused = await _pause_all_algos(
+        owner_key,
+        "Paused by Emergency Stop" + (" (positions closed)." if flatten else " (open positions still protected)."),
     )
-    for algo in active_algos:
-        algo.is_active = False
-        algo.last_status = "emergency_stopped"
-        algo.last_message = "Paused by Emergency Stop (existing exchange positions left untouched)."
-        db.add(
-            AlgoExecutionLog(
-                algo_id=algo.id,
-                owner_key=algo.owner_key,
-                event_type="emergency_stop",
-                mode=algo.execution_mode,
-                details=algo.last_message,
-            )
-        )
-    await db.flush()
-    if active_algos:
-        fire_action_email(
-            account,
-            event_type="EMERGENCY STOP",
-            title=f"Emergency Stop Activated ({len(active_algos)} Algo{'s' if len(active_algos) != 1 else ''})",
-            subtitle="All active algos were immediately paused. Existing exchange positions were left untouched.",
-            mode="LIVE",
-            details={
-                "Paused Algos": ", ".join(a.name for a in active_algos),
-                "Paused Count": len(active_algos),
-            },
-        )
-    return {"paused_count": len(active_algos)}
+    cancelled: list[dict] = []
+    closed: list[dict] = []
+    errors: list[str] = []
+    positions: list[dict] = []
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        if flatten:
+            errors.append("No Delta API key connected: positions could not be closed.")
+    else:
+        client = DeltaClient(*creds, permission=permission_for(account))
+        try:
+            cancelled, cancel_errors = await cancel_opening_orders(client)
+            errors += cancel_errors
+        except HTTPException as exc:
+            errors.append(f"open orders: {exc.detail}")
+        if flatten:
+            try:
+                positions = _enrich_positions(await client.margined_positions(), {})
+                closed = await close_all_active_positions(client, positions, tag="es")
+                if len(closed) < len(positions):
+                    errors.append(f"Closed {len(closed)}/{len(positions)} positions; close the rest on Delta now.")
+            except HTTPException as exc:
+                errors.append(f"close positions: {exc.detail}")
+    summary = (
+        f"paused {len(paused)}, cancelled {len(cancelled)} order(s)"
+        + (f", closed {len(closed)}/{len(positions)} position(s)" if flatten else "")
+        + (f"; {len(errors)} error(s)" if errors else "")
+    )
+    db.add(AuditEvent(user_id=getattr(account, "id", None), owner_key=owner_key, kind="emergency_stop", detail=summary))
+    fire_action_email(
+        account,
+        event_type="EMERGENCY STOP",
+        title="Emergency Stop Activated" + (" · Positions Closed" if flatten else ""),
+        subtitle=summary,
+        mode="LIVE",
+        details={
+            "Paused Algos": ", ".join(paused) or "none",
+            "Cancelled Orders": ", ".join(f"{c['symbol']} #{c['id']}" for c in cancelled) or "none",
+            "Closed Positions": ", ".join(str(c["symbol"]) for c in closed) or ("none" if flatten else "not requested"),
+            "Errors": "; ".join(errors) or "none",
+        },
+    )
+    return {
+        "paused_count": len(paused),
+        "paused": paused,
+        "cancelled": cancelled,
+        "closed": [{"symbol": c["symbol"]} for c in closed],
+        "positions_found": len(positions),
+        "flatten": flatten,
+        "errors": errors,
+    }
 
 
 @router.delete("/{algo_id}")
 async def delete_algo(algo_id: int, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
+    open_cycle = await db.scalar(
+        select(AlgoTradeCycle.id).where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status.in_(("open", "paper")))
+    )
+    if open_cycle is not None:
+        # Deleting cascades the cycle rows that scope this algo's legs and stop-loss: never orphan open legs.
+        raise HTTPException(409, "This algo has an open trade. Pause it and let it exit (or close the legs) before deleting.")
     await db.delete(algo)
     await db.flush()
     return {"deleted": algo_id}

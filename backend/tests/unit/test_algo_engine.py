@@ -73,18 +73,18 @@ def test_hard_sl_and_take_profit_triggers():
 
 def test_build_paper_positions_calculates_live_mtm_pnl():
     cycle = SimpleNamespace(
-        call_symbol="C-BTC-60000-041226",
-        put_symbol="P-BTC-60000-041226",
+        call_symbol="C-BTC-60000-311230",
+        put_symbol="P-BTC-60000-311230",
         lots_per_leg=100,
         entry_combined_premium_usd=1000.0,
         orders_json=dumps([
-            {"action": "ENTRY", "leg": "CALL", "symbol": "C-BTC-60000-041226", "size": 100, "price": 520.0},
-            {"action": "ENTRY", "leg": "PUT", "symbol": "P-BTC-60000-041226", "size": 100, "price": 480.0},
+            {"action": "ENTRY", "leg": "CALL", "symbol": "C-BTC-60000-311230", "size": 100, "price": 520.0},
+            {"action": "ENTRY", "leg": "PUT", "symbol": "P-BTC-60000-311230", "size": 100, "price": 480.0},
         ]),
     )
     tickers = {
-        "C-BTC-60000-041226": {"symbol": "C-BTC-60000-041226", "product_id": 1, "mark_price": 400.0, "contract_value": "0.001", "contract_type": "call_options"},
-        "P-BTC-60000-041226": {"symbol": "P-BTC-60000-041226", "product_id": 2, "mark_price": 450.0, "contract_value": "0.001", "contract_type": "put_options"},
+        "C-BTC-60000-311230": {"symbol": "C-BTC-60000-311230", "product_id": 1, "mark_price": 400.0, "contract_value": "0.001", "contract_type": "call_options"},
+        "P-BTC-60000-311230": {"symbol": "P-BTC-60000-311230", "product_id": 2, "mark_price": 450.0, "contract_value": "0.001", "contract_type": "put_options"},
     }
     positions, expired = _build_paper_positions(cycle, tickers)
     assert len(positions) == 2
@@ -92,6 +92,29 @@ def test_build_paper_positions_calculates_live_mtm_pnl():
     total_pnl = round(sum(p["unrealized_pnl_usd"] for p in positions), 2)
     # Short 100 lots * 0.001 = 0.1 BTC per leg: CE +$12.00 + PE +$3.00 = +$15.00
     assert total_pnl == 15.0
+
+
+def test_paper_positions_value_short_exit_at_best_ask():
+    """Paper exit fills are recorded at exit_price (best ask for shorts), the same price P&L uses."""
+    cycle = SimpleNamespace(
+        call_symbol="C-BTC-60000-311230", put_symbol="P-BTC-60000-311230", lots_per_leg=100,
+        entry_combined_premium_usd=1000.0,
+        orders_json=dumps([
+            {"action": "ENTRY", "leg": "CALL", "symbol": "C-BTC-60000-311230", "size": 100, "price": 520.0},
+            {"action": "ENTRY", "leg": "PUT", "symbol": "P-BTC-60000-311230", "size": 100, "price": 480.0},
+        ]),
+    )
+    tickers = {
+        "C-BTC-60000-311230": {"symbol": "C-BTC-60000-311230", "product_id": 1, "mark_price": 400.0,
+                               "quotes": {"best_bid": "390", "best_ask": "410"}, "contract_value": "0.001",
+                               "contract_type": "call_options"},
+        "P-BTC-60000-311230": {"symbol": "P-BTC-60000-311230", "product_id": 2, "mark_price": 450.0,
+                               "contract_value": "0.001", "contract_type": "put_options"},
+    }
+    positions, _ = _build_paper_positions(cycle, tickers)
+    call = next(p for p in positions if p["symbol"].startswith("C-"))
+    assert call["exit_price"] == 410.0 and call["mark_price"] == 400.0
+    assert call["unrealized_pnl_usd"] == round((520.0 - 410.0) * 0.1, 4)
 
 
 def test_live_algo_only_manages_its_own_cycle_legs():
@@ -127,3 +150,134 @@ def test_failed_entry_unwinds_filled_and_ambiguous_legs_only():
 
     # Both rejected, nothing on exchange -> nothing to close
     assert _legs_to_unwind([(call, rejected), (put, rejected)], 100, []) == []
+
+
+def test_atm_straddle_never_mixes_expiries():
+    from datetime import UTC, datetime
+
+    from app.services.algo_engine import _pick_atm_straddle
+
+    def t(sym, mark):
+        return {"symbol": sym, "strike_price": sym.split("-")[2], "product_id": hash(sym) % 1000 + 1, "mark_price": mark}
+
+    tickers = [
+        t("C-BTC-100000-041226", 300), t("P-BTC-100000-041226", 280),  # today, settles 12:00 UTC
+        t("C-BTC-100000-051226", 900), t("P-BTC-100000-051226", 850),  # tomorrow (Sat)
+        t("P-BTC-100000-111226", 2500),  # Fri weekly put only -> no pair
+        t("C-BTC-100000-181226", 4000), t("P-BTC-100000-181226", 3900),  # next Fri weekly pair
+        t("C-BTC-100000-251226", 6000),  # a later call listed last used to win the strike slot
+    ]
+    morning = datetime(2026, 12, 4, 6, 0, tzinfo=UTC)
+    call, put, combined = _pick_atm_straddle(tickers, 100_100, "daily", morning)
+    assert (call["symbol"], put["symbol"], combined) == ("C-BTC-100000-041226", "P-BTC-100000-041226", 580)
+    # 5 min before settlement today -> roll to the next expiry instead of selling a dying option
+    call, put, _ = _pick_atm_straddle(tickers, 100_100, "daily", datetime(2026, 12, 4, 11, 55, tzinfo=UTC))
+    assert call["symbol"].endswith("051226") and put["symbol"].endswith("051226")
+    assert _pick_atm_straddle(tickers, 100_100, "next_day", morning)[0]["symbol"].endswith("051226")
+    # weekly = nearest Friday expiry; 4 Dec 2026 is a Friday
+    assert _pick_atm_straddle(tickers, 100_100, "weekly", morning)[0]["symbol"].endswith("041226")
+    # after today's cutoff the next Friday (11 Dec) has only a put -> None, never a mixed pair
+    assert _pick_atm_straddle(tickers, 100_100, "weekly", datetime(2026, 12, 4, 11, 55, tzinfo=UTC)) is None
+
+
+def test_entry_logged_at_fill_not_mark():
+    from app.services.algo_engine import _sell_fill_price
+
+    ticker = {"mark_price": "520", "quotes": {"best_bid": "505", "best_ask": "535"}}
+    # live: Delta's average fill wins
+    assert _sell_fill_price(ticker, {"average_fill_price": "498.5"}) == 498.5
+    # paper / fill missing: a market sell gets the bid, not the mark
+    assert _sell_fill_price(ticker) == 505
+    assert _sell_fill_price(ticker, {"average_fill_price": None}) == 505
+    # no book: mark is the only price left
+    assert _sell_fill_price({"mark_price": "520"}) == 520
+
+
+def test_client_order_ids_fit_delta_and_exits_never_repeat():
+    import asyncio
+
+    from app.services.portfolio_services import (
+        client_order_id,
+        close_all_active_positions,
+    )
+
+    assert client_order_id("dr123456-e", 98765) == "dr123456-e-98765"
+    retry_a = client_order_id("dr123456-x", 98765, unique=True)
+    assert len(retry_a) <= 32 and retry_a.startswith("dr123456-x-98765-")
+
+    sent = []
+
+    class Client:
+        async def place_order(self, body):
+            sent.append(body)
+            return {"id": len(sent), **body}
+
+    pos = [{"product_id": 7, "symbol": "C-BTC-1-1", "size": -100}]
+    asyncio.run(close_all_active_positions(Client(), pos, tag="dr9-x"))
+    asyncio.run(close_all_active_positions(Client(), pos))
+    assert sent[0]["client_order_id"].startswith("dr9-x-7-") and sent[0]["reduce_only"] is True
+    assert "client_order_id" not in sent[1]  # untagged callers (protection) unchanged
+
+
+def test_orphaned_live_cycle_only_after_grace_and_successful_fetch():
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.services.algo_engine import _is_orphaned_live_cycle
+
+    now = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    old = SimpleNamespace(status="open", entry_time_utc=now - timedelta(minutes=5))
+    fresh = SimpleNamespace(status="open", entry_time_utc=now - timedelta(seconds=30))
+    naive = SimpleNamespace(status="open", entry_time_utc=(now - timedelta(minutes=5)).replace(tzinfo=None))
+    client = object()
+    assert _is_orphaned_live_cycle(old, "live", client, now)
+    assert _is_orphaned_live_cycle(naive, "live", client, now)
+    assert not _is_orphaned_live_cycle(fresh, "live", client, now)  # fills may not be visible yet
+    assert not _is_orphaned_live_cycle(old, "live", None, now)  # no client -> positions never fetched
+    assert not _is_orphaned_live_cycle(old, "paper", client, now)
+    assert not _is_orphaned_live_cycle(SimpleNamespace(status="paper", entry_time_utc=old.entry_time_utc), "live", client, now)
+    assert not _is_orphaned_live_cycle(None, "live", client, now)
+
+
+def test_tagged_exit_rejected_is_resent_untagged():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.services.portfolio_services import close_all_active_positions
+
+    sent = []
+
+    class Client:
+        async def place_order(self, body):
+            sent.append(body)
+            if "client_order_id" in body:
+                raise HTTPException(status_code=400, detail="invalid client_order_id")
+            return {"id": 1}
+
+    closed = asyncio.run(close_all_active_positions(Client(), [{"product_id": 7, "symbol": "C", "size": -100}], tag="dr9-x"))
+    assert len(closed) == 1 and len(sent) == 2 and "client_order_id" not in sent[1]
+
+
+def test_entry_limit_price_band_rounds_toward_safety():
+    from app.services.algo_engine import _entry_limit_price
+
+    # 5% under 523 = 496.85 -> rounded UP to the 0.1 tick (never sells below the band)
+    assert _entry_limit_price({"mark_price": "523"}, 0.1, 5.0) == "496.9"
+    assert _entry_limit_price({"mark_price": "523"}, 5, 5.0) == "500"
+    assert _entry_limit_price({"mark_price": "0.3"}, 0.5, 5.0) == "0.5"  # never below one tick
+    assert _entry_limit_price({"mark_price": None}, 0.1, 5.0) is None
+
+
+def test_partial_ioc_fill_is_a_failed_entry_unwound_by_filled_size():
+    from app.services.algo_engine import _filled_lots, _legs_to_unwind
+
+    call = {"symbol": "C-BTC-60000-041226", "product_id": 1}
+    put = {"symbol": "P-BTC-60000-041226", "product_id": 2}
+    full = {"id": 1, "size": 100, "unfilled_size": 0}
+    partial = {"id": 2, "size": 100, "unfilled_size": 60}
+    none = {"id": 3, "size": 100, "unfilled_size": 100, "state": "cancelled"}
+    assert (_filled_lots(full, 100), _filled_lots(partial, 100), _filled_lots(none, 100)) == (100, 40, 0)
+    legs = _legs_to_unwind([(call, full), (put, partial)], 100, [])
+    assert [(leg["symbol"], leg["abs_size"]) for leg in legs] == [(call["symbol"], 100), (put["symbol"], 40)]
+    assert _legs_to_unwind([(call, none), (put, none)], 100, []) == []

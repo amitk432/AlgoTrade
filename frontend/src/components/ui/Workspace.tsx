@@ -1,7 +1,65 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { Icon, type IconName } from "./Icon";
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Trap Tab focus, handle Escape (unless locked), and restore focus to the trigger when a modal closes. */
+export function useDialogA11y(
+  open: boolean,
+  onClose: () => void,
+  dialogRef: RefObject<HTMLElement | null>,
+  locked = false,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const container = dialogRef.current;
+    const raf = requestAnimationFrame(() => {
+      if (!container) return;
+      if (container.contains(document.activeElement)) return;
+      const preferred =
+        container.querySelector<HTMLElement>("[autofocus]") ??
+        container.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+      preferred?.focus();
+    });
+
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (!locked) {
+          event.preventDefault();
+          onClose();
+        }
+        return;
+      }
+      if (event.key !== "Tab" || !container) return;
+      const focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey) {
+        if (!container.contains(document.activeElement) || document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!container.contains(document.activeElement) || document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("keydown", onKeyDown);
+      if (opener && opener.isConnected) opener.focus();
+    };
+  }, [open, onClose, dialogRef, locked]);
+}
 
 export function Tabs({ label, items, current }: {
   label: string; items: { to: string; label: string }[]; current: string;
@@ -12,12 +70,13 @@ export function Tabs({ label, items, current }: {
 }
 
 export function InfoTip({ text, label = "More information" }: { text: string; label?: string }) {
+  const id = useId();
   return (
     <span className="info-tip-wrap">
-      <button type="button" className="info-tip-btn" aria-label={label}>
+      <button type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}>
         <Icon name="info" width="13" height="13" />
       </button>
-      <span className="info-tip-bubble" role="tooltip">
+      <span className="info-tip-bubble" role="tooltip" id={id}>
         {text}
       </span>
     </span>

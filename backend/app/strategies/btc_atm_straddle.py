@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.services.finance_math import option_fee_per_btc
+
 KIND = "btc_atm_straddle"
 SPOT_SYMBOL = ".DEXBTUSD"
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
@@ -157,14 +159,12 @@ def straddle_cost_points(
     fee_bps: Decimal = Decimal(0),
     slippage_points: Decimal = Decimal(0),
 ) -> Decimal:
-    """Estimate round-trip trading fees (bps of spot notional capped at 10% of leg premium) plus slippage points."""
+    """Round-trip fees (same rule as live: finance_math.option_fee_per_btc, incl. GST) plus slippage points."""
     fees = Decimal(0)
-    if fee_bps > 0 and spot > 0:
-        cap_rate = Decimal("0.10")
-        notional_fee = spot * fee_bps / Decimal(10_000)
+    if fee_bps > 0:
+        rate = float(fee_bps) / 10_000
         for price in (call_entry, put_entry, call_exit, put_exit):
-            if price > 0:
-                fees += min(notional_fee, price * cap_rate)
+            fees += Decimal(str(option_fee_per_btc(float(spot), float(price), rate)))
     return fees + max(slippage_points, Decimal(0))
 
 
@@ -260,12 +260,15 @@ def trades_at_exits(
     else:
         trail_activation_pts = rules.trailing_activation_points
     peak = trough = max_drawdown = Decimal(0)
+    favourable: Decimal | None = None  # best P&L seen, seeded from the first quote like the live engine
     locked_floor: Decimal | None = None
     best_trail_step = 0
     for stamp, call_exit, put_exit in quotes:
         premium = call_exit + put_exit
         raw_pnl = credit - premium
-        peak_now = max(peak, raw_pnl)
+        # Not max(0, ...): a 0 activation must not arm a floor on a trade that has never been in profit.
+        peak_now = raw_pnl if favourable is None else max(favourable, raw_pnl)
+        favourable = peak_now
 
         be_floor: Decimal | None = None
         trail_floor: Decimal | None = None
@@ -280,7 +283,7 @@ def trades_at_exits(
                     rules.fee_bps,
                     rules.slippage_points,
                 )
-                if (rules.fee_bps > 0 or rules.slippage_points > 0) and spot > 0
+                if (rules.fee_bps > 0 or rules.slippage_points > 0)
                 else Decimal(0)
             )
             be_floor = cost_pts + rules.breakeven_buffer_points
@@ -308,9 +311,7 @@ def trades_at_exits(
         reason = None
         fill = premium
         if premium >= stop:
-            reason = "stop_loss"
-            if rules.max_exit_points is not None:
-                fill = stop
+            reason = "stop_loss"  # fill at the observed premium: a stop cannot cap a gap through it
         elif premium <= target:
             reason = "take_profit"
             if rules.max_exit_points is not None:
@@ -321,7 +322,7 @@ def trades_at_exits(
                 if (trail_floor is not None and locked_floor == trail_floor)
                 else "breakeven_stop"
             )
-            fill = max(Decimal(0), credit - locked_floor)
+            # observed premium (already at or beyond the floor); booking the floor itself inflated P&L on gaps
         elif stamp in exit_times:
             reason = "scheduled_exit"
         elif roll_when is not None and roll_when(call_exit, put_exit):

@@ -374,7 +374,8 @@ def test_night_entry_expiry_and_exit(exit_time, exit_day, hour, minute):
         assert list(sessions(entry, end, request)) == [(date(2026, 11, 18), entry, end)]
 
 
-@pytest.mark.parametrize(("close", "expected"), [(1700, -250), (500, 250)])
+# A stop cannot cap a gap: close 1700 through a 1250 stop books the observed -700, not -250.
+@pytest.mark.parametrize(("close", "expected"), [(1700, -700), (500, 250)])
 def test_usd_cap_keeps_fill_and_sweep_pnl_consistent(close, expected):
     from app.strategies.btc_atm_straddle import exit_limit_points
     from scripts.sweep_straddle import tick_exits
@@ -389,8 +390,10 @@ def test_usd_cap_keeps_fill_and_sweep_pnl_consistent(close, expected):
     puts = {0: (Decimal(450), Decimal(450))}
     trade = short_trade(0, 60, calls, puts, rules)
     assert trade.pnl_points == expected
-    assert trade.call_exit_mark == close - 450
-    assert trade.put_exit_mark == 450
+    # marks are kept only when the booked fill differs from the observed quote (capped take-profit)
+    capped = close < 1000
+    assert trade.call_exit_mark == (close - 450 if capped else None)
+    assert trade.put_exit_mark == (450 if capped else None)
     start = datetime(2026, 10, 1)
     tick = start + timedelta(seconds=20)
     opening = (
@@ -449,7 +452,8 @@ def test_straddle_pct_of_tp_breakeven_and_peak_trailing():
     )
     assert len(res) == 1
     assert res[0].reason == "trailing_stop_loss"
-    assert res[0].call_exit + res[0].put_exit == Decimal(850)
+    # fills at the observed 860, not the 850 floor
+    assert res[0].call_exit + res[0].put_exit == Decimal(860)
 
 
 def test_timeline_recorder_samples_every_3_minutes_and_captures_exit():
@@ -497,6 +501,27 @@ def test_timeline_recorder_samples_every_3_minutes_and_captures_exit():
     assert [row["time_ist"][11:16] for row in recorder.rows] == ["23:00", "23:03", "23:06", "23:07"]
     assert [row["status"] for row in recorder.rows] == ["entry", "open", "trailing", "trailing_stop_loss"]
     assert recorder.rows[2]["locked_floor_inr"] == "1275.00"
-    assert recorder.rows[3]["combined_price"] == "850"
+    assert recorder.rows[3]["combined_price"] == "860"
     assert recorder.rows[3]["sl_spot"] == "90000"
     assert Decimal(recorder.rows[3]["commission_inr"]) > 0
+
+
+def test_zero_activation_does_not_arm_floor_on_losing_first_quote():
+    from app.strategies.btc_atm_straddle import PremiumThreshold, trades_at_exits
+
+    t0 = datetime(2026, 11, 15, 16, 0, tzinfo=UTC)
+    rules = StraddleRules(
+        stop_loss=PremiumThreshold(unit="percent", value=Decimal(50)),
+        take_profit=PremiumThreshold(unit="percent", value=Decimal(80)),
+        breakeven_enabled=True,
+        breakeven_activation_pct_of_tp=Decimal(0),
+        breakeven_buffer_points=Decimal(0),
+    )
+    # never in profit: a peak seeded at 0 used to arm breakeven at once and exit at the first quote
+    quotes = [
+        (t0 + timedelta(minutes=1), Decimal(520), Decimal(520)),
+        (t0 + timedelta(minutes=2), Decimal(530), Decimal(530)),
+    ]
+    res = list(trades_at_exits(Decimal(500), Decimal(500), [t0 + timedelta(minutes=2)], quotes, rules))
+    assert len(res) == 1
+    assert res[0].reason == "scheduled_exit"

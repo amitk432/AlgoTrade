@@ -3,7 +3,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc && vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.60.0",
