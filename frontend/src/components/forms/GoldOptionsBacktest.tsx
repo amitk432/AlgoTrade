@@ -26,6 +26,7 @@ import { formatMoney } from "../../utils/finance";
 import { INR_PER_USD } from "./BacktestCurrency";
 import { useBalanceVisibility } from "../ui/BalanceVisibility";
 import { CustomSelect } from "../ui/CustomSelect";
+import { getProfile } from "../../api/profileApi";
 import { Icon } from "../ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../ui/TableControls";
 import {
@@ -68,6 +69,8 @@ export function GoldOptionsBacktest() {
   const [view, setView] = useState<"configure" | "results">("configure");
   const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly">("daily");
   const [chainOpen, setChainOpen] = useState(false);
+  const profileQuery = useQuery({ queryKey: ["user-profile"], queryFn: getProfile, staleTime: 60_000, retry: false });
+  const defaultsAppliedRef = useRef(false);
 
   const metaQuery = useQuery({
     queryKey: ["gold-options", "straddle-dates"],
@@ -116,6 +119,16 @@ export function GoldOptionsBacktest() {
   const processDialogRef = useRef<HTMLElement>(null);
   const closeProcess = useCallback(() => setProcessTrade(null), []);
   useDialogA11y(Boolean(processTrade), closeProcess, processDialogRef);
+
+  useEffect(() => {
+    const u = profileQuery.data;
+    if (!u || defaultsAppliedRef.current) return;
+    defaultsAppliedRef.current = true;
+    if (u.default_lot_size) setLotsPerLeg(u.default_lot_size);
+    if (u.default_capital_usd) setInitialCapitalUsd(Number(u.default_capital_usd) || 1000);
+    if (u.default_fee_bps != null) setFeeBps(Number(u.default_fee_bps) || 1.5);
+    if (u.default_expiry_mode) setExpiryMode(u.default_expiry_mode);
+  }, [profileQuery.data]);
 
   useEffect(() => {
     if (!metaQuery.data) return;

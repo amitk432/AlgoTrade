@@ -73,6 +73,18 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_lot_size = payload.default_lot_size
     if payload.default_capital_usd is not None:
         account.default_capital_usd = str(payload.default_capital_usd)
+    if payload.default_leverage is not None:
+        account.default_leverage = payload.default_leverage
+    if payload.default_margin_mode is not None:
+        account.default_margin_mode = payload.default_margin_mode
+    if payload.default_expiry_mode is not None:
+        account.default_expiry_mode = payload.default_expiry_mode
+    if payload.default_entry_time_ist is not None:
+        account.default_entry_time_ist = payload.default_entry_time_ist
+    if payload.default_exit_time_ist is not None:
+        account.default_exit_time_ist = payload.default_exit_time_ist
+    if payload.default_fee_bps is not None:
+        account.default_fee_bps = str(payload.default_fee_bps)
     if payload.default_stop_loss_usd is not None:
         account.default_stop_loss_usd = str(payload.default_stop_loss_usd)
         account.default_stop_loss = None

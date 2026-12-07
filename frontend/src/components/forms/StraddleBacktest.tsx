@@ -513,8 +513,8 @@ export default function StraddleBacktest({
   const { fromUsd, fromInr } = backtestCurrency(currency);
   const dates = useQuery({ queryKey: ["straddle-dates"], queryFn: straddleDates, enabled: operator });
 
-  const [entryTime, setEntryTime] = useState(() => seed?.entry_time ?? "23:00");
-  const [exitTime, setExitTime] = useState(() => seed?.exit_time ?? "09:00");
+  const [entryTime, setEntryTime] = useState(() => seed?.entry_time ?? user?.default_entry_time_ist ?? "23:00");
+  const [exitTime, setExitTime] = useState(() => seed?.exit_time ?? user?.default_exit_time_ist ?? "09:00");
   const [startDate, setStartDate] = useState(() => seed?.start_date ?? "");
   const [endDate, setEndDate] = useState(() => seed?.end_date ?? "");
   const [stopLoss, setStopLoss] = useState(() => seed?.stop_loss ?? profileThresholds(user).stop_loss);
@@ -537,7 +537,7 @@ export default function StraddleBacktest({
               ? "3|5"
               : "custom";
   });
-  const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? "1.5");
+  const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? user?.default_fee_bps ?? "1.5");
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("30");

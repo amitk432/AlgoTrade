@@ -22,7 +22,39 @@ GST_ON_FEES = Decimal("0.18")  # delta.exchange/fees: "18% GST is applicable on 
 SPEC_MAX_AGE = timedelta(days=7)  # older specs block paper/live use until refreshed
 
 # Instruments the Gold workspace knows about. Only verified perpetuals; options on XAUT exist but are not modelled.
-GOLD_SYMBOLS = ("XAUTUSD", "PAXGUSD")
+GOLD_SYMBOLS = ("XAUTUSD", "XAUUSD", "PAXGUSD")
+
+
+def _xauusd_spec() -> InstrumentSpec:
+    """Built-in spot/CFD Gold spec for Dukascopy & XM MT5 XAUUSD historical archives."""
+    now = datetime.now(UTC)
+    return InstrumentSpec(
+        symbol="XAUUSD",
+        product_id=0,
+        description="Spot Gold vs USD (Dukascopy / XM MT5 Historical Feed)",
+        contract_type="perpetual_futures",
+        notional_type="vanilla",
+        is_quanto=False,
+        underlying="XAU",
+        quoting="USD",
+        settling="USD",
+        contract_value=Decimal("0.01"),
+        tick_size=Decimal("0.01"),
+        maker_fee_rate=Decimal("0.0002"),
+        taker_fee_rate=Decimal("0.0004"),
+        default_leverage=Decimal(50),
+        initial_margin_pct=Decimal(2),
+        maintenance_margin_pct=Decimal(1),
+        position_size_limit=1_000_000,
+        price_band_pct=Decimal(5),
+        funding_method="none",
+        spot_index="XAUUSD",
+        launch_time=datetime(2020, 1, 1, tzinfo=UTC),
+        state="live",
+        trading_status="operational",
+        retrieved_at=now,
+        source="local://dukascopy-xauusd",
+    )
 
 
 @dataclass(frozen=True)
@@ -124,6 +156,8 @@ def _spec_dir() -> Path:
 
 def fetch_spec(symbol: str, *, client: httpx.Client | None = None) -> InstrumentSpec:
     """Fetch the live spec and append it to the effective-dated history (one JSON file per retrieval)."""
+    if symbol == "XAUUSD":
+        return _xauusd_spec()
     url = CATALOG_URL.format(symbol=symbol)
     own = client is None
     client = client or httpx.Client(timeout=30)
@@ -147,6 +181,8 @@ def fetch_spec(symbol: str, *, client: httpx.Client | None = None) -> Instrument
 
 def load_spec(symbol: str, at: datetime | None = None) -> InstrumentSpec | None:
     """Latest stored spec retrieved at or before `at` (default: latest). None if never fetched."""
+    if symbol == "XAUUSD":
+        return _xauusd_spec()
     d = _spec_dir() / symbol
     if not d.is_dir():
         return None

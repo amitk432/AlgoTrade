@@ -9,6 +9,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from math import sqrt
 from typing import Any
 
+import duckdb
+
+from app.core.config import settings
 from app.integrations.delta_exchange.client import (
     public_history_candles,
     public_option_tickers,
@@ -83,26 +86,91 @@ def _session_schedule(day: date, cfg: GoldOptionsStraddleConfig) -> tuple[date, 
     return expiry_day, entry_dt, exit_dt, expiry_dt
 
 
-async def _fetch_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> tuple[list[int], list[float]]:
-    """Fetch chunked `.DEXAUTUSD` spot candles covering [start_ts, end_ts] sorted ascending."""
-    step_secs = 60 if resolution == "1m" else 300
-    max_window = step_secs * 3500
-    chunks = []
-    cur = start_ts
-    while cur < end_ts:
-        nxt = min(end_ts, cur + max_window)
-        chunks.append((cur, nxt))
-        cur = nxt + 1
-    results = await asyncio.gather(
-        *(public_history_candles(".DEXAUTUSD", resolution, a, b) for a, b in chunks)
-    )
+def _load_local_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> dict[int, float]:
+    """Load spot close prices from local ZSTD Parquet archives (Delta XAUTUSD, Bitfinex XAUT, Dukascopy XAUUSD)."""
+    root = settings.gold_data_dir
+    bucket_secs = 60 if resolution == "1m" else 300
+    # Priority order: lowest -> highest so Delta XAUT overrides Bitfinex XAUT overrides Dukascopy XAUUSD
+    sources = [
+        root / "candles" / "trade" / "XAUUSD",
+        root / "candles" / "index" / "XAUT_BITFINEX",
+        root / "candles" / "trade" / "XAUTUSD",
+        root / "candles" / "index" / ".DEXAUTUSD",
+    ]
     by_ts: dict[int, float] = {}
-    for rows in results:
-        for bar in rows:
-            ts = int(bar.get("time") or 0)
-            px = bar.get("close")
-            if ts > 0 and px is not None and float(px) > 0:
-                by_ts[ts] = float(px)
+    con = duckdb.connect()
+    try:
+        for folder in sources:
+            files = sorted(str(p) for p in folder.glob("*.parquet")) if folder.is_dir() else []
+            if not files:
+                continue
+            rows = con.execute(
+                f"""
+                SELECT (time_s / {bucket_secs}) * {bucket_secs} AS bucket_ts, arg_max(close, time_s) AS c
+                FROM read_parquet(?)
+                WHERE time_s >= ? AND time_s <= ? AND close > 0
+                GROUP BY 1
+                ORDER BY 1 ASC
+                """,
+                [files, start_ts, end_ts],
+            ).fetchall()
+            for ts_val, close_val in rows:
+                if ts_val is not None and close_val is not None:
+                    by_ts[int(ts_val)] = float(close_val)
+    except duckdb.Error:
+        return by_ts
+    finally:
+        con.close()
+    return by_ts
+
+
+def _local_spot_min_date() -> str | None:
+    root = settings.gold_data_dir
+    folders = [
+        root / "candles" / "trade" / "XAUUSD",
+        root / "candles" / "index" / "XAUT_BITFINEX",
+        root / "candles" / "trade" / "XAUTUSD",
+        root / "candles" / "index" / ".DEXAUTUSD",
+    ]
+    files = [str(p) for f in folders if f.is_dir() for p in f.glob("*.parquet")]
+    if not files:
+        return None
+    con = duckdb.connect()
+    try:
+        row = con.execute("SELECT min(time_s) FROM read_parquet(?)", [files]).fetchone()
+        if row and row[0]:
+            return datetime.fromtimestamp(int(row[0]), IST).date().isoformat()
+    except duckdb.Error:
+        return None
+    finally:
+        con.close()
+    return None
+
+
+async def _fetch_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> tuple[list[int], list[float]]:
+    """Load local multi-year Gold spot candles and overlay recent/API `.DEXAUTUSD` candles."""
+    by_ts = _load_local_spot_series(start_ts, end_ts, resolution)
+    local_max = max(by_ts) if by_ts else start_ts - 1
+    # Query Delta Exchange API for short/recent windows (<= 30 days) or any uncovered tail
+    if (end_ts - start_ts) <= 30 * 86400 or local_max < end_ts - 900:
+        fetch_start = start_ts if (end_ts - start_ts) <= 30 * 86400 else max(start_ts, local_max + 1)
+        step_secs = 60 if resolution == "1m" else 300
+        max_window = step_secs * 3500
+        chunks = []
+        cur = fetch_start
+        while cur < end_ts:
+            nxt = min(end_ts, cur + max_window)
+            chunks.append((cur, nxt))
+            cur = nxt + 1
+        results = await asyncio.gather(
+            *(public_history_candles(".DEXAUTUSD", resolution, a, b) for a, b in chunks)
+        )
+        for rows in results:
+            for bar in rows:
+                ts = int(bar.get("time") or 0)
+                px = bar.get("close")
+                if ts > 0 and px is not None and float(px) > 0:
+                    by_ts[ts] = float(px)
     times = sorted(by_ts)
     return times, [by_ts[t] for t in times]
 
@@ -476,9 +544,11 @@ async def get_gold_options_straddle_dates() -> dict[str, Any]:
     """Return live Delta XAUT option status + recommended straddle test range."""
     today = datetime.now(IST).date()
     tickers, spot = await asyncio.gather(public_option_tickers("XAUT"), public_xaut_spot())
+    min_date = _local_spot_min_date()
     return {
         "symbol": "XAUT",
         "start_date": (today - timedelta(days=30)).isoformat(),
+        "min_date": min_date or (today - timedelta(days=30)).isoformat(),
         "end_date": today.isoformat(),
         "settlement_ist": "21:30 IST",
         "live_contracts": len(tickers),

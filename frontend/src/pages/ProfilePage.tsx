@@ -34,6 +34,17 @@ const CURRENCY_OPTS = [
   { value: "INR", label: "INR (₹)" },
 ];
 
+const MARGIN_MODE_OPTS = [
+  { value: "portfolio", label: "Portfolio Margin" },
+  { value: "cross", label: "Cross Margin" },
+  { value: "isolated", label: "Isolated Margin" },
+];
+
+const EXPIRY_MODE_OPTS = [
+  { value: "daily", label: "Daily" },
+  { value: "weekly", label: "Weekly" },
+];
+
 const settingsSections = [
   ["account", "Trading defaults", "user"],
   ["appearance", "Appearance", "screen"],
@@ -58,19 +69,25 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [currency, setCurrency] = useState<"INR" | "USD">("USD");
   const [lotSize, setLotSize] = useState("100");
   const [capitalUsd, setCapitalUsd] = useState("100");
+  const [leverage, setLeverage] = useState("50");
+  const [marginMode, setMarginMode] = useState<"portfolio" | "cross" | "isolated">("portfolio");
+  const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
+  const [entryTimeIst, setEntryTimeIst] = useState("23:00");
+  const [exitTimeIst, setExitTimeIst] = useState("09:00");
+  const [feeBps, setFeeBps] = useState("1.5");
   const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
-  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("10");
-  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("usd");
+  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("20");
+  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("percent");
   const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
   const [trailActivationUsd, setTrailActivationUsd] = useState("20");
-  const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent">("usd");
-  const [trailOffsetUsd, setTrailOffsetUsd] = useState("10");
-  const [trailOffsetUnit, setTrailOffsetUnit] = useState<"usd" | "percent">("usd");
+  const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent">("percent");
+  const [trailOffsetUsd, setTrailOffsetUsd] = useState("50");
+  const [trailOffsetUnit, setTrailOffsetUnit] = useState<"usd" | "percent">("percent");
 
   const [apiKey, setApiKey] = useState("");
   const [apiSecret, setApiSecret] = useState("");
@@ -89,20 +106,26 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setCurrency(profile.data.preferred_currency || "USD");
     setLotSize(String(profile.data.default_lot_size ?? 100));
     setCapitalUsd(profile.data.default_capital_usd || "100");
+    setLeverage(String(profile.data.default_leverage ?? 50));
+    setMarginMode(profile.data.default_margin_mode || "portfolio");
+    setExpiryMode(profile.data.default_expiry_mode || "daily");
+    setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
+    setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
+    setFeeBps(profile.data.default_fee_bps || "1.5");
     const defaults = profileThresholds(profile.data);
     setStopLoss(defaults.stop_loss);
     setTakeProfit(defaults.take_profit);
     setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
     setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
     setBreakevenEnabled(Boolean(profile.data.balance_protection_breakeven_enabled));
-    setBreakevenActivationUsd(profile.data.balance_protection_breakeven_activation_usd || "10");
-    setBreakevenUnit(profile.data.balance_protection_breakeven_unit || "usd");
+    setBreakevenActivationUsd(profile.data.balance_protection_breakeven_activation_usd || "20");
+    setBreakevenUnit(profile.data.balance_protection_breakeven_unit || "percent");
     setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "1");
     setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
     setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "20");
-    setTrailActivateUnit(profile.data.balance_protection_trail_activate_unit || "usd");
-    setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "10");
-    setTrailOffsetUnit(profile.data.balance_protection_trail_offset_unit || "usd");
+    setTrailActivateUnit(profile.data.balance_protection_trail_activate_unit || "percent");
+    setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "50");
+    setTrailOffsetUnit(profile.data.balance_protection_trail_offset_unit || "percent");
   }, [profile.data]);
 
   function refreshAll() {
@@ -121,6 +144,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         preferred_currency: currency,
         default_lot_size: Number(lotSize) || 100,
         default_capital_usd: capitalUsd,
+        default_leverage: Math.min(200, Math.max(1, Number(leverage) || 50)),
+        default_margin_mode: marginMode,
+        default_expiry_mode: expiryMode,
+        default_entry_time_ist: entryTimeIst || "23:00",
+        default_exit_time_ist: exitTimeIst || "09:00",
+        default_fee_bps: feeBps || "1.5",
         default_stop_loss: stopLoss,
         default_take_profit: takeProfit,
       }),
@@ -350,6 +379,30 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               <label>
                 Default Capital (USD)
                 <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
+              </label>
+              <label>
+                Default Leverage (x)
+                <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
+              </label>
+              <label>
+                Default Margin Mode
+                <CustomSelect ariaLabel="Default Margin Mode" value={marginMode} options={MARGIN_MODE_OPTS} onChange={(v) => setMarginMode(v as "portfolio" | "cross" | "isolated")} />
+              </label>
+              <label>
+                Default Expiry Mode
+                <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />
+              </label>
+              <label>
+                Default Fee (bps)
+                <input type="number" min="0" max="100" step="0.1" value={feeBps} disabled={isVirtualOperator} onChange={(e) => setFeeBps(e.target.value)} />
+              </label>
+              <label>
+                Default Entry Time (IST)
+                <input type="time" value={entryTimeIst} disabled={isVirtualOperator} onChange={(e) => setEntryTimeIst(e.target.value)} />
+              </label>
+              <label>
+                Default Exit Time (IST)
+                <input type="time" value={exitTimeIst} disabled={isVirtualOperator} onChange={(e) => setExitTimeIst(e.target.value)} />
               </label>
             </div>
             <div className="premium-fields">

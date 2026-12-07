@@ -13,6 +13,12 @@ export interface UserProfile {
   preferred_currency: "INR" | "USD";
   default_lot_size: number;
   default_capital_usd: string;
+  default_leverage?: number;
+  default_margin_mode?: "portfolio" | "cross" | "isolated";
+  default_expiry_mode?: "daily" | "weekly";
+  default_entry_time_ist?: string;
+  default_exit_time_ist?: string;
+  default_fee_bps?: string;
   default_stop_loss_usd: string;
   default_take_profit_usd: string;
   default_stop_loss?: PremiumThreshold | null;

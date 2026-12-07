@@ -28,6 +28,8 @@ import {
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { getProfile } from "../api/profileApi";
+import type { UserProfile } from "../api/authApi";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
@@ -43,26 +45,26 @@ const WEEKDAYS = [
   { idx: 6, label: "Sun" },
 ];
 
-const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC"): AlgoPayload => ({
+const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | null): AlgoPayload => ({
   name: symbol === "XAUT" ? "Sideways Gold (XAUT) ATM Straddle" : "Sideways BTC ATM Straddle",
   strategy_type: symbol === "XAUT" ? "xaut_atm_straddle" : "btc_atm_straddle",
   execution_mode: "paper",
   symbol,
-  expiry_mode: "daily",
-  entry_time_ist: symbol === "XAUT" ? "22:00" : "21:30",
-  exit_time_ist: symbol === "XAUT" ? "21:15" : "17:20",
+  expiry_mode: user?.default_expiry_mode ?? "daily",
+  entry_time_ist: symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30"),
+  exit_time_ist: symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20"),
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
-  lots_per_leg: 100,
-  leverage: 100,
-  margin_mode: "portfolio",
+  lots_per_leg: user?.default_lot_size ?? 100,
+  leverage: user?.default_leverage ?? 50,
+  margin_mode: user?.default_margin_mode ?? "portfolio",
   sideways_filter_enabled: true,
   max_spot_move_pct: 1.2,
   min_combined_premium_usd: 0,
-  combined_stop_loss_usd: 50,
-  combined_sl_unit: "percent",
-  combined_take_profit_usd: 50,
-  combined_tp_unit: "percent",
+  combined_stop_loss_usd: Number(user?.default_stop_loss?.value) || 50,
+  combined_sl_unit: (user?.default_stop_loss?.unit as "usd" | "percent" | "points") || "percent",
+  combined_take_profit_usd: Number(user?.default_take_profit?.value) || 50,
+  combined_tp_unit: (user?.default_take_profit?.unit as "usd" | "percent" | "points") || "percent",
   trailing_sl_enabled: true,
   trailing_sl_activate_usd: 20,
   trailing_activate_unit: "usd",
@@ -150,6 +152,7 @@ export default function AlgoTradePage() {
   const qc = useQueryClient();
   const [hideBalances] = useBalanceVisibility();
   const fmtSignedUsd = (val: number | null | undefined, signed = false) => fmtUsd(val, signed, hideBalances);
+  const profileQuery = useQuery({ queryKey: ["user-profile"], queryFn: getProfile, staleTime: 60_000, retry: false });
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -178,7 +181,7 @@ export default function AlgoTradePage() {
 
   function openCreateModal() {
     setEditingId(null);
-    setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC"));
+    setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
     setBuilderOpen(true);
   }
 
@@ -217,7 +220,7 @@ export default function AlgoTradePage() {
     onSuccess: (saved) => {
       setNotice({ kind: "success", text: `Algo "${saved.name}" saved.` });
       setEditingId(null);
-      setForm(DEFAULT_FORM);
+      setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
       setBuilderOpen(false);
       invalidate();
     },
@@ -476,7 +479,7 @@ export default function AlgoTradePage() {
                       const nextSym = v as "BTC" | "XAUT";
                       if (editingId == null) {
                         setForm((prev) => ({
-                          ...defaultFormFor(nextSym),
+                          ...defaultFormFor(nextSym, profileQuery.data),
                           execution_mode: prev.execution_mode,
                           lots_per_leg: prev.lots_per_leg,
                           leverage: prev.leverage,
@@ -870,7 +873,7 @@ export default function AlgoTradePage() {
                   className="secondary"
                   onClick={() => {
                     setEditingId(null);
-                    setForm(DEFAULT_FORM);
+                    setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
                   }}
                 >
                   Cancel Edit
