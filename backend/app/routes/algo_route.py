@@ -1,3 +1,5 @@
+import asyncio
+from datetime import UTC, datetime
 from json import dumps
 from typing import Literal
 
@@ -8,18 +10,20 @@ from sqlalchemy import desc, select, text
 from app.core.security import Account
 from app.db.database import LOCK_ALGO, sessions, try_xact_lock
 from app.db.dependencies import Database
-from app.integrations.delta_exchange.client import DeltaClient
+from app.integrations.delta_exchange.client import DeltaClient, public_history_candles
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.models.user_models import AuditEvent
 from app.schemas.algo_schemas import AlgoStrategyPayload
 from app.services.algo_engine import (
     evaluate_algo_cycle,
+    evaluate_trailing_stop_loss,
     serialize_algo,
     serialize_cycle,
 )
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
 from app.services.portfolio_services import (
+    IST,
     _enrich_positions,
     cancel_opening_orders,
     close_all_active_positions,
@@ -108,11 +112,13 @@ async def list_algos(account: Account, db: Database):
     for a in algos:
         a_cycles = cycles_by_algo.get(a.id, [])
         a_closed = [c for c in a_cycles if c.status == "closed"]
+        a_active = [c for c in a_cycles if c.status in ("open", "paper")]
+        a_pnl_cycles = a_closed + a_active
         a_wins = sum(1 for c in a_closed if c.net_pnl_usd > 0)
         a_losses = sum(1 for c in a_closed if c.net_pnl_usd < 0)
-        a_gross = round(sum(c.gross_pnl_usd for c in a_closed), 2)
-        a_fees = round(sum(c.fees_usd for c in a_closed), 2)
-        a_net = round(sum(c.net_pnl_usd for c in a_closed), 2)
+        a_gross = round(sum(c.gross_pnl_usd for c in a_pnl_cycles), 2)
+        a_fees = round(sum(c.fees_usd for c in a_pnl_cycles), 2)
+        a_net = round(sum(c.net_pnl_usd for c in a_pnl_cycles), 2)
         a_curve = []
         a_cum = 0.0
         for c in sorted(a_cycles, key=lambda x: x.entry_time_utc or x.id):
@@ -171,7 +177,7 @@ async def list_algos(account: Account, db: Database):
             "wins": wins,
             "losses": losses,
             "win_rate_pct": round((wins / (wins + losses)) * 100.0, 1) if (wins + losses) else None,
-            "total_net_pnl_usd": round(sum(c.net_pnl_usd for c in closed_cycles), 2),
+            "total_net_pnl_usd": round(sum(c.net_pnl_usd for c in cycles if c.status in ("closed", "open", "paper")), 2),
         },
         "logs": [
             {
@@ -187,6 +193,140 @@ async def list_algos(account: Account, db: Database):
             }
             for log in logs
         ],
+    }
+
+
+@router.get("/cycles/{cycle_id}/timeline")
+async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
+    owner_key = owner_key_for(account)
+    cycle = await db.scalar(
+        select(AlgoTradeCycle).where(AlgoTradeCycle.id == cycle_id, AlgoTradeCycle.owner_key == owner_key)
+    )
+    if cycle is None:
+        raise HTTPException(404, "Trade cycle not found.")
+
+    sym = "XAUT" if "-XAUT-" in (cycle.call_symbol or "") or "-XAUT-" in (cycle.put_symbol or "") else "BTC"
+    spot_sym = ".DEXAUTUSD" if sym == "XAUT" else ".DEXBTUSD"
+
+    now_utc = datetime.now(UTC)
+    entry_dt = cycle.entry_time_utc
+    if entry_dt is None:
+        return {"cycle_id": cycle.id, "symbol": sym, "resolution": "5m", "bars": []}
+    if entry_dt.tzinfo is None:
+        entry_dt = entry_dt.replace(tzinfo=UTC)
+    end_dt = cycle.exit_time_utc or now_utc
+    if end_dt.tzinfo is None:
+        end_dt = end_dt.replace(tzinfo=UTC)
+
+    start_ts = int(entry_dt.timestamp())
+    end_ts = max(start_ts + 60, int(end_dt.timestamp()))
+    duration_secs = end_ts - start_ts
+    resolution = "1m" if duration_secs <= 4 * 3600 else "5m"
+    step = 60 if resolution == "1m" else 300
+
+    ce_sym = cycle.call_symbol or ""
+    pe_sym = cycle.put_symbol or ""
+    ce_task = public_history_candles(f"MARK:{ce_sym}", resolution, start_ts - step, end_ts + step) if ce_sym else asyncio.sleep(0, result=[])
+    pe_task = public_history_candles(f"MARK:{pe_sym}", resolution, start_ts - step, end_ts + step) if pe_sym else asyncio.sleep(0, result=[])
+    sp_task = public_history_candles(spot_sym, resolution, start_ts - step, end_ts + step)
+    ce_bars, pe_bars, sp_bars = await asyncio.gather(ce_task, pe_task, sp_task)
+
+    ce_map = {int(b["time"]): float(b["close"]) for b in ce_bars if b.get("close") is not None}
+    pe_map = {int(b["time"]): float(b["close"]) for b in pe_bars if b.get("close") is not None}
+    sp_map = {int(b["time"]): float(b["close"]) for b in sp_bars if b.get("close") is not None}
+
+    all_ts = sorted({t for t in (set(ce_map) | set(pe_map) | set(sp_map)) if start_ts - step <= t <= end_ts + step})
+    entry_comb = float(cycle.entry_combined_premium_usd or 0.0)
+    scale = float(cycle.lots_per_leg or 1) * 0.001
+    fees_usd = float(cycle.fees_usd or 0.0)
+    algo = await db.get(AlgoStrategy, cycle.algo_id)
+
+    def _resolve_amt(raw_val: float, unit: str, base_comb: float) -> float:
+        if unit == "percent":
+            return round(base_comb * scale * (raw_val / 100.0), 4)
+        if unit == "points":
+            return round(raw_val * scale, 4)
+        return round(raw_val, 4)
+
+    sl_raw = float(getattr(algo, "combined_stop_loss_usd", 50.0) or 50.0)
+    sl_unit = getattr(algo, "combined_sl_unit", "percent") or "percent"
+    tp_raw = float(getattr(algo, "combined_take_profit_usd", 50.0) or 50.0)
+    tp_unit = getattr(algo, "combined_tp_unit", "percent") or "percent"
+    be_enabled = bool(getattr(algo, "breakeven_enabled", False))
+    be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
+    be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
+    be_buf = float(getattr(algo, "breakeven_buffer_usd", 1.0) or 1.0)
+    tr_enabled = bool(getattr(algo, "trailing_sl_enabled", False))
+    tr_act_raw = float(getattr(algo, "trailing_sl_activate_usd", 20.0) or 20.0)
+    tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
+    tr_off_raw = float(getattr(algo, "trailing_sl_offset_usd", 10.0) or 10.0)
+    tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
+
+    last_ce = None
+    last_pe = None
+    last_sp = float(cycle.entry_spot_usd) if cycle.entry_spot_usd else None
+    peak_gross: float | None = 0.0
+    bars: list[dict] = []
+
+    for t in all_ts:
+        if t in ce_map:
+            last_ce = ce_map[t]
+        if t in pe_map:
+            last_pe = pe_map[t]
+        if t in sp_map:
+            last_sp = sp_map[t]
+        if last_ce is None or last_pe is None:
+            continue
+        comb = round(last_ce + last_pe, 4)
+        if entry_comb <= 0:
+            entry_comb = comb
+        gross = (entry_comb - comb) * scale
+        net = round(gross - fees_usd, 2)
+
+        hard_sl_usd = _resolve_amt(sl_raw, sl_unit, entry_comb)
+        hard_tp_usd = _resolve_amt(tp_raw, tp_unit, entry_comb)
+        be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
+        tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
+        peak_for_off = max(peak_gross or 0.0, gross)
+        tr_off_usd = round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4) if tr_off_unit == "percent" else tr_off_raw
+
+        decision = evaluate_trailing_stop_loss(
+            trailing_enabled=tr_enabled,
+            activate_usd=tr_act_usd,
+            offset_usd=tr_off_usd,
+            hard_sl_usd=hard_sl_usd,
+            hard_tp_usd=hard_tp_usd,
+            peak_pnl_usd=peak_gross,
+            current_pnl_usd=gross,
+            breakeven_enabled=be_enabled,
+            breakeven_activate_usd=be_act_usd,
+            breakeven_buffer_usd=be_buf,
+            estimated_fees_usd=fees_usd,
+        )
+        peak_gross = decision["peak_pnl_usd"]
+        floor_gross = decision["floor_pnl_usd"]
+        sl_net = round((float(floor_gross) if floor_gross is not None else -hard_sl_usd) - fees_usd, 2)
+
+        bars.append(
+            {
+                "time_ist": datetime.fromtimestamp(t, IST).strftime("%d %b %H:%M"),
+                "spot": round(last_sp, 2) if last_sp is not None else None,
+                "call_price": round(last_ce, 4),
+                "put_price": round(last_pe, 4),
+                "combined_premium": comb,
+                "pnl_usd": net,
+                "sl_usd": sl_net,
+            }
+        )
+
+    initial_sl_usd = round(-_resolve_amt(sl_raw, sl_unit, entry_comb) - fees_usd, 2) if entry_comb > 0 else None
+
+    return {
+        "cycle_id": cycle.id,
+        "symbol": sym,
+        "resolution": resolution,
+        "initial_sl_usd": initial_sl_usd,
+        "bars": bars,
     }
 
 

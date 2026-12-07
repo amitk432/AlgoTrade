@@ -172,7 +172,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-overview"],
     queryFn: getPortfolioOverview,
     enabled: hasDelta && tab === "overview",
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
     refetchIntervalInBackground: false,
     retry: false,
   });
@@ -190,7 +190,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-intraday", intradayDate, intradaySymbol],
     queryFn: () => getPortfolioIntraday(intradayDate || undefined, intradaySymbol || undefined),
     enabled: hasDelta && tab === "active",
-    refetchInterval: 15_000,
+    refetchInterval: 5_000,
     refetchIntervalInBackground: false,
     retry: false,
   });

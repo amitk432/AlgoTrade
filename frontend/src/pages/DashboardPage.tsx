@@ -40,7 +40,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
     queryFn: getDashboardSummary,
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
     refetchIntervalInBackground: false,
     retry: 1,
   });
@@ -147,6 +147,44 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
           Delta Exchange sync warning: {d.delta_error}
         </Notice>
       )}
+
+      <section className="desk-launchpad" aria-label="Quick desk workflows">
+        <Link to="/backtesting" className="launch-tile" data-asset="btc">
+          <span className="launch-icon"><Icon name="sliders" width="16" height="16" /></span>
+          <span>
+            <strong>BTC Options Backtest</strong>
+            <small>1m/5m straddle replay</small>
+          </span>
+        </Link>
+        <Link to="/backtesting?asset=gold-options" className="launch-tile" data-asset="gold">
+          <span className="launch-icon"><Icon name="sliders" width="16" height="16" /></span>
+          <span>
+            <strong>Gold (XAUT) Backtest</strong>
+            <small>2015–2026 options &amp; futures</small>
+          </span>
+        </Link>
+        <Link to="/algo-trade?asset=btc" className="launch-tile">
+          <span className="launch-icon"><Icon name="zap" width="16" height="16" /></span>
+          <span>
+            <strong>Algo Execution Desk</strong>
+            <small>{d.algo_summary.active_algos} active strategies</small>
+          </span>
+        </Link>
+        <Link to="/portfolio/active?view=ticket" className="launch-tile">
+          <span className="launch-icon"><Icon name="activity" width="16" height="16" /></span>
+          <span>
+            <strong>Live Order Ticket</strong>
+            <small>{d.delta_active ? `${snap.open_positions_count} open positions` : "Manual & straddle fills"}</small>
+          </span>
+        </Link>
+        <Link to="/risk" className="launch-tile">
+          <span className="launch-icon"><Icon name="shield" width="16" height="16" /></span>
+          <span>
+            <strong>Risk &amp; Protection</strong>
+            <small>{d.algo_summary.trailing_sl_active ? "Trailing SL armed" : "SL, breakeven & alerts"}</small>
+          </span>
+        </Link>
+      </section>
 
       <WorkspaceViews label="Trading dashboard" value={view} onChange={setView}
         options={[{ value: "overview", label: "Account overview" }, { value: "markets", label: "Market monitor" }, { value: "review", label: "Trade review" }]} />

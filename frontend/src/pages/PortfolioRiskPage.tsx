@@ -27,7 +27,7 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
     queryFn: getActiveTrades,
     enabled: hasDelta,
     retry: 1,
-    refetchInterval: 10_000,
+    refetchInterval: 3_000,
     refetchIntervalInBackground: false,
   });
 

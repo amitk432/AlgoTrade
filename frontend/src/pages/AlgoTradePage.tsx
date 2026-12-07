@@ -6,6 +6,8 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ComposedChart,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -16,6 +18,7 @@ import {
   createAlgo,
   deleteAlgo,
   evaluateAlgoNow,
+  getAlgoCycleTimeline,
   getOptionsPreview,
   listAlgos,
   setAlgoMode,
@@ -33,6 +36,12 @@ import type { UserProfile } from "../api/authApi";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { CollapsiblePanel, DataError, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import {
+  CHART_GRID_PROPS,
+  CHART_TICK,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+} from "../utils/chartTheme";
 import { formatMoney } from "../utils/finance";
 
 const WEEKDAYS = [
@@ -160,6 +169,14 @@ export default function AlgoTradePage() {
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const [viewCycle, setViewCycle] = useState<AlgoTradeCycle | null>(null);
+  const [cycleChartMetric, setCycleChartMetric] = useState<"pnl" | "premium">("pnl");
+  const cycleTimelineQuery = useQuery({
+    queryKey: ["algo-cycle-timeline", viewCycle?.id],
+    queryFn: () => getAlgoCycleTimeline(viewCycle!.id),
+    enabled: Boolean(viewCycle?.id),
+    refetchInterval: viewCycle && viewCycle.status !== "closed" ? 5_000 : false,
+    retry: 1,
+  });
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -190,7 +207,7 @@ export default function AlgoTradePage() {
     queryKey: ["algo-options-preview", activeFeedSymbol, "daily"],
     queryFn: () => getOptionsPreview(activeFeedSymbol, "daily"),
     enabled: assetTab === "btc" || assetTab === "gold",
-    refetchInterval: 10_000,
+    refetchInterval: 3_000,
     refetchIntervalInBackground: false,
     retry: 1,
   });
@@ -206,7 +223,7 @@ export default function AlgoTradePage() {
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
-    refetchInterval: 10_000,
+    refetchInterval: 3_000,
     refetchIntervalInBackground: false,
   });
 
@@ -351,7 +368,12 @@ export default function AlgoTradePage() {
       wins,
       losses,
       win_rate_pct: wins + losses ? Number(((wins / (wins + losses)) * 100).toFixed(1)) : null,
-      total_net_pnl_usd: Number(closed.reduce((s, c) => s + (c.net_pnl_usd || 0), 0).toFixed(2)),
+      total_net_pnl_usd: Number(
+        cycles
+          .filter((c) => c.status === "closed" || c.status === "open" || c.status === "paper")
+          .reduce((s, c) => s + (c.net_pnl_usd || 0), 0)
+          .toFixed(2),
+      ),
     };
   }, [algosQuery.data?.performance, assetTab, cycles]);
 
@@ -1231,9 +1253,10 @@ export default function AlgoTradePage() {
                       <td
                         data-label="Net P&L"
                         className={["num mono", (st?.net_pnl_usd ?? 0) > 0 ? "gain" : (st?.net_pnl_usd ?? 0) < 0 ? "loss" : ""].join(" ")}
-                        title={`${st?.total_cycles ?? 0} cycles · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
+                        title={`${st?.total_cycles ?? 0} cycles (${st?.open_cycles ?? 0} active) · Win rate: ${st?.win_rate_pct != null ? `${st.win_rate_pct}%` : "—"}`}
                       >
                         <strong>{fmtSignedUsd(st?.net_pnl_usd ?? 0, true)}</strong>
+                        {(st?.open_cycles ?? 0) > 0 && <small className="muted" style={{ marginLeft: "4px" }}>live</small>}
                       </td>
                       <td data-label="Activity" title={a.last_message || a.last_status || "saved"}>
                         <span className="pill">
@@ -1343,9 +1366,9 @@ export default function AlgoTradePage() {
                     <stop offset={mainChartOffset} stopColor="var(--loss)" stopOpacity={0.32} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                <XAxis dataKey="time" tickFormatter={fmtShortTime} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtSignedUsd(Number(v), true)} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
+                <XAxis dataKey="time" tickFormatter={fmtShortTime} minTickGap={24} tick={CHART_TICK} />
+                <YAxis tick={CHART_TICK} tickFormatter={(v) => fmtSignedUsd(Number(v), true)} />
                 <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
                 <Tooltip
                   content={({ active, payload }) => {
@@ -1413,6 +1436,7 @@ export default function AlgoTradePage() {
               <thead>
                 <tr>
                   <SortTh label="Entry (IST)" sortKey="entry" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <th>Exit (IST)</th>
                   <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Status" sortKey="status" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Straddle Legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
@@ -1425,6 +1449,9 @@ export default function AlgoTradePage() {
                 {cyclesTable.pagedRows.map((c) => (
                   <tr key={c.id}>
                     <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc)}</td>
+                    <td data-label="Exit (IST)">
+                      {c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}
+                    </td>
                     <td data-label="Algo">
                       <strong>{c.algo_name}</strong>
                       <div className="hint" style={{ margin: 0 }}>{c.mode.toUpperCase()} · {c.leverage}x · {c.lots_per_leg} lots</div>
@@ -1638,15 +1665,25 @@ export default function AlgoTradePage() {
         </div>
       )}
 
-      {/* POPUP 2: INDIVIDUAL CYCLE ORDERS & CAPITAL BREAKDOWN */}
-      {viewCycle && (
+      {/* POPUP 2: INDIVIDUAL CYCLE ORDERS, PERFORMANCE CHART & CAPITAL BREAKDOWN */}
+      {viewCycle && (() => {
+        const cycleSym = viewCycle.symbol === "XAUT" || viewCycle.call_symbol?.includes("-XAUT-") || viewCycle.put_symbol?.includes("-XAUT-") ? "XAUT" : "BTC";
+        const tlBars = cycleTimelineQuery.data?.bars ?? [];
+        const minPnl = tlBars.length ? Math.min(0, ...tlBars.map((b) => b.pnl_usd)) : Math.min(0, viewCycle.net_pnl_usd);
+        const maxPnl = tlBars.length ? Math.max(0, ...tlBars.map((b) => b.pnl_usd), viewCycle.peak_pnl_usd ?? 0) : Math.max(0, viewCycle.peak_pnl_usd ?? 0, viewCycle.net_pnl_usd);
+        const entryMs = viewCycle.entry_time_utc ? Date.parse(viewCycle.entry_time_utc) : NaN;
+        const endMs = viewCycle.exit_time_utc ? Date.parse(viewCycle.exit_time_utc) : Date.now();
+        const durMins = Number.isFinite(entryMs) ? Math.max(1, Math.round((endMs - entryMs) / 60_000)) : null;
+        const durLabel = durMins == null ? "—" : durMins >= 60 ? `${Math.floor(durMins / 60)}h ${durMins % 60}m` : `${durMins}m`;
+        const latestBar = tlBars.length ? tlBars[tlBars.length - 1] : null;
+        return (
         <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setViewCycle(null); }}>
           <section ref={cycleDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
             <header className="modal-head">
               <div>
                 <h2 id="cycle-detail-title">{viewCycle.algo_name} · Cycle #{viewCycle.id}</h2>
                 <p className="hint">
-                  {viewCycle.mode.toUpperCase()} · {viewCycle.leverage}x ({viewCycle.margin_mode}) · {viewCycle.lots_per_leg} lots/leg
+                  {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x ({viewCycle.margin_mode}) · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={() => setViewCycle(null)}>
@@ -1660,7 +1697,7 @@ export default function AlgoTradePage() {
                 <dd>{fmtSignedUsd(viewCycle.starting_capital_usd)}</dd>
               </div>
               <div>
-                <dt>Ending Capital</dt>
+                <dt>{viewCycle.status === "closed" ? "Ending Capital" : "Current Capital"}</dt>
                 <dd>
                   {fmtSignedUsd(viewCycle.ending_capital_usd)}
                   {viewCycle.capital_return_pct != null && (
@@ -1672,17 +1709,129 @@ export default function AlgoTradePage() {
                 <dt>Net P&amp;L</dt>
                 <dd className={viewCycle.net_pnl_usd > 0 ? "gain" : viewCycle.net_pnl_usd < 0 ? "loss" : ""}>
                   {fmtSignedUsd(viewCycle.net_pnl_usd, true)}
-                  <small>Peak: {fmtSignedUsd(viewCycle.peak_pnl_usd, true)}</small>
+                  <small>Gross {fmtSignedUsd(viewCycle.gross_pnl_usd, true)} · Fees {fmtUsd(viewCycle.fees_usd)}</small>
                 </dd>
               </div>
               <div>
-                <dt>BTC Spot Entry → Exit</dt>
+                <dt>Peak / Min P&amp;L</dt>
                 <dd>
-                  {fmtUsd(viewCycle.entry_spot_usd)} → {fmtUsd(viewCycle.exit_spot_usd)}
-                  <small>Entry Prem: {fmtUsd(viewCycle.entry_combined_premium_usd)}</small>
+                  {fmtSignedUsd(Math.max(viewCycle.peak_pnl_usd ?? 0, maxPnl), true)}
+                  <small>Low: {fmtSignedUsd(minPnl, true)}</small>
+                </dd>
+              </div>
+              <div>
+                <dt>{cycleSym} Spot Entry → {viewCycle.status === "closed" ? "Exit" : "Latest"}</dt>
+                <dd>
+                  {fmtUsd(viewCycle.entry_spot_usd)} → {fmtUsd(viewCycle.exit_spot_usd ?? latestBar?.spot)}
+                  <small>
+                    Entry Prem: {fmtUsd(viewCycle.entry_combined_premium_usd)}
+                    {(viewCycle.exit_combined_premium_usd ?? latestBar?.combined_premium) != null && ` → ${fmtUsd(viewCycle.exit_combined_premium_usd ?? latestBar?.combined_premium)}`}
+                  </small>
+                </dd>
+              </div>
+              <div>
+                <dt>Duration</dt>
+                <dd>
+                  {durLabel}
+                  <small>{fmtIstDateTime(viewCycle.entry_time_utc)}</small>
                 </dd>
               </div>
             </dl>
+
+            <div className="ai-section">
+              <div className="panel-head" style={{ marginBottom: "var(--s2)" }}>
+                <div>
+                  <h3>Trade Performance Over Time</h3>
+                  <p className="hint">
+                    {cycleTimelineQuery.data
+                      ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}${cycleTimelineQuery.data.initial_sl_usd != null ? ` · Initial SL ${fmtSignedUsd(cycleTimelineQuery.data.initial_sl_usd, true)}` : ""}`
+                      : "Loading intraday option mark & spot trajectory…"}
+                  </p>
+                </div>
+                <div className="seg-group" role="group" aria-label="Cycle chart metric">
+                  <button
+                    type="button"
+                    className={cycleChartMetric === "pnl" ? "btn-sm active" : "btn-sm secondary"}
+                    onClick={() => setCycleChartMetric("pnl")}
+                  >
+                    Net P&amp;L &amp; SL ($)
+                  </button>
+                  <button
+                    type="button"
+                    className={cycleChartMetric === "premium" ? "btn-sm active" : "btn-sm secondary"}
+                    onClick={() => setCycleChartMetric("premium")}
+                  >
+                    Combined Premium &amp; Spot
+                  </button>
+                </div>
+              </div>
+
+              {cycleTimelineQuery.isPending ? (
+                <DataState kind="loading" title="Loading trade performance chart…" />
+              ) : cycleTimelineQuery.isError ? (
+                <Notice kind="info">Could not load historical candle trajectory for this cycle.</Notice>
+              ) : tlBars.length === 0 ? (
+                <Notice kind="info">No intraday bars available yet for this cycle window.</Notice>
+              ) : (
+                <div style={{ width: "100%", height: 250 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    {cycleChartMetric === "pnl" ? (
+                      <ComposedChart data={tlBars} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="cyclePnlGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="var(--gain)" stopOpacity={0.32} />
+                            <stop offset="95%" stopColor="var(--gain)" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid {...CHART_GRID_PROPS} />
+                        <XAxis dataKey="time_ist" tick={CHART_TICK} minTickGap={28} />
+                        <YAxis tick={CHART_TICK} tickFormatter={(v) => `$${v}`} domain={["auto", "auto"]} width={58} />
+                        <ReferenceLine y={0} stroke="var(--muted)" strokeDasharray="3 3" />
+                        <Tooltip
+                          contentStyle={CHART_TOOLTIP_STYLE}
+                          labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                          formatter={(val: unknown, name: unknown) => [
+                            `$${Number(val).toFixed(2)}`,
+                            name === "sl_usd" ? "Active SL / Trail" : "Net P&L",
+                          ]}
+                          labelFormatter={(lbl, payload) => {
+                            const row = payload?.[0]?.payload as { spot?: number | null; combined_premium?: number } | undefined;
+                            return `${lbl} IST${row?.spot != null ? ` · ${cycleSym} $${row.spot.toLocaleString()}` : ""}${row?.combined_premium != null ? ` · Prem $${row.combined_premium.toFixed(2)}` : ""}`;
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="pnl_usd"
+                          name="Net P&L"
+                          stroke={viewCycle.net_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"}
+                          strokeWidth={2}
+                          fill="url(#cyclePnlGrad)"
+                        />
+                        <Line
+                          type="stepAfter"
+                          dataKey="sl_usd"
+                          name="Active SL / Trail"
+                          stroke="var(--chart-trail)"
+                          strokeWidth={2}
+                          strokeDasharray="5 4"
+                          dot={false}
+                        />
+                      </ComposedChart>
+                    ) : (
+                      <ComposedChart data={tlBars} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+                        <CartesianGrid {...CHART_GRID_PROPS} />
+                        <XAxis dataKey="time_ist" tick={CHART_TICK} minTickGap={28} />
+                        <YAxis yAxisId="prem" tick={CHART_TICK} tickFormatter={(v) => `$${v}`} width={58} />
+                        <YAxis yAxisId="spot" orientation="right" tick={CHART_TICK} domain={["auto", "auto"]} tickFormatter={(v) => `$${v}`} width={66} />
+                        <Tooltip contentStyle={CHART_TOOLTIP_STYLE} labelStyle={CHART_TOOLTIP_LABEL_STYLE} />
+                        <Line yAxisId="prem" type="monotone" dataKey="combined_premium" name="Combined Prem ($)" stroke="var(--accent)" strokeWidth={2} dot={false} />
+                        <Line yAxisId="spot" type="monotone" dataKey="spot" name={`${cycleSym} Spot ($)`} stroke="var(--chart-spot)" strokeWidth={1.75} dot={false} />
+                      </ComposedChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </div>
 
             {viewCycle.close_reason && <Notice kind="info">Exit Reason: {viewCycle.close_reason}</Notice>}
 
@@ -1697,13 +1846,32 @@ export default function AlgoTradePage() {
                       <th>Symbol</th>
                       <th>Side</th>
                       <th className="num">Size</th>
-                      <th className="num">Price</th>
+                      <th className="num">Entry Price</th>
+                      <th className="num">Mark / Exit</th>
+                      <th className="num">Leg P&amp;L</th>
                       <th>Order ID</th>
-                      <th>Time (IST)</th>
+                      <th>Entry Time (IST)</th>
+                      <th>Exit Time (IST)</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {viewCycle.orders.map((o, idx) => (
+                    {viewCycle.orders.map((o, idx) => {
+                      const isCall = (o.leg || "").toUpperCase().includes("CALL") || (o.symbol || "").startsWith("C-");
+                      const isPut = (o.leg || "").toUpperCase().includes("PUT") || (o.symbol || "").startsWith("P-");
+                      const curMark = isCall ? latestBar?.call_price : isPut ? latestBar?.put_price : undefined;
+                      const exitMatch = viewCycle.orders.find((ex) => ex.action === "EXIT" && ex.symbol === o.symbol);
+                      const markOrExit = o.action === "ENTRY" ? (exitMatch?.price ?? curMark) : o.price;
+                      const isSell = (o.side || "").toLowerCase() === "sell";
+                      const legPnl =
+                        o.action === "ENTRY" && o.price != null && markOrExit != null && o.size != null
+                          ? (isSell ? o.price - markOrExit : markOrExit - o.price) * Number(o.size) * 0.001
+                          : null;
+                      const exitTimeStr = exitMatch?.time_utc
+                        ? fmtIstDateTime(exitMatch.time_utc)
+                        : viewCycle.exit_time_utc
+                          ? fmtIstDateTime(viewCycle.exit_time_utc)
+                          : "Active";
+                      return (
                       <tr key={`${o.order_id ?? idx}-${idx}`}>
                         <td><span className="pill">{o.action}</span></td>
                         <td>{o.leg || "—"}</td>
@@ -1711,17 +1879,24 @@ export default function AlgoTradePage() {
                         <td>{(o.side || "—").toUpperCase()}</td>
                         <td className="num">{o.size ?? "—"}</td>
                         <td className="num">{o.price != null ? fmtUsd(o.price) : "—"}</td>
+                        <td className="num">{markOrExit != null ? fmtUsd(markOrExit) : "—"}</td>
+                        <td className={["num", legPnl != null && legPnl > 0 ? "gain" : legPnl != null && legPnl < 0 ? "loss" : ""].join(" ")}>
+                          {legPnl != null ? fmtSignedUsd(legPnl, true) : "—"}
+                        </td>
                         <td><code>{String(o.order_id ?? "—")}</code></td>
                         <td>{fmtIstDateTime(o.time_utc)}</td>
+                        <td>{o.action === "ENTRY" ? exitTimeStr : fmtIstDateTime(o.time_utc)}</td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
           </section>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

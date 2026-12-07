@@ -25,6 +25,7 @@ import { downloadCsv } from "../../utils/csv";
 import { formatMoney } from "../../utils/finance";
 import { INR_PER_USD } from "./BacktestCurrency";
 import { useBalanceVisibility } from "../ui/BalanceVisibility";
+import { CHART_GRID_PROPS, CHART_TICK, CHART_TOOLTIP_STYLE } from "../../utils/chartTheme";
 import { CustomSelect } from "../ui/CustomSelect";
 import { getProfile } from "../../api/profileApi";
 import { Icon } from "../ui/Icon";
@@ -81,7 +82,7 @@ export function GoldOptionsBacktest() {
   const chainQuery = useQuery({
     queryKey: ["gold-options", "chain", expiryMode],
     queryFn: () => getGoldOptionsChain(expiryMode),
-    refetchInterval: 10_000,
+    refetchInterval: 5_000,
     refetchIntervalInBackground: false,
     retry: 1,
   });
@@ -805,16 +806,16 @@ export function GoldOptionsBacktest() {
                         <stop offset={eqOffset} stopColor="var(--loss)" stopOpacity={0.32} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtVal(Number(v), true)} />
+                    <CartesianGrid {...CHART_GRID_PROPS} />
+                    <XAxis dataKey="date" tick={CHART_TICK} />
+                    <YAxis tick={CHART_TICK} tickFormatter={(v) => fmtVal(Number(v), true)} />
                     <ReferenceLine y={0} stroke="var(--border-control)" strokeDasharray="3 3" />
                     <Tooltip
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null;
                         const pt = payload[0].payload as { date: string; pnl_usd: number; cumulative_pnl_usd: number };
                         return (
-                          <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px" }}>
+                          <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
                             <div><strong>{pt.date}</strong></div>
                             <div>Session P&amp;L: <strong>{fmtVal(pt.pnl_usd, true)}</strong></div>
                             <div>Cumulative: <strong>{fmtVal(pt.cumulative_pnl_usd, true)}</strong></div>
@@ -929,15 +930,15 @@ export function GoldOptionsBacktest() {
               <div className="chart-frame">
                 <ResponsiveContainer width="100%" height={240}>
                   <LineChart data={processTrade.timeline ?? []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis dataKey="time_ist" tickFormatter={(t: string) => t.slice(11, 16)} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => `$${v}`} />
+                    <CartesianGrid {...CHART_GRID_PROPS} />
+                    <XAxis dataKey="time_ist" tickFormatter={(t: string) => t.slice(11, 16)} tick={CHART_TICK} />
+                    <YAxis tick={CHART_TICK} tickFormatter={(v) => `$${v}`} />
                     <Tooltip
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null;
                         const pt = payload[0].payload as { time_ist: string; call_price: number; put_price: number; combined_premium: number; pnl_usd: number; btc_spot: number | null; status: string };
                         return (
-                          <div style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px" }}>
+                          <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
                             <div><strong>{pt.time_ist.slice(11, 16)} IST</strong> · {pt.status}</div>
                             <div>Combined: <strong>${pt.combined_premium.toFixed(2)}</strong> (CE ${pt.call_price.toFixed(2)} / PE ${pt.put_price.toFixed(2)})</div>
                             <div>XAUT Spot: {pt.btc_spot != null ? `$${pt.btc_spot.toFixed(2)}` : "—"} · Net P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong></div>

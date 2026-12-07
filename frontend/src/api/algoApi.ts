@@ -165,6 +165,28 @@ export interface AlgoPayload {
   breakeven_buffer_usd: number;
 }
 
+export interface AlgoCycleTimelineBar {
+  time_ist: string;
+  spot: number | null;
+  call_price: number;
+  put_price: number;
+  combined_premium: number;
+  pnl_usd: number;
+  sl_usd?: number | null;
+}
+
+export interface AlgoCycleTimelineResponse {
+  cycle_id: number;
+  symbol: "BTC" | "XAUT";
+  resolution: string;
+  initial_sl_usd?: number | null;
+  bars: AlgoCycleTimelineBar[];
+}
+
+export async function getAlgoCycleTimeline(cycleId: number): Promise<AlgoCycleTimelineResponse> {
+  return (await api.get<AlgoCycleTimelineResponse>(`/algos/cycles/${cycleId}/timeline`)).data;
+}
+
 export async function listAlgos(): Promise<{
   algos: AlgoStrategy[];
   cycles: AlgoTradeCycle[];

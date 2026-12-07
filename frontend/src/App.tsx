@@ -40,7 +40,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
   {
     title: "Overview",
     items: [
-      { to: "/", label: "Dashboard", icon: "grid", match: (p) => p === "/" || p === "/dashboard" },
+      { to: "/", label: "Terminal", icon: "grid", match: (p) => p === "/" || p === "/dashboard" },
     ],
   },
   {
@@ -48,14 +48,14 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       {
         to: "/backtesting",
-        label: "BTC Options Backtest",
+        label: "BTC Backtest",
         icon: "sliders",
         asset: "btc",
         match: (p, q) => p === "/backtesting" && q.get("asset") !== "gold" && q.get("asset") !== "gold-options",
       },
       {
         to: "/backtesting?asset=gold-options",
-        label: "Gold (XAUT) Backtest",
+        label: "Gold Backtest",
         icon: "sliders",
         asset: "gold",
         match: (p, q) =>
@@ -70,34 +70,34 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       {
         to: "/algo-trade?asset=btc",
-        label: "BTC Algo Trading",
+        label: "BTC Algo",
         icon: "zap",
         asset: "btc",
         match: (p, q) => p === "/algo-trade" && q.get("asset") !== "gold",
       },
       {
         to: "/algo-trade?asset=gold",
-        label: "Gold Options Algo",
+        label: "Gold Algo",
         icon: "play",
         asset: "gold",
         match: (p, q) => p === "/algo-trade" && q.get("asset") === "gold",
       },
-      { to: "/portfolio/active", label: "Open Positions", icon: "activity" },
+      { to: "/portfolio/active", label: "Positions", icon: "activity" },
     ],
   },
   {
     title: "Portfolio",
     items: [
-      { to: "/portfolio", label: "Account Overview", icon: "portfolio", match: (p) => p === "/portfolio" },
-      { to: "/portfolio/history", label: "Trade History", icon: "history" },
+      { to: "/portfolio", label: "Portfolio", icon: "portfolio", match: (p) => p === "/portfolio" },
+      { to: "/portfolio/history", label: "History", icon: "history" },
       { to: "/risk", label: "Risk Center", icon: "shield" },
     ],
   },
   {
-    title: "Account",
+    title: "System",
     items: [
-      { to: "/profile", label: "Settings & Protection", icon: "key" },
-      { to: "/system-health", label: "System Health", icon: "server" },
+      { to: "/profile", label: "Settings", icon: "key" },
+      { to: "/system-health", label: "Health", icon: "server" },
     ],
   },
 ];
@@ -453,7 +453,7 @@ export default function App() {
   ];
 
   return (
-    <div className={sidebarCollapsed && !narrow ? "app-shell is-collapsed" : "app-shell"}>
+    <div className="terminal-shell">
       <a className="skip-link" href="#workspace">
         Skip to content
       </a>
@@ -462,11 +462,12 @@ export default function App() {
         <button type="button" className="sidebar-backdrop" tabIndex={-1} aria-label="Dismiss navigation" onClick={() => setMobileNavOpen(false)} />
       )}
 
+      {/* Mobile-only slide-over navigation drawer */}
       <aside
         ref={drawer}
         id="workspace-navigation"
-        className={mobileNavOpen ? "sidebar is-mobile-open" : "sidebar"}
-        aria-label="Primary navigation"
+        className={mobileNavOpen ? "sidebar terminal-mobile-drawer is-mobile-open" : "sidebar terminal-mobile-drawer"}
+        aria-label="Mobile navigation"
       >
         <div className="sidebar-head">
           <Link to="/" className="sidebar-brand" aria-label="Delta Research dashboard" onClick={() => setMobileNavOpen(false)}>
@@ -478,15 +479,6 @@ export default function App() {
             Close navigation
           </button>
         )}
-        <button
-          type="button"
-          className="icon-button sidebar-toggle"
-          onClick={toggleSidebar}
-          aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          <Icon name={sidebarCollapsed ? "chevronRight" : "chevronLeft"} width="14" height="14" />
-        </button>
 
         <nav className="sidebar-groups" aria-label="Workspace modules">
           {NAV.map((group) => (
@@ -500,7 +492,6 @@ export default function App() {
                     data-asset={item.asset}
                     to={item.to}
                     aria-label={item.label}
-                    title={sidebarCollapsed ? item.label : undefined}
                     aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
                     onClick={() => setMobileNavOpen(false)}
                   >
@@ -513,9 +504,9 @@ export default function App() {
           ))}
         </nav>
         <div className="rail-tools">
-          {narrow && <ThemeSwitch />}
+          <ThemeSwitch />
           <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }} aria-label="Open Command Palette">
-            <Icon name="search" width="16" height="16" /><span>Find a feature</span><kbd>⌘ K</kbd>
+            <Icon name="search" width="16" height="16" /><span>Command palette</span><kbd>⌘ K</kbd>
           </button>
           <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setShowCoverage(true); }} title="Inspect BTC historical archive coverage" aria-label="Inspect archive coverage">
             <Icon name="database" width="16" height="16" /><span>Archive coverage</span>
@@ -523,42 +514,73 @@ export default function App() {
         </div>
       </aside>
 
-      <div className="app-main">
-        <header className="topbar">
-          <button
-            type="button"
-            className="icon-button mobile-menu-btn"
-            aria-label="Open navigation menu"
-            aria-controls="workspace-navigation"
-            aria-expanded={mobileNavOpen}
-            onClick={() => setMobileNavOpen((o) => !o)}
-          >
-            <Icon name="menu" width="18" height="18" />
-          </button>
+      <div className="app-main terminal-main">
+        <div className="terminal-chrome">
+          <header className="topbar terminal-topbar">
+            <div className="terminal-brand-cluster">
+              <button
+                type="button"
+                className="icon-button mobile-menu-btn"
+                aria-label="Open navigation menu"
+                aria-controls="workspace-navigation"
+                aria-expanded={mobileNavOpen}
+                onClick={() => setMobileNavOpen((o) => !o)}
+              >
+                <Icon name="menu" width="18" height="18" />
+              </button>
+              <Link to="/" className="terminal-logo" aria-label="Delta Research Terminal">
+                <span className="terminal-logo-mark" aria-hidden="true">
+                  <Icon name="brand" width="18" height="18" />
+                </span>
+                <span className="terminal-logo-text">
+                  <strong>Delta Research</strong>
+                  <small>Options &amp; Gold Desk</small>
+                </span>
+              </Link>
+              <MarketTicker />
+            </div>
 
-          <div className="workspace-location">
-            <span>{NAV.find(group => group.items.some(item => navActive(item, location.pathname, searchParams)))?.title ?? "Overview"}</span>
-            <Icon name="chevronRight" width="13" height="13" />
-            <strong>{PAGE_TITLES[location.pathname] ?? "Dashboard"}</strong>
-          </div>
-          <MarketTicker />
-          <div className="topbar-end">
-            <button
-              type="button"
-              className="icon-button hide-mobile"
-              aria-pressed={hideBalances}
-              aria-label="Mask account balances"
-              title="Mask account balances"
-              onClick={toggleBalances}
-            >
-              <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
-            </button>
-            <TradingModeControl
-              user={user}
-              isOperator={Boolean(session.data?.is_operator)}
-              onChanged={() => void session.refetch()}
-            />
-            <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
+            <div className="topbar-end">
+              {!narrow && (
+                <>
+                  <button
+                    type="button"
+                    className="secondary pill-btn terminal-cmd-btn"
+                    onClick={() => setPaletteOpen(true)}
+                    aria-label="Quick jump or search features"
+                    title="Quick jump (⌘K)"
+                  >
+                    <Icon name="search" width="14" height="14" />
+                    <span>Quick Jump</span>
+                    <kbd>⌘K</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => setShowCoverage(true)}
+                    aria-label="Inspect archive coverage"
+                    title="Historical Archive Coverage"
+                  >
+                    <Icon name="database" width="16" height="16" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="icon-button hide-mobile"
+                aria-pressed={hideBalances}
+                aria-label="Mask account balances"
+                title="Mask account balances"
+                onClick={toggleBalances}
+              >
+                <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
+              </button>
+              <TradingModeControl
+                user={user}
+                isOperator={Boolean(session.data?.is_operator)}
+                onChanged={() => void session.refetch()}
+              />
+              <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
 
             <div className="notif-wrap notification-center" ref={notifRef}>
               <button
@@ -656,9 +678,28 @@ export default function App() {
               )}
             </div>
           </div>
-        </header>
+          </header>
 
-        <main id="workspace" className="page" tabIndex={-1} ref={main}>
+          {/* Primary Trading Desk Navigation Dock */}
+          <nav className="workspace-dock" aria-label="Trading workspace modules">
+            <div className="workspace-dock-inner">
+              {NAV.flatMap((group) => group.items).map((item) => (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className="dock-tab"
+                  data-asset={item.asset}
+                  aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
+                >
+                  <Icon name={item.icon} width="15" height="15" />
+                  <span>{item.label}</span>
+                </Link>
+              ))}
+            </div>
+          </nav>
+        </div>
+
+        <main id="workspace" className="page terminal-page" tabIndex={-1} ref={main}>
           <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
             <Routes>
               <Route path="/" element={<DashboardPage onOpenAiSettings={() => setProfileModal("ai")} />} />

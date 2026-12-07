@@ -29,8 +29,13 @@ function resolveColor(mode: ThemeMode): "light" | "dark" {
 
 export function applyThemeDom(mode: ThemeMode) {
   if (typeof document === "undefined") return;
+  const resolved = resolveColor(mode);
   document.documentElement.dataset.theme = mode;
-  document.documentElement.dataset.color = resolveColor(mode);
+  document.documentElement.dataset.color = resolved;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", resolved === "dark" ? "#06090F" : "#F4F6FA");
+  }
 }
 
 function ensureGlobalListeners() {

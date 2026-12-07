@@ -13,9 +13,9 @@ export function MarketTicker() {
   const q = useQuery({
     queryKey: ["market-ticker"],
     queryFn: getMarketTicker,
-    refetchInterval: 15_000,
+    refetchInterval: 3_000,
     refetchIntervalInBackground: false,
-    staleTime: 10_000,
+    staleTime: 2_000,
     retry: 1,
   });
   const prev = useRef<Record<string, { v: number; dir: Dir }>>({});
