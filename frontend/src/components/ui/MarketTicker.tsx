@@ -33,21 +33,27 @@ export function MarketTicker({ className, compact = false }: MarketTickerProps) 
   // Animate price changes
   useEffect(() => {
     if (btcSpot !== null && btcPrice !== btcSpot && btcPriceRef.current) {
-      animateIfAllowed(() => animateCounter(
-        btcPriceRef.current,
-        btcSpot,
-        { duration: 0.5, decimals: 2, prefix: '$', onComplete: () => setBtcPrice(btcSpot) }
-      ));
+      const element = btcPriceRef.current;
+      if (element) {
+        animateIfAllowed(() => animateCounter(
+          element,
+          btcSpot,
+          { duration: 0.5, decimals: 2, prefix: '$', onComplete: () => setBtcPrice(btcSpot) }
+        ));
+      }
     }
   }, [btcSpot]);
 
   useEffect(() => {
     if (xautSpot !== null && xautPrice !== xautSpot && xautPriceRef.current) {
-      animateIfAllowed(() => animateCounter(
-        xautPriceRef.current,
-        xautSpot,
-        { duration: 0.5, decimals: 2, prefix: '$', onComplete: () => setXautPrice(xautSpot) }
-      ));
+      const element = xautPriceRef.current;
+      if (element) {
+        animateIfAllowed(() => animateCounter(
+          element,
+          xautSpot,
+          { duration: 0.5, decimals: 2, prefix: '$', onComplete: () => setXautPrice(xautSpot) }
+        ));
+      }
     }
   }, [xautSpot]);
 

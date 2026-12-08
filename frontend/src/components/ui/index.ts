@@ -3,7 +3,7 @@
    ============================================================================ */
 
 // Buttons
-export { Button, IconButton, ToggleButton } from './Button';
+export { default as Button, IconButton, ToggleButton } from './Button';
 
 // Inputs
 export { Input, Textarea, Select, CustomSelect } from './Input';

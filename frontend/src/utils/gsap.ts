@@ -3,6 +3,7 @@
    Motion.dev best practices for React
    ============================================================================ */
 
+import React from 'react';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { useGSAP } from '@gsap/react';
@@ -349,7 +350,7 @@ export function useGSAPReducedMotion(
       callback(ctx);
     });
     return () => ctx.revert();
-  }, dependencies);
+  }, dependencies as unknown[]);
 }
 
 /**

@@ -364,19 +364,20 @@ export function Table<T>({
     </thead>
   );
 
-  const renderBody = () => {
+          const renderBody = () => {
     if (virtualized && data.length > 50) {
-      // @ts-expect-error - AutoSizer render prop pattern works at runtime but types are incomplete
-      return (
-        <AutoSizer disableHeight>
-          {({ width, height }: { width: number; height: number }) => (
-            <List
+      const AutoSizerAny = AutoSizer as any;
+      const ListAny = List as any;
+      const autoSizer = (
+        <AutoSizerAny disableHeight>
+          {(size: { width: number; height: number }) => (
+            <ListAny
               className="w-full"
-              height={height}
+              height={size.height}
               itemCount={data.length}
               itemSize={rowHeight}
               overscanCount={overscan}
-              width={width}
+              width={size.width}
               itemData={{
                 rows: data,
                 columns,
@@ -387,11 +388,12 @@ export function Table<T>({
                 rowClassName,
               }}
             >
-              {VirtualRow}
-            </List>
+              {VirtualRow as any}
+            </ListAny>
           )}
-        </AutoSizer>
+        </AutoSizerAny>
       );
+      return autoSizer as React.ReactElement;
     }
 
     return (

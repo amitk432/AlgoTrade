@@ -6,20 +6,26 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { cn } from '../../utils/cn';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 
-const NAV = [
-  { to: '/', label: 'Terminal', icon: 'grid', match: (path: string) => path === '/' || path === '/dashboard' },
+const NAV: Array<{
+  to: string;
+  label: string;
+  icon: IconName;
+  asset?: 'btc' | 'gold';
+  match?: (path: string, search: URLSearchParams) => boolean;
+}> = [
+  { to: '/', label: 'Terminal', icon: 'grid', match: (path: string, search: URLSearchParams) => path === '/' || path === '/dashboard' },
   { to: '/backtesting', label: 'BTC Backtest', icon: 'sliders', asset: 'btc', match: (path: string, search: URLSearchParams) => path === '/backtesting' && search.get('asset') !== 'gold' && search.get('asset') !== 'gold-options' },
   { to: '/backtesting?asset=gold-options', label: 'Gold Backtest', icon: 'sliders', asset: 'gold', match: (path: string, search: URLSearchParams) => path === '/gold' || path === '/gold/backtest' || (path === '/backtesting' && (search.get('asset') === 'gold' || search.get('asset') === 'gold-options')) },
   { to: '/algo-trade?asset=btc', label: 'BTC Algo', icon: 'zap', asset: 'btc', match: (path: string, search: URLSearchParams) => path === '/algo-trade' && search.get('asset') !== 'gold' },
   { to: '/algo-trade?asset=gold', label: 'Gold Algo', icon: 'play', asset: 'gold', match: (path: string, search: URLSearchParams) => path === '/algo-trade' && search.get('asset') === 'gold' },
-  { to: '/portfolio/active', label: 'Positions', icon: 'activity' },
-  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string) => path === '/portfolio' },
-  { to: '/portfolio/history', label: 'History', icon: 'history' },
-  { to: '/risk', label: 'Risk Center', icon: 'shield' },
-  { to: '/profile', label: 'Settings', icon: 'key' },
-  { to: '/system-health', label: 'Health', icon: 'server' },
+  { to: '/portfolio/active', label: 'Positions', icon: 'activity', match: (path: string, search: URLSearchParams) => path === '/portfolio/active' },
+  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string, search: URLSearchParams) => path === '/portfolio' },
+  { to: '/portfolio/history', label: 'History', icon: 'history', match: (path: string, search: URLSearchParams) => path === '/portfolio/history' },
+  { to: '/risk', label: 'Risk Center', icon: 'shield', match: (path: string, search: URLSearchParams) => path === '/risk' },
+  { to: '/profile', label: 'Settings', icon: 'key', match: (path: string, search: URLSearchParams) => path === '/profile' },
+  { to: '/system-health', label: 'Health', icon: 'server', match: (path: string, search: URLSearchParams) => path === '/system-health' },
 ];
 
 export function WorkspaceDock() {
@@ -60,12 +66,17 @@ export function WorkspaceDock() {
    MOBILE NAVIGATION (Bottom Nav)
    ============================================================================ */
 
-const BOTTOM_NAV = [
-  { to: '/', label: 'Home', icon: 'grid', match: (path: string) => path === '/' || path === '/dashboard' },
-  { to: '/backtesting', label: 'Backtest', icon: 'sliders', match: (path: string) => path === '/backtesting' || path.startsWith('/gold') },
-  { to: '/algo-trade', label: 'Trade', icon: 'zap', match: (path: string) => path === '/algo-trade' },
-  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string) => path.startsWith('/portfolio') || path === '/risk' },
-];
+const BOTTOM_NAV: Array<{
+  to: string;
+  label: string;
+  icon: IconName;
+  match?: (path: string, search: URLSearchParams) => boolean;
+}> = [
+  { to: '/', label: 'Home', icon: 'grid', match: (path: string, search: URLSearchParams) => path === '/' || path === '/dashboard' },
+  { to: '/backtesting', label: 'Backtest', icon: 'sliders', match: (path: string, search: URLSearchParams) => path === '/backtesting' || path.startsWith('/gold') },
+  { to: '/algo-trade', label: 'Trade', icon: 'zap', match: (path: string, search: URLSearchParams) => path === '/algo-trade' },
+  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string, search: URLSearchParams) => path.startsWith('/portfolio') || path === '/risk' },
+] as const;
 
 export function BottomNav() {
   const location = useLocation();

@@ -3,11 +3,12 @@
    Read Only / Close Only / Live / Disconnected
    ============================================================================ */
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { cn } from '../../utils/cn';
 import { motion, AnimatePresence } from 'motion/react';
 import { Shield, Lock, Unlock, AlertTriangle, WifiOff } from 'lucide-react';
 import { animateIfAllowed, fadeInScale } from '../../utils/gsap';
+import { createContext, useContext } from 'react';
 
 type TradingMode = 'read_only' | 'close_only' | 'live' | 'disconnected';
 
@@ -60,7 +61,7 @@ export function TradingModeControl({ user, isOperator = false, onChanged }: Trad
   const [confirmMode, setConfirmMode] = useState<TradingMode | null>(null);
   const [confirmText, setConfirmText] = useState('');
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLDivElement>(null);
 
   const currentMode = user?.trading_mode || 'close_only';
   const config = MODE_CONFIG[currentMode];
@@ -85,7 +86,6 @@ export function TradingModeControl({ user, isOperator = false, onChanged }: Trad
     const targetConfig = MODE_CONFIG[mode];
     if (targetConfig.requiresAuth) {
       if (!hasDeltaKey) {
-        // Redirect to settings
         window.location.href = '/profile?section=delta';
         return;
       }
@@ -93,8 +93,6 @@ export function TradingModeControl({ user, isOperator = false, onChanged }: Trad
       setConfirmText('');
       setOpen(false);
     } else {
-      // For non-auth modes, we'd typically call an API
-      // For now, just close
       setOpen(false);
       onChanged?.();
     }
@@ -102,8 +100,6 @@ export function TradingModeControl({ user, isOperator = false, onChanged }: Trad
 
   const handleConfirm = () => {
     if (confirmMode && confirmText === 'ENABLE LIVE TRADING') {
-      // Call API to enable live trading
-      // For now, just close
       setConfirmMode(null);
       setConfirmText('');
       onChanged?.();
@@ -209,7 +205,6 @@ export function EmergencyStopControl({ connected, onTrigger }: EmergencyStopCont
       setConfirming(true);
     } else {
       setArmed(true);
-      // Auto-disarm after 5 seconds
       setTimeout(() => setArmed(false), 5000);
     }
   };
@@ -218,8 +213,6 @@ export function EmergencyStopControl({ connected, onTrigger }: EmergencyStopCont
     setConfirming(false);
     setArmed(false);
     onTrigger?.();
-    // TODO: Call emergency stop API
-    console.log('EMERGENCY STOP TRIGGERED');
   };
 
   const handleCancel = () => {
@@ -314,8 +307,6 @@ export function EmergencyStopControl({ connected, onTrigger }: EmergencyStopCont
 /* ============================================================================
    BALANCE VISIBILITY (Global Hook)
    ============================================================================ */
-
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
 interface BalanceVisibilityContextValue {
   hideBalances: boolean;

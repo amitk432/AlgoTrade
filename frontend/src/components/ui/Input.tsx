@@ -5,7 +5,7 @@
 import React, { forwardRef, useId } from 'react';
 import { cn, inputVariants } from '../../utils/cn';
 
-interface InputProps {
+interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'size'> {
   label?: string;
   hint?: string;
   error?: string;
@@ -14,19 +14,6 @@ interface InputProps {
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
   showToggle?: boolean;
-  type?: string;
-  disabled?: boolean;
-  required?: boolean;
-  id?: string;
-  className?: string;
-  onChange?: (value: string) => void;
-  value?: string;
-  defaultValue?: string;
-  'aria-label'?: string;
-  'aria-describedby'?: string;
-  placeholder?: string;
-  onBlur?: () => void;
-  onFocus?: () => void;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
@@ -223,7 +210,7 @@ interface SelectOption {
   icon?: React.ReactNode;
 }
 
-interface SelectProps {
+interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'onChange' | 'size'> {
   label?: string;
   hint?: string;
   error?: string;
@@ -235,15 +222,6 @@ interface SelectProps {
   align?: 'left' | 'right';
   searchable?: boolean;
   multiple?: boolean;
-  disabled?: boolean;
-  required?: boolean;
-  id?: string;
-  className?: string;
-  onChange?: (value: string) => void;
-  value?: string;
-  defaultValue?: string;
-  'aria-label'?: string;
-  'aria-describedby'?: string;
 }
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
@@ -401,7 +379,7 @@ export function CustomSelect({
   const [isOpen, setIsOpen] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const dropdownRef = React.useRef<HTMLDivElement>(null);
-  const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const buttonRef = React.useRef<HTMLDivElement>(null);
   const generatedId = useId();
   const id = generatedId;
   const hintId = `${id}-hint`;

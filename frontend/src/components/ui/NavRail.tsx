@@ -7,15 +7,24 @@ import React, { forwardRef, useState, useEffect, useRef, useImperativeHandle } f
 import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../utils/cn';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { Menu, ChevronLeft, ChevronRight } from 'lucide-react';
 import { animateIfAllowed, slideInRight, slideOutRight, fadeInUp } from '../../utils/gsap';
 
-const NAV_GROUPS = [
+const NAV_GROUPS: Array<{
+  title: string;
+  items: Array<{
+    to: string;
+    label: string;
+    icon: IconName;
+    asset?: 'btc' | 'gold';
+    match?: (path: string, search: URLSearchParams) => boolean;
+  }>;
+}> = [
   {
     title: 'Overview',
     items: [
-      { to: '/', label: 'Terminal', icon: 'grid', match: (path: string) => path === '/' || path === '/dashboard' },
+      { to: '/', label: 'Terminal', icon: 'grid', match: (path: string, search: URLSearchParams) => path === '/' || path === '/dashboard' },
     ],
   },
   {
@@ -36,31 +45,36 @@ const NAV_GROUPS = [
   {
     title: 'Portfolio',
     items: [
-      { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string) => path === '/portfolio' },
-      { to: '/portfolio/history', label: 'History', icon: 'history' },
-      { to: '/risk', label: 'Risk Center', icon: 'shield' },
+      { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string, search: URLSearchParams) => path === '/portfolio' },
+      { to: '/portfolio/history', label: 'History', icon: 'history', match: (path: string, search: URLSearchParams) => path === '/portfolio/history' },
+      { to: '/risk', label: 'Risk Center', icon: 'shield', match: (path: string, search: URLSearchParams) => path === '/risk' },
     ],
   },
   {
     title: 'System',
     items: [
-      { to: '/profile', label: 'Settings', icon: 'key' },
-      { to: '/system-health', label: 'Health', icon: 'server' },
+      { to: '/profile', label: 'Settings', icon: 'key', match: (path: string, search: URLSearchParams) => path === '/profile' },
+      { to: '/system-health', label: 'Health', icon: 'server', match: (path: string, search: URLSearchParams) => path === '/system-health' },
     ],
   },
 ] as const;
 
-const BOTTOM_NAV = [
-  { to: '/', label: 'Home', icon: 'grid', match: (path: string) => path === '/' || path === '/dashboard' },
-  { to: '/backtesting', label: 'Backtest', icon: 'sliders', match: (path: string) => path === '/backtesting' || path.startsWith('/gold') },
-  { to: '/algo-trade', label: 'Trade', icon: 'zap', match: (path: string) => path === '/algo-trade' },
-  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string) => path.startsWith('/portfolio') || path === '/risk' },
+const BOTTOM_NAV: Array<{
+  to: string;
+  label: string;
+  icon: IconName;
+  match?: (path: string, search: URLSearchParams) => boolean;
+}> = [
+  { to: '/', label: 'Home', icon: 'grid', match: (path: string, search: URLSearchParams) => path === '/' || path === '/dashboard' },
+  { to: '/backtesting', label: 'Backtest', icon: 'sliders', match: (path: string, search: URLSearchParams) => path === '/backtesting' || path.startsWith('/gold') },
+  { to: '/algo-trade', label: 'Trade', icon: 'zap', match: (path: string, search: URLSearchParams) => path === '/algo-trade' },
+  { to: '/portfolio', label: 'Portfolio', icon: 'portfolio', match: (path: string, search: URLSearchParams) => path.startsWith('/portfolio') || path === '/risk' },
 ] as const;
 
 interface NavItem {
   to: string;
   label: string;
-  icon: string;
+  icon: IconName;
   asset?: 'btc' | 'gold';
   match?: (path: string, search: URLSearchParams) => boolean;
 }
@@ -84,8 +98,8 @@ export const NavRail = forwardRef<HTMLElement, NavRailProps>(
     },
     ref
   ) => {
-    const railRef = useRef<HTMLAsideElement>(null);
-    useImperativeHandle(ref, () => railRef.current);
+    const railRef = useRef<HTMLElement | null>(null);
+    useImperativeHandle(ref, () => railRef.current as HTMLElement);
     const location = useLocation();
     const searchParams = new URLSearchParams(location.search);
     const [isMounted, setIsMounted] = useState(false);
@@ -102,7 +116,7 @@ export const NavRail = forwardRef<HTMLElement, NavRailProps>(
     // GSAP animations
     useEffect(() => {
       if (!isMounted) return;
-      const rail = ref.current as HTMLElement | null;
+      const rail = railRef.current;
       if (!rail) return;
 
       animateIfAllowed(() =>

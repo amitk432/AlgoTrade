@@ -6,7 +6,7 @@ import React, { forwardRef, useState, useRef, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../../utils/cn';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { ThemeSwitch } from './ThemeSwitch';
 import { TradingModeControl } from './TradingModeControl';
 import EmergencyStopControl from './EmergencyStopControl';
@@ -30,15 +30,19 @@ interface TopbarProps {
     balance_protection_locked_floor_usd?: number;
     balance_protection_trail_activation_usd?: number;
     balance_protection_breakeven_profit_usd?: number;
+    balance_protection_max_loss_usd?: number;
+    balance_protection_breakeven_unit?: string;
+    balance_protection_breakeven_activation_usd?: number;
+    balance_protection_trail_activate_unit?: string;
     balance_protection_last_triggered_at?: string;
     balance_protection_last_reason?: string;
-    trading_mode?: string;
+    trading_mode?: 'read_only' | 'close_only' | 'live' | 'disconnected';
   };
   isOperator?: boolean;
   onOpenProfileModal?: (section: string) => void;
   onOpenAiSettings?: () => void;
   onSignOut?: () => void;
-  onToggleSidebar?: () => void;
+  onToggleSidebar?: (collapsed?: boolean) => void;
   sidebarCollapsed?: boolean;
   mobileNavOpen?: boolean;
   onMobileNavToggle?: () => void;
@@ -47,15 +51,15 @@ interface TopbarProps {
   paletteOpen?: boolean;
   onPaletteToggle?: () => void;
   notifOpen?: boolean;
-  onNotifToggle?: () => void;
+  onNotifToggle?: (open: boolean) => void;
   profileMenuOpen?: boolean;
-  onProfileMenuToggle?: () => void;
+  onProfileMenuToggle?: (open: boolean) => void;
   hideBalances?: boolean;
   onToggleBalances?: () => void;
   className?: string;
 }
 
-export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
+export const Topbar = forwardRef<HTMLElement, TopbarProps>(
   (
     {
       user,
@@ -154,7 +158,7 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
     // Close dropdowns on outside click
     useEffect(() => {
       function handleClickOutside(event: MouseEvent) {
-        const target = event.target as Node;
+        const target = event.target as Element;
         if (target.closest?.('.cselect-portal')) return;
         if (notifRef.current && !notifRef.current.contains(target)) onNotifToggle?.(false);
         if (profileMenuRef.current && !profileMenuRef.current.contains(target)) onProfileMenuToggle?.(false);
@@ -168,7 +172,7 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
       function onGlobalKey(e: KeyboardEvent) {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
           e.preventDefault();
-          onPaletteToggle?.(true);
+          onPaletteToggle?.();
         }
       }
       window.addEventListener('keydown', onGlobalKey);
@@ -198,14 +202,14 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
           <button
             type="button"
             className="lg:hidden p-2 rounded-lg text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] hover:bg-[var(--color-muted)] transition-colors"
-            onClick={onMobileNavToggle}
+            onClick={() => onMobileNavToggle?.()}
             aria-label={mobileNavOpen ? 'Close navigation' : 'Open navigation'}
             aria-controls="workspace-navigation"
             aria-expanded={mobileNavOpen}
           >
-            <Icon name={mobileNavOpen ? 'x' : 'menu'} width="20" height="20" />
+            <Icon name={mobileNavOpen ? 'close' : 'menu'} width="20" height="20" />
           </button>
-          <Link to="/" className="terminal-logo flex items-center gap-2 text-decoration-none" aria-label="Delta Research Terminal" onClick={() => onMobileNavToggle?.(false)}>
+          <Link to="/" className="terminal-logo flex items-center gap-2 text-decoration-none" aria-label="Delta Research Terminal" onClick={() => { onMobileNavToggle?.(); }}>
             <span className="terminal-logo-mark" aria-hidden="true">
               <Icon name="brand" width="20" height="20" className="text-[var(--color-accent)]" />
             </span>
@@ -224,7 +228,7 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
             <button
               type="button"
               className="p-2 rounded-lg text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] hover:bg-[var(--color-muted)] transition-colors"
-              onClick={onPaletteToggle}
+              onClick={() => onPaletteToggle?.()}
               aria-label="Quick jump or search features"
               title="Quick jump (⌘K)"
             >
@@ -233,7 +237,7 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
             <button
               type="button"
               className="p-2 rounded-lg text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] hover:bg-[var(--color-muted)] transition-colors"
-              onClick={onShowCoverage}
+              onClick={() => onShowCoverage?.()}
               aria-label="Inspect archive coverage"
               title="Historical Archive Coverage"
             >
@@ -261,14 +265,14 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
           />
 
           {/* Emergency Stop */}
-          <EmergencyStopControl connected={user?.delta_configured} />
+          <EmergencyStopControl connected={user?.delta_configured ?? false} />
 
           {/* Notifications */}
           <div className="relative" ref={notifRef}>
             <button
               type="button"
               className="p-2 rounded-lg text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] hover:bg-[var(--color-muted)] transition-colors relative"
-              onClick={() => onNotifToggle?.(!notifOpen)}
+              onClick={() => { onNotifToggle?.(!notifOpen); return; }}
               aria-label="Notifications"
               title="Notifications &amp; Protection Alerts"
             >
@@ -370,9 +374,9 @@ export const Topbar = forwardRef<HTMLHeaderElement, TopbarProps>(
                         key={to}
                         to={to}
                         className="flex items-center gap-3 px-4 py-2.5 text-sm text-[var(--color-muted-foreground)] hover:text-[var(--color-foreground)] hover:bg-[var(--color-muted)] transition-colors"
-                        onClick={() => onProfileMenuToggle?.(false)}
+                        onClick={(e) => { e.preventDefault(); onProfileMenuToggle?.(false); }}
                       >
-                        <Icon name={icon} width="18" height="18" />
+                        <Icon name={icon as IconName} width="18" height="18" />
                         {label}
                       </Link>
                     ))}

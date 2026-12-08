@@ -16,15 +16,15 @@ export function cn(...inputs: ClassValue[]) {
 
 export type VariantProps<T extends (...args: any[]) => string> = Parameters<T>[0];
 
-export function createVariants<T extends Record<string, string>>(
+export function createVariants<T extends Record<string, Record<string, string>>>(
   base: string,
   variants: T
 ) {
   return (props: Partial<{ [K in keyof T]: string }> = {}) => {
-    const classes = [base];
+    const classes: string[] = [base];
     Object.entries(props).forEach(([key, value]) => {
-      if (value && variants[key]) {
-        classes.push(variants[key].replace('{value}', value));
+      if (value && variants[key as keyof T] && variants[key as keyof T][value]) {
+        classes.push(variants[key as keyof T][value]);
       }
     });
     return cn(...classes);

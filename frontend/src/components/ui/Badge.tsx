@@ -212,16 +212,10 @@ Avatar.displayName = 'Avatar';
    TOGGLE SWITCH
    ============================================================================ */
 
-interface ToggleProps {
+interface ToggleProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'size'> {
   label?: string;
   description?: string;
   size?: 'sm' | 'md' | 'lg';
-  disabled?: boolean;
-  onChange?: (checked: boolean) => void;
-  checked?: boolean;
-  defaultChecked?: boolean;
-  id?: string;
-  className?: string;
 }
 
 export const Toggle = forwardRef<HTMLInputElement, ToggleProps>(
@@ -314,7 +308,7 @@ interface DropdownMenuProps {
 export function DropdownMenu({ trigger, items, align = 'right', offset = 8 }: DropdownMenuProps) {
   const [open, setOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const buttonRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {

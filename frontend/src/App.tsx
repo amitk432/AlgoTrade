@@ -159,6 +159,12 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
+  const openProfileModal = useCallback((section: string) => {
+    const validSections: ProfileModalSection[] = ["profile", "protection", "delta", "ai", "smtp", "security"];
+    if (validSections.includes(section as ProfileModalSection)) {
+      setProfileModal(section as ProfileModalSection);
+    }
+  }, []);
   useEffect(() => {
     const open = (e: Event) => setProfileModal((e as CustomEvent<ProfileModalSection>).detail);
     window.addEventListener("open-profile-modal", open);
@@ -317,7 +323,7 @@ export default function App() {
     );
   }
 
-  if (hasToken && session.isError && !(session.error as any)?.response?.status === 401) {
+  if (hasToken && session.isError && ((session.error as any)?.response?.status !== 401)) {
     return (
       <main className="page">
         <Notice kind="error">Your session could not be verified.</Notice>
@@ -524,10 +530,50 @@ export default function App() {
       <div className="app-main terminal-main">
         <div className="terminal-chrome">
           <Topbar
-            user={user}
+            user={user ? {
+              name: user.name,
+              email: user.email ?? undefined,
+              avatar_url: user.avatar_url ?? undefined,
+              delta_configured: user.delta_configured,
+              delta_key_hint: user.delta_key_hint ?? undefined,
+              balance_protection_enabled: user.balance_protection_enabled,
+              balance_protection_trailing_enabled: user.balance_protection_trailing_enabled,
+              balance_protection_breakeven_enabled: user.balance_protection_breakeven_enabled,
+              balance_protection_peak_pnl_usd: user.balance_protection_peak_pnl_usd ?? undefined,
+              balance_protection_locked_floor_usd: user.balance_protection_locked_floor_usd ?? undefined,
+              balance_protection_trail_activation_usd: user.balance_protection_trail_activation_usd ? Number(user.balance_protection_trail_activation_usd) : undefined,
+              balance_protection_breakeven_profit_usd: user.balance_protection_breakeven_profit_usd ? Number(user.balance_protection_breakeven_profit_usd) : undefined,
+              balance_protection_max_loss_usd: user.balance_protection_max_loss_usd ? Number(user.balance_protection_max_loss_usd) : undefined,
+              balance_protection_breakeven_unit: user.balance_protection_breakeven_unit,
+              balance_protection_breakeven_activation_usd: user.balance_protection_breakeven_activation_usd ? Number(user.balance_protection_breakeven_activation_usd) : undefined,
+              balance_protection_trail_activate_unit: user.balance_protection_trail_activate_unit,
+              balance_protection_last_triggered_at: user.balance_protection_last_triggered_at ?? undefined,
+              balance_protection_last_reason: user.balance_protection_last_reason ?? undefined,
+              trading_mode: user.trading_mode,
+            } : {
+              name: 'Guest',
+              email: undefined,
+              avatar_url: undefined,
+              delta_configured: false,
+              delta_key_hint: undefined,
+              balance_protection_enabled: false,
+              balance_protection_trailing_enabled: false,
+              balance_protection_breakeven_enabled: false,
+              balance_protection_peak_pnl_usd: 0,
+              balance_protection_locked_floor_usd: 0,
+              balance_protection_trail_activation_usd: 0,
+              balance_protection_breakeven_profit_usd: 0,
+              balance_protection_max_loss_usd: 50,
+              balance_protection_breakeven_unit: 'usd',
+              balance_protection_breakeven_activation_usd: 10,
+              balance_protection_trail_activate_unit: 'usd',
+              balance_protection_last_triggered_at: undefined,
+              balance_protection_last_reason: undefined,
+              trading_mode: 'disconnected' as const,
+            }}
             isOperator={Boolean(session.data?.is_operator)}
-            onOpenProfileModal={setProfileModal}
-            onOpenAiSettings={() => setProfileModal("ai")}
+            onOpenProfileModal={openProfileModal}
+            onOpenAiSettings={() => openProfileModal("ai")}
             onSignOut={handleSignOut}
             onToggleSidebar={toggleSidebar}
             sidebarCollapsed={sidebarCollapsed}
@@ -538,9 +584,9 @@ export default function App() {
             paletteOpen={paletteOpen}
             onPaletteToggle={() => setPaletteOpen((o) => !o)}
             notifOpen={notifOpen}
-            onNotifToggle={() => setNotifOpen((o) => !o)}
+            onNotifToggle={(open) => setNotifOpen(open)}
             profileMenuOpen={profileMenuOpen}
-            onProfileMenuToggle={() => setProfileMenuOpen((o) => !o)}
+            onProfileMenuToggle={(open) => setProfileMenuOpen(open)}
             hideBalances={hideBalances}
             onToggleBalances={toggleBalances}
           />
