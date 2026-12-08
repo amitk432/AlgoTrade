@@ -402,6 +402,7 @@ export default function AlgoTradePage() {
       status: (c) => c.status,
       legs: (c) => c.call_symbol,
       capital: (c) => c.ending_capital_usd ?? c.starting_capital_usd ?? 0,
+      fees: (c) => c.fees_usd ?? 0,
       net_pnl: (c) => c.net_pnl_usd,
     },
   });
@@ -1453,7 +1454,8 @@ export default function AlgoTradePage() {
                   <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Status" sortKey="status" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Straddle Legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
-                  <SortTh label="Combined Prem (Entry → Current/Exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
+                  <SortTh label="Prem (Entry → Exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
+                  <SortTh label="Fee" sortKey="fees" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="Net P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <th />
                 </tr>
@@ -1482,12 +1484,13 @@ export default function AlgoTradePage() {
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
                       <div style={{ fontSize: "0.82rem" }}>{c.put_symbol}</div>
                     </td>
-                    <td data-label="Combined Prem (Entry → Current/Exit)" className="num">
+                    <td data-label="Prem (Entry → Exit)" className="num">
                       {fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}
                       {c.capital_return_pct != null && (
                         <div className="hint" style={{ margin: 0 }}>{c.capital_return_pct > 0 ? `+${c.capital_return_pct}%` : `${c.capital_return_pct}%`}</div>
                       )}
                     </td>
+                    <td data-label="Fee" className="num muted">{fmtUsd(c.fees_usd)}</td>
                     <td data-label="Net P&L" className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
                       <strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong>
                     </td>
@@ -1652,7 +1655,8 @@ export default function AlgoTradePage() {
                           <th>Exit (IST)</th>
                           <th>Status</th>
                           <th>Legs</th>
-                          <th className="num">Combined Prem (Entry → Current/Exit)</th>
+                          <th className="num">Prem (Entry → Exit)</th>
+                          <th className="num">Fee</th>
                           <th className="num">Net P&amp;L</th>
                           <th />
                         </tr>
@@ -1667,6 +1671,7 @@ export default function AlgoTradePage() {
                               <td><span className="pill">{c.status.toUpperCase()}</span></td>
                               <td>{c.call_symbol} / {c.put_symbol}</td>
                               <td className="num">{fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}</td>
+                              <td className="num muted">{fmtUsd(c.fees_usd)}</td>
                               <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
                               <td className="num">
                                 <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>View</button>

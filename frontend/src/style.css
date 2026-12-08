@@ -2507,6 +2507,10 @@ td.reasons b {
   max-width: 6.5rem;
 }
 
+.algo-saved-table th {
+  white-space: nowrap;
+}
+
 .algo-saved-table td {
   vertical-align: middle;
 }
@@ -5022,10 +5026,18 @@ td.num, .mono {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: .75rem;
+  gap: .5rem;
   background: transparent;
   backdrop-filter: none;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+
+.terminal-topbar .topbar-end {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .terminal-brand-cluster {
