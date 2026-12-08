@@ -706,6 +706,7 @@ def build_straddle_rules(request) -> StraddleRules:
             if request.trailing_sl_enabled and request.trailing_offset_unit == "percent"
             else None
         ),
+        disable_tp_on_trailing=request.disable_tp_on_trailing,
         fee_bps=request.fee_bps,
         slippage_points=request.slippage_points,
     )

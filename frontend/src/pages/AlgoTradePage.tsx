@@ -64,7 +64,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_time_ist: symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20"),
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
-  lots_per_leg: user?.default_lot_size ?? 100,
+  lots_per_leg: symbol === "XAUT" ? 1000 : (user?.default_lot_size ?? 100),
   leverage: user?.default_leverage ?? 50,
   margin_mode: user?.default_margin_mode ?? "portfolio",
   sideways_filter_enabled: true,
@@ -505,7 +505,6 @@ export default function AlgoTradePage() {
                         setForm((prev) => ({
                           ...defaultFormFor(nextSym, profileQuery.data),
                           execution_mode: prev.execution_mode,
-                          lots_per_leg: prev.lots_per_leg,
                           leverage: prev.leverage,
                           margin_mode: prev.margin_mode,
                         }));
@@ -1454,7 +1453,7 @@ export default function AlgoTradePage() {
                   <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Status" sortKey="status" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Straddle Legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
-                  <SortTh label="Capital Start → End" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
+                  <SortTh label="Combined Prem (Entry → Current/Exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="Net P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <th />
                 </tr>
@@ -1465,6 +1464,14 @@ export default function AlgoTradePage() {
                     <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc)}</td>
                     <td data-label="Exit (IST)">
                       {c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}
+                      {c.entry_time_utc && (() => {
+                        const sMs = Date.parse(c.entry_time_utc);
+                        const eMs = c.exit_time_utc ? Date.parse(c.exit_time_utc) : Date.now();
+                        if (!Number.isFinite(sMs) || !Number.isFinite(eMs)) return null;
+                        const m = Math.max(1, Math.round((eMs - sMs) / 60_000));
+                        const lbl = m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+                        return <div className="hint" style={{ margin: 0 }}>Held {lbl}</div>;
+                      })()}
                     </td>
                     <td data-label="Algo">
                       <strong>{c.algo_name}</strong>
@@ -1475,8 +1482,8 @@ export default function AlgoTradePage() {
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
                       <div style={{ fontSize: "0.82rem" }}>{c.put_symbol}</div>
                     </td>
-                    <td data-label="Capital Start → End" className="num">
-                      {fmtSignedUsd(c.starting_capital_usd)} → {fmtSignedUsd(c.ending_capital_usd)}
+                    <td data-label="Combined Prem (Entry → Current/Exit)" className="num">
+                      {fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}
                       {c.capital_return_pct != null && (
                         <div className="hint" style={{ margin: 0 }}>{c.capital_return_pct > 0 ? `+${c.capital_return_pct}%` : `${c.capital_return_pct}%`}</div>
                       )}
@@ -1642,9 +1649,10 @@ export default function AlgoTradePage() {
                       <thead>
                         <tr>
                           <th>Entry (IST)</th>
+                          <th>Exit (IST)</th>
                           <th>Status</th>
                           <th>Legs</th>
-                          <th className="num">Capital Start → End</th>
+                          <th className="num">Combined Prem (Entry → Current/Exit)</th>
                           <th className="num">Net P&amp;L</th>
                           <th />
                         </tr>
@@ -1654,10 +1662,11 @@ export default function AlgoTradePage() {
                           .filter((c) => c.algo_id === activeModalAlgo.id)
                           .map((c) => (
                             <tr key={c.id}>
-                              <td>{fmtShortTime(c.entry_time_utc || "")}</td>
+                              <td>{fmtIstDateTime(c.entry_time_utc)}</td>
+                              <td>{c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}</td>
                               <td><span className="pill">{c.status.toUpperCase()}</span></td>
                               <td>{c.call_symbol} / {c.put_symbol}</td>
-                              <td className="num">{fmtSignedUsd(c.starting_capital_usd)} → {fmtSignedUsd(c.ending_capital_usd)}</td>
+                              <td className="num">{fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}</td>
                               <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
                               <td className="num">
                                 <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>View</button>
@@ -1744,10 +1753,12 @@ export default function AlgoTradePage() {
                 </dd>
               </div>
               <div>
-                <dt>Duration</dt>
+                <dt>Timing &amp; Duration (IST)</dt>
                 <dd>
                   {durLabel}
-                  <small>{fmtIstDateTime(viewCycle.entry_time_utc)}</small>
+                  <small>
+                    {fmtIstDateTime(viewCycle.entry_time_utc)} → {viewCycle.exit_time_utc ? fmtIstDateTime(viewCycle.exit_time_utc) : "Active"}
+                  </small>
                 </dd>
               </div>
             </dl>
@@ -1806,7 +1817,7 @@ export default function AlgoTradePage() {
                           labelStyle={CHART_TOOLTIP_LABEL_STYLE}
                           formatter={(val: unknown, name: unknown) => [
                             `$${Number(val).toFixed(2)}`,
-                            name === "sl_usd" ? "Active SL / Trail" : "Net P&L",
+                            name === "Active SL / Trail" || name === "sl_usd" ? "Active SL / Trail" : "Net P&L",
                           ]}
                           labelFormatter={(lbl, payload) => {
                             const row = payload?.[0]?.payload as { spot?: number | null; combined_premium?: number } | undefined;

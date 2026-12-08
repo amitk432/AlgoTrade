@@ -4825,6 +4825,32 @@ td.num, .mono {
   min-height: 0;
 }
 
+.algo-form-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--s3) var(--s4);
+  align-items: end;
+}
+
+.algo-form-grid-4 > label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+@media (max-width: 64rem) {
+  .algo-form-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 38rem) {
+  .algo-form-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Uniform alignment for Algo & Backtest form grids, Exit Schedule box & unit-input rows */
 .algo-form-grid,
 .algo-form-grid-2 {

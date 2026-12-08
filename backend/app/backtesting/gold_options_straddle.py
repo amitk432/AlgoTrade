@@ -61,6 +61,7 @@ class GoldOptionsStraddleConfig:
     trailing_activation_unit: str = "percent"
     trailing_offset_usd: float = 50.0
     trailing_offset_unit: str = "percent"
+    disable_tp_on_trailing: bool = False
     fee_bps: float = 0.0
     slippage_points: float = 0.0
     include_simulated: bool = True
@@ -458,6 +459,7 @@ async def _simulate_one_session(
             breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=cfg.breakeven_buffer_usd,
             estimated_fees_usd=est_fees,
+            disable_tp_on_trailing=cfg.disable_tp_on_trailing,
         )
         peak_pnl_usd = decision["peak_pnl_usd"]
         action = decision["action"]

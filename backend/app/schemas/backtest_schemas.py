@@ -104,6 +104,7 @@ class _StraddleExecutionFields(StraddleHours, CombinedExitSettings):
     trailing_activation_unit: Literal["usd", "percent"] = "usd"
     trailing_offset_usd: Decimal = Field(default=Decimal(10), gt=0, le=1_000_000)
     trailing_offset_unit: Literal["usd", "percent"] = "usd"
+    disable_tp_on_trailing: bool = False
 
     @field_validator("entry_time", mode="before")
     @classmethod

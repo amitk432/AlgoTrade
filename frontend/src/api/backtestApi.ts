@@ -34,6 +34,7 @@ export interface StraddleSummaryOptions extends StraddleOptions {
   trailing_activation_unit?: "usd" | "percent";
   trailing_offset_usd?: string;
   trailing_offset_unit?: "usd" | "percent";
+  disable_tp_on_trailing?: boolean;
 }
 
 interface SessionCounts {

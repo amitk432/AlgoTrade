@@ -798,10 +798,28 @@ async def evaluate_algo_cycle(
                 for p in positions:
                     if not p.get("entry_spot_usd"):
                         p["entry_spot_usd"] = float(open_cycle.entry_spot_usd)
+            entry_ist_dt = None
+            if open_cycle is not None and open_cycle.entry_time_utc is not None:
+                e_utc = open_cycle.entry_time_utc
+                entry_ist_dt = (e_utc if e_utc.tzinfo else e_utc.replace(tzinfo=UTC)).astimezone(IST)
+            entry_time_label = entry_ist_dt.strftime("%d %b %Y, %I:%M %p IST") if entry_ist_dt else None
+            exit_time_label = now_ist.strftime("%d %b %Y, %I:%M %p IST")
+            dur_label = None
+            if entry_ist_dt is not None:
+                mins = max(1, int((now_ist - entry_ist_dt).total_seconds() // 60))
+                dur_label = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m"
+            for p in positions:
+                if entry_time_label and not p.get("entry_time_ist"):
+                    p["entry_time_ist"] = entry_time_label
+                p["exit_time_ist"] = exit_time_label
             combined_entry_px = round(sum(_num(p.get("entry_price")) for p in positions), 2)
             combined_mark_px = round(sum(_num(p.get("mark_price") or p.get("exit_price")) for p in positions), 2)
             exit_details = {
                 "Algo": algo.name,
+                "Entry Time (IST)": entry_time_label or "—",
+                "Exit Time (IST)": exit_time_label,
+                "Holding Duration": dur_label or "—",
+                "Scheduled Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST{' (+1d)' if algo.exit_next_day else ''}",
                 "Closed Positions": f"{len(closed)}/{len(positions)}",
                 "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
                 "Current P&L at Hit": f"{'+' if total_upnl >= 0 else '-'}${abs(total_upnl):.2f}",
@@ -848,6 +866,14 @@ async def evaluate_algo_cycle(
             return {"status": action, "message": algo.last_message}
 
         if prev_floor is None and decision["floor_pnl_usd"] is not None:
+            lock_entry_ist = None
+            lock_dur = None
+            if open_cycle is not None and open_cycle.entry_time_utc is not None:
+                e_utc = open_cycle.entry_time_utc
+                lock_dt = (e_utc if e_utc.tzinfo else e_utc.replace(tzinfo=UTC)).astimezone(IST)
+                lock_entry_ist = lock_dt.strftime("%d %b %Y, %I:%M %p IST")
+                l_mins = max(1, int((now_ist - lock_dt).total_seconds() // 60))
+                lock_dur = f"{l_mins // 60}h {l_mins % 60}m" if l_mins >= 60 else f"{l_mins}m"
             fire_action_email(
                 account,
                 event_type="TRAILING SL ACTIVE" if algo.trailing_sl_enabled else "BREAKEVEN LOCKED",
@@ -862,8 +888,10 @@ async def evaluate_algo_cycle(
                 positions=positions,
                 details={
                     "Algo": algo.name,
+                    "Entry Time (IST)": lock_entry_ist or "—",
+                    "Elapsed Duration": lock_dur or "—",
                     "Open Positions": len(positions),
-                    "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
+                    "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST{' (+1d)' if algo.exit_next_day else ''}",
                 },
             )
 
@@ -1179,7 +1207,8 @@ async def evaluate_algo_cycle(
             "Combined Credit": f"${combined_credit_usd:,.2f} ({filled_prem:.2f} pts filled, {combined_prem:.2f} mark)",
             "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
             "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
-            "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST",
+            "Entry Time (IST)": now_ist.strftime("%d %b %Y, %I:%M %p IST"),
+            "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST{' (+1d)' if algo.exit_next_day else ''}",
         },
     )
     return {"status": "entered", "message": algo.last_message}

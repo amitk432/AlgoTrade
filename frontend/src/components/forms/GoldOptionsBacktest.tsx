@@ -26,6 +26,7 @@ import { formatMoney } from "../../utils/finance";
 import { INR_PER_USD } from "./BacktestCurrency";
 import { useBalanceVisibility } from "../ui/BalanceVisibility";
 import { CHART_GRID_PROPS, CHART_TICK, CHART_TOOLTIP_STYLE } from "../../utils/chartTheme";
+import { AiAdvisorControl } from "../modals/AiAdvisorModal";
 import { CustomSelect } from "../ui/CustomSelect";
 import { getProfile } from "../../api/profileApi";
 import { Icon } from "../ui/Icon";
@@ -94,7 +95,7 @@ export function GoldOptionsBacktest() {
   const [holdUntilExpiry, setHoldUntilExpiry] = useState(false);
   const [exitNextDay, setExitNextDay] = useState(true);
   const [weekdays, setWeekdays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
-  const [lotsPerLeg, setLotsPerLeg] = useState<number>(100);
+  const [lotsPerLeg, setLotsPerLeg] = useState<number>(1000);
   const [initialCapitalUsd, setInitialCapitalUsd] = useState<number>(100);
   const [sidewaysFilterEnabled, setSidewaysFilterEnabled] = useState(false);
   const [maxSpotMovePct, setMaxSpotMovePct] = useState<number>(1.2);
@@ -111,6 +112,7 @@ export function GoldOptionsBacktest() {
   const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("percent");
   const [trailingOffsetUsd, setTrailingOffsetUsd] = useState<number>(50);
   const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("percent");
+  const [disableTpOnTrailing, setDisableTpOnTrailing] = useState<boolean>(false);
   const [feeBps, setFeeBps] = useState<number>(0);
   const [slippagePoints, setSlippagePoints] = useState<number>(0);
 
@@ -194,6 +196,7 @@ export function GoldOptionsBacktest() {
       trailing_activation_unit: trailingActivationUnit,
       trailing_offset_usd: trailingOffsetUsd,
       trailing_offset_unit: trailingOffsetUnit,
+      disable_tp_on_trailing: disableTpOnTrailing,
       fee_bps: feeBps,
       slippage_points: slippagePoints,
     });
@@ -268,6 +271,21 @@ export function GoldOptionsBacktest() {
           <Link className="button secondary btn-sm" to="/algo-trade?asset=gold">
             Gold Options Algo (Live / Paper) →
           </Link>
+          <AiAdvisorControl
+            module="manual_backtest"
+            label="AI Advisor"
+            getContext={() => ({
+              symbol: "XAUT",
+              start_date: startDate,
+              end_date: endDate,
+              lots_per_leg: lotsPerLeg,
+              sl_value: slValue,
+              sl_unit: slUnit,
+              tp_value: tpValue,
+              tp_unit: tpUnit,
+              summary: result ? { traded: result.traded_sessions, net_pnl_usd: result.net_pnl_usd, win_rate_pct: result.win_rate_pct } : undefined,
+            })}
+          />
         </div>
       </div>
 
@@ -393,325 +411,392 @@ export function GoldOptionsBacktest() {
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
 
       {view === "configure" && (
-        <form className="panel form" onSubmit={handleSubmit}>
-          <SectionHeading
-            title="Test Gold (XAUT) Short Straddle Strategy"
-            description="Replays short ATM XAUT calls & puts against historical Delta Exchange API option mark candles and full .DEXAUTUSD/XAUUSD spot series."
-            action={
-              <div className="actions">
-                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(7)}>7 Days</button>
-                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(14)}>14 Days</button>
-                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(30)}>30 Days</button>
-                <button type="button" className="btn-sm secondary" onClick={applyCompleteData}>Complete Data</button>
+        <form className="gold-config-layout btc-config" onSubmit={handleSubmit}>
+          <div className="stack">
+            <section className="panel replay-group">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "var(--s2)", flexWrap: "wrap" }}>
+                <h2>Entry schedule</h2>
+                <small className="muted">IST · Settlement 21:30 IST</small>
               </div>
-            }
-          />
-
-          <div className="algo-form-section">
-            <h3>1. Replay Window &amp; Schedule (IST · Settlement 21:30 IST)</h3>
-            <div className="algo-form-grid">
-              <label>
-                Start Date
-                <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-              </label>
-              <label>
-                End Date
-                <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-              </label>
-              <label>
-                Entry Time (IST)
-                <input type="time" required value={entryTimeIst} onChange={(e) => setEntryTimeIst(e.target.value)} />
-              </label>
-              <label>
-                Exit Time (IST)
-                <input
-                  type="time"
-                  required={!holdUntilExpiry}
-                  disabled={holdUntilExpiry}
-                  value={exitTimeIst}
-                  onChange={(e) => setExitTimeIst(e.target.value)}
-                />
-              </label>
-              <label className="algo-field-col">
-                <span>Expiry Hold</span>
-                <span className="algo-toggle-field">
-                  <input
-                    type="checkbox"
-                    checked={holdUntilExpiry}
-                    onChange={(e) => setHoldUntilExpiry(e.target.checked)}
-                  />
-                  <span>Hold till 21:30 IST Expiry</span>
-                </span>
-              </label>
-              <label className="algo-field-col">
-                <span>Overnight Exit</span>
-                <span className="algo-toggle-field">
-                  <input
-                    type="checkbox"
-                    disabled={holdUntilExpiry}
-                    checked={exitNextDay}
-                    onChange={(e) => setExitNextDay(e.target.checked)}
-                  />
-                  <span>Exit Next Day (+1d)</span>
-                </span>
-              </label>
-            </div>
-            <div>
-              <div className="hint" style={{ margin: "0 0 6px" }}>Active Weekdays</div>
-              <div className="actions" style={{ flexWrap: "wrap", gap: "6px" }}>
-                {WEEKDAYS.map((label, idx) => {
-                  const active = weekdays.includes(idx);
-                  return (
-                    <button
-                      key={label}
-                      type="button"
-                      className={active ? "tab-pill is-active" : "tab-pill"}
-                      onClick={() =>
-                        setWeekdays((prev) => {
-                          const next = active ? prev.filter((d) => d !== idx) : [...prev, idx].sort();
-                          return next.length ? next : prev;
-                        })
-                      }
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          <div className="algo-form-section">
-            <h3>2. Sizing, Costs &amp; Sideways Filter</h3>
-            <div className="algo-form-grid">
-              <label>
-                Lots per Leg (1,000 = 1 XAUT)
-                <input
-                  type="number"
-                  min={1}
-                  max={100000}
-                  required
-                  value={lotsPerLeg}
-                  onChange={(e) => setLotsPerLeg(Math.max(1, Number(e.target.value) || 1))}
-                />
-              </label>
-              <label>
-                Initial Capital (USD)
-                <input
-                  type="number"
-                  min={10}
-                  step={10}
-                  required
-                  value={initialCapitalUsd}
-                  onChange={(e) => setInitialCapitalUsd(Math.max(10, Number(e.target.value) || 1000))}
-                />
-              </label>
-              <label>
-                Taker Fee (bps)
-                <input
-                  type="number"
-                  min={0}
-                  max={100}
-                  step={0.1}
-                  value={feeBps}
-                  onChange={(e) => setFeeBps(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </label>
-              <label>
-                Slippage / Leg (pts)
-                <input
-                  type="number"
-                  min={0}
-                  step={0.05}
-                  value={slippagePoints}
-                  onChange={(e) => setSlippagePoints(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </label>
-            </div>
-
-            <div className={sidewaysFilterEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
-              <div className="algo-toggle-row">
-                <label className="algo-toggle-check">
-                  <input
-                    type="checkbox"
-                    checked={sidewaysFilterEnabled}
-                    onChange={(e) => setSidewaysFilterEnabled(e.target.checked)}
-                  />
-                  <span>Require Sideways XAUT Filter <InfoTip text="Skips sessions where .DEXAUTUSD moved more than threshold over the 2 hours prior to entry." /></span>
-                </label>
-                <label style={{ maxWidth: 200 }}>
-                  Max 2h Spot Move (%)
-                  <input
-                    type="number"
-                    min={0.1}
-                    max={25}
-                    step={0.1}
-                    disabled={!sidewaysFilterEnabled}
-                    value={maxSpotMovePct}
-                    onChange={(e) => setMaxSpotMovePct(Number(e.target.value) || 1.2)}
-                  />
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="algo-form-section">
-            <h3>3. Stop Loss, Target, Breakeven &amp; Trailing SL</h3>
-            <div className="algo-form-grid-2">
-              <label>
-                Combined Hard Stop Loss
-                <div className="input-unit-row">
-                  <input
-                    type="number"
-                    min={0.5}
-                    step={0.5}
-                    required
-                    value={slValue}
-                    onChange={(e) => setSlValue(Number(e.target.value) || 50)}
-                  />
-                  <CustomSelect
-                    compact
-                    ariaLabel="Stop loss unit"
-                    value={slUnit}
-                    onChange={(v) => setSlUnit(v as "percent" | "points" | "usd")}
-                    options={[
-                      { value: "percent", label: "% Entry" },
-                      { value: "points", label: "Points" },
-                      { value: "usd", label: "USD ($)" },
-                    ]}
-                  />
-                </div>
-              </label>
-              <label>
-                Combined Take Profit
-                <div className="input-unit-row">
-                  <input
-                    type="number"
-                    min={0.5}
-                    step={0.5}
-                    required
-                    value={tpValue}
-                    onChange={(e) => setTpValue(Number(e.target.value) || 50)}
-                  />
-                  <CustomSelect
-                    compact
-                    ariaLabel="Take profit unit"
-                    value={tpUnit}
-                    onChange={(v) => setTpUnit(v as "percent" | "points" | "usd")}
-                    options={[
-                      { value: "percent", label: "% Entry" },
-                      { value: "points", label: "Points" },
-                      { value: "usd", label: "USD ($)" },
-                    ]}
-                  />
-                </div>
-              </label>
-            </div>
-
-            <div className="algo-protection-grid">
-              <div className={breakevenEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
-                <div className="algo-toggle-row">
-                  <label className="algo-toggle-check">
-                    <input type="checkbox" checked={breakevenEnabled} onChange={(e) => setBreakevenEnabled(e.target.checked)} />
-                    <span>Breakeven Lock</span>
-                  </label>
-                </div>
-                <div className="algo-form-grid-2">
+              <fieldset className="replay-hours">
+                <legend>Hours (IST)</legend>
+                <div className="fields">
                   <label>
-                    Activate at
-                    <div className="input-unit-row">
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        disabled={!breakevenEnabled}
-                        value={breakevenActivationUsd}
-                        onChange={(e) => setBreakevenActivationUsd(Number(e.target.value) || 0)}
-                      />
-                      <CustomSelect
-                        compact
-                        ariaLabel="Breakeven activation unit"
-                        disabled={!breakevenEnabled}
-                        value={breakevenActivationUnit}
-                        onChange={(v) => setBreakevenActivationUnit(v as "usd" | "percent")}
-                        options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% TP" }]}
-                      />
-                    </div>
+                    Entry Time (IST)
+                    <input type="time" required value={entryTimeIst} onChange={(e) => setEntryTimeIst(e.target.value)} />
                   </label>
                   <label>
-                    Lock Floor ($)
+                    Exit Time (IST)
                     <input
-                      type="number"
-                      min={0}
-                      step={0.5}
-                      disabled={!breakevenEnabled}
-                      value={breakevenBufferUsd}
-                      onChange={(e) => setBreakevenBufferUsd(Number(e.target.value) || 0)}
+                      type="time"
+                      required={!holdUntilExpiry}
+                      disabled={holdUntilExpiry}
+                      value={exitTimeIst}
+                      onChange={(e) => setExitTimeIst(e.target.value)}
                     />
                   </label>
                 </div>
-              </div>
-
-              <div className={trailingSlEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
-                <div className="algo-toggle-row">
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--s4)", marginTop: "var(--s2)" }}>
                   <label className="algo-toggle-check">
-                    <input type="checkbox" checked={trailingSlEnabled} onChange={(e) => setTrailingSlEnabled(e.target.checked)} />
-                    <span>Trailing Stop-Loss</span>
+                    <input
+                      type="checkbox"
+                      checked={holdUntilExpiry}
+                      onChange={(e) => setHoldUntilExpiry(e.target.checked)}
+                    />
+                    <span>Hold till 21:30 IST Expiry</span>
+                  </label>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      disabled={holdUntilExpiry}
+                      checked={exitNextDay}
+                      onChange={(e) => setExitNextDay(e.target.checked)}
+                    />
+                    <span>Exit Next Day (+1d)</span>
                   </label>
                 </div>
-                <div className="algo-form-grid-2">
+              </fieldset>
+              <fieldset>
+                <legend>Entry days (IST)</legend>
+                <div className="actions" style={{ flexWrap: "wrap", gap: "6px" }}>
+                  {WEEKDAYS.map((label, idx) => {
+                    const active = weekdays.includes(idx);
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        className={active ? "tab-pill is-active" : "tab-pill"}
+                        onClick={() =>
+                          setWeekdays((prev) => {
+                            const next = active ? prev.filter((d) => d !== idx) : [...prev, idx].sort();
+                            return next.length ? next : prev;
+                          })
+                        }
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </section>
+
+            <section className="panel replay-group">
+              <h2>Capital, risk &amp; sideways filter</h2>
+              <fieldset className="replay-size">
+                <legend>Position size</legend>
+                <div className="replay-pair">
                   <label>
-                    Activate at
-                    <div className="input-unit-row">
-                      <input
-                        type="number"
-                        min={0}
-                        step={1}
-                        disabled={!trailingSlEnabled}
-                        value={trailingActivationUsd}
-                        onChange={(e) => setTrailingActivationUsd(Number(e.target.value) || 0)}
-                      />
-                      <CustomSelect
-                        compact
-                        ariaLabel="Trailing activation unit"
-                        disabled={!trailingSlEnabled}
-                        value={trailingActivationUnit}
-                        onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
-                        options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% TP" }]}
-                      />
-                    </div>
+                    Initial Capital (USD)
+                    <input
+                      type="number"
+                      min={10}
+                      step={10}
+                      required
+                      value={initialCapitalUsd}
+                      onChange={(e) => setInitialCapitalUsd(Math.max(10, Number(e.target.value) || 1000))}
+                    />
                   </label>
                   <label>
-                    Trail Offset
+                    Lots per Leg (1,000 = 1 XAUT)
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      required
+                      value={lotsPerLeg}
+                      onChange={(e) => setLotsPerLeg(Math.max(1, Number(e.target.value) || 1))}
+                    />
+                  </label>
+                </div>
+              </fieldset>
+
+              <fieldset className="replay-thresholds">
+                <legend>Risk limits</legend>
+                <div className="premium-fields">
+                  <label>
+                    Combined Hard Stop Loss
                     <div className="input-unit-row">
                       <input
                         type="number"
                         min={0.5}
                         step={0.5}
-                        disabled={!trailingSlEnabled}
-                        value={trailingOffsetUsd}
-                        onChange={(e) => setTrailingOffsetUsd(Number(e.target.value) || 10)}
+                        required
+                        value={slValue}
+                        onChange={(e) => setSlValue(Number(e.target.value) || 50)}
                       />
                       <CustomSelect
                         compact
-                        ariaLabel="Trailing offset unit"
-                        disabled={!trailingSlEnabled}
-                        value={trailingOffsetUnit}
-                        onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
-                        options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% Peak" }]}
+                        ariaLabel="Stop loss unit"
+                        value={slUnit}
+                        onChange={(v) => setSlUnit(v as "percent" | "points" | "usd")}
+                        options={[
+                          { value: "percent", label: "% Entry" },
+                          { value: "points", label: "Points" },
+                          { value: "usd", label: "USD ($)" },
+                        ]}
                       />
                     </div>
+                    {liveChain?.atm?.combined_mark_usd != null && (
+                      <small className="muted">
+                        Approx −${(
+                          slUnit === "percent"
+                            ? liveChain.atm.combined_mark_usd * (slValue / 100) * lotsPerLeg * 0.001
+                            : slUnit === "points"
+                              ? slValue * lotsPerLeg * 0.001
+                              : slValue
+                        ).toFixed(2)}
+                      </small>
+                    )}
+                  </label>
+                  <label>
+                    Combined Take Profit
+                    <div className="input-unit-row">
+                      <input
+                        type="number"
+                        min={0.5}
+                        step={0.5}
+                        required
+                        value={tpValue}
+                        onChange={(e) => setTpValue(Number(e.target.value) || 50)}
+                      />
+                      <CustomSelect
+                        compact
+                        ariaLabel="Take profit unit"
+                        value={tpUnit}
+                        onChange={(v) => setTpUnit(v as "percent" | "points" | "usd")}
+                        options={[
+                          { value: "percent", label: "% Entry" },
+                          { value: "points", label: "Points" },
+                          { value: "usd", label: "USD ($)" },
+                        ]}
+                      />
+                    </div>
+                    {liveChain?.atm?.combined_mark_usd != null && (
+                      <small className="muted">
+                        Approx +${(
+                          tpUnit === "percent"
+                            ? liveChain.atm.combined_mark_usd * (tpValue / 100) * lotsPerLeg * 0.001
+                            : tpUnit === "points"
+                              ? tpValue * lotsPerLeg * 0.001
+                              : tpValue
+                        ).toFixed(2)}
+                      </small>
+                    )}
+                  </label>
+                </div>
+              </fieldset>
+
+              <div className={sidewaysFilterEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={sidewaysFilterEnabled}
+                      onChange={(e) => setSidewaysFilterEnabled(e.target.checked)}
+                    />
+                    <span>Require Sideways XAUT Filter <InfoTip text="Skips sessions where .DEXAUTUSD moved more than threshold over the 2 hours prior to entry." /></span>
+                  </label>
+                  <label style={{ maxWidth: 200 }}>
+                    Max 2h Spot Move (%)
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={25}
+                      step={0.1}
+                      disabled={!sidewaysFilterEnabled}
+                      value={maxSpotMovePct}
+                      onChange={(e) => setMaxSpotMovePct(Number(e.target.value) || 1.2)}
+                    />
                   </label>
                 </div>
               </div>
-            </div>
+            </section>
+
+            <section className="panel replay-group">
+              <h2>Breakeven &amp; trailing stops</h2>
+              <div className="fields fields-2">
+                <div className={breakevenEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                  <div className="algo-toggle-row">
+                    <label className="algo-toggle-check">
+                      <input type="checkbox" checked={breakevenEnabled} onChange={(e) => setBreakevenEnabled(e.target.checked)} />
+                      <span>Breakeven Lock</span>
+                    </label>
+                  </div>
+                  <div className="replay-pair">
+                    <label>
+                      Activate at
+                      <div className="input-unit-row">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          disabled={!breakevenEnabled}
+                          value={breakevenActivationUsd}
+                          onChange={(e) => setBreakevenActivationUsd(Number(e.target.value) || 0)}
+                        />
+                        <CustomSelect
+                          compact
+                          ariaLabel="Breakeven activation unit"
+                          disabled={!breakevenEnabled}
+                          value={breakevenActivationUnit}
+                          onChange={(v) => setBreakevenActivationUnit(v as "usd" | "percent")}
+                          options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% TP" }]}
+                        />
+                      </div>
+                    </label>
+                    <label>
+                      Lock Floor ($)
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        disabled={!breakevenEnabled}
+                        value={breakevenBufferUsd}
+                        onChange={(e) => setBreakevenBufferUsd(Number(e.target.value) || 0)}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className={trailingSlEnabled ? "algo-subcard" : "algo-subcard is-disabled"}>
+                  <div className="algo-toggle-row">
+                    <label className="algo-toggle-check">
+                      <input type="checkbox" checked={trailingSlEnabled} onChange={(e) => setTrailingSlEnabled(e.target.checked)} />
+                      <span>Trailing Stop-Loss</span>
+                    </label>
+                  </div>
+                  <div className="replay-pair">
+                    <label>
+                      Activate at
+                      <div className="input-unit-row">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          disabled={!trailingSlEnabled}
+                          value={trailingActivationUsd}
+                          onChange={(e) => setTrailingActivationUsd(Number(e.target.value) || 0)}
+                        />
+                        <CustomSelect
+                          compact
+                          ariaLabel="Trailing activation unit"
+                          disabled={!trailingSlEnabled}
+                          value={trailingActivationUnit}
+                          onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
+                          options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% TP" }]}
+                        />
+                      </div>
+                    </label>
+                    <label>
+                      Trail Offset
+                      <div className="input-unit-row">
+                        <input
+                          type="number"
+                          min={0.5}
+                          step={0.5}
+                          disabled={!trailingSlEnabled}
+                          value={trailingOffsetUsd}
+                          onChange={(e) => setTrailingOffsetUsd(Number(e.target.value) || 10)}
+                        />
+                        <CustomSelect
+                          compact
+                          ariaLabel="Trailing offset unit"
+                          disabled={!trailingSlEnabled}
+                          value={trailingOffsetUnit}
+                          onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
+                          options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% Peak" }]}
+                        />
+                      </div>
+                    </label>
+                  </div>
+                  <div style={{ marginTop: "var(--s2)", display: "grid", gap: "4px" }}>
+                    <label className="algo-toggle-check">
+                      <input
+                        type="checkbox"
+                        disabled={!trailingSlEnabled}
+                        checked={disableTpOnTrailing}
+                        onChange={(e) => setDisableTpOnTrailing(e.target.checked)}
+                      />
+                      <span>Disable Take Profit when Trailing SL triggers</span>
+                    </label>
+                    <small className="muted">Once Trailing SL activates, bypasses fixed Take Profit so profits can run</small>
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
 
-          <div className="actions">
-            <button type="submit" disabled={runMut.isPending}>
-              {runMut.isPending ? "Replaying XAUT Options via Delta API…" : "Run Gold Options Straddle Test"}
+          <aside className="panel replay-group gold-run-card">
+            <h2>Run configuration</h2>
+            <fieldset className="replay-period">
+              <legend>Period (IST)</legend>
+              <div className="actions" style={{ flexWrap: "wrap", gap: "6px", marginBottom: "var(--s2)" }}>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(7)}>7 Days</button>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(14)}>14 Days</button>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(30)}>30 Days</button>
+                <button type="button" className="btn-sm secondary" onClick={applyCompleteData}>Complete Data</button>
+              </div>
+              <div className="replay-pair">
+                <label>
+                  Start
+                  <input type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                </label>
+                <label>
+                  End
+                  <input type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                </label>
+              </div>
+            </fieldset>
+
+            <fieldset>
+              <legend>Costs</legend>
+              <div className="replay-pair">
+                <label>
+                  Taker Fee (bps)
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={0.1}
+                    value={feeBps}
+                    onChange={(e) => setFeeBps(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+                <label>
+                  Slippage / Leg (pts)
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.05}
+                    value={slippagePoints}
+                    onChange={(e) => setSlippagePoints(Math.max(0, Number(e.target.value) || 0))}
+                  />
+                </label>
+              </div>
+            </fieldset>
+
+            <div className="header-controls">
+              <div className="inline-label replay-currency">
+                <span>Currency</span>
+                <CustomSelect
+                  compact
+                  align="right"
+                  ariaLabel="Display currency"
+                  value={currency}
+                  onChange={(v) => setCurrency(v as "USD" | "INR")}
+                  options={[
+                    { value: "USD", label: "USD ($)" },
+                    { value: "INR", label: "INR (₹)" },
+                  ]}
+                />
+              </div>
+            </div>
+
+            <button type="submit" disabled={runMut.isPending} style={{ width: "100%" }}>
+              {runMut.isPending ? "Replaying XAUT Options…" : "Run Backtest"}
             </button>
-          </div>
+          </aside>
         </form>
       )}
 
@@ -858,7 +943,9 @@ export function GoldOptionsBacktest() {
                         <tr key={row.date + row.strike}>
                           <td data-label="Session">
                             <strong>{row.date}</strong>
-                            <small className="sub">{row.ce.entry_ist.slice(11, 16)} → {row.ce.exit_ist.slice(11, 16)} IST</small>
+                            <small className="sub">
+                              {row.ce.entry_ist.slice(11, 16)} → {row.ce.exit_ist.slice(11, 16)} IST · {Math.floor(row.holding_minutes / 60)}h {row.holding_minutes % 60}m
+                            </small>
                           </td>
                           <td data-label="Strike" className="num mono">${row.strike}</td>
                           <td data-label="XAUT Spot" className="num mono">

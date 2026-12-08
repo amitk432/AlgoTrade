@@ -779,6 +779,7 @@ def _render_infographic_html(
     positions: list[dict[str, Any]] | None,
     digest_stats: dict[str, Any] | None,
     charts: list[tuple[str, bytes, str]],
+    details: dict[str, Any] | None = None,
 ) -> str:
     """Render event-focused crisp HTML/CSS infographic cards + 2x Payoff PNG when applicable."""
     blocks: list[str] = []
@@ -826,6 +827,35 @@ def _render_infographic_html(
             )
         if cards:
             blocks.append(f'<div style="text-align:center;margin-bottom:8px;">{"".join(cards)}</div>')
+
+    # 1b. Trade Timing (Entry Time, Exit Time & Holding Duration) Highlight Card
+    _det = details or {}
+    _entry_t = str(_det.get("Entry Time (IST)") or "").strip()
+    _exit_t = str(_det.get("Exit Time (IST)") or "").strip()
+    _dur_t = str(_det.get("Holding Duration") or _det.get("Elapsed Duration") or "").strip()
+    _win_t = str(_det.get("Scheduled Window") or _det.get("Window") or "").strip()
+    if (_entry_t and _entry_t != "—") or (_exit_t and _exit_t != "—") or _win_t:
+        if _entry_t and _entry_t != "—" and _exit_t and _exit_t != "—":
+            timing_body = f"{_entry_t} → {_exit_t}"
+        elif _entry_t and _entry_t != "—":
+            timing_body = f"Entered {_entry_t}"
+        elif _exit_t and _exit_t != "—":
+            timing_body = f"Exited {_exit_t}"
+        else:
+            timing_body = f"Window {_win_t}"
+        sub_parts = []
+        if _dur_t and _dur_t != "—":
+            sub_parts.append(f"Held {_dur_t}")
+        if _win_t:
+            sub_parts.append(f"Window {_win_t}")
+        timing_sub = " · ".join(sub_parts) if sub_parts else "IST Exchange Timing"
+        blocks.append(
+            f'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;padding:11px 14px;margin-bottom:10px;text-align:left;">'
+            f'<div style="font-size:10px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.05em;">Trade Timing (IST)</div>'
+            f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(timing_body)}</div>'
+            f'<div style="font-size:12px;color:#475569;margin-top:3px;">{html.escape(timing_sub)}</div>'
+            f"</div>"
+        )
 
     # 2. Entry Payoff Curve (2x smooth PNG + crisp HTML axis/legend)
     if category == "entry" and charts:
@@ -1035,6 +1065,7 @@ def build_action_email_bundle(
         positions=positions,
         digest_stats=digest_stats,
         charts=inline_charts,
+        details=details,
     )
 
     positions_html = ""

@@ -206,6 +206,7 @@ export interface GoldOptionsStraddleRequest {
   trailing_activation_unit: "usd" | "percent";
   trailing_offset_usd: number;
   trailing_offset_unit: "usd" | "percent";
+  disable_tp_on_trailing?: boolean;
   fee_bps: number;
   slippage_points: number;
 }

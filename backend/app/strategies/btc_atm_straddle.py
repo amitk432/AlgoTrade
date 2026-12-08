@@ -70,6 +70,7 @@ class StraddleRules(StraddleHours):
     trailing_activation_pct_of_tp: Decimal | None = Field(default=None, ge=0, le=100)
     trailing_offset_points: Decimal = Field(default=Decimal(0), ge=0)
     trailing_offset_pct_of_peak: Decimal | None = Field(default=None, gt=0, le=100)
+    disable_tp_on_trailing: bool = False
     fee_bps: Decimal = Field(default=Decimal(0), ge=0)
     slippage_points: Decimal = Field(default=Decimal(0), ge=0)
 
@@ -312,7 +313,7 @@ def trades_at_exits(
         fill = premium
         if premium >= stop:
             reason = "stop_loss"  # fill at the observed premium: a stop cannot cap a gap through it
-        elif premium <= target:
+        elif not (rules.disable_tp_on_trailing and best_trail_step > 0) and premium <= target:
             reason = "take_profit"
             if rules.max_exit_points is not None:
                 fill = target

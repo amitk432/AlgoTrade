@@ -13,6 +13,7 @@ import { DataError, DataState, InfoTip, Notice, SectionHeading, requestError } f
 import { Icon } from "../ui/Icon";
 import { CustomSelect } from "../ui/CustomSelect";
 import { CustomTimePicker } from "../ui/TimePicker";
+import { getOptionsPreview } from "../../api/algoApi";
 import type { UserProfile } from "../../api/authApi";
 import type { ReplaySeed } from "../../navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -548,6 +549,15 @@ export default function StraddleBacktest({
   const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("percent");
   const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("30");
   const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("percent");
+  const [disableTpOnTrailing, setDisableTpOnTrailing] = useState(false);
+
+  const btcFeedQuery = useQuery({
+    queryKey: ["btc-options", "feed", "daily"],
+    queryFn: () => getOptionsPreview("BTC", "daily"),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
 
   const usesPercent = stopLoss.unit === "percent" || takeProfit.unit === "percent";
   const entrySelection = {
@@ -647,6 +657,7 @@ export default function StraddleBacktest({
           trailing_activation_unit: trailingActivationUnit,
           trailing_offset_usd: trailingOffsetUsd || "30",
           trailing_offset_unit: trailingOffsetUnit,
+          disable_tp_on_trailing: disableTpOnTrailing,
         },
         Boolean(forceRerun),
       );
@@ -857,8 +868,70 @@ export default function StraddleBacktest({
         ? "Next day"
         : "Same day";
 
+  function applyBtcPresetDays(days: number | "all") {
+    const minD = completeness?.start_date ?? dates.data?.start_date ?? "2020-02-04";
+    const maxD = completeness?.end_date ?? dates.data?.end_date ?? new Date().toISOString().slice(0, 10);
+    setEndDate(maxD);
+    if (days === "all") {
+      setStartDate(minD);
+      return;
+    }
+    const dt = new Date(`${maxD}T00:00:00Z`);
+    dt.setUTCDate(dt.getUTCDate() - days);
+    const shifted = dt.toISOString().slice(0, 10);
+    setStartDate(shifted < minD ? minD : shifted);
+  }
+
   return (
     <div className="stack">
+      {btcFeedQuery.data && (
+        <section className="panel">
+          <SectionHeading
+            title="Delta Exchange India · Live BTC Options Feed"
+            description="Live mark, bid/ask, IV, and 17:30 IST daily settlement contracts fetched from Delta Exchange API."
+          />
+          <dl className="kpis">
+            <div>
+              <dt>BTC Spot (.DEXBTUSD)</dt>
+              <dd className="mono">
+                {btcFeedQuery.data.spot_usd != null ? `$${btcFeedQuery.data.spot_usd.toLocaleString()}` : "—"}
+                <small>{btcFeedQuery.data.contract_count} listed contracts · {btcFeedQuery.data.settlement_ist}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>ATM Straddle Strike</dt>
+              <dd className="mono">
+                {btcFeedQuery.data.atm?.strike != null ? `$${btcFeedQuery.data.atm.strike.toLocaleString()}` : "—"}
+                <small>Expiry {btcFeedQuery.data.atm?.expiry_date ?? btcFeedQuery.data.active_expiry ?? "—"}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Combined ATM Premium</dt>
+              <dd className="mono">
+                {btcFeedQuery.data.atm ? `$${btcFeedQuery.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
+                <small>
+                  {btcFeedQuery.data.atm
+                    ? `Bid $${btcFeedQuery.data.atm.combined_bid_usd.toFixed(2)} · 100 lots = $${btcFeedQuery.data.atm.credit_100_lots_usd.toFixed(2)}`
+                    : "No matching ATM pair"}
+                </small>
+              </dd>
+            </div>
+            <div>
+              <dt>ATM Call / Put Legs</dt>
+              <dd className="mono" style={{ fontSize: "0.95rem" }}>
+                {btcFeedQuery.data.atm?.call && btcFeedQuery.data.atm?.put
+                  ? `CE $${btcFeedQuery.data.atm.call.mark_price.toFixed(2)} · PE $${btcFeedQuery.data.atm.put.mark_price.toFixed(2)}`
+                  : "—"}
+                <small>
+                  {btcFeedQuery.data.atm?.call?.mark_iv != null && btcFeedQuery.data.atm?.put?.mark_iv != null
+                    ? `IV ${btcFeedQuery.data.atm.call.mark_iv.toFixed(2)}% / ${btcFeedQuery.data.atm.put.mark_iv.toFixed(2)}%`
+                    : "Live mark & IV"}
+                </small>
+              </dd>
+            </div>
+          </dl>
+        </section>
+      )}
       <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
         options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
       <form hidden={view !== "configure"} ref={form} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
@@ -964,6 +1037,17 @@ export default function StraddleBacktest({
                       </label>
                     </div>
                   )}
+                  {trailingEnabled && (
+                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer", marginTop: "4px" }}>
+                      <input
+                        type="checkbox"
+                        checked={disableTpOnTrailing}
+                        onChange={(e) => setDisableTpOnTrailing(e.target.checked)}
+                        style={{ width: "16px", height: "16px", margin: 0 }}
+                      />
+                      <span>Disable Take Profit when Trailing SL triggers</span>
+                    </label>
+                  )}
                 </div>
 
                 <div style={{ display: "grid", gap: "var(--s2)" }}>
@@ -1014,6 +1098,17 @@ export default function StraddleBacktest({
                       </label>
                     </div>
                   )}
+                  {trailingEnabled && (
+                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer", marginTop: "4px" }}>
+                      <input
+                        type="checkbox"
+                        checked={disableTpOnTrailing}
+                        onChange={(e) => setDisableTpOnTrailing(e.target.checked)}
+                        style={{ width: "16px", height: "16px", margin: 0 }}
+                      />
+                      <span>Disable Take Profit when Trailing SL triggers</span>
+                    </label>
+                  )}
                 </div>
               </div>
             </div>
@@ -1024,6 +1119,12 @@ export default function StraddleBacktest({
           <h2>Run configuration</h2>
           <fieldset className="replay-period">
             <legend>Period (IST)</legend>
+            <div className="actions" style={{ marginBottom: "var(--s2)" }}>
+              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(7)}>7 Days</button>
+              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(14)}>14 Days</button>
+              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(30)}>30 Days</button>
+              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays("all")}>Complete Data</button>
+            </div>
             <ReplayCalendar
               initialStart={dates.data?.start_date ?? ""}
               initialEnd={dates.data?.end_date ?? ""}

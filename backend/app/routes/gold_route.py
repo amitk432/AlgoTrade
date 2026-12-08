@@ -305,6 +305,7 @@ class GoldOptionsStraddleRequest(BaseModel):
     trailing_activation_unit: Literal["usd", "percent"] = "percent"
     trailing_offset_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     trailing_offset_unit: Literal["usd", "percent"] = "percent"
+    disable_tp_on_trailing: bool = False
     fee_bps: float = Field(default=0.0, ge=0.0, le=100.0)
     slippage_points: float = Field(default=0.0, ge=0.0, le=500.0)
 
@@ -353,6 +354,7 @@ async def gold_options_straddle_backtest(account: Account, body: GoldOptionsStra
         trailing_activation_unit=body.trailing_activation_unit,
         trailing_offset_usd=body.trailing_offset_usd,
         trailing_offset_unit=body.trailing_offset_unit,
+        disable_tp_on_trailing=body.disable_tp_on_trailing,
         fee_bps=body.fee_bps,
         slippage_points=body.slippage_points,
     )
