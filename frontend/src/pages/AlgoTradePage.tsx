@@ -576,17 +576,17 @@ export default function AlgoTradePage() {
                     onChange={(e) => setForm({ ...form, exit_time_ist: e.target.value })}
                   />
                 </label>
-                <div>
-                  <div className="hint" style={{ margin: "0 0 6px" }}>Exit Schedule</div>
-                  <label className="algo-toggle-check" style={{ minHeight: "var(--control)" }}>
+                <label className="algo-field-col">
+                  <span>Exit Schedule</span>
+                  <span className="algo-toggle-field">
                     <input
                       type="checkbox"
                       checked={form.exit_next_day}
                       onChange={(e) => setForm({ ...form, exit_next_day: e.target.checked })}
                     />
                     <span>Exit Next Day (+1d)</span>
-                  </label>
-                </div>
+                  </span>
+                </label>
               </div>
               <div>
                 <div className="hint" style={{ margin: "0 0 6px" }}>Active Trading Days</div>

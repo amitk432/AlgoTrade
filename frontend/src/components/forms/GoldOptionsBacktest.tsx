@@ -432,20 +432,20 @@ export function GoldOptionsBacktest() {
                   onChange={(e) => setExitTimeIst(e.target.value)}
                 />
               </label>
-              <div>
-                <div className="hint" style={{ margin: "0 0 6px" }}>Expiry Hold</div>
-                <label className="algo-toggle-check" style={{ minHeight: "var(--control)" }}>
+              <label className="algo-field-col">
+                <span>Expiry Hold</span>
+                <span className="algo-toggle-field">
                   <input
                     type="checkbox"
                     checked={holdUntilExpiry}
                     onChange={(e) => setHoldUntilExpiry(e.target.checked)}
                   />
                   <span>Hold till 21:30 IST Expiry</span>
-                </label>
-              </div>
-              <div>
-                <div className="hint" style={{ margin: "0 0 6px" }}>Overnight Exit</div>
-                <label className="algo-toggle-check" style={{ minHeight: "var(--control)" }}>
+                </span>
+              </label>
+              <label className="algo-field-col">
+                <span>Overnight Exit</span>
+                <span className="algo-toggle-field">
                   <input
                     type="checkbox"
                     disabled={holdUntilExpiry}
@@ -453,8 +453,8 @@ export function GoldOptionsBacktest() {
                     onChange={(e) => setExitNextDay(e.target.checked)}
                   />
                   <span>Exit Next Day (+1d)</span>
-                </label>
-              </div>
+                </span>
+              </label>
             </div>
             <div>
               <div className="hint" style={{ margin: "0 0 6px" }}>Active Weekdays</div>
