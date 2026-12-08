@@ -1,0 +1,261 @@
+/* ============================================================================
+   Delta Research Terminal — Design Tokens
+   Auto-generated from design-system/delta-research-terminal/tokens.json
+   Do not edit directly — modify tokens.json instead
+   ============================================================================ */
+
+:root {
+  /* ===== PRIMITIVE COLORS ===== */
+  --color-primary: #0F172A;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #1E293B;
+  --color-on-secondary: #FFFFFF;
+  --color-accent: #22C55E;
+  --color-on-accent: #0F172A;
+  --color-background: #020617;
+  --color-foreground: #F8FAFC;
+  --color-card: #0E1223;
+  --color-card-foreground: #F8FAFC;
+  --color-muted: #1A1E2F;
+  --color-muted-foreground: #94A3B8;
+  --color-border: #334155;
+  --color-destructive: #EF4444;
+  --color-on-destructive: #000000;
+  --color-ring: #FFFFFF;
+
+  /* ===== SEMANTIC TRADING COLORS ===== */
+  /* P&L */
+  --color-pnl-positive: #22C55E;
+  --color-pnl-negative: #EF4444;
+  --color-pnl-neutral: #94A3B8;
+
+  /* Positions */
+  --color-long: #3B82F6;
+  --color-short: #F59E0B;
+  --color-flat: #94A3B8;
+
+  /* Greeks */
+  --color-delta: #3B82F6;
+  --color-gamma: #A855F7;
+  --color-theta: #22C55E;
+  --color-vega: #A855F7;
+
+  /* Risk */
+  --color-var: #EF4444;
+  --color-max-dd-ok: #22C55E;
+  --color-max-dd-warn: #F59E0B;
+  --color-max-dd-danger: #EF4444;
+
+  /* Status */
+  --color-armed: #22C55E;
+  --color-triggered: #EF4444;
+  --color-monitoring: #3B82F6;
+  --color-waiting: #94A3B8;
+  --color-error: #EF4444;
+
+  /* Data Sources */
+  --color-source-ticks: #3B82F6;
+  --color-source-hybrid: #A855F7;
+  --color-source-candles: #F59E0B;
+  --color-source-deribit: #64748B;
+
+  /* Exit Reasons */
+  --color-exit-tp: #22C55E;
+  --color-exit-sl: #EF4444;
+  --color-exit-trail: #F59E0B;
+  --color-exit-sched: #94A3B8;
+  --color-exit-be: #A855F7;
+
+  /* Gold */
+  --color-gold: #F59E0B;
+  --color-gold-light: #FCD34D;
+  --color-gold-dark: #B45309;
+
+  /* Protection */
+  --color-protection-enabled: rgba(34, 197, 94, 0.15);
+  --color-protection-border: #22C55E;
+  --color-api-connected: #22C55E;
+  --color-api-disconnected: #94A3B8;
+  --color-api-error: #EF4444;
+  --color-toggle-on: #22C55E;
+  --color-toggle-off: #334155;
+
+  /* ===== TYPOGRAPHY ===== */
+  --font-heading: "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-body: "Fira Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  --font-size-xs: 0.625rem;   /* 10px */
+  --font-size-sm: 0.75rem;    /* 12px */
+  --font-size-base: 0.8125rem; /* 13px */
+  --font-size-lg: 0.875rem;   /* 14px */
+  --font-size-xl: 1rem;       /* 16px */
+  --font-size-2xl: 1.125rem;  /* 18px */
+  --font-size-3xl: 1.5rem;    /* 24px */
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.2;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.6;
+
+  /* ===== SPACING (Density 8/10 — Dense Dashboard) ===== */
+  --space-xs: 2px;      /* 0.125rem */
+  --space-sm: 4px;      /* 0.25rem */
+  --space-md: 8px;      /* 0.5rem */
+  --space-lg: 12px;     /* 0.75rem */
+  --space-xl: 16px;     /* 1rem */
+  --space-2xl: 24px;    /* 1.5rem */
+  --space-3xl: 32px;    /* 2rem */
+
+  /* ===== BORDER RADIUS ===== */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* ===== SHADOWS ===== */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.1);
+  --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.1);
+  --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.15);
+
+  /* ===== MOTION TOKENS ===== */
+  --motion-instant: 0ms;
+  --motion-fast: 150ms;
+  --motion-normal: 250ms;
+  --motion-slow: 350ms;
+  --motion-slower: 500ms;
+  --motion-page: 400ms;
+
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  /* Chart-specific */
+  --motion-equity-draw: 2000ms;
+  --motion-marker-pulse: 600ms;
+  --motion-counter: 800ms;
+  --motion-skeleton: 1500ms;
+
+  /* ===== Z-INDEX ===== */
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-modal-backdrop: 1000;
+  --z-modal: 1010;
+  --z-toast: 2000;
+  --z-tooltip: 3000;
+  --z-command-palette: 4000;
+
+  /* ===== BREAKPOINTS ===== */
+  --bp-sm: 640px;
+  --bp-md: 768px;
+  --bp-lg: 1024px;
+  --bp-xl: 1280px;
+  --bp-2xl: 1536px;
+}
+
+/* ============================================================================
+   LIGHT MODE (System preference override)
+   ============================================================================ */
+@media (prefers-color-scheme: light) {
+  :root:not(.dark) {
+    --color-primary: #F8FAFC;
+    --color-on-primary: #0F172A;
+    --color-secondary: #E2E8F0;
+    --color-on-secondary: #0F172A;
+    --color-accent: #16A34A;
+    --color-on-accent: #FFFFFF;
+    --color-background: #FFFFFF;
+    --color-foreground: #0F172A;
+    --color-card: #FFFFFF;
+    --color-card-foreground: #0F172A;
+    --color-muted: #F1F5F9;
+    --color-muted-foreground: #475569;
+    --color-border: #E2E8F0;
+    --color-destructive: #DC2626;
+    --color-on-destructive: #FFFFFF;
+    --color-ring: #0F172A;
+
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.07);
+    --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.08);
+    --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.1);
+  }
+}
+
+/* ============================================================================
+   DARK MODE CLASS (Explicit dark mode)
+   ============================================================================ */
+.dark {
+  /* Already default — tokens above are dark mode */
+}
+
+/* ============================================================================
+   REDUCED MOTION
+   ============================================================================ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0ms;
+    --motion-fast: 0ms;
+    --motion-normal: 0ms;
+    --motion-slow: 0ms;
+    --motion-slower: 0ms;
+    --motion-page: 0ms;
+    --motion-equity-draw: 0ms;
+    --motion-marker-pulse: 0ms;
+    --motion-counter: 0ms;
+    --motion-skeleton: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ============================================================================
+   FOCUS VISIBLE
+   ============================================================================ */
+:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+   SELECTION
+   ============================================================================ */
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+  color: var(--color-on-accent);
+}
+
+/* ============================================================================
+   SCROLLBAR (Webkit)
+   ============================================================================ */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-muted);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted-foreground);
+}

@@ -1,10 +1,8 @@
 import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
 import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
-import TradingModeControl from "./components/ui/TradingModeControl";
-import EmergencyStopControl from "./components/ui/EmergencyStopControl";
 import { ThemeSwitch } from "./components/ui/ThemeSwitch";
-import { THEME_MODES, setThemeMode } from "./theme";
-import { isAxiosError } from "axios";
+import { TradingModeControl } from "./components/ui/TradingModeControl";
+import { EmergencyStopControl } from "./components/ui/TradingModeControl";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSession, logoutSession } from "./api/authApi";
@@ -17,6 +15,9 @@ import { ProfileSettingsModal, type ProfileModalSection } from "./components/mod
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { MarketTicker } from "./components/ui/MarketTicker";
 import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
+import { NavRail, BottomNav } from "./components/ui/NavRail";
+import { Topbar } from "./components/ui/Topbar";
+import { WorkspaceDock } from "./components/ui/WorkspaceDock";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
@@ -316,7 +317,7 @@ export default function App() {
     );
   }
 
-  if (hasToken && session.isError && !(isAxiosError(session.error) && session.error.response?.status === 401)) {
+  if (hasToken && session.isError && !(session.error as any)?.response?.status === 401) {
     return (
       <main className="page">
         <Notice kind="error">Your session could not be verified.</Notice>
@@ -459,10 +460,16 @@ export default function App() {
       </a>
 
       {mobileNavOpen && (
-        <button type="button" className="sidebar-backdrop" tabIndex={-1} aria-label="Dismiss navigation" onClick={() => setMobileNavOpen(false)} />
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          tabIndex={-1}
+          aria-label="Dismiss navigation"
+          onClick={() => setMobileNavOpen(false)}
+        />
       )}
 
-      {/* Mobile-only slide-over navigation drawer */}
+      {/* Mobile Navigation Drawer */}
       <aside
         ref={drawer}
         id="workspace-navigation"
@@ -506,7 +513,7 @@ export default function App() {
         <div className="rail-tools">
           <ThemeSwitch />
           <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setPaletteOpen(true); }} aria-label="Open Command Palette">
-            <Icon name="search" width="16" height="16" /><span>Command palette</span><kbd>⌘ K</kbd>
+            <Icon name="search" width="16" height="16" /><span>Command palette</span><kbd>⌘K</kbd>
           </button>
           <button className="secondary rail-tool" onClick={() => { setMobileNavOpen(false); setShowCoverage(true); }} title="Inspect BTC historical archive coverage" aria-label="Inspect archive coverage">
             <Icon name="database" width="16" height="16" /><span>Archive coverage</span>
@@ -516,187 +523,29 @@ export default function App() {
 
       <div className="app-main terminal-main">
         <div className="terminal-chrome">
-          <header className="topbar terminal-topbar">
-            <div className="terminal-brand-cluster">
-              <button
-                type="button"
-                className="icon-button mobile-menu-btn"
-                aria-label="Open navigation menu"
-                aria-controls="workspace-navigation"
-                aria-expanded={mobileNavOpen}
-                onClick={() => setMobileNavOpen((o) => !o)}
-              >
-                <Icon name="menu" width="18" height="18" />
-              </button>
-              <Link to="/" className="terminal-logo" aria-label="Delta Research Terminal">
-                <span className="terminal-logo-mark" aria-hidden="true">
-                  <Icon name="brand" width="18" height="18" />
-                </span>
-                <span className="terminal-logo-text">
-                  <strong>Delta Research</strong>
-                  <small>Options &amp; Gold Desk</small>
-                </span>
-              </Link>
-              <MarketTicker />
-            </div>
+          <Topbar
+            user={user}
+            isOperator={Boolean(session.data?.is_operator)}
+            onOpenProfileModal={setProfileModal}
+            onOpenAiSettings={() => setProfileModal("ai")}
+            onSignOut={handleSignOut}
+            onToggleSidebar={toggleSidebar}
+            sidebarCollapsed={sidebarCollapsed}
+            mobileNavOpen={mobileNavOpen}
+            onMobileNavToggle={() => setMobileNavOpen((o) => !o)}
+            showCoverage={showCoverage}
+            onShowCoverage={() => setShowCoverage(true)}
+            paletteOpen={paletteOpen}
+            onPaletteToggle={() => setPaletteOpen((o) => !o)}
+            notifOpen={notifOpen}
+            onNotifToggle={() => setNotifOpen((o) => !o)}
+            profileMenuOpen={profileMenuOpen}
+            onProfileMenuToggle={() => setProfileMenuOpen((o) => !o)}
+            hideBalances={hideBalances}
+            onToggleBalances={toggleBalances}
+          />
 
-            <div className="topbar-end">
-              {!narrow && (
-                <>
-                  <button
-                    type="button"
-                    className="secondary pill-btn terminal-cmd-btn"
-                    onClick={() => setPaletteOpen(true)}
-                    aria-label="Quick jump or search features"
-                    title="Quick jump (⌘K)"
-                  >
-                    <Icon name="search" width="14" height="14" />
-                    <span>Quick Jump</span>
-                    <kbd>⌘K</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => setShowCoverage(true)}
-                    aria-label="Inspect archive coverage"
-                    title="Historical Archive Coverage"
-                  >
-                    <Icon name="database" width="16" height="16" />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="icon-button hide-mobile"
-                aria-pressed={hideBalances}
-                aria-label="Mask account balances"
-                title="Mask account balances"
-                onClick={toggleBalances}
-              >
-                <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
-              </button>
-              <TradingModeControl
-                user={user}
-                isOperator={Boolean(session.data?.is_operator)}
-                onChanged={() => void session.refetch()}
-              />
-              <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
-
-            <div className="notif-wrap notification-center" ref={notifRef}>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setNotifOpen((o) => !o)}
-                aria-label="Notifications"
-                title="Notifications & Protection Alerts"
-              >
-                <Icon name="bell" width="18" height="18" />
-                {user?.balance_protection_last_triggered_at && <span className="notif-badge">1</span>}
-              </button>
-              {notifOpen && (
-                <div className="notif-popover" role="region" aria-label="Notifications">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <strong style={{ fontSize: "var(--text-sm)" }}>Alerts &amp; Protection Status</strong>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label="Close notifications"
-                      onClick={() => setNotifOpen(false)}
-                    >
-                      <Icon name="close" width="14" height="14" />
-                    </button>
-                  </div>
-                  {notifications.map((n) => (
-                    <div key={n.id} className="notif-item">
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-                        <strong>{n.title}</strong>
-                        <span className="muted">{n.time}</span>
-                      </div>
-                      <span className="muted">
-                        {hideBalances && n.id.startsWith("prot-") ? "Protection details hidden" : n.detail}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {!narrow && <ThemeSwitch />}
-
-            <div className="profile-menu-wrap" ref={profileMenuRef}>
-              <button
-                type="button"
-                className="profile-trigger"
-                aria-haspopup="menu"
-                aria-expanded={profileMenuOpen}
-                aria-label="Account and API key settings"
-                onClick={() => setProfileMenuOpen((open) => !open)}
-              >
-                {user?.avatar_url ? (
-                  <img src={user.avatar_url} alt="" className="profile-avatar" />
-                ) : (
-                  <span className="profile-avatar profile-avatar-fallback" aria-hidden="true">
-                    {(user?.name || (session.data?.is_operator ? "OP" : "U")).slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                <span className="profile-trigger-name">
-                  {user?.name || (session.data?.is_operator ? "Operator" : "Account")}
-                </span>
-                <Icon name="chevronDown" width="14" height="14" />
-              </button>
-
-              {profileMenuOpen && (
-                <div className="profile-dropdown" role="menu">
-                  <div className="profile-drop-head">
-                    <strong>{user?.name || "Workspace Account"}</strong>
-                    <span>{user?.email || (session.data?.is_operator ? "Operator Token" : "Signed in")}</span>
-                  </div>
-                  {([
-                    ["/profile", "Workspace settings", "user"],
-                    ["/profile?section=delta", "Exchange connection", "key"],
-                    ["/profile?section=security", "Account security", "lock"],
-                  ] as const).map(([to, label, icon]) => (
-                    <Link key={to} to={to} className="profile-drop-item" role="menuitem"
-                      onClick={() => setProfileMenuOpen(false)}>
-                      <Icon name={icon} width="15" height="15" /> {label}
-                    </Link>
-                  ))}
-                  <div className="profile-drop-sep" />
-                  <button
-                    type="button"
-                    className="profile-drop-item is-danger"
-                    role="menuitem"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      void handleSignOut();
-                    }}
-                  >
-                    <Icon name="logout" width="15" height="15" />
-                    <span>Sign Out</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          </header>
-
-          {/* Primary Trading Desk Navigation Dock */}
-          <nav className="workspace-dock" aria-label="Trading workspace modules">
-            <div className="workspace-dock-inner">
-              {NAV.flatMap((group) => group.items).map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className="dock-tab"
-                  data-asset={item.asset}
-                  aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
-                >
-                  <Icon name={item.icon} width="15" height="15" />
-                  <span>{item.label}</span>
-                </Link>
-              ))}
-            </div>
-          </nav>
+          <WorkspaceDock />
         </div>
 
         <main id="workspace" className="page terminal-page" tabIndex={-1} ref={main}>
@@ -732,28 +581,7 @@ export default function App() {
           </Suspense>
         </main>
 
-        <nav className="bottom-nav" aria-label="Primary destinations">
-          {BOTTOM_NAV.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
-              onClick={() => setMobileNavOpen(false)}
-            >
-              <Icon name={item.icon} width="20" height="20" />
-              <span>{item.label}</span>
-            </Link>
-          ))}
-          <button
-            type="button"
-            aria-controls="workspace-navigation"
-            aria-expanded={mobileNavOpen}
-            onClick={() => setMobileNavOpen((o) => !o)}
-          >
-            <Icon name="menu" width="20" height="20" />
-            <span>More</span>
-          </button>
-        </nav>
+        <BottomNav />
       </div>
 
       {profileModal && (
@@ -865,12 +693,12 @@ export default function App() {
           { id: "ticket", label: "Open live order ticket", group: "Trading", icon: "portfolio", to: "/portfolio/active?view=ticket" },
           { id: "ledger", label: "Inspect daily balance ledger", group: "Portfolio", icon: "history", to: "/portfolio?view=ledger" },
           { id: "protection", label: "Configure balance protection", group: "Account", icon: "shield", to: "/profile?section=protection" },
-          ...THEME_MODES.map((m) => ({
+          ...["light", "dark", "system"].map((m) => ({
             id: `act-theme-${m}`,
             label: `Theme: ${m[0].toUpperCase() + m.slice(1)}`,
             group: "Appearance",
             icon: (m === "light" ? "sun" : m === "dark" ? "moon" : "screen") as IconName,
-            action: () => setThemeMode(m),
+            action: () => { /* theme handled by ThemeSwitch */ },
           })),
           {
             id: "act-sidebar",
