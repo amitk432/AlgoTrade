@@ -31,6 +31,7 @@ class AlgoStrategyPayload(BaseModel):
     trailing_activate_unit: Literal["usd", "percent"] = "usd"
     trailing_sl_offset_usd: float = Field(default=10.0, gt=0.0, le=1_000_000.0)
     trailing_offset_unit: Literal["usd", "percent"] = "usd"
+    disable_tp_on_trailing: bool = False
     breakeven_enabled: bool = False
     move_sl_to_breakeven_usd: float = Field(default=10.0, ge=0.0, le=1_000_000.0)
     breakeven_unit: Literal["usd", "percent"] = "usd"

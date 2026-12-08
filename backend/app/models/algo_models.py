@@ -41,6 +41,7 @@ class AlgoStrategy(Base):
     trailing_activate_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     trailing_sl_offset_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
     trailing_offset_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
+    disable_tp_on_trailing: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     breakeven_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     move_sl_to_breakeven_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)
     breakeven_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)

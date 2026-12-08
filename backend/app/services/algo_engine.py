@@ -96,6 +96,7 @@ def evaluate_trailing_stop_loss(
     breakeven_activate_usd: float = 10.0,
     breakeven_buffer_usd: float = 1.0,
     estimated_fees_usd: float = 0.0,
+    disable_tp_on_trailing: bool = False,
 ) -> dict[str, Any]:
     """Evaluate portfolio-level hard SL/TP and trailing stop-loss on combined active P&L.
 
@@ -119,19 +120,21 @@ def evaluate_trailing_stop_loss(
             "reason": f"Combined P&L ${pnl:.2f} hit hard stop-loss -${abs(hard_sl_usd):.2f}",
         }
 
-    if hard_tp_usd > 0 and pnl >= abs(hard_tp_usd):
-        return {
-            "action": "close_tp",
-            "peak_pnl_usd": new_peak,
-            "floor_pnl_usd": abs(hard_tp_usd),
-            "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
-        }
+    trailing_triggered = trailing_enabled and offset_usd > 0 and new_peak >= activate_usd
+    if not (disable_tp_on_trailing and trailing_triggered):
+        if hard_tp_usd > 0 and pnl >= abs(hard_tp_usd):
+            return {
+                "action": "close_tp",
+                "peak_pnl_usd": new_peak,
+                "floor_pnl_usd": abs(hard_tp_usd),
+                "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
+            }
 
     floor: float | None = None
     if breakeven_enabled and new_peak >= breakeven_activate_usd:
         be_floor = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
         floor = be_floor
-    if trailing_enabled and offset_usd > 0 and new_peak >= activate_usd:
+    if trailing_triggered:
         trail_floor = round(new_peak - abs(offset_usd), 4)
         floor = trail_floor if floor is None else max(floor, trail_floor)
     if floor is not None and pnl <= floor:
@@ -185,6 +188,7 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "trailing_activate_unit": getattr(algo, "trailing_activate_unit", "usd") or "usd",
         "trailing_sl_offset_usd": algo.trailing_sl_offset_usd,
         "trailing_offset_unit": getattr(algo, "trailing_offset_unit", "usd") or "usd",
+        "disable_tp_on_trailing": bool(getattr(algo, "disable_tp_on_trailing", False)),
         "breakeven_enabled": bool(getattr(algo, "breakeven_enabled", False)),
         "move_sl_to_breakeven_usd": getattr(algo, "move_sl_to_breakeven_usd", 10.0),
         "breakeven_unit": getattr(algo, "breakeven_unit", "usd") or "usd",
@@ -644,6 +648,7 @@ async def evaluate_algo_cycle(
             breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=getattr(algo, "breakeven_buffer_usd", 1.0),
             estimated_fees_usd=est_fees_usd,
+            disable_tp_on_trailing=bool(getattr(algo, "disable_tp_on_trailing", False)),
         )
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]

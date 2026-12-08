@@ -261,6 +261,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
     tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
     tr_off_raw = float(getattr(algo, "trailing_sl_offset_usd", 10.0) or 10.0)
     tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
+    disable_tp_on_trailing = bool(getattr(algo, "disable_tp_on_trailing", False))
 
     last_ce = None
     last_pe = None
@@ -302,6 +303,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
             breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=be_buf,
             estimated_fees_usd=fees_usd,
+            disable_tp_on_trailing=disable_tp_on_trailing,
         )
         peak_gross = decision["peak_pnl_usd"]
         floor_gross = decision["floor_pnl_usd"]
@@ -473,6 +475,7 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         trailing_activate_unit=payload.trailing_activate_unit,
         trailing_sl_offset_usd=payload.trailing_sl_offset_usd,
         trailing_offset_unit=payload.trailing_offset_unit,
+        disable_tp_on_trailing=payload.disable_tp_on_trailing,
         breakeven_enabled=payload.breakeven_enabled,
         move_sl_to_breakeven_usd=payload.move_sl_to_breakeven_usd,
         breakeven_unit=payload.breakeven_unit,
@@ -514,6 +517,7 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.trailing_activate_unit = payload.trailing_activate_unit
     algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd
     algo.trailing_offset_unit = payload.trailing_offset_unit
+    algo.disable_tp_on_trailing = payload.disable_tp_on_trailing
     algo.breakeven_enabled = payload.breakeven_enabled
     algo.move_sl_to_breakeven_usd = payload.move_sl_to_breakeven_usd
     algo.breakeven_unit = payload.breakeven_unit

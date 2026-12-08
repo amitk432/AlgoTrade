@@ -79,6 +79,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   trailing_activate_unit: "usd",
   trailing_sl_offset_usd: 10,
   trailing_offset_unit: "usd",
+  disable_tp_on_trailing: false,
   breakeven_enabled: false,
   move_sl_to_breakeven_usd: 10,
   breakeven_unit: "usd",
@@ -317,6 +318,7 @@ export default function AlgoTradePage() {
       trailing_activate_unit: a.trailing_activate_unit ?? "usd",
       trailing_sl_offset_usd: a.trailing_sl_offset_usd,
       trailing_offset_unit: a.trailing_offset_unit ?? "usd",
+      disable_tp_on_trailing: Boolean(a.disable_tp_on_trailing),
       breakeven_enabled: Boolean(a.breakeven_enabled),
       move_sl_to_breakeven_usd: a.move_sl_to_breakeven_usd ?? 10,
       breakeven_unit: a.breakeven_unit ?? "usd",
@@ -585,6 +587,18 @@ export default function AlgoTradePage() {
                     <span>Exit Next Day (+1d)</span>
                   </label>
                 </div>
+                <div className="algo-toggle-row" style={{ marginTop: "var(--s3)" }}>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      disabled={!form.trailing_sl_enabled}
+                      checked={Boolean(form.disable_tp_on_trailing)}
+                      onChange={(e) => setForm({ ...form, disable_tp_on_trailing: e.target.checked })}
+                    />
+                    <span>Disable Take Profit when Trailing SL triggers</span>
+                  </label>
+                  <small className="muted">Once Trailing SL activates, bypasses fixed Take Profit so profits can run</small>
+                </div>
               </div>
               <div>
                 <div className="hint" style={{ margin: "0 0 6px" }}>Active Trading Days</div>
@@ -680,6 +694,18 @@ export default function AlgoTradePage() {
                       onChange={(e) => setForm({ ...form, min_combined_premium_usd: readNumber(e) })}
                     />
                   </label>
+                </div>
+                <div className="algo-toggle-row" style={{ marginTop: "var(--s3)" }}>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      disabled={!form.trailing_sl_enabled}
+                      checked={Boolean(form.disable_tp_on_trailing)}
+                      onChange={(e) => setForm({ ...form, disable_tp_on_trailing: e.target.checked })}
+                    />
+                    <span>Disable Take Profit when Trailing SL triggers</span>
+                  </label>
+                  <small className="muted">Once Trailing SL activates, bypasses fixed Take Profit so profits can run</small>
                 </div>
               </div>
             </div>
@@ -804,6 +830,18 @@ export default function AlgoTradePage() {
                     />
                   </label>
                 </div>
+                <div className="algo-toggle-row" style={{ marginTop: "var(--s3)" }}>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      disabled={!form.trailing_sl_enabled}
+                      checked={Boolean(form.disable_tp_on_trailing)}
+                      onChange={(e) => setForm({ ...form, disable_tp_on_trailing: e.target.checked })}
+                    />
+                    <span>Disable Take Profit when Trailing SL triggers</span>
+                  </label>
+                  <small className="muted">Once Trailing SL activates, bypasses fixed Take Profit so profits can run</small>
+                </div>
               </div>
 
               <div className={form.trailing_sl_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
@@ -871,6 +909,18 @@ export default function AlgoTradePage() {
                       />
                     </div>
                   </label>
+                </div>
+                <div className="algo-toggle-row" style={{ marginTop: "var(--s3)" }}>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      disabled={!form.trailing_sl_enabled}
+                      checked={Boolean(form.disable_tp_on_trailing)}
+                      onChange={(e) => setForm({ ...form, disable_tp_on_trailing: e.target.checked })}
+                    />
+                    <span>Disable Take Profit when Trailing SL triggers</span>
+                  </label>
+                  <small className="muted">Once Trailing SL activates, bypasses fixed Take Profit so profits can run</small>
                 </div>
               </div>
             </div>

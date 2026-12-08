@@ -27,6 +27,7 @@ export interface AlgoStrategy {
   trailing_activate_unit?: "usd" | "percent";
   trailing_sl_offset_usd: number;
   trailing_offset_unit?: "usd" | "percent";
+  disable_tp_on_trailing?: boolean;
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
   breakeven_unit?: "usd" | "percent";
@@ -159,6 +160,7 @@ export interface AlgoPayload {
   trailing_activate_unit?: "usd" | "percent";
   trailing_sl_offset_usd: number;
   trailing_offset_unit?: "usd" | "percent";
+  disable_tp_on_trailing?: boolean;
   breakeven_enabled: boolean;
   move_sl_to_breakeven_usd: number;
   breakeven_unit?: "usd" | "percent";
