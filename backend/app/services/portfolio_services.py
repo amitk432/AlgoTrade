@@ -6,6 +6,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from json import dumps, loads
 from typing import Any
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -627,15 +628,20 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
             if (datetime.now(UTC) - last_ts).total_seconds() < 50:
                 return None
 
-    balances_raw, positions_raw, btc_tickers = await asyncio.gather(
+    balances_raw, positions_raw = await asyncio.gather(
         client.wallet_balances(),
         client.margined_positions(),
-        public_btc_option_tickers(),
+    )
+    open_raw = [p for p in positions_raw if _num(p.get("size")) != 0]
+    has_btc_opt = any(
+        str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper().startswith(("C-BTC-", "P-BTC-"))
+        for p in open_raw
     )
     has_xaut_pos = any(
         "-XAUT-" in str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
-        for p in positions_raw
+        for p in open_raw
     )
+    btc_tickers = await public_btc_option_tickers() if has_btc_opt else []
     tickers = [*btc_tickers, *(await public_option_tickers("XAUT"))] if has_xaut_pos else btc_tickers
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)

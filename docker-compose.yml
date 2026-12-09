@@ -76,7 +76,7 @@ services:
       - delta_settings:/srv/delta-settings:ro
       - backtest_exports:/srv/backtest-exports
       - gold_data:/srv/gold-data  # Gold paper tick runs here (simulated fills, public data only)
-    command: celery -A app.workers.worker:worker worker -Q celery --concurrency=2
+    command: celery -A app.workers.worker:worker worker -B -Q celery --concurrency=2 -s /tmp/celerybeat-schedule
     depends_on:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
@@ -96,16 +96,24 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
-  # Beat + algo ticks, snapshots, digests; isolated from backtests so algo exits never queue behind sweeps.
+  # Always-on 1s algo strategy loop in one persistent asyncio process (reuses DB pool + keep-alive HTTP client).
   realtime-worker:
     <<: *api
+    environment:
+      <<: *api_env
+      DB_USE_POOL: "1"
     volumes:
       - delta_settings:/srv/delta-settings:ro
-    command: celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2 -s /tmp/celerybeat-schedule
+    command: python -m app.workers.algo_loop
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/algo-loop-heartbeat')<45 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
     depends_on:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
-      redis: {condition: service_started}
   # Opt-in: `docker compose --profile gold up -d gold-recorder`. Public WebSocket only, no credentials.
   gold-recorder:
     <<: *api

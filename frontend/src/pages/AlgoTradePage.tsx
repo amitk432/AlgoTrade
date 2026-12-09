@@ -367,10 +367,18 @@ export default function AlgoTradePage() {
     () => (algosQuery.data?.cycles ?? []).filter((c) => matchAsset(c.symbol ?? (c.call_symbol?.includes("-XAUT-") ? "XAUT" : "BTC"))),
     [algosQuery.data?.cycles, matchAsset],
   );
-  const mainChartRaw = useMemo(
-    () => (algosQuery.data?.main_chart ?? []).filter((pt) => matchAsset(pt.symbol)),
-    [algosQuery.data?.main_chart, matchAsset],
-  );
+  const mainChartRaw = useMemo(() => {
+    const filtered = (algosQuery.data?.main_chart ?? [])
+      .filter((pt) => matchAsset(pt.symbol))
+      .slice()
+      .sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0) || a.cycle_id - b.cycle_id);
+    if (assetTab === "all") return filtered;
+    let running = 0;
+    return filtered.map((pt) => {
+      running = Number((running + (pt.pnl_usd || 0)).toFixed(2));
+      return { ...pt, cumulative_pnl_usd: running };
+    });
+  }, [algosQuery.data?.main_chart, assetTab, matchAsset]);
   const logs = useMemo(
     () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
     [algosQuery.data?.logs, matchAsset],
@@ -1476,7 +1484,7 @@ export default function AlgoTradePage() {
                     );
                   }}
                 />
-                <Area type="monotone" dataKey="cumulative_pnl_usd" stroke="var(--gain)" strokeWidth={2} fill="url(#algoMainSplit)" isAnimationActive={false} />
+                <Area type="monotone" dataKey="cumulative_pnl_usd" stroke={(mainChartFiltered[mainChartFiltered.length - 1]?.cumulative_pnl_usd ?? 0) < 0 ? "var(--loss)" : "var(--gain)"} strokeWidth={2} fill="url(#algoMainSplit)" isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>
           </div>

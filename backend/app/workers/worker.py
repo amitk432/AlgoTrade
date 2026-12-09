@@ -28,9 +28,8 @@ worker = Celery(
 worker.conf.result_expires = 86400
 worker.conf.worker_prefetch_multiplier = 1
 worker.conf.task_acks_late = True
-# Protection/algo ticks get their own queue + worker so long backtest sweeps can't starve stop losses.
-# Only the 1s algo tick is latency-critical; snapshots/digests (HTTP, LLM, SMTP) go to the default queue so they
-# can never occupy the realtime slots and make algo SL/TP ticks expire.
+# Protection and 1s algo ticks run in dedicated single-loop services (`protection_loop.py` / `algo_loop.py`);
+# Celery handles backtests plus 60s portfolio snapshots and digest emails so periodic tasks never block exits.
 worker.conf.task_routes = {"app.workers.portfolio_tasks.run_active_algos": {"queue": "realtime"}}
 worker.conf.beat_schedule = {
     "track-active-portfolio-1m": {
@@ -38,12 +37,7 @@ worker.conf.beat_schedule = {
         "schedule": 60.0,
         "options": {"expires": 50.0},
     },
-    # Balance protection is not here: it runs every 250ms in its own process (app/workers/protection_loop.py).
-    "run-active-algos-1s": {
-        "task": "app.workers.portfolio_tasks.run_active_algos",
-        "schedule": 1.0,
-        "options": {"expires": 0.9},
-    },
+    # Balance protection runs in app/workers/protection_loop.py; algo ticks run in app/workers/algo_loop.py.
     "send-scheduled-digests-1m": {
         "task": "app.workers.portfolio_tasks.send_scheduled_digests",
         "schedule": 60.0,

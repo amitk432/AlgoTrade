@@ -42,6 +42,14 @@ def use_shared_http_client() -> None:
     _shared_client = httpx.AsyncClient(base_url=INDIA_API, timeout=10)
 
 
+async def close_shared_http_client() -> None:
+    global _shared_client
+    client = _shared_client
+    _shared_client = None
+    if client is not None:
+        await client.aclose()
+
+
 def _spend_public(units: float) -> bool:
     tokens, last = _public_tokens
     now = monotonic()

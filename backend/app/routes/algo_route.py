@@ -89,11 +89,17 @@ async def list_algos(account: Account, db: Database):
     for log in logs:
         logs_by_algo.setdefault(log.algo_id, []).append(log)
 
+    def _cycle_sort_key(c: AlgoTradeCycle) -> tuple[datetime, int]:
+        ts = c.exit_time_utc or c.entry_time_utc
+        if ts is None:
+            return (datetime.min.replace(tzinfo=UTC), c.id or 0)
+        return (ts if ts.tzinfo else ts.replace(tzinfo=UTC), c.id or 0)
+
     algo_symbol_by_id = {a.id: (getattr(a, "symbol", "BTC") or "BTC").upper() for a in algos}
     serialized_algos = []
     main_chart: list[dict] = []
     running_total = 0.0
-    for c in sorted(cycles, key=lambda x: x.entry_time_utc or x.id):
+    for c in sorted(cycles, key=_cycle_sort_key):
         running_total = round(running_total + (c.net_pnl_usd or 0.0), 2)
         sym = algo_symbol_by_id.get(c.algo_id) or ("XAUT" if "-XAUT-" in (c.call_symbol or "") else "BTC")
         main_chart.append(
@@ -121,7 +127,7 @@ async def list_algos(account: Account, db: Database):
         a_net = round(sum(c.net_pnl_usd for c in a_pnl_cycles), 2)
         a_curve = []
         a_cum = 0.0
-        for c in sorted(a_cycles, key=lambda x: x.entry_time_utc or x.id):
+        for c in sorted(a_cycles, key=_cycle_sort_key):
             a_cum = round(a_cum + (c.net_pnl_usd or 0.0), 2)
             a_curve.append(
                 {
