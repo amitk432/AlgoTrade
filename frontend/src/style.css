@@ -2545,9 +2545,9 @@ td.reasons b {
 
 
   .input-unit-row .cselect {
-    flex: 0 0 6.75rem;
-    width: 6.75rem;
-    max-width: 6.75rem;
+    flex: 0 0 7.5rem;
+    width: 7.5rem;
+    max-width: 7.5rem;
     min-width: 0;
   }
 
@@ -4071,16 +4071,13 @@ td.reasons b {
 .sidebar-link[data-asset="btc"]::after { background: var(--btc); }
 .sidebar-link[data-asset="gold"]::after { background: var(--gold); }
 .app-shell.is-collapsed .sidebar-link[data-asset]::after { display: none; }
-.theme-switch { display: inline-grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 2px; padding: 2px;
-  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); flex-shrink: 0; }
-.theme-switch .theme-option { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 1.75rem; min-width: 1.75rem;
-  padding: 0 var(--s2); border: 0; border-radius: calc(var(--radius) - 2px); background: transparent; color: var(--text-secondary);
-  font-size: var(--text-xs); font-weight: 600; transition: background .12s ease, color .12s ease; }
-.theme-switch .theme-option:hover:not([aria-checked="true"]) { color: var(--text); background: var(--surface); }
-.theme-switch .theme-option[aria-checked="true"] { background: var(--action-fill); color: var(--on-accent); }
+.theme-switch { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 1.9rem; padding: 0 var(--s2);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text-secondary);
+  font-size: var(--text-xs); font-weight: 600; flex-shrink: 0; transition: background .12s ease, color .12s ease, border-color .12s ease; }
+.theme-switch:hover { color: var(--text); background: var(--surface); border-color: var(--border-control); }
 @media (max-width: 48rem) {
   .theme-switch .theme-label { display: none; }
-  .theme-switch .theme-option { padding: 0; min-width: 1.75rem; }
+  .theme-switch { padding: 0; min-width: 1.9rem; }
 }
 .bottom-nav { display: none; }
 .num, td.num, .kpis dd, .money { font-variant-numeric: tabular-nums; }
@@ -4168,7 +4165,7 @@ dialog.command-dialog::backdrop { background: rgb(8 13 24 / 65%); }
   .topbar-end > * { min-width: 0; }
   .topbar-end .notif-wrap > .pill-btn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 9.75rem; padding-inline: var(--s2); font-size: .7rem; }
   .topbar-end .emergency-trigger { padding-inline: var(--s2); font-size: .72rem; flex-shrink: 0; }
-  .topbar-end .theme-switch .theme-option { min-width: 1.55rem; min-height: 1.55rem; }
+  .topbar-end .theme-switch { min-width: 1.85rem; min-height: 1.85rem; padding: 0; }
   .topbar-end .profile-trigger { flex-shrink: 0; padding: 2px 6px 2px 3px; }
 }
 .seg-group { display: inline-flex; flex-wrap: wrap; gap: var(--s1); padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
@@ -4278,8 +4275,7 @@ h2 { letter-spacing: -.025em; }
   .settings-nav .tab-pill { white-space: normal; text-align: left; }
 }
 @media (max-width: 64rem) {
-  .rail-tools .theme-switch { justify-self: stretch; }
-  .rail-tools .theme-option { min-height: 2.3rem; }
+  .rail-tools .theme-switch { justify-self: stretch; min-height: 2.3rem; }
 }
 @media (max-width: 48rem) {
   .notification-center .notif-popover { position: fixed; inset: 3.65rem .5rem auto; width: auto; }
@@ -4487,9 +4483,8 @@ td.loss, td .loss, .loss { color: var(--loss); }
 
 /* Modals & popovers */
 .modal-dialog, .notif-popover, .profile-dropdown, .cselect-menu, .ccal-pop { border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); }
-.theme-switch { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
-.theme-switch .theme-option { background: transparent; color: var(--text-secondary); font-weight: 600; font-size: var(--text-xs); border-radius: calc(var(--radius) - 2px); }
-.theme-switch .theme-option[aria-checked="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 0 0 1px var(--border-control) inset; }
+.theme-switch { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-secondary); padding: 0 var(--s3); min-height: 2rem; }
+.theme-switch:hover { background: var(--surface); color: var(--text); }
 .ccal-date-text, .ctime-cell, .ctime-val, .spot-pill { font-family: var(--font); font-variant-numeric: tabular-nums; }
 .terminal-label, .archive-caption, .market-title div > span { font-size: .6875rem; letter-spacing: .06em; }
 
@@ -4610,7 +4605,7 @@ h1 { font-weight: 700; letter-spacing: -.025em; }
 h2 { font-weight: 600; letter-spacing: -.015em; }
 
 /* Interactive ergonomics & transitions (explicit properties only) */
-button, .button, a.sidebar-link, .market-chip, .theme-option, .seg-group > button, .tab-pill {
+button, .button, a.sidebar-link, .market-chip, .theme-option, .theme-toggle-btn, .seg-group > button, .tab-pill {
   touch-action: manipulation;
   transition: background-color 160ms cubic-bezier(.22, 1, .36, 1),
               border-color 160ms cubic-bezier(.22, 1, .36, 1),
@@ -4621,7 +4616,7 @@ button, .button, a.sidebar-link, .market-chip, .theme-option, .seg-group > butto
 button:active:not(:disabled), .button:active { transform: translateY(1px); }
 
 /* Primary & secondary buttons */
-button:not(.secondary):not(.ghost):not(.icon-button):not(.sidebar-backdrop):not(.theme-option):not(.table-search-clear):not(.cselect-trigger):not(.ctime-trigger):not(.ccal-trigger),
+button:not(.secondary):not(.ghost):not(.icon-button):not(.sidebar-backdrop):not(.theme-option):not(.theme-toggle-btn):not(.table-search-clear):not(.cselect-trigger):not(.ctime-trigger):not(.ccal-trigger),
 .button:not(.secondary):not(.ghost) {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .18), 0 1px 2px rgb(15 23 42 / .2);
 }
@@ -4714,18 +4709,29 @@ button:not(.secondary):not(.ghost):not(.icon-button):not(.sidebar-backdrop):not(
 }
 
 /* Segmented Controls & View Tabs */
-.seg-group, .mode-tabs, .theme-switch {
+.seg-group, .mode-tabs {
   padding: 3px;
   border-radius: 9px;
   background: var(--surface-2);
   border: 1px solid var(--border);
 }
+.theme-switch.theme-toggle-btn {
+  padding: 0 var(--s3);
+  min-height: 2rem;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.theme-switch.theme-toggle-btn:hover {
+  background: var(--surface);
+  color: var(--text);
+}
 .seg-group > button.active,
 .seg-group > button[aria-selected="true"],
 .seg-group > button[aria-pressed="true"],
 .mode-tabs .tab-pill.is-active,
-.tab-pill.is-active,
-.theme-switch .theme-option[aria-checked="true"] {
+.tab-pill.is-active {
   background: var(--surface);
   color: var(--accent);
   box-shadow: var(--surface-highlight), 0 1px 3px rgb(0 0 0 / .16);

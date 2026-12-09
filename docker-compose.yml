@@ -1,7 +1,7 @@
 x-api: &api
   build: ./backend
   environment: &api_env
-    DATABASE_URL: ${DATABASE_URL:?}
+    DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:?}@postgres:5432/algotrade}
     DIRECT_URL: ${DIRECT_URL:-}
     API_TOKEN: ${API_TOKEN:?}
     AUTH_SECRET: ${AUTH_SECRET:-}
@@ -30,14 +30,33 @@ x-api: &api
     SMTP_FROM: ${SMTP_FROM:-}
     SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
 services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: algotrade
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d algotrade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   redis:
     image: redis:7-alpine
     volumes: [cache:/data]
   migrate:
     <<: *api
     command: alembic upgrade head
+    depends_on:
+      postgres: {condition: service_healthy}
   backend:
     <<: *api
+    environment:
+      <<: *api_env
+      DB_USE_POOL: "1"
     volumes:
       - ./options-data:/srv/options-data:ro
       - tick_cache:/srv/tick-cache:ro
@@ -46,6 +65,7 @@ services:
       - gold_data:/srv/gold-data
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
+      postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
   worker:
@@ -58,6 +78,7 @@ services:
       - gold_data:/srv/gold-data  # Gold paper tick runs here (simulated fills, public data only)
     command: celery -A app.workers.worker:worker worker -Q celery --concurrency=2
     depends_on:
+      postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
   # Balance protection every 250ms (PROTECTION_INTERVAL_MS) in one long-lived asyncio process.
@@ -73,6 +94,7 @@ services:
       retries: 2
       start_period: 30s
     depends_on:
+      postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
   # Beat + algo ticks, snapshots, digests; isolated from backtests so algo exits never queue behind sweeps.
   realtime-worker:
@@ -81,6 +103,7 @@ services:
       - delta_settings:/srv/delta-settings:ro
     command: celery -A app.workers.worker:worker worker -B -Q realtime --concurrency=2 -s /tmp/celerybeat-schedule
     depends_on:
+      postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
   # Opt-in: `docker compose --profile gold up -d gold-recorder`. Public WebSocket only, no credentials.
@@ -96,6 +119,7 @@ services:
     ports: ["127.0.0.1:8080:80"]
     depends_on: [backend]
 volumes:
+  pgdata:
   cache:
   backtest_exports:
   tick_cache:

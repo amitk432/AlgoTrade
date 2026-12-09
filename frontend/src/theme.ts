@@ -15,7 +15,7 @@ function readTheme(): ThemeMode {
     const raw = document.documentElement.dataset.theme;
     if (raw === "light" || raw === "dark" || raw === "system") return raw;
   }
-  return "dark";
+  return "system";
 }
 
 function resolveColor(mode: ThemeMode): "light" | "dark" {

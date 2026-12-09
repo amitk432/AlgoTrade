@@ -290,7 +290,9 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
               {p.balance_protection_locked_floor_usd != null
                 ? fmtUsd(p.balance_protection_locked_floor_usd, true, hideBalances)
                 : p.balance_protection_enabled
-                  ? `-$${p.balance_protection_max_loss_usd || "50"}`
+                  ? p.balance_protection_max_loss_unit === "percent"
+                    ? `-${p.balance_protection_max_loss_usd || "10"}% day`
+                    : `-$${p.balance_protection_max_loss_usd || "50"}`
                   : "—"}
             </div>
           </div>
@@ -401,7 +403,11 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
           <div>
             <dt>Balance Protection</dt>
             <dd>
-              {p.balance_protection_enabled ? `-$${p.balance_protection_max_loss_usd || "50"}` : "Off"}
+              {p.balance_protection_enabled
+                ? p.balance_protection_max_loss_unit === "percent"
+                  ? `-${p.balance_protection_max_loss_usd || "10"}% Day`
+                  : `-$${p.balance_protection_max_loss_usd || "50"}`
+                : "Off"}
               <small>
                 {p.balance_protection_enabled && p.balance_protection_trailing_enabled
                   ? p.balance_protection_locked_floor_usd != null

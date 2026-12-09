@@ -42,7 +42,7 @@ async def _persist_backtest_record(
     runs_gz: bytes | None = None,
 ) -> None:
     async with sessions.begin() as db:
-        existing = await backtest_repository.by_code(db, backtest_code)
+        existing = await backtest_repository.by_code(db, backtest_code, include_blobs=False)
         title = backtest_repository.build_title(mode, params)
         if existing is not None:
             existing.result_json = json.dumps(result)

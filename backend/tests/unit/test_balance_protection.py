@@ -121,3 +121,27 @@ def test_pct_of_tp_breakeven_and_pct_of_peak_trailing():
     assert res is not None
     assert res["trigger_kind"] == "trailing_sl"
     client.place_order.assert_awaited_once()
+
+
+def test_percent_day_capital_includes_today_realized_loss():
+    account = _make_account(
+        balance_protection_max_loss_usd="10",
+        balance_protection_max_loss_unit="percent",
+    )
+    # Current Day Balance = $500 -> 10% limit = $50; already lost -$30 realized today
+    snap = SimpleNamespace(opening_balance_usd=500.0, deposits_usd=0.0, net_realized_pnl_usd=-30.0)
+    db = SimpleNamespace(flush=AsyncMock(), scalar=AsyncMock(return_value=snap))
+    client = SimpleNamespace(place_order=AsyncMock(return_value={"id": 2001}))
+
+    # Open net exit P&L -$15 -> day total -$45 > -$50 -> hold
+    pos = [{"product_id": 101, "symbol": "C-BTC-60000", "size": -100, "abs_size": 100, "unrealized_pnl_usd": -15.0}]
+    assert asyncio.run(evaluate_balance_protection(db, account, pos, client)) is None
+    client.place_order.assert_not_awaited()
+
+    # Open net exit P&L drops to -$22 -> day total -$52 <= -$50 -> trigger max_loss
+    pos[0]["unrealized_pnl_usd"] = -22.0
+    res = asyncio.run(evaluate_balance_protection(db, account, pos, client))
+    assert res is not None
+    assert res["trigger_kind"] == "max_loss"
+    assert "day capital $500.00 (-$50.00)" in account.balance_protection_last_reason
+    client.place_order.assert_awaited_once()

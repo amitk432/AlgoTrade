@@ -420,6 +420,10 @@ async def _simulate_one_session(
             "put_price": round(pe_entry, 4),
             "combined_premium": round(combined_entry_pts, 4),
             "pnl_usd": 0.0,
+            "net_pnl_usd": 0.0,
+            "fees_usd": 0.0,
+            "sl_usd": round(-hard_sl_usd, 2) if hard_sl_usd > 0 else None,
+            "sl_rule": "hard_sl" if hard_sl_usd > 0 else None,
             "status": "entry",
         }
     ]
@@ -472,11 +476,17 @@ async def _simulate_one_session(
             exit_reason = "take_profit"
             status_label = "take_profit"
         elif action == "close_trailing_sl":
-            exit_reason = "trailing_stop_loss"
-            status_label = "trailing_stop_loss"
+            exit_reason = "trailing_stop_loss" if decision.get("active_rule") == "trailing" else "breakeven_stop"
+            status_label = exit_reason
         elif decision["floor_pnl_usd"] is not None:
-            status_label = "trailing" if cfg.trailing_sl_enabled else "breakeven"
+            status_label = "trailing" if decision.get("active_rule") == "trailing" else "breakeven"
 
+        floor_gross = decision["floor_pnl_usd"]
+        sl_gross = (
+            round(float(floor_gross), 2)
+            if floor_gross is not None
+            else (round(-hard_sl_usd, 2) if hard_sl_usd > 0 else None)
+        )
         spot_now = _spot_at(spot_times, spot_prices, t)
         timeline.append(
             {
@@ -485,7 +495,11 @@ async def _simulate_one_session(
                 "call_price": round(c_val, 4),
                 "put_price": round(p_val, 4),
                 "combined_premium": round(cur_comb, 4),
-                "pnl_usd": round(gross_usd - est_fees, 2),
+                "pnl_usd": round(gross_usd, 2),
+                "net_pnl_usd": round(gross_usd - est_fees, 2),
+                "fees_usd": round(est_fees, 2),
+                "sl_usd": sl_gross,
+                "sl_rule": decision.get("active_rule") or ("hard_sl" if hard_sl_usd > 0 else None),
                 "status": "scheduled_exit" if (t == grid_ts[-1] and action == "hold") else status_label,
             }
         )
@@ -528,6 +542,7 @@ async def _simulate_one_session(
                 "exit_price": f"{pe_exit:.4f}",
             },
             "combined_entry_price_usd": f"{combined_entry_pts:.4f}",
+            "initial_sl_usd": round(-hard_sl_usd, 2) if hard_sl_usd > 0 else None,
             "gross_pnl_usd": f"{gross_usd:.2f}",
             "costs_usd": f"{costs_usd:.2f}",
             "net_pnl_usd": f"{net_usd:.2f}",

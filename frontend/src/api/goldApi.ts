@@ -218,6 +218,10 @@ export interface GoldOptionsStraddleTimelineBar {
   put_price: number;
   combined_premium: number;
   pnl_usd: number;
+  net_pnl_usd?: number;
+  fees_usd?: number;
+  sl_usd?: number | null;
+  sl_rule?: "hard_sl" | "take_profit" | "breakeven" | "trailing" | null;
   status: string;
 }
 
@@ -231,6 +235,7 @@ export interface GoldOptionsStraddleTrade {
   ce: { symbol: string; entry_ist: string; entry_price: string; exit_ist: string; exit_price: string };
   pe: { symbol: string; entry_ist: string; entry_price: string; exit_ist: string; exit_price: string };
   combined_entry_price_usd: string;
+  initial_sl_usd?: number | null;
   gross_pnl_usd: string;
   costs_usd: string;
   net_pnl_usd: string;

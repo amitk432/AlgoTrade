@@ -172,3 +172,67 @@ def test_gold_options_straddle_backtest_replay(monkeypatch):
     assert float(trade["gross_pnl_usd"]) > 0
     assert float(trade["net_pnl_usd"]) > 0
     assert len(trade["timeline"]) >= 3
+
+
+def test_gold_options_gross_timeline_sl_be_and_trailing(monkeypatch):
+    entry_ts = int(datetime(2026, 12, 1, 4, 30, tzinfo=UTC).timestamp())
+    t1 = int(datetime(2026, 12, 1, 6, 0, tzinfo=UTC).timestamp())
+    t2 = int(datetime(2026, 12, 1, 8, 0, tzinfo=UTC).timestamp())
+    t3 = int(datetime(2026, 12, 1, 10, 0, tzinfo=UTC).timestamp())
+
+    async def _fake_candles(symbol: str, resolution: str, start_ts: int, end_ts: int):
+        if symbol == ".DEXAUTUSD":
+            return [{"time": t, "close": 3730.0} for t in (entry_ts, t1, t2, t3)]
+        if symbol == "MARK:C-XAUT-3730-011226":
+            return [
+                {"time": entry_ts, "close": 300.0},
+                {"time": t1, "close": 240.0},  # +100 pts comb -> +$20 at 200 lots
+                {"time": t2, "close": 200.0},  # +200 pts comb -> +$40 peak -> 50% trail = +$20 floor
+                {"time": t3, "close": 255.0},  # +90 pts comb -> +$18 <= +$20 -> trailing_stop_loss
+            ]
+        if symbol == "MARK:P-XAUT-3730-011226":
+            return [
+                {"time": entry_ts, "close": 300.0},
+                {"time": t1, "close": 260.0},
+                {"time": t2, "close": 200.0},
+                {"time": t3, "close": 255.0},
+            ]
+        return []
+
+    monkeypatch.setattr("app.backtesting.gold_options_straddle.public_history_candles", _fake_candles)
+    cfg = GoldOptionsStraddleConfig(
+        start_date=date(2026, 12, 1),
+        end_date=date(2026, 12, 1),
+        entry_time_ist="10:00",
+        exit_time_ist="21:15",
+        exit_next_day=False,
+        lots_per_leg=200,
+        sl_value=50.0,
+        sl_unit="percent",
+        tp_value=50.0,
+        tp_unit="percent",
+        breakeven_enabled=True,
+        breakeven_activation_usd=20.0,
+        breakeven_activation_unit="percent",
+        breakeven_buffer_usd=1.0,
+        trailing_sl_enabled=True,
+        trailing_activation_usd=30.0,
+        trailing_activation_unit="percent",
+        trailing_offset_usd=50.0,
+        trailing_offset_unit="percent",
+        fee_bps=1.5,
+        include_simulated=False,
+    )
+    report = asyncio.run(run_gold_options_straddle_backtest(cfg))
+    assert report["traded_sessions"] == 1
+    trade = report["trades"][0]
+    assert trade["initial_sl_usd"] == -60.0
+    assert trade["exit_reason"] == "trailing_stop_loss"
+    tl = trade["timeline"]
+    assert tl[0]["sl_usd"] == -60.0
+    # Exit bar checks gross P&L vs gross SL floor (+$20) and carries net_pnl_usd + fees_usd
+    assert tl[-1]["pnl_usd"] == 18.0
+    assert tl[-1]["sl_usd"] == 20.0
+    assert tl[-1]["sl_rule"] == "trailing"
+    assert tl[-1]["net_pnl_usd"] < tl[-1]["pnl_usd"]
+    assert tl[-1]["fees_usd"] > 0

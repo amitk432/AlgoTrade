@@ -65,5 +65,11 @@ class AlgoStrategyPayload(BaseModel):
     def validate_units(self):
         if self.combined_tp_unit == "percent" and self.combined_take_profit_usd > 100:
             raise ValueError("Take profit percentage cannot exceed 100% of entry premium.")
+        if self.breakeven_unit == "percent" and self.move_sl_to_breakeven_usd > 100:
+            raise ValueError("Breakeven activation percentage cannot exceed 100% of TP.")
+        if self.trailing_activate_unit == "percent" and self.trailing_sl_activate_usd > 100:
+            raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
+        if self.trailing_offset_unit == "percent" and self.trailing_sl_offset_usd > 100:
+            raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
         self.strategy_type = "xaut_atm_straddle" if self.symbol == "XAUT" else "btc_atm_straddle"
         return self

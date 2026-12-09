@@ -124,7 +124,7 @@ export default function SystemHealthPage({
                 <Icon name="shield" width="16" height="16" /> {user?.balance_protection_enabled ? "Armed" : "Off"}
                 <small>
                   {user?.balance_protection_enabled
-                    ? `Max -$${user.balance_protection_max_loss_usd || "50"}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
+                    ? `Max ${user.balance_protection_max_loss_unit === "percent" ? `-${user.balance_protection_max_loss_usd || "10"}% Day` : `-$${user.balance_protection_max_loss_usd || "50"}`}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
                     : "Enable in Settings"}
                 </small>
               </dd>

@@ -598,7 +598,8 @@ async def _attach_position_entry_meta(db, account, positions: list[dict], client
 _LAST_SNAP_TS: dict[str, datetime] = {}
 _LAST_SEEN_POSITION_SYMS: dict[str, set[str]] = {}
 _INTRADAY_CACHE: dict[tuple[str, str, str | None], tuple[float, dict]] = {}
-_INTRADAY_TTL_SEC = 30.0
+_INTRADAY_TTL_SEC = 55.0
+_INTRADAY_HIST_TTL_SEC = 300.0
 
 
 async def capture_active_snapshot(db, account=None, *, force: bool = False) -> dict | None:
@@ -614,14 +615,14 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         mem_last = _LAST_SNAP_TS.get(owner_key)
         if mem_last is not None and (datetime.now(UTC) - mem_last).total_seconds() < 50:
             return None
-        last_snap = await db.scalar(
-            select(ActiveTradeSnapshot)
+        last_sampled_at = await db.scalar(
+            select(ActiveTradeSnapshot.sampled_at)
             .where(ActiveTradeSnapshot.owner_key == owner_key)
             .order_by(ActiveTradeSnapshot.sampled_at.desc())
             .limit(1)
         )
-        if last_snap is not None:
-            last_ts = last_snap.sampled_at if last_snap.sampled_at.tzinfo else last_snap.sampled_at.replace(tzinfo=UTC)
+        if last_sampled_at is not None:
+            last_ts = last_sampled_at if last_sampled_at.tzinfo else last_sampled_at.replace(tzinfo=UTC)
             _LAST_SNAP_TS[owner_key] = last_ts
             if (datetime.now(UTC) - last_ts).total_seconds() < 50:
                 return None
@@ -723,7 +724,17 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         if not new_syms.issubset(algo_syms):
             est_fees = _estimate_positions_roundtrip_fee_usd(positions)
             bp_enabled = bool(getattr(account, "balance_protection_enabled", False))
-            bp_loss = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+            bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+            bp_unit = getattr(account, "balance_protection_max_loss_unit", "usd") or "usd"
+            if bp_unit == "percent":
+                day_cap = (
+                    float(daily_snap.opening_balance_usd)
+                    if daily_snap is not None and float(daily_snap.opening_balance_usd or 0) > 0
+                    else total_bal
+                )
+                bp_loss = round(day_cap * (bp_raw / 100.0), 2) if day_cap > 0 else 0.0
+            else:
+                bp_loss = bp_raw
             fire_action_email(
                 account,
                 event_type="ACTIVE TRADE ENTERED",
@@ -760,10 +771,12 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
 
 async def intraday_tracking(db, account, *, target_date: date | None = None, symbol: str | None = None) -> dict:
     owner_key = owner_key_for(account)
-    day_ist = target_date or datetime.now(UTC).astimezone(IST).date()
+    today_ist = datetime.now(UTC).astimezone(IST).date()
+    day_ist = target_date or today_ist
+    ttl = _INTRADAY_HIST_TTL_SEC if day_ist < today_ist else _INTRADAY_TTL_SEC
     cache_key = (owner_key, day_ist.isoformat(), symbol)
     cached = _INTRADAY_CACHE.get(cache_key)
-    if cached is not None and (time_mod.monotonic() - cached[0]) < _INTRADAY_TTL_SEC:
+    if cached is not None and (time_mod.monotonic() - cached[0]) < ttl:
         return cached[1]
     stmt = (
         select(ActiveTradeSnapshot)
@@ -1226,8 +1239,49 @@ async def evaluate_balance_protection(
         await _reset_protection_trail_state(db, account)
         return None
 
-    max_loss = abs(_num(getattr(account, "balance_protection_max_loss_usd", "50"), 50.0))
+    max_loss_raw = abs(_num(getattr(account, "balance_protection_max_loss_usd", "50"), 50.0))
+    max_loss_unit = getattr(account, "balance_protection_max_loss_unit", "usd") or "usd"
     total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
+
+    today_realized_net = 0.0
+    day_balance_usd: float | None = None
+    max_loss = max_loss_raw
+    if max_loss_unit == "percent":
+        owner_key = owner_key_for(account)
+        today_ist = datetime.now(UTC).astimezone(IST).date()
+        daily_snap = (
+            await db.scalar(
+                select(PortfolioDailySnapshot)
+                .where(
+                    PortfolioDailySnapshot.owner_key == owner_key,
+                    PortfolioDailySnapshot.snapshot_date == today_ist,
+                )
+                .limit(1)
+            )
+            if db is not None
+            else None
+        )
+        if daily_snap is not None:
+            today_realized_net = round(float(daily_snap.net_realized_pnl_usd or 0.0), 4)
+            snap_open = float(daily_snap.opening_balance_usd or 0.0)
+            snap_dep = float(daily_snap.deposits_usd or 0.0)
+            if snap_open > 0:
+                day_balance_usd = round(snap_open, 4)
+            elif snap_dep > 0:
+                day_balance_usd = round(snap_dep, 4)
+        if (day_balance_usd is None or day_balance_usd <= 0) and client is not None:
+            try:
+                bals = await client.wallet_balances()
+                wallet_usd = sum(
+                    _to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD"))
+                    for b in bals
+                )
+                approx_open = wallet_usd - today_realized_net
+                if approx_open > 0:
+                    day_balance_usd = round(approx_open, 4)
+            except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+                logger.debug("Wallet balance fallback for day balance protection failed: %s", exc)
+        max_loss = round(day_balance_usd * (max_loss_raw / 100.0), 4) if (day_balance_usd and day_balance_usd > 0) else 0.0
 
     trigger_kind: str | None = None
     trigger_detail: str = ""
@@ -1238,12 +1292,20 @@ async def evaluate_balance_protection(
     realizable = round(sum(_num(p.get("realizable_pnl_usd", p.get("unrealized_pnl_usd"))) for p in positions), 4)
     exit_fees = _estimate_positions_roundtrip_fee_usd(positions)
     net_exit_pnl = round(realizable - exit_fees, 4)
-    if hard_loss_enabled and max_loss > 0 and net_exit_pnl <= -max_loss:
+    evaluated_loss_pnl = round(today_realized_net + net_exit_pnl, 4) if max_loss_unit == "percent" else net_exit_pnl
+    if hard_loss_enabled and max_loss > 0 and evaluated_loss_pnl <= -max_loss:
         trigger_kind = "max_loss"
-        trigger_detail = (
-            f"net exit P&L ${net_exit_pnl:.2f} (quoted ${total_upnl:.2f}, book slippage "
-            f"${total_upnl - realizable:.2f}, fees ${exit_fees:.2f}; limit -${max_loss:.2f})"
-        )
+        if max_loss_unit == "percent" and day_balance_usd:
+            trigger_detail = (
+                f"day net P&L ${evaluated_loss_pnl:.2f} (realized today ${today_realized_net:.2f} + exit "
+                f"${net_exit_pnl:.2f}; quoted ${total_upnl:.2f}, fees ${exit_fees:.2f}) hit "
+                f"-{max_loss_raw:g}% of day capital ${day_balance_usd:.2f} (-${max_loss:.2f})"
+            )
+        else:
+            trigger_detail = (
+                f"net exit P&L ${net_exit_pnl:.2f} (quoted ${total_upnl:.2f}, book slippage "
+                f"${total_upnl - realizable:.2f}, fees ${exit_fees:.2f}; limit -${max_loss:.2f})"
+            )
     elif breakeven_enabled or trailing_enabled:
         position_key = _position_set_key(positions)
         stored_key = getattr(account, "balance_protection_position_key", None)
@@ -1261,6 +1323,8 @@ async def evaluate_balance_protection(
         candidate_floors: list[float] = []
         floor_notes: list[str] = []
         est_fees_val: float | None = None
+        be_floor: float | None = None
+        trailing_floor: float | None = None
         trail_active = False
         trail_calc_summary: str | None = None
 
@@ -1330,10 +1394,11 @@ async def evaluate_balance_protection(
             if prev_floor is not None:
                 candidate_floors.append(float(prev_floor))
             new_floor = round(max(candidate_floors), 4)
+            trail_wins = trail_active and trailing_floor is not None and (be_floor is None or trailing_floor >= be_floor)
             if total_upnl <= new_floor:
-                trigger_kind = "trailing_sl" if trail_active else "breakeven_sl"
+                trigger_kind = "trailing_sl" if trail_wins else "breakeven_sl"
                 trigger_detail = (
-                    f"{'Trailing SL' if trail_active else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
+                    f"{'Trailing SL' if trail_wins else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
                     f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f}; {', '.join(floor_notes)})"
                 )
             elif prev_peak != new_peak or prev_floor != new_floor:
@@ -1480,7 +1545,12 @@ async def evaluate_balance_protection(
         }
 
 
-async def check_account_balance_protection(db, account) -> dict | None:
+async def check_account_balance_protection(
+    db,
+    account,
+    *,
+    positions_raw: list[dict] | None = None,
+) -> dict | None:
     """Lightweight worker check for a single user's active positions against their protection, breakeven, and trailing SL limits."""
     if account is None or not account.delta_key_encrypted:
         return None
@@ -1496,7 +1566,8 @@ async def check_account_balance_protection(db, account) -> dict | None:
     if creds is None:
         return None
     client = DeltaClient(*creds, permission=permission_for(account))
-    positions_raw = await client.margined_positions()
+    if positions_raw is None:
+        positions_raw = await client.margined_positions()
     has_open = any(_num(p.get("size")) != 0 for p in positions_raw)
     if not has_open:
         await _reset_protection_trail_state(db, account)
@@ -1695,7 +1766,13 @@ async def send_active_trade_ai_email(account, db) -> dict:
     fees = _estimate_positions_roundtrip_fee_usd(positions)
     spot = data.get("btc_spot_usd")
     bp_on = bool(getattr(account, "balance_protection_enabled", False))
-    bp_loss = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+    bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+    bp_unit = getattr(account, "balance_protection_max_loss_unit", "usd") or "usd"
+    if bp_unit == "percent":
+        day_cap = float((data.get("account") or {}).get("total_balance_usd") or 0)
+        bp_loss = round(day_cap * (bp_raw / 100.0), 2) if day_cap > 0 else 0.0
+    else:
+        bp_loss = bp_raw
     sent = await send_action_email(
         account,
         event_type="ACTIVE TRADE ENTERED",

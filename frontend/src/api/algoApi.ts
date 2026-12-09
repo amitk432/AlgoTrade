@@ -174,7 +174,11 @@ export interface AlgoCycleTimelineBar {
   put_price: number;
   combined_premium: number;
   pnl_usd: number;
+  net_pnl_usd?: number;
+  fees_usd?: number;
   sl_usd?: number | null;
+  sl_rule?: "hard_sl" | "take_profit" | "breakeven" | "trailing" | null;
+  breakeven_superseded?: boolean;
 }
 
 export interface AlgoCycleTimelineResponse {

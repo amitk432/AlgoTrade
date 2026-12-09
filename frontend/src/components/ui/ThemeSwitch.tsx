@@ -1,36 +1,30 @@
-import { THEME_MODES, type ThemeMode, useThemeMode } from "../../theme";
+import { type ThemeMode, useThemeMode } from "../../theme";
 import { Icon } from "./Icon";
 
+const THEME_CYCLE: ThemeMode[] = ["system", "dark", "light"];
+
 const THEME_META: Record<ThemeMode, { label: string; icon: "sun" | "moon" | "screen" }> = {
-  light: { label: "Light", icon: "sun" },
-  dark: { label: "Dark", icon: "moon" },
   system: { label: "System", icon: "screen" },
+  dark: { label: "Dark", icon: "moon" },
+  light: { label: "Light", icon: "sun" },
 };
 
 export function ThemeSwitch() {
   const { theme, setTheme } = useThemeMode();
+  const currentMeta = THEME_META[theme] ?? THEME_META.system;
+  const nextMode = THEME_CYCLE[(THEME_CYCLE.indexOf(theme) + 1) % THEME_CYCLE.length];
+  const nextMeta = THEME_META[nextMode];
 
   return (
-    <div className="theme-switch" role="radiogroup" aria-label="Theme mode">
-      {THEME_MODES.map((mode) => {
-        const meta = THEME_META[mode];
-        const active = theme === mode;
-        return (
-          <button
-            key={mode}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            aria-label={`${meta.label} theme`}
-            title={`${meta.label} theme`}
-            className={active ? "theme-option is-active" : "theme-option"}
-            onClick={() => setTheme(mode)}
-          >
-            <Icon name={meta.icon} width="14" height="14" />
-            <span className="theme-label">{meta.label}</span>
-          </button>
-        );
-      })}
-    </div>
+    <button
+      type="button"
+      className="theme-switch theme-toggle-btn"
+      aria-label={`Theme: ${currentMeta.label}. Click to switch to ${nextMeta.label}.`}
+      title={`Theme: ${currentMeta.label} (click for ${nextMeta.label})`}
+      onClick={() => setTheme(nextMode)}
+    >
+      <Icon name={currentMeta.icon} width="14" height="14" />
+      <span className="theme-label">{currentMeta.label}</span>
+    </button>
   );
 }

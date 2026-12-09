@@ -79,6 +79,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
   const [protectionMaxLossUsd, setProtectionMaxLossUsd] = useState("50");
+  const [protectionMaxLossUnit, setProtectionMaxLossUnit] = useState<"usd" | "percent">("usd");
   const [breakevenEnabled, setBreakevenEnabled] = useState(false);
   const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("20");
   const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("percent");
@@ -117,6 +118,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTakeProfit(defaults.take_profit);
     setProtectionEnabled(Boolean(profile.data.balance_protection_enabled));
     setProtectionMaxLossUsd(profile.data.balance_protection_max_loss_usd || "50");
+    setProtectionMaxLossUnit(profile.data.balance_protection_max_loss_unit || "usd");
     setBreakevenEnabled(Boolean(profile.data.balance_protection_breakeven_enabled));
     setBreakevenActivationUsd(profile.data.balance_protection_breakeven_activation_usd || "20");
     setBreakevenUnit(profile.data.balance_protection_breakeven_unit || "percent");
@@ -165,6 +167,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       updateProfile({
         balance_protection_enabled: protectionEnabled,
         balance_protection_max_loss_usd: protectionMaxLossUsd || "50",
+        balance_protection_max_loss_unit: protectionMaxLossUnit,
         balance_protection_breakeven_enabled: breakevenEnabled,
         balance_protection_breakeven_activation_usd: breakevenActivationUsd || "10",
         balance_protection_breakeven_unit: breakevenUnit,
@@ -177,7 +180,13 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       }),
     onSuccess: (updated) => {
       const parts: string[] = [];
-      if (updated.balance_protection_enabled) parts.push(`Max Loss -$${updated.balance_protection_max_loss_usd}`);
+      if (updated.balance_protection_enabled) {
+        parts.push(
+          updated.balance_protection_max_loss_unit === "percent"
+            ? `Max Loss -${updated.balance_protection_max_loss_usd}% of Day Capital`
+            : `Max Loss -$${updated.balance_protection_max_loss_usd}`,
+        );
+      }
       if (updated.balance_protection_breakeven_enabled) {
         const beTxt = updated.balance_protection_breakeven_unit === "percent"
           ? `${updated.balance_protection_breakeven_activation_usd}% of TP`
@@ -498,6 +507,40 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
+              const maxLossVal = Number(protectionMaxLossUsd);
+              if (!Number.isFinite(maxLossVal) || maxLossVal <= 0) {
+                setMsg({ kind: "error", text: "Max combined loss limit must be greater than 0." });
+                return;
+              }
+              if (protectionMaxLossUnit === "percent" && maxLossVal > 100) {
+                setMsg({ kind: "error", text: "Day capital loss limit cannot exceed 100%." });
+                return;
+              }
+              if (breakevenEnabled) {
+                const beAct = Number(breakevenActivationUsd);
+                const beBuf = Number(breakevenProfitUsd);
+                if (!Number.isFinite(beAct) || beAct < 0 || !Number.isFinite(beBuf) || beBuf < 0) {
+                  setMsg({ kind: "error", text: "Breakeven activation and profit buffer must be 0 or greater." });
+                  return;
+                }
+                if (breakevenUnit === "percent" && beAct > 100) {
+                  setMsg({ kind: "error", text: "Breakeven activation percentage cannot exceed 100% of TP." });
+                  return;
+                }
+              }
+              if (trailingEnabled) {
+                const trAct = Number(trailActivationUsd);
+                const trOff = Number(trailOffsetUsd);
+                if (!Number.isFinite(trAct) || trAct < 0 || (trailActivateUnit === "percent" && trAct > 100)) {
+                  setMsg({ kind: "error", text: "Trailing activation percentage must be between 0% and 100%." });
+                  return;
+                }
+                if (!Number.isFinite(trOff) || trOff <= 0 || (trailOffsetUnit === "percent" && trOff > 100)) {
+                  setMsg({ kind: "error", text: "Trailing offset must be greater than 0 (and at most 100% of peak)." });
+                  return;
+                }
+              }
+              setMsg(null);
               saveProtection.mutate();
             }}
           >
@@ -514,24 +557,46 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   <strong>Enable Balance Protection</strong>
                   <div className="muted" style={{ fontSize: "0.8rem" }}>
                     {protectionEnabled && p?.delta_configured
-                      ? `Active — auto-closes all positions at -$${protectionMaxLossUsd || "50"}`
+                      ? protectionMaxLossUnit === "percent"
+                        ? `Active — auto-closes when day loss hits -${protectionMaxLossUsd || "10"}% of day capital`
+                        : `Active — auto-closes all positions at -$${protectionMaxLossUsd || "50"}`
                       : "Disabled"}
                   </div>
                 </span>
               </label>
 
               <label>
-                Max Combined Loss Limit (USD)
-                <input
-                  type="number"
-                  min="1"
-                  step="0.5"
-                  required
-                  value={protectionMaxLossUsd}
-                  disabled={isVirtualOperator}
-                  onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
-                  placeholder="50"
-                />
+                Max Combined Loss Limit ({protectionMaxLossUnit === "percent" ? "% Day Capital" : "USD"})
+                <div className="input-unit-row">
+                  <input
+                    type="number"
+                    min="0.5"
+                    max={protectionMaxLossUnit === "percent" ? 100 : undefined}
+                    step="0.5"
+                    required
+                    value={protectionMaxLossUsd}
+                    disabled={isVirtualOperator}
+                    onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
+                    placeholder={protectionMaxLossUnit === "percent" ? "10" : "50"}
+                  />
+                  <CustomSelect
+                    compact
+                    align="right"
+                    ariaLabel="Balance protection max loss unit"
+                    disabled={isVirtualOperator}
+                    value={protectionMaxLossUnit}
+                    onChange={(v) => setProtectionMaxLossUnit(v as "usd" | "percent")}
+                    options={[
+                      { value: "usd", label: "USD ($)" },
+                      { value: "percent", label: "% Day Cap" },
+                    ]}
+                  />
+                </div>
+                <small className="hint" style={{ margin: 0 }}>
+                  {protectionMaxLossUnit === "percent"
+                    ? "Tracks today's realized P&L + open exit P&L against today's opening capital."
+                    : "Triggers when open net exit P&L drops below this USD threshold."}
+                </small>
               </label>
             </div>
 
@@ -560,7 +625,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   <div className="input-unit-row">
                     <input
                       type="number"
-                      min="0.5"
+                      min="0"
+                      max={breakevenUnit === "percent" ? 100 : undefined}
                       step="0.5"
                       required
                       value={breakevenActivationUsd}
@@ -623,7 +689,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   <div className="input-unit-row">
                     <input
                       type="number"
-                      min="0.5"
+                      min="0"
+                      max={trailActivateUnit === "percent" ? 100 : undefined}
                       step="0.5"
                       required
                       value={trailActivationUsd}
@@ -651,6 +718,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                     <input
                       type="number"
                       min="0.5"
+                      max={trailOffsetUnit === "percent" ? 100 : undefined}
                       step="0.5"
                       required
                       value={trailOffsetUsd}

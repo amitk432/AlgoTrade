@@ -147,7 +147,9 @@ async def straddle_day_timeline(
 ):
     spec: StraddleSummaryRequest | StraddleDayTimelineRequest = request
     if request.backtest_id:
-        saved = await backtest_repository.owned_by_code(db, request.backtest_id, account)
+        saved = await backtest_repository.owned_by_code(
+            db, request.backtest_id, account, include_blobs=False
+        )
         if saved and saved.params_json:
             try:
                 spec = StraddleSummaryRequest.model_validate(loads(saved.params_json))
@@ -246,7 +248,7 @@ async def get_saved_backtest(backtest_id: str, db: Database, account: Account):
 
 @router.delete("/saved/{backtest_id}")
 async def delete_saved_backtest(backtest_id: str, db: Database, account: Account):
-    row = await backtest_repository.owned_by_code(db, backtest_id, account)
+    row = await backtest_repository.owned_by_code(db, backtest_id, account, include_blobs=False)
     if row is None:
         raise HTTPException(404, f"Saved backtest '{backtest_id}' was not found.")
     await db.delete(row)

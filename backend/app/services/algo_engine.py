@@ -7,11 +7,12 @@ import logging
 from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_CEILING, Decimal
 from json import dumps, loads
+from time import monotonic
 from typing import Any
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 
 from app.core.config import settings
 from app.integrations.delta_exchange.client import (
@@ -117,6 +118,8 @@ def evaluate_trailing_stop_loss(
             "action": "close_sl",
             "peak_pnl_usd": new_peak,
             "floor_pnl_usd": -abs(hard_sl_usd),
+            "active_rule": "hard_sl",
+            "breakeven_superseded": False,
             "reason": f"Combined P&L ${pnl:.2f} hit hard stop-loss -${abs(hard_sl_usd):.2f}",
         }
 
@@ -127,23 +130,36 @@ def evaluate_trailing_stop_loss(
                 "action": "close_tp",
                 "peak_pnl_usd": new_peak,
                 "floor_pnl_usd": abs(hard_tp_usd),
+                "active_rule": "take_profit",
+                "breakeven_superseded": False,
                 "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
             }
 
     floor: float | None = None
+    active_rule: str | None = None
+    breakeven_superseded = False
+    be_floor: float | None = None
     if breakeven_enabled and new_peak >= breakeven_activate_usd:
         be_floor = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
         floor = be_floor
+        active_rule = "breakeven"
     if trailing_triggered:
         trail_floor = round(new_peak - abs(offset_usd), 4)
-        floor = trail_floor if floor is None else max(floor, trail_floor)
+        if floor is None or trail_floor >= floor:
+            if be_floor is not None:
+                breakeven_superseded = True
+            floor = trail_floor
+            active_rule = "trailing"
     if floor is not None and pnl <= floor:
+        rule_label = "trailing" if active_rule == "trailing" else "breakeven"
         return {
             "action": "close_trailing_sl",
             "peak_pnl_usd": new_peak,
             "floor_pnl_usd": floor,
+            "active_rule": active_rule,
+            "breakeven_superseded": breakeven_superseded,
             "reason": (
-                f"Combined P&L ${pnl:.2f} dropped below {'trailing' if trailing_enabled else 'breakeven'} SL floor ${floor:.2f} "
+                f"Combined P&L ${pnl:.2f} dropped below {rule_label} SL floor ${floor:.2f} "
                 f"(peak ${new_peak:.2f})"
             ),
         }
@@ -152,6 +168,8 @@ def evaluate_trailing_stop_loss(
         "action": "hold",
         "peak_pnl_usd": new_peak,
         "floor_pnl_usd": floor,
+        "active_rule": active_rule,
+        "breakeven_superseded": breakeven_superseded,
         "reason": "Monitoring active trades",
     }
 
@@ -554,7 +572,10 @@ async def evaluate_algo_cycle(
     now_utc = datetime.now(UTC)
     now_ist = now_utc.astimezone(IST)
     today_ist_str = now_ist.date().isoformat()
-    algo.last_run_at = now_utc
+    last_run_at = algo.last_run_at
+    if last_run_at is not None and last_run_at.tzinfo is None:
+        last_run_at = last_run_at.replace(tzinfo=UTC)
+    stale_heartbeat = last_run_at is None or (now_utc - last_run_at).total_seconds() >= 60
 
     now_mins = now_ist.hour * 60 + now_ist.minute
     entry_mins = _minutes_of_day(algo.entry_time_ist)
@@ -574,10 +595,15 @@ async def evaluate_algo_cycle(
         .limit(1)
     )
     if not force_check and open_cycle is None and not in_entry_window:
-        algo.last_status = "waiting_window"
-        algo.last_message = f"Waiting for {algo.entry_time_ist} IST entry window."
-        await db.flush()
-        return {"status": "waiting_window", "message": algo.last_message}
+        expected_msg = f"Waiting for {algo.entry_time_ist} IST entry window."
+        if algo.last_status != "waiting_window" or algo.last_message != expected_msg or stale_heartbeat:
+            algo.last_run_at = now_utc
+            algo.last_status = "waiting_window"
+            algo.last_message = expected_msg
+            await db.flush()
+        return {"status": "waiting_window", "message": expected_msg}
+
+    algo.last_run_at = now_utc
 
     active_mode = open_cycle.mode if open_cycle is not None else algo.execution_mode
     asset = (getattr(algo, "symbol", "BTC") or "BTC").upper()
@@ -622,13 +648,14 @@ async def evaluate_algo_cycle(
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
         prev_floor = algo.trailing_floor_pnl_usd
-        be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
+        be_raw_val = getattr(algo, "move_sl_to_breakeven_usd", None)
+        be_raw = float(be_raw_val) if be_raw_val is not None else 10.0
         be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
         be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
-        tr_act_raw = float(algo.trailing_sl_activate_usd or 0.0)
+        tr_act_raw = float(algo.trailing_sl_activate_usd if algo.trailing_sl_activate_usd is not None else 0.0)
         tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
         tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
-        tr_off_raw = float(algo.trailing_sl_offset_usd or 0.0)
+        tr_off_raw = float(algo.trailing_sl_offset_usd if algo.trailing_sl_offset_usd is not None else 0.0)
         tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
         peak_for_off = max(float(algo.trailing_peak_pnl_usd) if algo.trailing_peak_pnl_usd is not None else total_upnl, total_upnl)
         tr_off_usd = (
@@ -636,6 +663,7 @@ async def evaluate_algo_cycle(
             if tr_off_unit == "percent"
             else tr_off_raw
         )
+        be_buf_val = getattr(algo, "breakeven_buffer_usd", None)
         decision = evaluate_trailing_stop_loss(
             trailing_enabled=algo.trailing_sl_enabled,
             activate_usd=tr_act_usd,
@@ -646,7 +674,7 @@ async def evaluate_algo_cycle(
             current_pnl_usd=total_upnl,
             breakeven_enabled=bool(getattr(algo, "breakeven_enabled", False)),
             breakeven_activate_usd=be_act_usd,
-            breakeven_buffer_usd=getattr(algo, "breakeven_buffer_usd", 1.0),
+            breakeven_buffer_usd=float(be_buf_val) if be_buf_val is not None else 1.0,
             estimated_fees_usd=est_fees_usd,
             disable_tp_on_trailing=bool(getattr(algo, "disable_tp_on_trailing", False)),
         )
@@ -791,7 +819,11 @@ async def evaluate_algo_cycle(
             exit_event_map = {
                 "close_sl": "STOP LOSS HIT",
                 "close_tp": "TAKE PROFIT HIT",
-                "close_trailing_sl": "TRAILING SL HIT",
+                "close_trailing_sl": (
+                    "BREAKEVEN SL HIT"
+                    if decision.get("active_rule") == "breakeven"
+                    else "TRAILING SL HIT"
+                ),
                 "close_time": "SCHEDULED EXIT",
             }
             if open_cycle is not None and open_cycle.entry_spot_usd:
@@ -1241,12 +1273,38 @@ async def _run_one_algo(algo_id: int) -> bool:
         return True
 
 
+_IDLE_SCAN_UNTIL: float = 0.0
+_IDLE_SCAN_INTERVAL_SEC = 10.0
+
+
 async def run_active_algos_tick() -> int:
-    """Periodic worker pass: every active algo concurrently, each in its own transaction."""
+    """Periodic worker pass: evaluates open cycles and entry windows every 1s; sleeps 10s when all active algos are idle."""
+    global _IDLE_SCAN_UNTIL
     from app.db.database import sessions
 
+    mono_now = monotonic()
+    if mono_now < _IDLE_SCAN_UNTIL:
+        return 0
+
+    now_utc = datetime.now(UTC)
+    now_ist = now_utc.astimezone(IST)
+    today_ist_str = now_ist.date().isoformat()
+    now_mins = now_ist.hour * 60 + now_ist.minute
+    weekday = now_ist.weekday()
+
     async with sessions() as db:
-        active = set((await db.scalars(select(AlgoStrategy.id).where(AlgoStrategy.is_active.is_(True)))).all())
+        sched_rows = (
+            await db.execute(
+                select(
+                    AlgoStrategy.id,
+                    AlgoStrategy.entry_time_ist,
+                    AlgoStrategy.active_days_json,
+                    AlgoStrategy.last_entered_date_ist,
+                    AlgoStrategy.last_status,
+                    AlgoStrategy.last_run_at,
+                ).where(AlgoStrategy.is_active.is_(True))
+            )
+        ).all()
         with_open_cycle = set(
             (
                 await db.scalars(
@@ -1254,7 +1312,49 @@ async def run_active_algos_tick() -> int:
                 )
             ).all()
         )
-        algo_ids = sorted(active | with_open_cycle)
+
+    due_ids: set[int] = set(with_open_cycle)
+    heartbeat_ids: list[int] = []
+    near_entry = bool(with_open_cycle)
+
+    for row in sched_rows:
+        aid = row.id
+        if aid in due_ids:
+            continue
+        try:
+            active_days = set(loads(row.active_days_json or "[0,1,2,3,4,5,6]"))
+        except ValueError:
+            active_days = set(range(7))
+        entry_mins = _minutes_of_day(row.entry_time_ist)
+        delta_mins = now_mins - entry_mins
+        in_window = (
+            weekday in active_days
+            and row.last_entered_date_ist != today_ist_str
+            and 0 <= delta_mins <= 5
+        )
+        if weekday in active_days and row.last_entered_date_ist != today_ist_str and -2 <= delta_mins <= 6:
+            near_entry = True
+        if in_window or row.last_status != "waiting_window":
+            due_ids.add(aid)
+            continue
+        last_run = row.last_run_at
+        if last_run is not None and last_run.tzinfo is None:
+            last_run = last_run.replace(tzinfo=UTC)
+        if last_run is None or (now_utc - last_run).total_seconds() >= 120:
+            heartbeat_ids.append(aid)
+
+    if heartbeat_ids:
+        async with sessions.begin() as hb_db:
+            await hb_db.execute(
+                update(AlgoStrategy)
+                .where(AlgoStrategy.id.in_(heartbeat_ids))
+                .values(last_run_at=now_utc)
+            )
+
+    _IDLE_SCAN_UNTIL = 0.0 if (due_ids or near_entry) else (mono_now + _IDLE_SCAN_INTERVAL_SEC)
+    if not due_ids:
+        return 0
+
     sem = asyncio.Semaphore(TICK_CONCURRENCY)
 
     async def guarded(algo_id: int) -> bool:
@@ -1265,4 +1365,4 @@ async def run_active_algos_tick() -> int:
                 logger.warning("Algo tick failed for algo_id=%s", algo_id, exc_info=True)
                 return False
 
-    return sum(await asyncio.gather(*(guarded(i) for i in algo_ids)))
+    return sum(await asyncio.gather(*(guarded(i) for i in sorted(due_ids))))

@@ -771,6 +771,49 @@ export default function StraddleBacktest({
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const slVal = Number(stopLoss.value);
+    const tpVal = Number(takeProfit.value);
+    if (!Number.isFinite(slVal) || slVal <= 0 || !Number.isFinite(tpVal) || tpVal <= 0) {
+      setSavedError("Stop loss and take profit must be greater than 0.");
+      return;
+    }
+    if (takeProfit.unit === "percent" && tpVal > 100) {
+      setSavedError("Take profit percentage cannot exceed 100% of entry premium.");
+      return;
+    }
+    if (breakevenEnabled) {
+      const beAct = Number(breakevenActivationUsd);
+      const beBuf = Number(breakevenBufferUsd);
+      if (!Number.isFinite(beAct) || beAct < 0 || !Number.isFinite(beBuf) || beBuf < 0) {
+        setSavedError("Breakeven activation and profit buffer must be 0 or greater.");
+        return;
+      }
+      if (breakevenUnit === "percent" && beAct > 100) {
+        setSavedError("Breakeven activation percentage cannot exceed 100% of TP.");
+        return;
+      }
+    }
+    if (trailingEnabled) {
+      const trAct = Number(trailingActivationUsd);
+      const trOff = Number(trailingOffsetUsd);
+      if (!Number.isFinite(trAct) || trAct < 0) {
+        setSavedError("Trailing activation must be 0 or greater.");
+        return;
+      }
+      if (trailingActivationUnit === "percent" && trAct > 100) {
+        setSavedError("Trailing activation percentage cannot exceed 100% of TP.");
+        return;
+      }
+      if (!Number.isFinite(trOff) || trOff <= 0) {
+        setSavedError("Trailing offset must be greater than 0.");
+        return;
+      }
+      if (trailingOffsetUnit === "percent" && trOff > 100) {
+        setSavedError("Trailing offset percentage from peak cannot exceed 100%.");
+        return;
+      }
+    }
+    setSavedError("");
     const data = buildFormData();
     if (data) run.mutate({ data, forceRerun: false });
   }
@@ -1017,7 +1060,7 @@ export default function StraddleBacktest({
                       <label>
                         Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
                         <div className="input-unit-row">
-                          <input type="number" min="0.5" step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
+                          <input type="number" min="0" max={breakevenUnit === "percent" ? 100 : undefined} step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
                           <CustomSelect
                             compact
                             align="right"
@@ -1065,7 +1108,7 @@ export default function StraddleBacktest({
                       <label>
                         Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
                         <div className="input-unit-row">
-                          <input type="number" min="0.5" step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
+                          <input type="number" min="0" max={trailingActivationUnit === "percent" ? 100 : undefined} step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
                           <CustomSelect
                             compact
                             align="right"
@@ -1082,7 +1125,7 @@ export default function StraddleBacktest({
                       <label>
                         Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
                         <div className="input-unit-row">
-                          <input type="number" min="0.5" step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
+                          <input type="number" min="0.5" max={trailingOffsetUnit === "percent" ? 100 : undefined} step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
                           <CustomSelect
                             compact
                             align="right"
@@ -1180,6 +1223,7 @@ export default function StraddleBacktest({
             </div>
           )}
 
+          {savedError && view === "configure" && <Notice kind="error">{savedError}</Notice>}
           <button type="submit" disabled={busy}>
             {run.isPending ? "Queueing…" : running ? "Running…" : "Run Backtest"}
           </button>
@@ -1208,7 +1252,7 @@ export default function StraddleBacktest({
                 description={
                   <span className="summary-meta">
                     {displayBacktestId && <span className="pill mono">{displayBacktestId}</span>}
-                    {cachedRun?.cached && <span className="pill pill-gain">Loaded from Supabase DB</span>}
+                    {cachedRun?.cached && <span className="pill pill-gain">Loaded from PostgreSQL DB</span>}
                     <span>{result.traded_sessions} of {result.requested_sessions} sessions traded</span>
                   </span>
                 }
@@ -1321,7 +1365,7 @@ export default function StraddleBacktest({
             <section className="panel">
               <SectionHeading
                 title={`Saved Strategy Backtests (${savedList.data.length})`}
-                description="Persisted in Supabase DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
+                description="Persisted in PostgreSQL DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
               />
               <div className="scroll compact">
                 <table className="mobile-cards">

@@ -318,3 +318,68 @@ def test_short_option_pnl_matches_signed_mark_instead_of_raw_premium():
     ], {})
     assert [p["unrealized_pnl_usd"] for p in positions] == [7.134, -6.472]
     assert round(sum(p["unrealized_pnl_usd"] for p in positions), 2) == 0.66
+
+
+def test_supabase_402_is_cached_and_backtest_list_defers_blobs(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from app.repositories import backtest_repository
+    from app.services import auth_service
+    from app.workers.protection_loop import _ProtectedAccount, _check_user
+
+    calls = 0
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def get(self, url, headers=None):
+            nonlocal calls
+            calls += 1
+            return SimpleNamespace(status_code=402, json=lambda: {})
+
+    monkeypatch.setattr(auth_service.settings, "next_public_supabase_url", "https://example.supabase.co")
+    monkeypatch.setattr(auth_service.settings, "next_public_supabase_publishable_key", "pub_key")
+    monkeypatch.setattr(auth_service, "_SUPA_SETTINGS_CACHE", None)
+    monkeypatch.setattr(auth_service.httpx, "AsyncClient", lambda **kw: FakeClient())
+
+    assert asyncio.run(auth_service.supabase_google_enabled()) is False
+    assert asyncio.run(auth_service.supabase_google_enabled()) is False
+    assert calls == 1  # HTTP 402 is cached so repeated auth checks fall back immediately
+
+    class CaptureSession:
+        def __init__(self):
+            self.sql = ""
+
+        async def scalars(self, stmt):
+            self.sql = str(stmt)
+            return SimpleNamespace(all=lambda: [])
+
+    cap = CaptureSession()
+    asyncio.run(backtest_repository.list_saved(cap, SimpleNamespace(id=1)))
+    assert "backtests.result_json" not in cap.sql.split("FROM")[0]
+    assert "backtests.runs_gz" not in cap.sql.split("FROM")[0]
+
+    # protection_loop._check_user must skip Postgres entirely when flat and needs_reset is False
+    monkeypatch.setattr(
+        "app.workers.protection_loop.DeltaClient",
+        lambda *a, **k: SimpleNamespace(margined_positions=AsyncMock(return_value=[])),
+    )
+    sessions_called = False
+
+    def fail_sessions():
+        nonlocal sessions_called
+        sessions_called = True
+        raise AssertionError("DB should not be queried when flat")
+
+    acct = _ProtectedAccount(user_id=7, creds=("k", "s"), permission="close_only", needs_reset=False)
+    has_open: dict[int, bool] = {}
+    idle_until: dict[int, float] = {}
+    asyncio.run(_check_user(SimpleNamespace(begin=fail_sessions), acct, has_open, idle_until))
+    assert sessions_called is False
+    assert has_open[7] is False
+    assert idle_until[7] > 0

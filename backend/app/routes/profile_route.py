@@ -97,6 +97,8 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_take_profit = payload.default_take_profit.model_dump(mode="json")
     if payload.balance_protection_max_loss_usd is not None:
         account.balance_protection_max_loss_usd = str(payload.balance_protection_max_loss_usd)
+    if payload.balance_protection_max_loss_unit is not None:
+        account.balance_protection_max_loss_unit = payload.balance_protection_max_loss_unit
     if payload.balance_protection_breakeven_activation_usd is not None:
         account.balance_protection_breakeven_activation_usd = str(payload.balance_protection_breakeven_activation_usd)
     if payload.balance_protection_breakeven_unit is not None:

@@ -244,6 +244,7 @@ def operator_virtual_profile() -> dict:
         "trading_mode": normalize_mode(settings.operator_trading_mode),
         "balance_protection_enabled": False,
         "balance_protection_max_loss_usd": "50",
+        "balance_protection_max_loss_unit": "usd",
         "balance_protection_breakeven_enabled": False,
         "balance_protection_breakeven_activation_usd": "20",
         "balance_protection_breakeven_unit": "percent",
@@ -296,6 +297,7 @@ def user_summary(user) -> dict | None:
         "trading_mode": normalize_mode(getattr(user, "trading_mode", None)),
         "balance_protection_enabled": bool(user.balance_protection_enabled and user.delta_key_encrypted),
         "balance_protection_max_loss_usd": user.balance_protection_max_loss_usd or "50",
+        "balance_protection_max_loss_unit": getattr(user, "balance_protection_max_loss_unit", None) or "usd",
         "balance_protection_breakeven_enabled": bool(getattr(user, "balance_protection_breakeven_enabled", False) and user.delta_key_encrypted),
         "balance_protection_breakeven_activation_usd": getattr(user, "balance_protection_breakeven_activation_usd", None) or "20",
         "balance_protection_breakeven_unit": getattr(user, "balance_protection_breakeven_unit", None) or "percent",
@@ -339,7 +341,7 @@ def user_summary(user) -> dict | None:
     }
 
 
-_SUPA_SETTINGS_CACHE: tuple[float, bool] | None = None
+_SUPA_SETTINGS_CACHE: tuple[float, float, bool] | None = None
 
 
 async def supabase_google_enabled() -> bool:
@@ -347,20 +349,27 @@ async def supabase_google_enabled() -> bool:
     if not settings.next_public_supabase_url or not settings.next_public_supabase_publishable_key:
         return False
     now = monotonic()
-    if _SUPA_SETTINGS_CACHE and now - _SUPA_SETTINGS_CACHE[0] < 30.0:
-        return _SUPA_SETTINGS_CACHE[1]
+    if _SUPA_SETTINGS_CACHE and now < _SUPA_SETTINGS_CACHE[0]:
+        return _SUPA_SETTINGS_CACHE[2]
     enabled = False
+    ttl = 60.0
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(timeout=3) as client:
             resp = await client.get(
                 f"{settings.next_public_supabase_url.rstrip('/')}/auth/v1/settings",
                 headers={"apikey": settings.next_public_supabase_publishable_key},
             )
             if resp.status_code == 200:
                 enabled = bool((resp.json().get("external") or {}).get("google"))
-                _SUPA_SETTINGS_CACHE = (now, enabled)
+                ttl = 300.0
+            elif resp.status_code in (401, 402, 403, 429):
+                # Cache quota/restricted responses cleanly so login falls back immediately without hammering Supabase.
+                enabled = False
+                ttl = 300.0
     except httpx.HTTPError:
         enabled = False
+        ttl = 60.0
+    _SUPA_SETTINGS_CACHE = (now + ttl, now, enabled)
     return enabled
 
 

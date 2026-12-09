@@ -113,6 +113,16 @@ class _StraddleExecutionFields(StraddleHours, CombinedExitSettings):
             return parse_entry_time(value)
         return value
 
+    @model_validator(mode="after")
+    def validate_execution_percentages(self):
+        if self.breakeven_activation_unit == "percent" and self.breakeven_activation_usd > 100:
+            raise ValueError("Breakeven activation percentage cannot exceed 100% of TP.")
+        if self.trailing_activation_unit == "percent" and self.trailing_activation_usd > 100:
+            raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
+        if self.trailing_offset_unit == "percent" and self.trailing_offset_usd > 100:
+            raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
+        return self
+
 
 class StraddleSummaryRequest(_StraddleExecutionFields, StraddleDateRange):
     pass

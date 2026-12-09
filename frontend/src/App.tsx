@@ -421,7 +421,11 @@ export default function App() {
         user?.balance_protection_breakeven_enabled ||
         user?.balance_protection_trailing_enabled
           ? [
-              user?.balance_protection_enabled ? `Max loss -$${user.balance_protection_max_loss_usd || "50"}` : null,
+              user?.balance_protection_enabled
+                ? user.balance_protection_max_loss_unit === "percent"
+                  ? `Max loss -${user.balance_protection_max_loss_usd || "10"}% day`
+                  : `Max loss -$${user.balance_protection_max_loss_usd || "50"}`
+                : null,
               user?.balance_protection_breakeven_enabled
                 ? `BE ${
                     user?.balance_protection_breakeven_unit === "percent"

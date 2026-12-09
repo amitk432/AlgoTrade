@@ -27,12 +27,13 @@ class ProfileUpdateRequest(BaseModel):
     default_take_profit: PremiumThreshold | None = None
     balance_protection_enabled: bool | None = None
     balance_protection_max_loss_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_max_loss_unit: Literal["usd", "percent"] | None = None
     balance_protection_breakeven_enabled: bool | None = None
-    balance_protection_breakeven_activation_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_breakeven_activation_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_breakeven_unit: Literal["usd", "percent"] | None = None
     balance_protection_breakeven_profit_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_trailing_enabled: bool | None = None
-    balance_protection_trail_activation_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
+    balance_protection_trail_activation_usd: Decimal | None = Field(default=None, ge=0, le=10_000_000)
     balance_protection_trail_activate_unit: Literal["usd", "percent"] | None = None
     balance_protection_trail_offset_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
     balance_protection_trail_offset_unit: Literal["usd", "percent"] | None = None
@@ -42,6 +43,30 @@ class ProfileUpdateRequest(BaseModel):
         target = self.default_take_profit
         if target and target.unit == "percent" and target.value > 100:
             raise ValueError("Take profit cannot exceed 100% of the entry premium")
+        if (
+            self.balance_protection_max_loss_unit == "percent"
+            and self.balance_protection_max_loss_usd is not None
+            and (self.balance_protection_max_loss_usd <= 0 or self.balance_protection_max_loss_usd > 100)
+        ):
+            raise ValueError("Balance Protection percentage must be between 0% and 100% of day capital")
+        if (
+            self.balance_protection_breakeven_unit == "percent"
+            and self.balance_protection_breakeven_activation_usd is not None
+            and self.balance_protection_breakeven_activation_usd > 100
+        ):
+            raise ValueError("Portfolio breakeven activation percentage cannot exceed 100% of TP")
+        if (
+            self.balance_protection_trail_activate_unit == "percent"
+            and self.balance_protection_trail_activation_usd is not None
+            and self.balance_protection_trail_activation_usd > 100
+        ):
+            raise ValueError("Portfolio trailing activation percentage cannot exceed 100% of TP")
+        if (
+            self.balance_protection_trail_offset_unit == "percent"
+            and self.balance_protection_trail_offset_usd is not None
+            and self.balance_protection_trail_offset_usd > 100
+        ):
+            raise ValueError("Portfolio trailing offset percentage from peak cannot exceed 100%")
         return self
 
     @field_validator("name")

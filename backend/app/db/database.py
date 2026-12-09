@@ -1,3 +1,5 @@
+import os
+
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -5,10 +7,20 @@ from sqlalchemy.pool import NullPool
 from app.core.config import normalize_async_db_url, settings
 
 ASYNC_DB_URL, ASYNC_CONNECT_ARGS = normalize_async_db_url(settings.database_url)
+_ENGINE_KW: dict = (
+    {
+        "pool_size": 3,
+        "max_overflow": 3,
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+    }
+    if os.getenv("DB_USE_POOL") == "1"
+    else {"poolclass": NullPool}
+)
 engine = create_async_engine(
     ASYNC_DB_URL,
-    poolclass=NullPool,
     connect_args=ASYNC_CONNECT_ARGS,
+    **_ENGINE_KW,
 )
 sessions = async_sessionmaker(engine, expire_on_commit=False)
 

@@ -1,5 +1,10 @@
 # Memory-tuned production override for OCI Always Free VM.Standard.E2.1.Micro (1 GB RAM + 4 GB swap)
 services:
+  postgres:
+    restart: unless-stopped
+    ports: []
+    command: postgres -c shared_buffers=64MB -c max_connections=30 -c work_mem=4MB
+
   redis:
     restart: unless-stopped
     command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save ""

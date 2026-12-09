@@ -264,6 +264,7 @@ def trades_at_exits(
     favourable: Decimal | None = None  # best P&L seen, seeded from the first quote like the live engine
     locked_floor: Decimal | None = None
     best_trail_step = 0
+    be_disabled_by_trail = False
     for stamp, call_exit, put_exit in quotes:
         premium = call_exit + put_exit
         raw_pnl = credit - premium
@@ -273,7 +274,7 @@ def trades_at_exits(
 
         be_floor: Decimal | None = None
         trail_floor: Decimal | None = None
-        if rules.breakeven_enabled and peak_now >= be_activation_pts:
+        if rules.breakeven_enabled and not be_disabled_by_trail and peak_now >= be_activation_pts:
             cost_pts = (
                 straddle_cost_points(
                     spot,
@@ -302,6 +303,8 @@ def trades_at_exits(
                 trail_offset_pts = rules.trailing_offset_points
             trail_floor = peak_now - trail_offset_pts
             best_trail_step = 1
+            if be_floor is None or trail_floor >= be_floor:
+                be_disabled_by_trail = True
 
         candidates = [f for f in (locked_floor, be_floor, trail_floor) if f is not None]
         if candidates:
@@ -320,7 +323,7 @@ def trades_at_exits(
         elif locked_floor is not None and raw_pnl <= locked_floor:
             reason = (
                 "trailing_stop_loss"
-                if (trail_floor is not None and locked_floor == trail_floor)
+                if (be_disabled_by_trail or (trail_floor is not None and locked_floor == trail_floor))
                 else "breakeven_stop"
             )
             # observed premium (already at or beyond the floor); booking the floor itself inflated P&L on gaps

@@ -173,7 +173,10 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
             <dd className={user?.balance_protection_enabled ? "pos" : ""}>
               {user?.balance_protection_enabled ? "Rule enabled" : "Disabled"}
               <small>
-                Hard SL -{amount(Number(user?.balance_protection_max_loss_usd || 50), "USD")}
+                Hard SL{" "}
+                {user?.balance_protection_max_loss_unit === "percent"
+                  ? `-${user?.balance_protection_max_loss_usd || "10"}% Day Capital`
+                  : `-${amount(Number(user?.balance_protection_max_loss_usd || 50), "USD")}`}
                 {user?.balance_protection_trailing_enabled
                   ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}`
                   : ""}

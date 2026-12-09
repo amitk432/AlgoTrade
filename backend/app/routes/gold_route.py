@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.backtesting.gold_options_straddle import (
     GoldOptionsStraddleConfig,
@@ -308,6 +308,20 @@ class GoldOptionsStraddleRequest(BaseModel):
     disable_tp_on_trailing: bool = False
     fee_bps: float = Field(default=0.0, ge=0.0, le=100.0)
     slippage_points: float = Field(default=0.0, ge=0.0, le=500.0)
+
+    @model_validator(mode="after")
+    def validate_rules(self):
+        if self.end_date < self.start_date:
+            raise ValueError("End date must be on or after start date.")
+        if self.tp_unit == "percent" and self.tp_value > 100:
+            raise ValueError("Take profit cannot exceed 100% of entry premium.")
+        if self.breakeven_activation_unit == "percent" and self.breakeven_activation_usd > 100:
+            raise ValueError("Breakeven activation percentage cannot exceed 100% of TP.")
+        if self.trailing_activation_unit == "percent" and self.trailing_activation_usd > 100:
+            raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
+        if self.trailing_offset_unit == "percent" and self.trailing_offset_usd > 100:
+            raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
+        return self
 
 
 @router.get("/options/straddle-dates")

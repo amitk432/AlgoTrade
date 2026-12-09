@@ -5,8 +5,9 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ComposedChart,
+  Legend,
   Line,
-  LineChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -46,6 +47,7 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const EXIT_REASON_LABELS: Record<string, string> = {
   stop_loss: "Stop loss",
   take_profit: "Take profit",
+  breakeven_stop: "Breakeven SL",
   trailing_stop_loss: "Trailing SL",
   scheduled_exit: "Scheduled / Expiry",
 };
@@ -170,6 +172,62 @@ export function GoldOptionsBacktest() {
     if (endDate < startDate) {
       setFormNotice({ kind: "error", text: "End date must be on or after start date." });
       return;
+    }
+    if (!weekdays.length) {
+      setFormNotice({ kind: "error", text: "Select at least one weekday." });
+      return;
+    }
+    if (!Number.isFinite(lotsPerLeg) || lotsPerLeg < 1) {
+      setFormNotice({ kind: "error", text: "Lots per leg must be at least 1." });
+      return;
+    }
+    if (!Number.isFinite(initialCapitalUsd) || initialCapitalUsd <= 0) {
+      setFormNotice({ kind: "error", text: "Initial capital must be greater than $0." });
+      return;
+    }
+    if (!Number.isFinite(slValue) || slValue <= 0) {
+      setFormNotice({ kind: "error", text: "Combined Stop Loss must be greater than 0." });
+      return;
+    }
+    if (!Number.isFinite(tpValue) || tpValue <= 0) {
+      setFormNotice({ kind: "error", text: "Combined Take Profit must be greater than 0." });
+      return;
+    }
+    if (tpUnit === "percent" && tpValue > 100) {
+      setFormNotice({ kind: "error", text: "Take Profit cannot exceed 100% of entry premium." });
+      return;
+    }
+    if (breakevenEnabled) {
+      if (!Number.isFinite(breakevenActivationUsd) || breakevenActivationUsd < 0) {
+        setFormNotice({ kind: "error", text: "Breakeven activation must be 0 or greater." });
+        return;
+      }
+      if (breakevenActivationUnit === "percent" && breakevenActivationUsd > 100) {
+        setFormNotice({ kind: "error", text: "Breakeven activation percentage cannot exceed 100% of TP." });
+        return;
+      }
+      if (!Number.isFinite(breakevenBufferUsd) || breakevenBufferUsd < 0) {
+        setFormNotice({ kind: "error", text: "Breakeven profit buffer must be 0 or greater." });
+        return;
+      }
+    }
+    if (trailingSlEnabled) {
+      if (!Number.isFinite(trailingActivationUsd) || trailingActivationUsd < 0) {
+        setFormNotice({ kind: "error", text: "Trailing SL activation must be 0 or greater." });
+        return;
+      }
+      if (trailingActivationUnit === "percent" && trailingActivationUsd > 100) {
+        setFormNotice({ kind: "error", text: "Trailing SL activation percentage cannot exceed 100% of TP." });
+        return;
+      }
+      if (!Number.isFinite(trailingOffsetUsd) || trailingOffsetUsd <= 0) {
+        setFormNotice({ kind: "error", text: "Trailing offset must be greater than 0." });
+        return;
+      }
+      if (trailingOffsetUnit === "percent" && trailingOffsetUsd > 100) {
+        setFormNotice({ kind: "error", text: "Trailing offset percentage from peak cannot exceed 100%." });
+        return;
+      }
     }
     setFormNotice(null);
     runMut.mutate({
@@ -555,10 +613,11 @@ export function GoldOptionsBacktest() {
                       <input
                         type="number"
                         min={0.5}
+                        max={tpUnit === "percent" ? 100 : undefined}
                         step={0.5}
                         required
                         value={tpValue}
-                        onChange={(e) => setTpValue(Number(e.target.value) || 50)}
+                        onChange={(e) => setTpValue(Number(e.target.value) || 0)}
                       />
                       <CustomSelect
                         compact
@@ -630,6 +689,7 @@ export function GoldOptionsBacktest() {
                         <input
                           type="number"
                           min={0}
+                          max={breakevenActivationUnit === "percent" ? 100 : undefined}
                           step={1}
                           disabled={!breakevenEnabled}
                           value={breakevenActivationUsd}
@@ -673,6 +733,7 @@ export function GoldOptionsBacktest() {
                         <input
                           type="number"
                           min={0}
+                          max={trailingActivationUnit === "percent" ? 100 : undefined}
                           step={1}
                           disabled={!trailingSlEnabled}
                           value={trailingActivationUsd}
@@ -694,10 +755,11 @@ export function GoldOptionsBacktest() {
                         <input
                           type="number"
                           min={0.5}
+                          max={trailingOffsetUnit === "percent" ? 100 : undefined}
                           step={0.5}
                           disabled={!trailingSlEnabled}
                           value={trailingOffsetUsd}
-                          onChange={(e) => setTrailingOffsetUsd(Number(e.target.value) || 10)}
+                          onChange={(e) => setTrailingOffsetUsd(Number(e.target.value) || 0)}
                         />
                         <CustomSelect
                           compact
@@ -1006,6 +1068,10 @@ export function GoldOptionsBacktest() {
                   <span className="pill mono">{processTrade.ce.symbol}</span>
                   <span className="pill mono">{processTrade.pe.symbol}</span>
                   <span className="pill">{EXIT_REASON_LABELS[processTrade.exit_reason] ?? processTrade.exit_reason}</span>
+                  <span className="pill mono">Net {fmtVal(processTrade.net_pnl_usd, true)} · Gross {fmtVal(processTrade.gross_pnl_usd, true)}</span>
+                  {processTrade.initial_sl_usd != null && (
+                    <span className="pill mono">Initial SL {fmtVal(processTrade.initial_sl_usd, true)}</span>
+                  )}
                 </div>
               </div>
               <button type="button" className="icon-button" aria-label="Close process view" onClick={() => setProcessTrade(null)}>
@@ -1015,28 +1081,47 @@ export function GoldOptionsBacktest() {
 
             <div className="stack">
               <div className="chart-frame">
-                <ResponsiveContainer width="100%" height={240}>
-                  <LineChart data={processTrade.timeline ?? []}>
+                <ResponsiveContainer width="100%" height={270}>
+                  <ComposedChart data={processTrade.timeline ?? []} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
                     <CartesianGrid {...CHART_GRID_PROPS} />
                     <XAxis dataKey="time_ist" tickFormatter={(t: string) => t.slice(11, 16)} tick={CHART_TICK} />
-                    <YAxis tick={CHART_TICK} tickFormatter={(v) => `$${v}`} />
+                    <YAxis yAxisId="pnl" tick={CHART_TICK} tickFormatter={(v) => `$${v}`} domain={["auto", "auto"]} width={58} />
+                    <YAxis yAxisId="spot" orientation="right" tick={CHART_TICK} tickFormatter={(v) => `$${Number(v).toLocaleString()}`} domain={["auto", "auto"]} width={68} />
+                    <ReferenceLine yAxisId="pnl" y={0} stroke="var(--muted)" strokeDasharray="3 3" />
                     <Tooltip
                       content={({ active, payload }) => {
                         if (!active || !payload?.length) return null;
-                        const pt = payload[0].payload as { time_ist: string; call_price: number; put_price: number; combined_premium: number; pnl_usd: number; btc_spot: number | null; status: string };
+                        const pt = payload[0].payload as {
+                          time_ist: string;
+                          call_price: number;
+                          put_price: number;
+                          combined_premium: number;
+                          pnl_usd: number;
+                          net_pnl_usd?: number;
+                          fees_usd?: number;
+                          sl_usd?: number | null;
+                          sl_rule?: string | null;
+                          btc_spot: number | null;
+                          status: string;
+                        };
+                        const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
                         return (
                           <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
                             <div><strong>{pt.time_ist.slice(11, 16)} IST</strong> · {pt.status}</div>
-                            <div>Combined: <strong>${pt.combined_premium.toFixed(2)}</strong> (CE ${pt.call_price.toFixed(2)} / PE ${pt.put_price.toFixed(2)})</div>
-                            <div>XAUT Spot: {pt.btc_spot != null ? `$${pt.btc_spot.toFixed(2)}` : "—"} · Net P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong></div>
+                            <div>XAUT Spot: {pt.btc_spot != null ? `$${pt.btc_spot.toFixed(2)}` : "—"} · Comb Prem: <strong>${pt.combined_premium.toFixed(2)}</strong></div>
+                            <div>Gross P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong> · Net P&amp;L: <strong>${netVal.toFixed(2)}</strong>{pt.fees_usd != null ? ` (Fee $${pt.fees_usd.toFixed(2)})` : ""}</div>
+                            {pt.sl_usd != null && (
+                              <div>Active SL ({pt.sl_rule || "floor"}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
+                            )}
                           </div>
                         );
                       }}
                     />
-                    <Line type="monotone" dataKey="combined_premium" name="Combined Prem" stroke="var(--accent)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="call_price" name="Call" stroke="var(--gain)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-                    <Line type="monotone" dataKey="put_price" name="Put" stroke="var(--loss)" strokeWidth={1.5} dot={false} isAnimationActive={false} />
-                  </LineChart>
+                    <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "6px" }} />
+                    <Area yAxisId="pnl" type="monotone" dataKey="pnl_usd" name="Gross P&L ($)" stroke="var(--gain)" fill="var(--gain)" fillOpacity={0.14} strokeWidth={2} dot={false} isAnimationActive={false} />
+                    <Line yAxisId="pnl" type="stepAfter" dataKey="sl_usd" name="Active SL / Trail ($)" stroke="var(--chart-trail)" strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+                    <Line yAxisId="spot" type="monotone" dataKey="btc_spot" name="XAUT Spot ($)" stroke="var(--chart-spot)" strokeWidth={1.75} dot={false} isAnimationActive={false} />
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
             </div>

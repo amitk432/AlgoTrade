@@ -133,7 +133,7 @@ export function TradeProcessModal({
   };
 
   const chartData = rows.map((item) => {
-    const rawInr = effectiveCosts ? (item.net_pnl_inr ?? item.gross_pnl_inr) : item.gross_pnl_inr;
+    const netRawInr = effectiveCosts ? (item.net_pnl_inr ?? item.gross_pnl_inr) : item.gross_pnl_inr;
     const spotNum = item.btc_spot != null ? Number(item.btc_spot) : null;
     return {
       label: shortClock(item.time_ist),
@@ -142,7 +142,9 @@ export function TradeProcessModal({
       slPremium: Number(Number(item.sl_premium).toFixed(2)),
       btcSpot: spotNum != null ? Number(spotNum.toFixed(2)) : null,
       slSpot: item.sl_spot != null ? Number(Number(item.sl_spot).toFixed(2)) : null,
-      pnl: toDisplayPnl(rawInr),
+      pnl: toDisplayPnl(item.gross_pnl_inr),
+      netPnl: toDisplayPnl(netRawInr),
+      fee: item.commission_inr != null ? toDisplayPnl(item.commission_inr) : 0,
       slFloor: item.sl_floor_inr != null ? toDisplayPnl(item.sl_floor_inr) : null,
       stateLabel: stateBadgeLabel(item),
     };
@@ -445,7 +447,7 @@ export function TradeProcessModal({
 
                 <div className="process-chart-box">
                   <div className="process-chart-title">
-                    <strong>Trade Performance ({currency}) vs Active SL Floor</strong>
+                    <strong>Gross P&amp;L ({currency}) vs Active SL Floor (Gross)</strong>
                   </div>
                   <ResponsiveContainer width="100%" height={viewMode === "charts" ? 185 : 135}>
                     <ComposedChart data={chartData} syncId="trade-process" margin={{ top: 6, right: 16, left: 4, bottom: 0 }}>
@@ -457,19 +459,40 @@ export function TradeProcessModal({
                         domain={["auto", "auto"]}
                       />
                       <Tooltip
-                        contentStyle={{
-                          background: "var(--surface)",
-                          border: "1px solid var(--border)",
-                          borderRadius: "8px",
-                          fontSize: "12px",
+                        content={({ active, payload }) => {
+                          if (!active || !payload?.length) return null;
+                          const pt = payload[0].payload as {
+                            fullTime: string;
+                            stateLabel: string;
+                            pnl: number;
+                            netPnl: number;
+                            fee: number;
+                            slFloor: number | null;
+                          };
+                          return (
+                            <div
+                              style={{
+                                background: "var(--surface)",
+                                border: "1px solid var(--border)",
+                                borderRadius: "8px",
+                                padding: "8px 10px",
+                                fontSize: "12px",
+                              }}
+                            >
+                              <div><strong>{pt.fullTime}</strong> · {pt.stateLabel}</div>
+                              <div>Gross P&amp;L: <strong>{curSymbol}{pt.pnl.toFixed(2)}</strong> · Net: <strong>{curSymbol}{pt.netPnl.toFixed(2)}</strong>{pt.fee > 0 ? ` (Fee ${curSymbol}${pt.fee.toFixed(2)})` : ""}</div>
+                              {pt.slFloor != null && (
+                                <div>Active SL Floor (Gross): <strong>{curSymbol}{pt.slFloor.toFixed(2)}</strong></div>
+                              )}
+                            </div>
+                          );
                         }}
-                        formatter={(val: number, name: string) => [`${curSymbol}${Number(val).toFixed(2)}`, name]}
                       />
                       <ReferenceLine y={0} stroke="var(--border)" />
                       <Area
                         type="monotone"
                         dataKey="pnl"
-                        name={`Intraday P&L (${currency})`}
+                        name={`Gross P&L (${currency})`}
                         stroke="var(--chart-pnl)"
                         fill="var(--chart-pnl)"
                         fillOpacity={0.14}
@@ -479,7 +502,7 @@ export function TradeProcessModal({
                       <Line
                         type="stepAfter"
                         dataKey="slFloor"
-                        name={`SL Floor (${currency})`}
+                        name={`Active SL Floor (${currency})`}
                         stroke="var(--loss)"
                         strokeDasharray="4 3"
                         strokeWidth={1.8}

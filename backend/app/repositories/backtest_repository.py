@@ -3,6 +3,7 @@ from hashlib import sha256
 from json import dumps
 
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 
 from app.models.backtest_models import Backtest
 
@@ -60,7 +61,10 @@ def build_title(mode: str, params: dict) -> str:
 
 async def recent(session):
     result = await session.scalars(
-        select(Backtest).order_by(Backtest.id.desc()).limit(100)
+        select(Backtest)
+        .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+        .order_by(Backtest.id.desc())
+        .limit(100)
     )
     return result.all()
 
@@ -79,19 +83,27 @@ async def find_by_hash(session, mode: str, params_hash: str) -> Backtest | None:
     return await session.scalar(stmt)
 
 
-async def by_code(session, backtest_code: str) -> Backtest | None:
-    return await session.scalar(
-        select(Backtest).where(Backtest.backtest_code == backtest_code)
-    )
+async def by_code(session, backtest_code: str, *, include_blobs: bool = True) -> Backtest | None:
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code)
+    if not include_blobs:
+        stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+    return await session.scalar(stmt)
+
+
+async def code_exists(session, backtest_code: str) -> bool:
+    return (
+        await session.scalar(
+            select(Backtest.id).where(Backtest.backtest_code == backtest_code).limit(1)
+        )
+    ) is not None
 
 
 async def ensure_unique_code(session, base_code: str) -> str:
-    existing = await by_code(session, base_code)
-    if existing is None:
+    if not await code_exists(session, base_code):
         return base_code
     for idx in range(2, 100):
         candidate = f"{base_code}-{idx}"
-        if await by_code(session, candidate) is None:
+        if not await code_exists(session, candidate):
             return candidate
     stamp = datetime.now(UTC).strftime("%H%M%S")
     return f"{base_code}-{stamp}"
@@ -102,15 +114,19 @@ def owner_clause(account):
     return Backtest.user_id == account.id if account is not None else Backtest.user_id.is_(None)
 
 
-async def owned_by_code(session, backtest_code: str, account) -> Backtest | None:
-    return await session.scalar(
-        select(Backtest).where(Backtest.backtest_code == backtest_code, owner_clause(account))
-    )
+async def owned_by_code(
+    session, backtest_code: str, account, *, include_blobs: bool = True
+) -> Backtest | None:
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code, owner_clause(account))
+    if not include_blobs:
+        stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+    return await session.scalar(stmt)
 
 
 async def list_saved(session, account, *, mode: str | None = None, limit: int = 50) -> list[Backtest]:
     stmt = (
         select(Backtest)
+        .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
         .where(Backtest.backtest_code.is_not(None), Backtest.result_json.is_not(None), owner_clause(account))
         .order_by(Backtest.created_at.desc(), Backtest.id.desc())
         .limit(limit)

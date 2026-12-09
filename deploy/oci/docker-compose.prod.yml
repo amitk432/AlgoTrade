@@ -1,4 +1,8 @@
 services:
+  postgres:
+    restart: unless-stopped
+    ports: []
+
   redis:
     restart: unless-stopped
 

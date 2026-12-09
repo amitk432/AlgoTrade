@@ -43,6 +43,7 @@ class User(Base):
     trading_mode: Mapped[str] = mapped_column(String(16), default="close_only", server_default="close_only", nullable=False)
     balance_protection_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     balance_protection_max_loss_usd: Mapped[str] = mapped_column(String(32), default="50", nullable=False)
+    balance_protection_max_loss_unit: Mapped[str] = mapped_column(String(16), default="usd", server_default="usd", nullable=False)
     balance_protection_breakeven_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     balance_protection_breakeven_activation_usd: Mapped[str] = mapped_column(String(32), default="20", server_default="20", nullable=False)
     balance_protection_breakeven_unit: Mapped[str] = mapped_column(String(16), default="percent", server_default="percent", nullable=False)

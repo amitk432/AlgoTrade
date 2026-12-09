@@ -253,13 +253,17 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
     tp_raw = float(getattr(algo, "combined_take_profit_usd", 50.0) or 50.0)
     tp_unit = getattr(algo, "combined_tp_unit", "percent") or "percent"
     be_enabled = bool(getattr(algo, "breakeven_enabled", False))
-    be_raw = float(getattr(algo, "move_sl_to_breakeven_usd", 10.0) or 10.0)
+    be_raw_val = getattr(algo, "move_sl_to_breakeven_usd", None)
+    be_raw = float(be_raw_val) if be_raw_val is not None else 10.0
     be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
-    be_buf = float(getattr(algo, "breakeven_buffer_usd", 1.0) or 1.0)
+    be_buf_val = getattr(algo, "breakeven_buffer_usd", None)
+    be_buf = float(be_buf_val) if be_buf_val is not None else 1.0
     tr_enabled = bool(getattr(algo, "trailing_sl_enabled", False))
-    tr_act_raw = float(getattr(algo, "trailing_sl_activate_usd", 20.0) or 20.0)
+    tr_act_raw_val = getattr(algo, "trailing_sl_activate_usd", None)
+    tr_act_raw = float(tr_act_raw_val) if tr_act_raw_val is not None else 20.0
     tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
-    tr_off_raw = float(getattr(algo, "trailing_sl_offset_usd", 10.0) or 10.0)
+    tr_off_raw_val = getattr(algo, "trailing_sl_offset_usd", None)
+    tr_off_raw = float(tr_off_raw_val) if tr_off_raw_val is not None else 10.0
     tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
     disable_tp_on_trailing = bool(getattr(algo, "disable_tp_on_trailing", False))
 
@@ -307,7 +311,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
         )
         peak_gross = decision["peak_pnl_usd"]
         floor_gross = decision["floor_pnl_usd"]
-        sl_net = round((float(floor_gross) if floor_gross is not None else -hard_sl_usd) - fees_usd, 2)
+        sl_gross = round(float(floor_gross) if floor_gross is not None else -hard_sl_usd, 2)
 
         bars.append(
             {
@@ -316,12 +320,16 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
                 "call_price": round(last_ce, 4),
                 "put_price": round(last_pe, 4),
                 "combined_premium": comb,
-                "pnl_usd": net,
-                "sl_usd": sl_net,
+                "pnl_usd": round(gross, 2),
+                "net_pnl_usd": net,
+                "fees_usd": round(fees_usd, 2),
+                "sl_usd": sl_gross,
+                "sl_rule": decision.get("active_rule") or ("hard_sl" if hard_sl_usd > 0 else None),
+                "breakeven_superseded": bool(decision.get("breakeven_superseded", False)),
             }
         )
 
-    initial_sl_usd = round(-_resolve_amt(sl_raw, sl_unit, entry_comb) - fees_usd, 2) if entry_comb > 0 else None
+    initial_sl_usd = round(-_resolve_amt(sl_raw, sl_unit, entry_comb), 2) if entry_comb > 0 else None
 
     return {
         "cycle_id": cycle.id,
