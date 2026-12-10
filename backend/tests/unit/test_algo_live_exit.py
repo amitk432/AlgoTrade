@@ -93,3 +93,56 @@ def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
     assert algo.total_pnl_usd == -62.0
     exits = [o for o in loads(cycle.orders_json) if o["action"] == "EXIT"]
     assert {o["symbol"] for o in exits} == {CALL, PUT}
+
+
+def test_evaluate_now_sends_live_entry_outside_window(monkeypatch):
+    algo, _cycle, db = _setup(monkeypatch, closed_legs=0)
+    db.cycle = None  # no open cycle: the manual check should enter now
+    algo.entry_time_ist = (datetime.now(UTC) + timedelta(hours=6)).strftime("%H:%M")  # far outside the window
+    algo.sideways_filter_enabled = False
+    algo.min_combined_premium_usd = 0.0
+    sent: list[dict] = []
+
+    class _EntryClient(_FakeClient):
+        async def margined_positions(self):
+            return []
+
+        async def set_leverage(self, *_a):
+            return None
+
+        async def place_order(self, payload):
+            sent.append(payload)
+            return {"size": payload["size"], "unfilled_size": payload["size"], "state": "cancelled"}
+
+    async def _live():
+        return algo_engine.LIVE
+
+    async def _zero(*_a, **_k):
+        return 0.0
+
+    async def _tick(_s):
+        return 0.05
+
+    async def _intent(*_a, **_k):
+        return 99
+
+    async def _unwind(*_a, **_k):
+        return [], []
+
+    async def _get(*_a):
+        return None
+
+    call_t = {"symbol": CALL, "product_id": 1, "mark_price": "500"}
+    put_t = {"symbol": PUT, "product_id": 2, "mark_price": "500"}
+    monkeypatch.setattr(algo_engine, "DeltaClient", _EntryClient)
+    monkeypatch.setattr(algo_engine, "permission_for", lambda _a: _live)
+    monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", _zero)
+    monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **k: (call_t, put_t, 1000.0))
+    monkeypatch.setattr(algo_engine, "public_tick_size", _tick)
+    monkeypatch.setattr(algo_engine, "_commit_entry_intent", _intent)
+    monkeypatch.setattr(algo_engine, "_unwind_failed_entry", _unwind)
+    db.get = _get
+
+    res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), force_check=True))
+    assert [o["side"] for o in sent] == ["sell", "sell"]  # real entry orders, not a dry run
+    assert res["status"] == "error"  # nothing filled -> entry failed, reported to the user

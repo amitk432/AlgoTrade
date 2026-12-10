@@ -66,7 +66,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: symbol === "XAUT" ? 1000 : (user?.default_lot_size ?? 100),
-  leverage: user?.default_leverage ?? 50,
+  leverage: symbol === "XAUT" ? 100 : (user?.default_leverage ?? 50),
   margin_mode: user?.default_margin_mode ?? "portfolio",
   sideways_filter_enabled: true,
   max_spot_move_pct: 1.2,
@@ -1472,13 +1472,13 @@ export default function AlgoTradePage() {
                                 badge: isLive ? "LIVE EVALUATE" : "PAPER EVALUATE",
                                 title: `Evaluate "${a.name}" Now?`,
                                 description: isLive
-                                  ? "Immediately run strategy entry/exit checks. Eligible window signals may place real orders on Delta."
-                                  : "Immediately evaluate entry/exit rules in Paper mode.",
+                                  ? "Sells the ATM straddle NOW with real orders on Delta (ignores the entry window), unless a cycle is already open — then it runs exit checks."
+                                  : "Enters the paper straddle now (ignores the entry window), or runs exit checks if a cycle is open.",
                                 details: [
                                   { label: "Mode", value: a.execution_mode.toUpperCase(), tone: isLive ? "loss" : "warn" },
                                   { label: "Schedule (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
                                 ],
-                                confirmLabel: isLive ? "Evaluate Live Now" : "Evaluate Now",
+                                confirmLabel: isLive ? "Execute Live Trade Now" : "Execute Paper Trade Now",
                                 onConfirm: () => evalMut.mutate(a.id),
                               });
                             }}

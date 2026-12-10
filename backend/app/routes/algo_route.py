@@ -607,7 +607,7 @@ async def evaluate_now(algo_id: int, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
     if not await try_xact_lock(db, LOCK_ALGO, algo.id):
         raise HTTPException(409, "This algo is being evaluated right now; try again in a moment.")
-    # force_check never places live entries (dry run); exits/monitoring behave as on the scheduled tick
+    # force_check enters now (live orders when the account is LIVE and no cycle is open); exits behave as on a tick
     res = await evaluate_algo_cycle(db, algo, account, force_check=True)
     return {"algo": serialize_algo(algo), "evaluation": res}
 

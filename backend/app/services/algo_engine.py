@@ -1088,15 +1088,8 @@ async def evaluate_algo_cycle(
             await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "error", "message": algo.last_message}
-        if force_check:
-            # Manual "evaluate now" bypasses window/day/once-per-day checks, so it must never send real orders.
-            algo.last_status = "dry_run"
-            algo.last_message = (
-                f"Dry run: would sell {call_t['symbol']} + {put_t['symbol']} ({algo.lots_per_leg} lots/leg, "
-                f"combined ${combined_prem:.2f}). Live entries happen only in the scheduled window."
-            )
-            await db.flush()
-            return {"status": "dry_run", "message": algo.last_message}
+        # Manual "evaluate now" (force_check) enters immediately outside the window: the user confirmed it, LIVE trading
+        # must be on, the per-algo lock stops double clicks, and an open cycle above means it manages instead of re-entering.
         trading_mode = await permission_for(account)()
         if trading_mode != LIVE:
             # Not marked entered: if the owner enables live trading inside the window, entry can still happen.

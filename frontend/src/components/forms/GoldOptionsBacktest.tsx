@@ -32,7 +32,7 @@ import {
 } from "./BacktestCurrency";
 import { ReplayCalendar } from "./Calendar";
 import { goldSummary, goldTimeline } from "./goldStraddleAdapter";
-import { DEFAULT_LEVERAGE, MarginField } from "./MarginField";
+import { MarginField } from "./MarginField";
 import { OptionsFeedKpis } from "./OptionsFeedKpis";
 import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, readThreshold } from "./premiumThresholds";
@@ -106,7 +106,7 @@ export function GoldOptionsBacktest({
   const [takeProfit, setTakeProfit] = useState<PremiumThreshold>({ unit: "percent", value: "50" });
   const [sidewaysEnabled, setSidewaysEnabled] = useState(false);
   const [maxSpotMovePct, setMaxSpotMovePct] = useState("1.2");
-  const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
+  const [leverage, setLeverage] = useState("100");
   const [stops, setStops] = useState<StopSettings>(DEFAULT_STOPS);
   const patchStops = (patch: Partial<StopSettings>) => setStops((cur) => ({ ...cur, ...patch }));
   const [costPreset, setCostPreset] = useState("1|0");
