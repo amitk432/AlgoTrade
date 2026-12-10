@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { emergencyStop, type EmergencyStopResult } from "../../api/algoApi";
 import { Icon } from "./Icon";
@@ -49,13 +50,22 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
         <Icon name="warning" width="16" height="16" />
         <span>Stop</span>
       </button>
-      {open && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-          <section ref={dialogRef} className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="estop-title">
-            <header className="modal-head">
-              <div>
-                <h2 id="estop-title">Emergency stop</h2>
-                <p className="hint">Takes effect immediately. Stop-loss and reduce-only orders on Delta are never cancelled.</p>
+      {open && createPortal(
+        // Portal: the glass topbar uses backdrop-filter, which would trap a fixed-position dialog inside the header.
+        <div className="modal-backdrop confirm-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+          <section ref={dialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="alertdialog" aria-modal="true" aria-labelledby="estop-title" aria-describedby="estop-desc">
+            <header className="modal-head confirm-head">
+              <div className="confirm-head-main">
+                <span className="confirm-badge confirm-badge-danger" aria-hidden="true">
+                  <Icon name="warning" width="18" height="18" />
+                </span>
+                <div className="confirm-head-copy">
+                  <div className="confirm-title-row">
+                    <h2 id="estop-title">Emergency stop</h2>
+                    <span className="pill pill-loss">KILL SWITCH</span>
+                  </div>
+                  <p id="estop-desc" className="hint confirm-desc">Takes effect immediately. Stop-loss and reduce-only orders on Delta are never cancelled.</p>
+                </div>
               </div>
               <button type="button" className="icon-button" onClick={close} aria-label="Close" disabled={running}>
                 <Icon name="close" width="18" height="18" />
@@ -88,13 +98,13 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
                   </label>
                 </fieldset>
                 {flatten && (
-                  <label>
-                    <span>Type {CLOSE_CONFIRMATION} to confirm</span>
+                  <label className="confirm-verify-field">
+                    <span>Type <strong className="mono">{CLOSE_CONFIRMATION}</strong> to confirm</span>
                     <input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" disabled={running} />
                   </label>
                 )}
                 {error && <Notice kind="error">{error}</Notice>}
-                <div className="actions spread">
+                <div className="actions spread confirm-actions">
                   <button type="button" className="secondary" onClick={close} disabled={running}>Cancel</button>
                   <button type="button" className="danger solid" onClick={run} disabled={running || blocked}>
                     {running ? "Stopping…" : flatten ? "Stop and close all positions" : "Stop new trading"}
@@ -103,12 +113,13 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
               </>
             )}
             {result && (
-              <div className="actions">
+              <div className="actions confirm-actions">
                 <button type="button" className="secondary" onClick={close}>Done</button>
               </div>
             )}
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

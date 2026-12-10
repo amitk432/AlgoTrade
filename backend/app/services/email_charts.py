@@ -108,6 +108,17 @@ class _Canvas2x:
         return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
 
+def _compute_expiry_breakevens(xs: list[float], ys: list[float]) -> list[float]:
+    """Return interpolated spot prices where expiry payoff crosses zero."""
+    bes: list[float] = []
+    for i in range(len(xs) - 1):
+        y0, y1 = ys[i], ys[i + 1]
+        if (y0 < 0 <= y1) or (y0 > 0 >= y1):
+            frac = abs(y0) / (abs(y0) + abs(y1)) if (abs(y0) + abs(y1)) > 0 else 0.5
+            bes.append(round(xs[i] + (xs[i + 1] - xs[i]) * frac, 2))
+    return bes
+
+
 def payoff_chart_metadata(
     positions: list[dict[str, Any]] | None,
     spot_usd: float | None,
@@ -116,19 +127,20 @@ def payoff_chart_metadata(
     if not positions or not spot_usd or spot_usd <= 0:
         return None
     parsed: list[tuple[str, float, float, float, float]] = []
+    futures_legs: list[tuple[float, float, float, float]] = []
     for p in positions:
         sym = str(p.get("symbol") or p.get("product_symbol") or "").upper()
-        m = re.match(r"^([CP])-(BTC|XAUT)-(\d+)-", sym)
-        if not m:
+        sz = float(p.get("size") or 0)
+        if sz == 0:
             continue
-        parsed.append((
-            m.group(1),
-            float(m.group(3)),
-            float(p.get("size") or 0),
-            float(p.get("entry_price") or 0),
-            float(p.get("contract_value") or 0.001),
-        ))
-    if not parsed:
+        ep = float(p.get("entry_price") or 0)
+        cv = float(p.get("contract_value") or 0.001)
+        m = re.match(r"^([CP])-(BTC|XAUT)-(\d+(?:\.\d+)?)-", sym)
+        if m:
+            parsed.append((m.group(1), float(m.group(3)), sz, ep, cv))
+        elif str(p.get("contract_type") or "").endswith("futures") or sym in {"BTCUSD", "XAUTUSD", "XAUUSD"}:
+            futures_legs.append((sz, ep, cv, float(p.get("unrealized_pnl_usd") or 0)))
+    if not parsed and not futures_legs:
         return None
 
     s_min = spot_usd * 0.96
@@ -141,10 +153,13 @@ def payoff_chart_metadata(
         for opt_type, strike, sz, entry_px, cv in parsed:
             intr = max(0.0, s - strike) if opt_type == "C" else max(0.0, strike - s)
             val += ((entry_px - intr) if sz < 0 else (intr - entry_px)) * abs(sz) * cv
+        for sz, _ep, cv, upnl in futures_legs:
+            val += upnl + sz * cv * (s - spot_usd)
         ys.append(val)
 
     return {
         "parsed": parsed,
+        "futures_legs": futures_legs,
         "xs": xs,
         "ys": ys,
         "s_min": s_min,
@@ -152,6 +167,7 @@ def payoff_chart_metadata(
         "spot_usd": spot_usd,
         "max_pnl": round(max(ys), 2),
         "min_pnl": round(min(ys), 2),
+        "breakevens": _compute_expiry_breakevens(xs, ys),
     }
 
 

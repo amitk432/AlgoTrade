@@ -6,7 +6,7 @@ x-api: &api
     API_TOKEN: ${API_TOKEN:?}
     AUTH_SECRET: ${AUTH_SECRET:-}
     BACKTEST_DATA_SOURCE: ${BACKTEST_DATA_SOURCE:-auto}
-    PROTECTION_INTERVAL_MS: ${PROTECTION_INTERVAL_MS:-250}
+    PROTECTION_INTERVAL_MS: ${PROTECTION_INTERVAL_MS:-200}
     OPERATOR_TRADING_MODE: ${OPERATOR_TRADING_MODE:-close_only}
     ENTRY_PRICE_BAND_PCT: ${ENTRY_PRICE_BAND_PCT:-5}
     GOLD_ENABLED: ${GOLD_ENABLED:-true}
@@ -81,7 +81,7 @@ services:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
       redis: {condition: service_started}
-  # Balance protection every 250ms (PROTECTION_INTERVAL_MS) in one long-lived asyncio process.
+  # Balance protection every 200ms (PROTECTION_INTERVAL_MS) in one long-lived asyncio process.
   protection:
     <<: *api
     volumes:

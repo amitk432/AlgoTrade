@@ -326,7 +326,7 @@ def test_supabase_402_is_cached_and_backtest_list_defers_blobs(monkeypatch):
 
     from app.repositories import backtest_repository
     from app.services import auth_service
-    from app.workers.protection_loop import _ProtectedAccount, _check_user
+    from app.workers.protection_loop import _check_user, _ProtectedAccount
 
     calls = 0
 
@@ -340,7 +340,7 @@ def test_supabase_402_is_cached_and_backtest_list_defers_blobs(monkeypatch):
         async def get(self, url, headers=None):
             nonlocal calls
             calls += 1
-            return SimpleNamespace(status_code=402, json=lambda: {})
+            return SimpleNamespace(status_code=402, json=dict)
 
     monkeypatch.setattr(auth_service.settings, "next_public_supabase_url", "https://example.supabase.co")
     monkeypatch.setattr(auth_service.settings, "next_public_supabase_publishable_key", "pub_key")
@@ -357,7 +357,7 @@ def test_supabase_402_is_cached_and_backtest_list_defers_blobs(monkeypatch):
 
         async def scalars(self, stmt):
             self.sql = str(stmt)
-            return SimpleNamespace(all=lambda: [])
+            return SimpleNamespace(all=list)
 
     cap = CaptureSession()
     asyncio.run(backtest_repository.list_saved(cap, SimpleNamespace(id=1)))

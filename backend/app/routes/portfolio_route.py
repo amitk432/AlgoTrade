@@ -1,11 +1,18 @@
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 
 from app.core.security import Account
 from app.db.dependencies import Database
+from app.integrations.delta_exchange.client import (
+    public_btc_option_tickers,
+    public_btc_spot,
+    public_option_tickers,
+    public_xaut_spot,
+)
 from app.schemas.portfolio_schemas import (
     ClosePositionRequest,
     EditOrderRequest,
@@ -90,19 +97,29 @@ async def place_order(payload: PlaceOrderRequest, account: Account):
     if payload.limit_price is not None:
         body["limit_price"] = str(payload.limit_price)
     order = await client.place_order(body)
+    sym = str(order.get("product_symbol") or f"#{payload.product_id}")
+    is_xaut = "XAUT" in sym.upper() or "XAUUSD" in sym.upper()
+    entry_ist = datetime.now(UTC).astimezone(portfolio_services.IST).strftime("%d %b %Y, %I:%M:%S %p IST")
+    order_spot = None
+    try:
+        order_spot = await (public_xaut_spot() if is_xaut else public_btc_spot())
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        order_spot = None
     fire_action_email(
         account,
         event_type="TRADE EXECUTED",
-        title=f"Live Order Submitted · {payload.side.upper()}",
-        subtitle=f"{payload.order_type.replace('_', ' ').title()} for {payload.size} contract(s) on product #{payload.product_id}.",
+        title=f"Live Order Submitted · {payload.side.upper()} {sym}",
+        subtitle=f"{payload.order_type.replace('_', ' ').title()} for {payload.size} contract(s) on {sym}.",
         mode="LIVE",
+        spot_usd=order_spot,
         details={
             "Product ID": payload.product_id,
-            "Symbol": order.get("product_symbol") or f"#{payload.product_id}",
+            "Symbol": sym,
             "Side": payload.side.upper(),
             "Size": payload.size,
             "Order Type": payload.order_type,
             "Limit Price": payload.limit_price if payload.limit_price is not None else "Market",
+            "Entry Time (IST)": entry_ist,
             "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",
             "Reduce Only": "Yes" if payload.reduce_only else "No",
             "Order ID": order.get("id") or "—",
@@ -133,10 +150,23 @@ async def cancel_order(
 
 
 @router.post("/positions/close")
-async def close_position(payload: ClosePositionRequest, account: Account):
+async def close_position(payload: ClosePositionRequest, account: Account, db: Database):
     client = portfolio_services.require_delta_client(account)
     close_side = "sell" if payload.current_size > 0 else "buy"
     size = min(payload.close_size or abs(payload.current_size), abs(payload.current_size))
+    matched_pos: list[dict] = []
+    try:
+        raw_pos = await client.margined_positions()
+        target_raw = [p for p in raw_pos if int(p.get("product_id") or 0) == payload.product_id and portfolio_services._num(p.get("size")) != 0]
+        if target_raw:
+            t_sym = str(target_raw[0].get("product_symbol") or (target_raw[0].get("product") or {}).get("symbol") or "").upper()
+            tickers = await (public_option_tickers("XAUT") if "XAUT" in t_sym else public_btc_option_tickers()) if ("-BTC-" in t_sym or "-XAUT-" in t_sym) else []
+            t_map = {t["symbol"]: t for t in tickers if t.get("symbol")}
+            matched_pos = portfolio_services._enrich_positions(target_raw, t_map)
+            await portfolio_services._attach_position_entry_meta(db, account, matched_pos, client)
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        matched_pos = []
+
     body: dict = {
         "product_id": payload.product_id,
         "side": close_side,
@@ -147,20 +177,43 @@ async def close_position(payload: ClosePositionRequest, account: Account):
     if payload.limit_price is not None:
         body["limit_price"] = str(payload.limit_price)
     order = await client.place_order(body)
+    sym = str(order.get("product_symbol") or (matched_pos[0].get("symbol") if matched_pos else f"#{payload.product_id}"))
+    is_xaut = "XAUT" in sym.upper() or "XAUUSD" in sym.upper()
+    close_spot = matched_pos[0].get("spot_price") if matched_pos else None
+    if close_spot is None:
+        try:
+            close_spot = await (public_xaut_spot() if is_xaut else public_btc_spot())
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+            close_spot = None
+    close_pnl = None
+    close_fees = None
+    if matched_pos:
+        ratio = min(1.0, abs(float(size)) / max(1.0, abs(float(matched_pos[0].get("size") or size))))
+        close_pnl = round(float(matched_pos[0].get("unrealized_pnl_usd") or 0.0) * ratio, 2)
+        close_fees = round(portfolio_services._estimate_positions_roundtrip_fee_usd(matched_pos) * ratio, 2)
+    exit_ist = datetime.now(UTC).astimezone(portfolio_services.IST).strftime("%d %b %Y, %I:%M:%S %p IST")
+    close_details: dict = {
+        "Product ID": payload.product_id,
+        "Symbol": sym,
+        "Close Side": close_side.upper(),
+        "Closed Size": size,
+        "Order Type": payload.order_type,
+        "Order ID": order.get("id") or "—",
+        "Exit Time (IST)": exit_ist,
+    }
+    if matched_pos and matched_pos[0].get("entry_time_ist"):
+        close_details["Entry Time (IST)"] = matched_pos[0]["entry_time_ist"]
     fire_action_email(
         account,
         event_type="POSITION CLOSED",
-        title=f"Position Closed · Product #{payload.product_id}",
+        title=f"Position Closed · {sym}",
         subtitle=f"Submitted reduce-only {close_side.upper()} order for {size} contract(s).",
         mode="LIVE",
-        details={
-            "Product ID": payload.product_id,
-            "Symbol": order.get("product_symbol") or f"#{payload.product_id}",
-            "Close Side": close_side.upper(),
-            "Closed Size": size,
-            "Order Type": payload.order_type,
-            "Order ID": order.get("id") or "—",
-        },
+        pnl_usd=close_pnl,
+        fees_usd=close_fees,
+        spot_usd=close_spot,
+        positions=matched_pos or None,
+        details=close_details,
     )
     return {"order": order}
 
@@ -225,18 +278,62 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             f"Straddle not placed: {failed[0]}. Accepted leg handling: {', '.join(undo) or 'none accepted'}. "
             "Verify positions on Delta.",
         )
+    call_sym = str(call_order.get("product_symbol") or f"#{payload.call_product_id}")
+    put_sym = str(put_order.get("product_symbol") or f"#{payload.put_product_id}")
+    is_xaut = "XAUT" in f"{call_sym} {put_sym}".upper()
+    entry_ist = datetime.now(UTC).astimezone(portfolio_services.IST).strftime("%d %b %Y, %I:%M:%S %p IST")
+    straddle_positions: list[dict] | None = None
+    straddle_spot: float | None = None
+    straddle_fees: float | None = None
+    try:
+        tickers = await (public_option_tickers("XAUT") if is_xaut else public_btc_option_tickers())
+        by_pid = {int(t["product_id"]): t for t in tickers if t.get("product_id") is not None}
+        straddle_spot = next((portfolio_services._num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+        signed_sz = -abs(int(payload.size)) if payload.side == "sell" else abs(int(payload.size))
+        raw_legs = []
+        for pid, ord_obj in ((payload.call_product_id, call_order), (payload.put_product_id, put_order)):
+            t = by_pid.get(pid, {})
+            fill_px = portfolio_services._num(ord_obj.get("average_fill_price") or ord_obj.get("limit_price") or t.get("mark_price"))
+            raw_legs.append(
+                {
+                    "product_id": pid,
+                    "product_symbol": ord_obj.get("product_symbol") or t.get("symbol") or f"#{pid}",
+                    "size": signed_sz,
+                    "entry_price": fill_px,
+                    "mark_price": portfolio_services._num(t.get("mark_price") or fill_px),
+                    "contract_value": portfolio_services._num(t.get("contract_value"), 0.001),
+                }
+            )
+        t_by_sym = {t["symbol"]: t for t in tickers if t.get("symbol")}
+        straddle_positions = portfolio_services._enrich_positions(raw_legs, t_by_sym)
+        for p_leg in straddle_positions:
+            p_leg["entry_time_ist"] = entry_ist
+            p_leg["entry_spot_usd"] = round(straddle_spot, 2) if straddle_spot else None
+        straddle_fees = portfolio_services._estimate_positions_roundtrip_fee_usd(straddle_positions)
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        straddle_positions = None
+
+    bp_on = bool(getattr(account, "balance_protection_enabled", False))
+    bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
+    bp_floor = -abs(bp_raw) if (bp_on and getattr(account, "balance_protection_max_loss_unit", "usd") == "usd" and bp_raw > 0) else None
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
-        title=f"Live Straddle Executed · {payload.side.upper()}",
-        subtitle=f"Submitted Call (#{payload.call_product_id}) and Put (#{payload.put_product_id}) legs for {payload.size} lots each.",
+        title=f"Live Straddle Executed · {payload.side.upper()} {'XAUT' if is_xaut else 'BTC'}",
+        subtitle=f"Submitted {call_sym} and {put_sym} legs for {payload.size} lots each.",
         mode="LIVE",
+        pnl_usd=0.0 if straddle_positions else None,
+        fees_usd=straddle_fees,
+        floor_pnl_usd=bp_floor,
+        spot_usd=straddle_spot,
+        positions=straddle_positions,
         details={
-            "Call Symbol": call_order.get("product_symbol") or f"#{payload.call_product_id}",
-            "Put Symbol": put_order.get("product_symbol") or f"#{payload.put_product_id}",
+            "Call Symbol": call_sym,
+            "Put Symbol": put_sym,
             "Side": payload.side.upper(),
             "Lots Per Leg": payload.size,
             "Order Type": payload.order_type,
+            "Entry Time (IST)": entry_ist,
             "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",
             "Call Order ID": call_order.get("id") or "—",
             "Put Order ID": put_order.get("id") or "—",

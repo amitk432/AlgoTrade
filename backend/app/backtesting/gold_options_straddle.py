@@ -6,7 +6,7 @@ import asyncio
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from math import erf, exp, log, sqrt
+from math import erf, log, sqrt
 from typing import Any
 
 import duckdb

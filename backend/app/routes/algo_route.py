@@ -10,7 +10,12 @@ from sqlalchemy import desc, select, text
 from app.core.security import Account
 from app.db.database import LOCK_ALGO, sessions, try_xact_lock
 from app.db.dependencies import Database
-from app.integrations.delta_exchange.client import DeltaClient, public_history_candles
+from app.integrations.delta_exchange.client import (
+    DeltaClient,
+    public_btc_option_tickers,
+    public_history_candles,
+    public_option_tickers,
+)
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.models.user_models import AuditEvent
 from app.schemas.algo_schemas import AlgoStrategyPayload
@@ -25,6 +30,7 @@ from app.services.email_notifications import fire_action_email
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
+    _estimate_positions_roundtrip_fee_usd,
     cancel_opening_orders,
     close_all_active_positions,
     owner_key_for,
@@ -647,6 +653,9 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
     closed: list[dict] = []
     errors: list[str] = []
     positions: list[dict] = []
+    es_pnl: float | None = None
+    es_fees: float | None = None
+    es_spot: float | None = None
     creds = resolve_user_delta_credentials(account)
     if creds is None:
         if flatten:
@@ -660,7 +669,22 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
             errors.append(f"open orders: {exc.detail}")
         if flatten:
             try:
-                positions = _enrich_positions(await client.margined_positions(), {})
+                raw_pos = await client.margined_positions()
+                open_syms = [str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper() for p in raw_pos]
+                tickers: list[dict] = []
+                try:
+                    if any("-BTC-" in s for s in open_syms):
+                        tickers.extend(await public_btc_option_tickers())
+                    if any("-XAUT-" in s for s in open_syms):
+                        tickers.extend(await public_option_tickers("XAUT"))
+                except (HTTPException, ValueError, TypeError):
+                    tickers = []
+                t_by_sym = {t["symbol"]: t for t in tickers if t.get("symbol")}
+                positions = _enrich_positions(raw_pos, t_by_sym)
+                if positions:
+                    es_pnl = round(sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions), 2)
+                    es_fees = _estimate_positions_roundtrip_fee_usd(positions)
+                    es_spot = next((float(p["spot_price"]) for p in positions if p.get("spot_price")), None)
                 closed = await close_all_active_positions(client, positions, tag="es")
                 if len(closed) < len(positions):
                     errors.append(f"Closed {len(closed)}/{len(positions)} positions; close the rest on Delta now.")
@@ -678,10 +702,15 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
         title="Emergency Stop Activated" + (" · Positions Closed" if flatten else ""),
         subtitle=summary,
         mode="LIVE",
+        pnl_usd=es_pnl,
+        fees_usd=es_fees,
+        spot_usd=es_spot,
+        positions=positions or None,
         details={
             "Paused Algos": ", ".join(paused) or "none",
             "Cancelled Orders": ", ".join(f"{c['symbol']} #{c['id']}" for c in cancelled) or "none",
             "Closed Positions": ", ".join(str(c["symbol"]) for c in closed) or ("none" if flatten else "not requested"),
+            "Exit Time (IST)": datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST"),
             "Errors": "; ".join(errors) or "none",
         },
     )

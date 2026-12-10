@@ -32,6 +32,7 @@ import {
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { getProfile } from "../api/profileApi";
 import type { UserProfile } from "../api/authApi";
 import { Icon } from "../components/ui/Icon";
@@ -180,6 +181,7 @@ export default function AlgoTradePage() {
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const confirm = useConfirmDialog();
 
   const builderDialogRef = useRef<HTMLElement>(null);
   const detailDialogRef = useRef<HTMLElement>(null);
@@ -560,7 +562,33 @@ export default function AlgoTradePage() {
                 }
               }
               setBuilderError(null);
-              if (form.execution_mode === "live" && !window.confirm(`Save live execution settings for "${form.name}"? Active live strategies can submit real orders under your account permission.`)) return;
+              const existing = editingId != null ? algos.find((x) => x.id === editingId) : undefined;
+              const isLive = form.execution_mode === "live";
+              const slLabel = form.combined_sl_unit === "percent" ? `${form.combined_stop_loss_usd}%` : form.combined_sl_unit === "points" ? `${form.combined_stop_loss_usd} pts` : `$${form.combined_stop_loss_usd}`;
+              const tpLabel = form.combined_tp_unit === "percent" ? `${form.combined_take_profit_usd}%` : form.combined_tp_unit === "points" ? `${form.combined_take_profit_usd} pts` : `$${form.combined_take_profit_usd}`;
+              if (isLive || existing?.is_active) {
+                confirm.ask({
+                  tone: isLive ? "danger" : "warning",
+                  icon: isLive ? "zap" : "edit",
+                  badge: isLive ? "LIVE STRATEGY" : "ACTIVE STRATEGY",
+                  title: isLive ? `Save Live Settings for "${form.name}"?` : `Update Active Strategy "${form.name}"?`,
+                  description: isLive
+                    ? "Active live strategies can submit real-money orders on Delta Exchange under your account permission."
+                    : "Save changes while this paper strategy is actively scheduled?",
+                  details: [
+                    { label: "Asset / Type", value: `${form.symbol} ATM Straddle` },
+                    { label: "Mode", value: form.execution_mode.toUpperCase(), tone: isLive ? "loss" : "warn" },
+                    { label: "Window (IST)", value: `${form.entry_time_ist} -> ${form.exit_time_ist}${form.exit_next_day ? " (+1d)" : ""}` },
+                    { label: "Size / Risk", value: `${form.lots_per_leg} lots · -${slLabel} / +${tpLabel}` },
+                  ],
+                  note: isLive
+                    ? "Orders will only fire automatically if topbar header trading mode is LIVE TRADING ON."
+                    : "Updated schedule and SL/TP rules will apply immediately.",
+                  confirmLabel: editingId != null ? "Save Changes" : "Create Strategy",
+                  onConfirm: () => saveMut.mutate(),
+                });
+                return;
+              }
               saveMut.mutate();
             }}
           >
@@ -1313,15 +1341,43 @@ export default function AlgoTradePage() {
                           value={a.execution_mode}
                           disabled={modeMut.isPending}
                           onChange={(v) => {
-                            if (
-                              v === "live" &&
-                              !window.confirm(
-                                `Switch "${a.name}" to LIVE? It will place real-money orders on Delta in its entry window ` +
-                                  "(only while header trading mode is LIVE TRADING ON).",
-                              )
-                            )
+                            const nextMode = v as "paper" | "live";
+                            if (nextMode === a.execution_mode) return;
+                            if (nextMode === "live") {
+                              confirm.ask({
+                                tone: "danger",
+                                icon: "zap",
+                                badge: "REAL MONEY",
+                                title: `Switch "${a.name}" to LIVE?`,
+                                description: "Real-money orders will be submitted on Delta Exchange India during this strategy's entry window.",
+                                details: [
+                                  { label: "Asset", value: a.symbol },
+                                  { label: "Size / Leverage", value: `${a.lots_per_leg} lots · ${a.leverage ?? 100}x` },
+                                  { label: "Window (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
+                                  { label: "Current Status", value: a.is_active ? "ACTIVE" : "PAUSED", tone: a.is_active ? "gain" : undefined },
+                                ],
+                                note: "Live entries only occur while header trading permission is set to LIVE TRADING ON.",
+                                confirmLabel: "Switch to Live",
+                                onConfirm: () => modeMut.mutate({ id: a.id, execution_mode: "live" }),
+                              });
                               return;
-                            modeMut.mutate({ id: a.id, execution_mode: v as "paper" | "live" });
+                            }
+                            if (a.is_active || (st?.open_cycles ?? 0) > 0) {
+                              confirm.ask({
+                                tone: "warning",
+                                icon: "shield",
+                                badge: "SWITCH TO PAPER",
+                                title: `Switch "${a.name}" to Paper Mode?`,
+                                description: "Future entry windows will simulate trades instead of placing live Delta Exchange orders.",
+                                note: (st?.open_cycles ?? 0) > 0
+                                  ? "Any already-open live exchange positions must still be monitored or closed from Portfolio."
+                                  : undefined,
+                                confirmLabel: "Switch to Paper",
+                                onConfirm: () => modeMut.mutate({ id: a.id, execution_mode: "paper" }),
+                              });
+                              return;
+                            }
+                            modeMut.mutate({ id: a.id, execution_mode: nextMode });
                           }}
                           options={[
                             { value: "paper", label: "Paper" },
@@ -1373,7 +1429,32 @@ export default function AlgoTradePage() {
                             title={a.is_active ? "Deactivate Algo" : "Activate Algo"}
                             aria-label={a.is_active ? `Deactivate ${a.name}` : `Activate ${a.name}`}
                             disabled={toggleMut.isPending}
-                            onClick={() => { if (a.execution_mode === "live" && !a.is_active && !window.confirm(`Activate "${a.name}" for real-money entries on Delta?`)) return; toggleMut.mutate(a.id); }}
+                            onClick={() => {
+                              const activating = !a.is_active;
+                              const isLive = a.execution_mode === "live";
+                              confirm.ask({
+                                tone: activating ? (isLive ? "danger" : "primary") : "warning",
+                                icon: activating ? "play" : "pause",
+                                badge: isLive ? "LIVE" : "PAPER",
+                                title: activating ? `Activate "${a.name}"?` : `Pause Active Strategy "${a.name}"?`,
+                                description: activating
+                                  ? isLive
+                                    ? "Enable automated real-money straddle entries and monitoring on Delta Exchange India."
+                                    : "Enable automated paper straddle simulation on this schedule."
+                                  : "Pause scheduled entries and automated monitoring for this strategy.",
+                                details: [
+                                  { label: "Asset", value: a.symbol },
+                                  { label: "Mode", value: a.execution_mode.toUpperCase(), tone: isLive ? "loss" : "warn" },
+                                  { label: "Window (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
+                                  { label: "Sizing", value: `${a.lots_per_leg} lots · ${a.leverage ?? 100}x` },
+                                ],
+                                note: !activating && (st?.open_cycles ?? 0) > 0
+                                  ? "Active cycle monitoring pauses while deactivated. Verify open positions in Portfolio."
+                                  : undefined,
+                                confirmLabel: activating ? (isLive ? "Activate Live Algo" : "Activate Paper Algo") : "Pause Strategy",
+                                onConfirm: () => toggleMut.mutate(a.id),
+                              });
+                            }}
                           >
                             <Icon name={a.is_active ? "pause" : "play"} width="15" height="15" />
                           </button>
@@ -1383,7 +1464,24 @@ export default function AlgoTradePage() {
                             title="Check & Evaluate Now"
                             aria-label={`Evaluate ${a.name} now`}
                             disabled={evalMut.isPending}
-                            onClick={() => { if (a.execution_mode === "live" && !window.confirm(`Evaluate live strategy "${a.name}" now? Eligible signals may submit real orders.`)) return; evalMut.mutate(a.id); }}
+                            onClick={() => {
+                              const isLive = a.execution_mode === "live";
+                              confirm.ask({
+                                tone: isLive ? "danger" : "primary",
+                                icon: "refresh",
+                                badge: isLive ? "LIVE EVALUATE" : "PAPER EVALUATE",
+                                title: `Evaluate "${a.name}" Now?`,
+                                description: isLive
+                                  ? "Immediately run strategy entry/exit checks. Eligible window signals may place real orders on Delta."
+                                  : "Immediately evaluate entry/exit rules in Paper mode.",
+                                details: [
+                                  { label: "Mode", value: a.execution_mode.toUpperCase(), tone: isLive ? "loss" : "warn" },
+                                  { label: "Schedule (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
+                                ],
+                                confirmLabel: isLive ? "Evaluate Live Now" : "Evaluate Now",
+                                onConfirm: () => evalMut.mutate(a.id),
+                              });
+                            }}
                           >
                             <Icon name="refresh" width="15" height="15" />
                           </button>
@@ -1412,7 +1510,24 @@ export default function AlgoTradePage() {
                             aria-label={`Delete ${a.name}`}
                             disabled={delMut.isPending}
                             onClick={() => {
-                              if (window.confirm(`Delete algo "${a.name}"?`)) delMut.mutate(a.id);
+                              confirm.ask({
+                                tone: "danger",
+                                icon: "trash",
+                                badge: a.execution_mode === "live" ? "LIVE" : "PAPER",
+                                title: `Delete Algo "${a.name}"?`,
+                                description: "Permanently remove this strategy configuration and automated schedule.",
+                                details: [
+                                  { label: "Asset", value: a.symbol },
+                                  { label: "Status", value: a.is_active ? "ACTIVE" : "PAUSED", tone: a.is_active ? "gain" : undefined },
+                                  { label: "Cycles Recorded", value: `${st?.total_cycles ?? 0} total (${st?.open_cycles ?? 0} open)` },
+                                  { label: "Net P&L", value: fmtSignedUsd(st?.net_pnl_usd ?? 0, true), tone: (st?.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss" },
+                                ],
+                                note: (st?.open_cycles ?? 0) > 0
+                                  ? "Warning: Open exchange orders/positions are NOT auto-closed when deleting a strategy record."
+                                  : "This action cannot be undone.",
+                                confirmLabel: "Delete Algo",
+                                onConfirm: () => delMut.mutate(a.id),
+                              });
                             }}
                           >
                             <Icon name="trash" width="15" height="15" />
@@ -2019,6 +2134,7 @@ export default function AlgoTradePage() {
         </div>
         );
       })()}
+      {confirm.dialog}
     </div>
   );
 }

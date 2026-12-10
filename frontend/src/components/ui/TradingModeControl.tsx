@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { UserProfile } from "../../api/authApi";
 import { setTradingMode, type TradingMode } from "../../api/profileApi";
+import { useConfirmDialog } from "./ConfirmDialog";
 
 const CONFIRMATION = "ENABLE LIVE TRADING";
 
@@ -43,10 +44,7 @@ export default function TradingModeControl({
   onChanged: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const [pending, setPending] = useState<TradingMode | null>(null);
-  const [typed, setTyped] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const confirm = useConfirmDialog();
   const wrapRef = useRef<HTMLDivElement>(null);
   const current = user?.trading_mode ?? "close_only";
   const badge = badgeFor(user, isOperator);
@@ -61,25 +59,89 @@ export default function TradingModeControl({
     return () => document.removeEventListener("mousedown", close);
   }, [open]);
 
-  async function apply(mode: TradingMode) {
-    setError("");
-    if (mode === "live" && typed.trim() !== CONFIRMATION) {
-      setError(`Type ${CONFIRMATION} to confirm.`);
+  function promptModeChange(targetMode: TradingMode) {
+    if (targetMode === current || !canChange) return;
+    setOpen(false);
+    const currentLabel = MODES.find((m) => m.mode === current)?.label ?? current;
+    const targetMeta = MODES.find((m) => m.mode === targetMode);
+
+    if (targetMode === "live") {
+      confirm.ask({
+        tone: "danger",
+        icon: "zap",
+        badge: "REAL MONEY",
+        title: "Enable Live Trading",
+        description: "Allow manual orders and active live strategies to trade real funds on Delta Exchange India.",
+        details: [
+          { label: "Current Mode", value: currentLabel },
+          { label: "Target Mode", value: "LIVE TRADING ON", tone: "loss" },
+          { label: "API Key", value: user?.delta_key_hint ?? "Configured", tone: "mono" },
+          {
+            label: "Protection",
+            value: user?.balance_protection_enabled ? "Armed" : "Disabled",
+            tone: user?.balance_protection_enabled ? "gain" : "warn",
+          },
+        ],
+        note: "Orders executed in LIVE mode carry real financial risk. Stop-loss and reduce-only exits remain active.",
+        requireText: CONFIRMATION,
+        requireTextHint: (
+          <>
+            Type <strong className="mono">{CONFIRMATION}</strong> to confirm real-money trading
+          </>
+        ),
+        confirmLabel: "Enable Live Trading",
+        busyLabel: "Checking key…",
+        errorFallback: "Could not enable live trading.",
+        onConfirm: async () => {
+          await setTradingMode("live", CONFIRMATION);
+          onChanged();
+        },
+      });
       return;
     }
-    setSaving(true);
-    try {
-      await setTradingMode(mode, mode === "live" ? typed.trim() : undefined);
-      setPending(null);
-      setTyped("");
-      setOpen(false);
-      onChanged();
-    } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(detail || "Could not change trading mode.");
-    } finally {
-      setSaving(false);
+
+    if (targetMode === "read_only") {
+      confirm.ask({
+        tone: "danger",
+        icon: "shield",
+        badge: "EXITS BLOCKED",
+        title: "Switch to Read-Only Mode",
+        description: "Prevent the app from placing, editing, or cancelling any orders on Delta Exchange.",
+        details: [
+          { label: "Current Mode", value: currentLabel },
+          { label: "Target Mode", value: "READ ONLY", tone: "warn" },
+        ],
+        note: "Warning: App-managed Stop-Loss, Breakeven, and Trailing Protection exits CANNOT execute while Read Only is enabled.",
+        confirmLabel: "Confirm Read Only",
+        busyLabel: "Updating mode…",
+        errorFallback: "Could not change trading mode.",
+        onConfirm: async () => {
+          await setTradingMode("read_only");
+          onChanged();
+        },
+      });
+      return;
     }
+
+    confirm.ask({
+      tone: "warning",
+      icon: "shield",
+      badge: "SAFE MODE",
+      title: "Switch to Close-Only Mode",
+      description: targetMeta?.detail ?? "Block new entries while keeping protective exits active.",
+      details: [
+        { label: "Current Mode", value: currentLabel },
+        { label: "Target Mode", value: "CLOSE ONLY", tone: "accent" },
+      ],
+      note: "New exposure and live algo entries will be blocked. Authorized reduce-only exits and Balance Protection remain active.",
+      confirmLabel: "Confirm Close Only",
+      busyLabel: "Updating mode…",
+      errorFallback: "Could not change trading mode.",
+      onConfirm: async () => {
+        await setTradingMode("close_only");
+        onChanged();
+      },
+    });
   }
 
   return (
@@ -113,13 +175,9 @@ export default function TradingModeControl({
                 <input
                   type="radio"
                   name="trading-mode"
-                  checked={(pending ?? current) === m.mode}
-                  disabled={!canChange || saving}
-                  onChange={() => {
-                    setError("");
-                    if (m.mode === current) setPending(null);
-                    else setPending(m.mode);
-                  }}
+                  checked={current === m.mode}
+                  disabled={!canChange}
+                  onChange={() => promptModeChange(m.mode)}
                 />
                 <span>
                   <strong>{m.label}</strong>
@@ -130,38 +188,9 @@ export default function TradingModeControl({
               </label>
             </div>
           ))}
-          {pending && pending !== "live" && (
-            <div className="notif-item">
-              <p>{pending === "read_only" ? "App-managed protective exits will be blocked, including for open positions." : "New exposure will be blocked. Authorized reduce-only exits remain available."}</p>
-              <button type="button" disabled={saving} onClick={() => void apply(pending)}>Confirm {pending === "read_only" ? "read only" : "close only"}</button>
-              <button type="button" className="secondary" disabled={saving} onClick={() => setPending(null)}>Cancel</button>
-            </div>
-          )}
-          {pending === "live" && (
-            <div className="notif-item">
-              <label htmlFor="live-confirm">
-                Real money: type <strong>{CONFIRMATION}</strong> to enable.
-              </label>
-              <input
-                id="live-confirm"
-                value={typed}
-                autoComplete="off"
-                onChange={(e) => setTyped(e.target.value)}
-                placeholder={CONFIRMATION}
-              />
-              <div style={{ display: "flex", gap: "8px" }}>
-                <button type="button" className="danger" disabled={saving || typed.trim() !== CONFIRMATION} onClick={() => void apply("live")}>
-                  {saving ? "Checking key…" : "Enable live trading"}
-                </button>
-                <button type="button" className="secondary" onClick={() => { setPending(null); setTyped(""); setError(""); }}>
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-          {error && <span role="alert" className="pill pill-loss">{error}</span>}
         </div>
       )}
+      {confirm.dialog}
     </div>
   );
 }

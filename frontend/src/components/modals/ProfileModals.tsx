@@ -16,8 +16,18 @@ import { SmtpConfigForm } from "../forms/SmtpConfigForm";
 import { PremiumField } from "../forms/PremiumField";
 import { profileThresholds } from "../forms/premiumThresholds";
 import { CustomSelect } from "../ui/CustomSelect";
+import { useConfirmDialog } from "../ui/ConfirmDialog";
 import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
+import {
+  buildBalanceProtectionConfirm,
+  buildRemoveDeltaKeyConfirm,
+  buildRemoveOperatorTokenConfirm,
+  buildSaveOperatorTokenConfirm,
+  buildReplaceDeltaKeyConfirm,
+  buildUnlinkGoogleConfirm,
+  buildUpdatePasswordConfirm,
+} from "./profileConfirmPresets";
 
 export type ProfileModalSection = "profile" | "protection" | "delta" | "ai" | "smtp" | "security";
 
@@ -73,6 +83,7 @@ export function ProfileSettingsModal({
   onProfileUpdated?: () => void;
 }) {
   const qc = useQueryClient();
+  const confirm = useConfirmDialog();
   const dialogRef = useRef<HTMLElement>(null);
   useDialogA11y(true, onClose, dialogRef);
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
@@ -516,7 +527,26 @@ export function ProfileSettingsModal({
                     return;
                   }
                   setMsg(null);
-                  saveProtection.mutate();
+                  confirm.ask(
+                    buildBalanceProtectionConfirm(
+                      {
+                        wasEnabled: Boolean(p?.balance_protection_enabled),
+                        protectionEnabled,
+                        maxLossValue: protectionMaxLossUsd,
+                        maxLossUnit: protectionMaxLossUnit,
+                        breakevenEnabled,
+                        breakevenActivation: breakevenActivationUsd,
+                        breakevenUnit,
+                        breakevenProfit: breakevenProfitUsd,
+                        trailingEnabled,
+                        trailActivation: trailActivationUsd,
+                        trailActivateUnit,
+                        trailOffset: trailOffsetUsd,
+                        trailOffsetUnit,
+                      },
+                      () => saveProtection.mutate(),
+                    ),
+                  );
                 }}
               >
                 <div className="fields fields-2">
@@ -752,7 +782,11 @@ export function ProfileSettingsModal({
                     </p>
                   </div>
                   {p?.google_linked ? (
-                    <button type="button" className="secondary" onClick={() => void handleUnlinkGoogle()}>
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() => confirm.ask(buildUnlinkGoogleConfirm(handleUnlinkGoogle))}
+                    >
                       Unlink Google
                     </button>
                   ) : (
@@ -766,7 +800,7 @@ export function ProfileSettingsModal({
                   className="form modal-sep"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    savePw.mutate();
+                    confirm.ask(buildUpdatePasswordConfirm(() => savePw.mutate()));
                   }}
                 >
                   <h3>Change Password</h3>
@@ -799,7 +833,7 @@ export function ProfileSettingsModal({
                   className="form"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    saveOp.mutate();
+                    confirm.ask(buildSaveOperatorTokenConfirm(Boolean(p?.operator_configured), () => saveOp.mutate()));
                   }}
                 >
                   <label>
@@ -815,7 +849,12 @@ export function ProfileSettingsModal({
                   </label>
                   <div className="actions end">
                     {p?.operator_configured && (
-                      <button type="button" className="danger" disabled={removeOp.isPending} onClick={() => removeOp.mutate()}>
+                      <button
+                        type="button"
+                        className="danger"
+                        disabled={removeOp.isPending}
+                        onClick={() => confirm.ask(buildRemoveOperatorTokenConfirm(() => removeOp.mutate()))}
+                      >
                         Detach Token
                       </button>
                     )}
@@ -833,6 +872,10 @@ export function ProfileSettingsModal({
               className="form"
               onSubmit={(e) => {
                 e.preventDefault();
+                if (p?.delta_configured) {
+                  confirm.ask(buildReplaceDeltaKeyConfirm(p.delta_key_hint, () => saveDelta.mutate()));
+                  return;
+                }
                 saveDelta.mutate();
               }}
             >
@@ -866,7 +909,12 @@ export function ProfileSettingsModal({
               </div>
               <div className="actions end">
                 {p?.delta_configured && (
-                  <button type="button" className="danger" disabled={removeDelta.isPending} onClick={() => removeDelta.mutate()}>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={removeDelta.isPending}
+                    onClick={() => confirm.ask(buildRemoveDeltaKeyConfirm(p.delta_key_hint, () => removeDelta.mutate()))}
+                  >
                     Remove Delta Key
                   </button>
                 )}
@@ -892,6 +940,7 @@ export function ProfileSettingsModal({
           </div>
         )}
       </section>
+      {confirm.dialog}
     </div>
   );
 }
