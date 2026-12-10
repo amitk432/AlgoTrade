@@ -4,6 +4,8 @@ import { getNimModels } from "../../api/aiApi";
 import type { UserProfile } from "../../api/authApi";
 import { removeProfileNvidiaNim, saveProfileNvidiaNim } from "../../api/profileApi";
 import { CustomSelect } from "../ui/CustomSelect";
+import { useConfirmDialog } from "../ui/ConfirmDialog";
+import { buildReplaceAiKeyConfirm } from "../modals/profileConfirmPresets";
 import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError } from "../ui/Workspace";
 
@@ -19,6 +21,7 @@ export function NvidiaNimConfig({
   onMessage?: (msg: { kind: "success" | "error"; text: string }) => void;
 }) {
   const qc = useQueryClient();
+  const confirm = useConfirmDialog();
   const [refreshCatalog, setRefreshCatalog] = useState(false);
   const catalog = useQuery({
     queryKey: ["nvidia-nim-models", refreshCatalog],
@@ -162,6 +165,10 @@ export function NvidiaNimConfig({
               notify({ kind: "error", text: "Enter a model identifier from build.nvidia.com/models." });
               return;
             }
+            if (configured && apiKey.trim()) {
+              confirm.ask(buildReplaceAiKeyConfirm(() => saveMut.mutate()));
+              return;
+            }
             saveMut.mutate();
           }}
         >
@@ -212,7 +219,23 @@ export function NvidiaNimConfig({
 
           <div className="actions end">
             {configured && (
-              <button type="button" className="danger" disabled={removeMut.isPending} onClick={() => removeMut.mutate()}>
+              <button
+                type="button"
+                className="danger"
+                disabled={removeMut.isPending}
+                onClick={() =>
+                  confirm.ask({
+                    tone: "danger",
+                    icon: "sparkles",
+                    badge: "CREDENTIAL VAULT",
+                    title: "Remove NVIDIA NIM API Key?",
+                    description: `Delete saved key${profile?.nvidia_nim_key_hint ? ` (${profile.nvidia_nim_key_hint})` : ""} from your profile?`,
+                    note: "Personal AI Advisor suggestions and custom NVIDIA NIM email briefs will fall back to server defaults if available.",
+                    confirmLabel: "Remove NIM Key",
+                    onConfirm: () => removeMut.mutate(),
+                  })
+                }
+              >
                 Remove NIM Key
               </button>
             )}
@@ -246,6 +269,7 @@ export function NvidiaNimConfig({
           </div>
         </details>
       )}
+      {confirm.dialog}
     </div>
   );
 }

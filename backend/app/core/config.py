@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     auth_secret: SecretStr | None = None
     session_ttl_days: int = 30
     redis_url: str = "redis://redis:6379/0"
-    protection_interval_ms: int = 250
+    protection_interval_ms: int = 200
     # Algo entries sell with an IOC limit no worse than mark minus this %; anything that can't fill inside it is
     # cancelled and the entry is abandoned (filled legs unwound). Exits stay market: getting out beats price.
     entry_price_band_pct: float = 5.0

@@ -36,6 +36,7 @@ import { premiumPointsToUsd, profileThresholds } from "../components/forms/premi
 import { ReplayCalendar } from "../components/forms/Calendar";
 import { displayDate, displayDateTime } from "../components/forms/backtestDate";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
@@ -134,6 +135,10 @@ export default function PortfolioPage({
     next.set("view", value);
     setParams(next);
   }
+  function openIntradayGraph(symbol: string) {
+    setIntradaySymbol(symbol);
+    selectView("timeline");
+  }
   const [histStart, setHistStart] = useState("");
   const [histEnd, setHistEnd] = useState("");
   const [histSymbol, setHistSymbol] = useState("");
@@ -163,6 +168,7 @@ export default function PortfolioPage({
 
   const closePosDialogRef = useRef<HTMLElement>(null);
   const dayDialogRef = useRef<HTMLElement>(null);
+  const confirm = useConfirmDialog();
   const closePosModalFn = useCallback(() => setCloseModal(null), []);
   const closeDayModalFn = useCallback(() => setSelectedDay(null), []);
   useDialogA11y(Boolean(closeModal), closePosModalFn, closePosDialogRef);
@@ -181,7 +187,7 @@ export default function PortfolioPage({
     queryKey: ["portfolio-active"],
     queryFn: getActiveTrades,
     enabled: hasDelta && tab === "active",
-    refetchInterval: 4_000,
+    refetchInterval: 2_000,
     refetchIntervalInBackground: false,
     retry: false,
   });
@@ -936,7 +942,26 @@ export default function PortfolioPage({
                         type="button"
                         className="secondary pill-btn"
                         disabled={sendAiEmailMut.isPending}
-                        onClick={() => sendAiEmailMut.mutate()}
+                        onClick={() => {
+                          const posCount = active.data?.positions.length ?? 0;
+                          confirm.ask({
+                            tone: "primary",
+                            icon: "sparkles",
+                            badge: "AI BRIEF EMAIL",
+                            title: "Send Active Position AI Brief",
+                            description: "Run NVIDIA NIM analysis on your open Delta Exchange position(s) and email the HTML report now?",
+                            details: [
+                              { label: "Open Positions", value: `${posCount} position${posCount === 1 ? "" : "s"}` },
+                              {
+                                label: "Current P&L",
+                                value: fmtAcct(portfolioUnrealizedPnl, true),
+                                tone: (portfolioUnrealizedPnl ?? 0) >= 0 ? "gain" : "loss",
+                              },
+                            ],
+                            confirmLabel: "Send AI Email",
+                            onConfirm: () => sendAiEmailMut.mutate(),
+                          });
+                        }}
                         title="Send latest AI trade prediction, P&L behavior & TP/SL email"
                       >
                         <Icon name="info" width="14" height="14" />{" "}
@@ -967,7 +992,7 @@ export default function PortfolioPage({
                         <SortTh label="Unrealized P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                         <SortTh label="Margin" sortKey="margin" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                         <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                        <SortTh label="Entry BTC" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                        <SortTh label="Entry Spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                         <SortTh label="Expiry Left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
                         <th>Greeks (Δ / Θ / ν)</th>
                         <th />
@@ -978,7 +1003,7 @@ export default function PortfolioPage({
                         <tr
                           key={pos.symbol}
                           className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
-                          onClick={() => setIntradaySymbol(pos.symbol)}
+                          onClick={() => openIntradayGraph(pos.symbol)}
                         >
                           <td data-label="Symbol" className="mobile-span-2"><strong>{pos.symbol}</strong></td>
                           <td data-label="Side"><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
@@ -990,7 +1015,7 @@ export default function PortfolioPage({
                           </td>
                           <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
                           <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist || "—"}</td>
-                          <td data-label="Entry BTC" className="num mono">
+                          <td data-label="Entry Spot" className="num mono">
                             {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                           </td>
                           <td data-label="Expiry Left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
@@ -1006,7 +1031,7 @@ export default function PortfolioPage({
                                 className="secondary row-action"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setIntradaySymbol(pos.symbol);
+                                  openIntradayGraph(pos.symbol);
                                 }}
                               >
                                 1m Graph
@@ -1263,22 +1288,41 @@ export default function PortfolioPage({
                     return;
                   }
                   const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
-                  const priceText = ticketType === "limit_order" ? `limit USD ${ticketLimit}` : "MARKET price";
-                  if (
-                    !window.confirm(
-                      `REAL MONEY: ${ticketSide.toUpperCase()} ${ticketSize} contract(s) of ${contract || "product"} #${pid} at ${priceText} · leverage ${ticketLeverage}×` +
-                        `${ticketReduce ? " (reduce-only)" : ""} on Delta Exchange. Submit this live order?`,
-                    )
-                  )
-                    return;
-                  placeMut.mutate({
-                    product_id: pid,
-                    side: ticketSide,
-                    size: Number(ticketSize),
-                    order_type: ticketType,
-                    limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
-                    reduce_only: ticketReduce,
-                    leverage: Number(ticketLeverage) || undefined,
+                  const priceText = ticketType === "limit_order" ? `Limit $${ticketLimit}` : "MARKET";
+                  confirm.ask({
+                    tone: "danger",
+                    icon: "zap",
+                    badge: "REAL MONEY ORDER",
+                    title: "Submit Live Order to Delta Exchange",
+                    description: `Confirm live ${ticketSide.toUpperCase()} execution for ${contract || `product #${pid}`}.`,
+                    details: [
+                      { label: "Contract", value: contract ? `${contract} (#${pid})` : `#${pid}`, tone: "mono" },
+                      {
+                        label: "Side & Size",
+                        value: `${ticketSide.toUpperCase()} ${ticketSize} lots`,
+                        tone: ticketSide === "buy" ? "gain" : "loss",
+                      },
+                      { label: "Order Type", value: priceText, tone: "mono" },
+                      {
+                        label: "Leverage / Mode",
+                        value: `${ticketLeverage}×${ticketReduce ? " · Reduce-only" : " · Exposure"}`,
+                      },
+                    ],
+                    note: ticketReduce
+                      ? "Reduce-only order will only decrease existing exposure and cannot open a reverse position."
+                      : "Warning: Live order executes with real account margin on api.india.delta.exchange.",
+                    confirmLabel: `Submit ${ticketSide.toUpperCase()} Order`,
+                    onConfirm: () => {
+                      placeMut.mutate({
+                        product_id: pid,
+                        side: ticketSide,
+                        size: Number(ticketSize),
+                        order_type: ticketType,
+                        limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
+                        reduce_only: ticketReduce,
+                        leverage: Number(ticketLeverage) || undefined,
+                      });
+                    },
                   });
                 }}
               >
@@ -1359,7 +1403,26 @@ export default function PortfolioPage({
                     return null;
                   })()}
                   {ticketBlocked && <span className="hint">{ticketBlocked}</span>}
-                  {unconfirmedTicket && <button type="button" className="secondary" onClick={() => setUnconfirmedTicket(false)}>I checked the order outcome on Delta</button>}
+                  {unconfirmedTicket && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      onClick={() =>
+                        confirm.ask({
+                          tone: "warning",
+                          icon: "shield",
+                          badge: "RECONCILIATION",
+                          title: "Unlock Live Order Ticket",
+                          description: "Confirm that you checked open orders, fills, and positions directly on Delta Exchange.",
+                          note: "Unlocking clears the duplicate-order safeguard after a server timeout or HTTP 5xx error.",
+                          confirmLabel: "Unlock Ticket",
+                          onConfirm: () => setUnconfirmedTicket(false),
+                        })
+                      }
+                    >
+                      I checked the order outcome on Delta
+                    </button>
+                  )}
                   <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending}>
                     {placeMut.isPending ? "Submitting…" : "Submit Live Order"}
                   </button>
@@ -1588,11 +1651,19 @@ export default function PortfolioPage({
       {closeModal && (
         <div className="modal-backdrop">
           <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss close confirmation" onClick={() => setCloseModal(null)} />
-          <section ref={closePosDialogRef} className="panel modal-dialog" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
-            <header className="modal-head">
-              <div>
-                <h2 id="close-pos-title">Close {closeModal.symbol}</h2>
-                <p>Submit reduce-only {closeModal.side === "short" ? "BUY" : "SELL"} order against current {closeModal.abs_size}-contract position.</p>
+          <section ref={closePosDialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
+            <header className="modal-head confirm-head">
+              <div className="confirm-head-main">
+                <span className="confirm-badge confirm-badge-danger" aria-hidden="true">
+                  <Icon name="warning" width="18" height="18" />
+                </span>
+                <div className="confirm-head-copy">
+                  <div className="confirm-title-row">
+                    <h2 id="close-pos-title">Close {closeModal.symbol}</h2>
+                    <span className="pill pill-loss">REDUCE-ONLY</span>
+                  </div>
+                  <p className="hint confirm-desc">Submit reduce-only {closeModal.side === "short" ? "BUY" : "SELL"} order against current {closeModal.abs_size}-contract position.</p>
+                </div>
               </div>
               <button type="button" className="icon-button" aria-label="Close modal" onClick={() => setCloseModal(null)}>
                 <Icon name="close" width="18" height="18" />
@@ -1637,7 +1708,7 @@ export default function PortfolioPage({
               </div>
               <div className="actions end">
                 <button type="button" className="secondary" onClick={() => setCloseModal(null)}>Cancel</button>
-                <button type="submit" className="danger" disabled={closeMut.isPending}>
+                <button type="submit" className="danger solid" disabled={closeMut.isPending}>
                   {closeMut.isPending ? "Placing close order…" : "Confirm Close Position"}
                 </button>
               </div>
@@ -1827,6 +1898,7 @@ export default function PortfolioPage({
           </section>
         </div>
       )}
+      {confirm.dialog}
     </div>
   );
 }

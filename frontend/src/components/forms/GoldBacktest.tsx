@@ -32,6 +32,7 @@ import { downloadCsv } from "../../utils/csv";
 import { formatMoney } from "../../utils/finance";
 import { useBalanceVisibility } from "../ui/BalanceVisibility";
 import { CustomSelect } from "../ui/CustomSelect";
+import { useConfirmDialog } from "../ui/ConfirmDialog";
 import { SortTh, TablePagination, useTableData } from "../ui/TableControls";
 import {
   CollapsiblePanel,
@@ -90,6 +91,7 @@ function paramLabel(name: string): string {
 
 export function GoldBacktest() {
   const queryClient = useQueryClient();
+  const confirm = useConfirmDialog();
   const [hiddenBalances] = useBalanceVisibility();
 
   const metaQuery = useQuery({
@@ -843,7 +845,21 @@ export function GoldBacktest() {
           >
             {runMutation.isPending ? "Running Gold Backtest…" : "Run Gold Backtest"}
           </button>
-          <button type="button" className="ghost" onClick={handleResetDefaults}>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() =>
+              confirm.ask({
+                tone: "warning",
+                icon: "refresh",
+                badge: "RESET FORM",
+                title: "Reset Gold Backtest Parameters?",
+                description: "Restore template, sizing, stop/target rules, session filters, and dates back to defaults?",
+                confirmLabel: "Reset Defaults",
+                onConfirm: handleResetDefaults,
+              })
+            }
+          >
             Reset defaults
           </button>
 
@@ -1190,7 +1206,25 @@ export function GoldBacktest() {
                           type="button"
                           className="btn-sm danger"
                           disabled={deleteMutation.isPending}
-                          onClick={() => deleteMutation.mutate(run.backtest_id)}
+                          onClick={() =>
+                            confirm.ask({
+                              tone: "danger",
+                              icon: "trash",
+                              badge: "SAVED RUN",
+                              title: "Delete Saved Gold Backtest?",
+                              description: `Permanently delete "${run.title}" from saved Gold futures runs?`,
+                              details: [
+                                { label: "Date Range", value: `${run.start_date} -> ${run.end_date}` },
+                                {
+                                  label: "Net P&L",
+                                  value: maskMoney(run.summary.net_pnl_usd, true),
+                                  tone: (run.summary.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
+                                },
+                              ],
+                              confirmLabel: "Delete Run",
+                              onConfirm: () => deleteMutation.mutate(run.backtest_id),
+                            })
+                          }
                         >
                           Delete
                         </button>
@@ -1203,6 +1237,7 @@ export function GoldBacktest() {
           </div>
         )}
       </section>}
+      {confirm.dialog}
     </div>
   );
 }

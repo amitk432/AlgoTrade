@@ -24,6 +24,9 @@ _BOOK_TTL_SECONDS = 0.2
 _BOOK_MAX_AGE_SECONDS = 2.0  # older than this is not used for stop decisions at all
 _BOOK_CACHE: dict[str, tuple[float, dict]] = {}
 _public_tokens = [_PUBLIC_BOOK_UNITS_PER_SEC, monotonic()]
+# Paginated history (orders/fills/txns, 10 units a page) is polled by several pages; one fetch per user per minute.
+_HISTORY_TTL_SECONDS = 60.0
+_HISTORY_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
 
 # Opt-in keep-alive client for long-running loops (one event loop); per-call clients elsewhere.
 _shared_client: httpx.AsyncClient | None = None
@@ -323,34 +326,34 @@ class DeltaClient:
             },
         )
 
-    async def all_recent_fills(self, *, max_pages: int = 6, start_time_us: int | None = None, end_time_us: int | None = None) -> list[dict]:
+    async def _paginate(self, cache_key: tuple, fetch_page, max_pages: int) -> list[dict]:
+        key = (self.auth.key, *cache_key, max_pages)
+        hit = _HISTORY_CACHE.get(key)
+        if hit and monotonic() - hit[0] < _HISTORY_TTL_SECONDS:
+            return hit[1]
         rows: list[dict] = []
         cursor: str | None = None
         for _ in range(max_pages):
-            resp = await self.fills(
-                page_size=50,
-                after=cursor,
-                start_time_us=start_time_us,
-                end_time_us=end_time_us,
-            )
+            resp = await fetch_page(cursor)
             batch = resp.get("result") or []
             rows.extend(batch)
             cursor = (resp.get("meta") or {}).get("after")
             if not cursor or len(batch) < 50:
                 break
+        if len(_HISTORY_CACHE) > 500:
+            _HISTORY_CACHE.clear()  # ponytail: crude bound, entries are per user×call so this rarely fires
+        _HISTORY_CACHE[key] = (monotonic(), rows)
         return rows
 
+    async def all_recent_fills(self, *, max_pages: int = 6, start_time_us: int | None = None, end_time_us: int | None = None) -> list[dict]:
+        return await self._paginate(
+            ("fills", start_time_us, end_time_us),
+            lambda after: self.fills(page_size=50, after=after, start_time_us=start_time_us, end_time_us=end_time_us),
+            max_pages,
+        )
+
     async def all_order_history(self, *, max_pages: int = 15) -> list[dict]:
-        rows: list[dict] = []
-        cursor: str | None = None
-        for _ in range(max_pages):
-            resp = await self.order_history(page_size=50, after=cursor)
-            batch = resp.get("result") or []
-            rows.extend(batch)
-            cursor = (resp.get("meta") or {}).get("after")
-            if not cursor or len(batch) < 50:
-                break
-        return rows
+        return await self._paginate(("orders",), lambda after: self.order_history(page_size=50, after=after), max_pages)
 
     async def wallet_transactions(self, *, page_size: int = 50, after: str | None = None) -> dict:
         return await _request(
@@ -361,16 +364,7 @@ class DeltaClient:
         )
 
     async def all_wallet_transactions(self, *, max_pages: int = 20) -> list[dict]:
-        rows: list[dict] = []
-        cursor: str | None = None
-        for _ in range(max_pages):
-            resp = await self.wallet_transactions(page_size=50, after=cursor)
-            batch = resp.get("result") or []
-            rows.extend(batch)
-            cursor = (resp.get("meta") or {}).get("after")
-            if not cursor or len(batch) < 50:
-                break
-        return rows
+        return await self._paginate(("txns",), lambda after: self.wallet_transactions(page_size=50, after=after), max_pages)
 
     async def place_order(self, payload: dict) -> dict:
         await self._authorize("place_order", reduce_only=payload.get("reduce_only") is True)

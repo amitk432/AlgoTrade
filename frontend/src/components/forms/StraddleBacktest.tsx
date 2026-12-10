@@ -12,6 +12,7 @@ import { scheduledExitTotals } from "./scheduledExitTotals";
 import { DataError, DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
 import { Icon } from "../ui/Icon";
 import { CustomSelect } from "../ui/CustomSelect";
+import { useConfirmDialog } from "../ui/ConfirmDialog";
 import { CustomTimePicker } from "../ui/TimePicker";
 import { getOptionsPreview } from "../../api/algoApi";
 import type { UserProfile } from "../../api/authApi";
@@ -497,6 +498,7 @@ export default function StraddleBacktest({
   onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
   const queryClient = useQueryClient();
+  const confirm = useConfirmDialog();
   const prefCur: Currency = user?.preferred_currency ?? "USD";
   const prefMult = prefCur === "INR" ? Number(INR_PER_USD) : 1;
   const [currency, setCurrency] = useState<Currency>(prefCur);
@@ -1263,8 +1265,22 @@ export default function StraddleBacktest({
                       className="secondary pill-btn"
                       disabled={busy}
                       onClick={() => {
-                        const d = buildFormData();
-                        if (d) run.mutate({ data: d, forceRerun: true });
+                        confirm.ask({
+                          tone: "warning",
+                          icon: "refresh",
+                          badge: "RECOMPUTE",
+                          title: "Force Rerun Backtest?",
+                          description: "Bypass the cached PostgreSQL result and recompute this backtest from tick/1m archive bars.",
+                          details: [
+                            { label: "Date Range", value: `${displayDate(startDate)} -> ${displayDate(endDate)}` },
+                            { label: "Size", value: `${lotSize} lots/leg` },
+                          ],
+                          confirmLabel: "Force Rerun",
+                          onConfirm: () => {
+                            const d = buildFormData();
+                            if (d) run.mutate({ data: d, forceRerun: true });
+                          },
+                        });
                       }}
                     >
                       <Icon name="refresh" width="14" height="14" /> Force Rerun
@@ -1414,14 +1430,33 @@ export default function StraddleBacktest({
                             <button
                               type="button"
                               className="secondary row-action loss"
-                              onClick={async (e) => {
+                              onClick={(e) => {
                                 e.stopPropagation();
-                                if (!window.confirm(`Delete saved backtest ${compactBacktestId(item.backtest_id)}?`)) return;
-                                await deleteSavedBacktest(item.backtest_id);
-                                if (displayBacktestId === item.backtest_id) {
-                                  setActiveBacktestId("");
-                                }
-                                void savedList.refetch();
+                                confirm.ask({
+                                  tone: "danger",
+                                  icon: "trash",
+                                  badge: "SAVED RUN",
+                                  title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
+                                  description: item.title || "Remove this saved BTC straddle backtest from PostgreSQL?",
+                                  details: [
+                                    { label: "Sessions", value: item.trades_count.toLocaleString() },
+                                    {
+                                      label: "Net P&L",
+                                      value: item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—",
+                                      tone: (item.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
+                                    },
+                                  ],
+                                  confirmLabel: "Delete Backtest",
+                                  busyLabel: "Deleting…",
+                                  errorFallback: "Could not delete saved backtest.",
+                                  onConfirm: async () => {
+                                    await deleteSavedBacktest(item.backtest_id);
+                                    if (displayBacktestId === item.backtest_id) {
+                                      setActiveBacktestId("");
+                                    }
+                                    void savedList.refetch();
+                                  },
+                                });
                               }}
                             >
                               Delete
@@ -1437,6 +1472,7 @@ export default function StraddleBacktest({
           ))}
         </BacktestDisplayCurrency.Provider>
       </div>
+      {confirm.dialog}
     </div>
   );
 }

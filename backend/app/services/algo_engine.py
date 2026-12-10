@@ -124,16 +124,15 @@ def evaluate_trailing_stop_loss(
         }
 
     trailing_triggered = trailing_enabled and offset_usd > 0 and new_peak >= activate_usd
-    if not (disable_tp_on_trailing and trailing_triggered):
-        if hard_tp_usd > 0 and pnl >= abs(hard_tp_usd):
-            return {
-                "action": "close_tp",
-                "peak_pnl_usd": new_peak,
-                "floor_pnl_usd": abs(hard_tp_usd),
-                "active_rule": "take_profit",
-                "breakeven_superseded": False,
-                "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
-            }
+    if not (disable_tp_on_trailing and trailing_triggered) and hard_tp_usd > 0 and pnl >= abs(hard_tp_usd):
+        return {
+            "action": "close_tp",
+            "peak_pnl_usd": new_peak,
+            "floor_pnl_usd": abs(hard_tp_usd),
+            "active_rule": "take_profit",
+            "breakeven_superseded": False,
+            "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
+        }
 
     floor: float | None = None
     active_rule: str | None = None
@@ -647,6 +646,7 @@ async def evaluate_algo_cycle(
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
+        prev_peak = algo.trailing_peak_pnl_usd
         prev_floor = algo.trailing_floor_pnl_usd
         be_raw_val = getattr(algo, "move_sl_to_breakeven_usd", None)
         be_raw = float(be_raw_val) if be_raw_val is not None else 10.0
@@ -729,7 +729,10 @@ async def evaluate_algo_cycle(
                             title=f"{algo.name} · Exit Failed",
                             subtitle=algo.last_message,
                             mode="LIVE",
+                            pnl_usd=total_upnl,
+                            fees_usd=est_fees_usd,
                             spot_usd=spot,
+                            positions=positions,
                             details={"Algo": algo.name, "Open legs": ", ".join(str(p.get("symbol")) for p in positions)},
                         )
                     await db.flush()
@@ -881,6 +884,12 @@ async def evaluate_algo_cycle(
                     exit_details["Floor Calculation"] = f"Breakeven Floor (Fees ${est_fees_usd:.2f} + Buffer +${buf_val:.2f}) = +${fl:.2f}"
             if combined_entry_px > 0:
                 exit_details["Price at Hit"] = f"Combined Entry ${combined_entry_px:,.2f} → Mark at Hit ${combined_mark_px:,.2f}"
+            exit_floor_val = decision["floor_pnl_usd"]
+            if exit_floor_val is None:
+                if action == "close_sl":
+                    exit_floor_val = -abs(hard_sl_usd)
+                elif action == "close_tp":
+                    exit_floor_val = abs(hard_tp_usd)
             fire_action_email(
                 account,
                 event_type=exit_event_map.get(action, "POSITION CLOSED"),
@@ -890,14 +899,32 @@ async def evaluate_algo_cycle(
                 pnl_usd=total_upnl,
                 fees_usd=est_fees_usd,
                 peak_pnl_usd=decision["peak_pnl_usd"],
-                floor_pnl_usd=decision["floor_pnl_usd"],
+                floor_pnl_usd=exit_floor_val,
                 spot_usd=spot,
                 positions=positions,
                 details=exit_details,
             )
             return {"status": action, "message": algo.last_message}
 
-        if prev_floor is None and decision["floor_pnl_usd"] is not None:
+        newly_locked_be = (
+            prev_floor is None
+            and decision["floor_pnl_usd"] is not None
+            and decision.get("active_rule") == "breakeven"
+        )
+        newly_activated_trail = (
+            decision.get("active_rule") == "trailing"
+            and decision["floor_pnl_usd"] is not None
+            and (
+                prev_floor is None
+                or (
+                    algo.trailing_sl_enabled
+                    and (prev_peak is None or float(prev_peak) < tr_act_usd)
+                    and (decision["peak_pnl_usd"] or 0.0) >= tr_act_usd
+                )
+            )
+        )
+        if newly_locked_be or newly_activated_trail:
+            is_trail_lock = decision.get("active_rule") == "trailing"
             lock_entry_ist = None
             lock_dur = None
             if open_cycle is not None and open_cycle.entry_time_utc is not None:
@@ -908,7 +935,7 @@ async def evaluate_algo_cycle(
                 lock_dur = f"{l_mins // 60}h {l_mins % 60}m" if l_mins >= 60 else f"{l_mins}m"
             fire_action_email(
                 account,
-                event_type="TRAILING SL ACTIVE" if algo.trailing_sl_enabled else "BREAKEVEN LOCKED",
+                event_type="TRAILING SL ACTIVE" if is_trail_lock else "BREAKEVEN LOCKED",
                 title=f"{algo.name} · Profit Floor Locked",
                 subtitle=f"Open P&L reached +${total_upnl:.2f}, locking protective floor at +${decision['floor_pnl_usd']:.2f}.",
                 mode=active_mode.upper(),
@@ -920,6 +947,7 @@ async def evaluate_algo_cycle(
                 positions=positions,
                 details={
                     "Algo": algo.name,
+                    "Protection Rule": "Trailing SL" if is_trail_lock else "Breakeven Lock",
                     "Entry Time (IST)": lock_entry_ist or "—",
                     "Elapsed Duration": lock_dur or "—",
                     "Open Positions": len(positions),
@@ -970,15 +998,27 @@ async def evaluate_algo_cycle(
         )[:500]
         await _add_log(db, algo, "reconciled", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=open_cycle.net_pnl_usd)
         await db.flush()
+        rec_entry_ist = None
+        if open_cycle.entry_time_utc is not None:
+            e_u = open_cycle.entry_time_utc
+            rec_entry_ist = (e_u if e_u.tzinfo else e_u.replace(tzinfo=UTC)).astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
         fire_action_email(
             account,
             event_type="POSITION CLOSED",
             title=f"{algo.name} · Cycle Reconciled",
             subtitle=algo.last_message,
             mode="LIVE",
-            pnl_usd=open_cycle.net_pnl_usd,
+            pnl_usd=open_cycle.gross_pnl_usd if open_cycle.gross_pnl_usd else open_cycle.net_pnl_usd,
+            fees_usd=open_cycle.fees_usd,
+            peak_pnl_usd=open_cycle.peak_pnl_usd,
             spot_usd=spot,
-            details={"Algo": algo.name, "Call": open_cycle.call_symbol, "Put": open_cycle.put_symbol},
+            details={
+                "Algo": algo.name,
+                "Call": open_cycle.call_symbol,
+                "Put": open_cycle.put_symbol,
+                "Entry Time (IST)": rec_entry_ist or "—",
+                "Exit Time (IST)": now_ist.strftime("%d %b %Y, %I:%M %p IST"),
+            },
         )
         return {"status": "reconciled", "message": algo.last_message}
 
@@ -1216,7 +1256,10 @@ async def evaluate_algo_cycle(
         ep["unrealized_pnl_usd"] = 0.0
     est_fees = _estimate_positions_roundtrip_fee_usd(entry_positions)
     hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, entry_positions)
-    combined_credit_usd = round(filled_prem * algo.lots_per_leg * DEFAULT_BTC_OPTION_CONTRACT_VALUE, 2)
+    combined_credit_usd = round(
+        sum(_num(ep.get("entry_price")) * abs(_num(ep.get("size"))) * _num(ep.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE) for ep in entry_positions),
+        2,
+    )
 
     fire_action_email(
         account,

@@ -562,7 +562,7 @@ async def _attach_position_entry_meta(db, account, positions: list[dict], client
         entry_dt, entry_spot = algo_by_sym.get(sym, (None, None))
         if entry_dt is None:
             entry_dt = fills_by_sym.get(sym)
-        if entry_dt is not None and entry_spot is None and db is not None:
+        if entry_dt is not None and entry_spot is None and db is not None and "XAUT" not in sym.upper() and "XAUUSD" not in sym.upper():
             try:
                 dt_utc = entry_dt if entry_dt.tzinfo else entry_dt.replace(tzinfo=UTC)
                 snap = await db.scalar(
@@ -642,16 +642,19 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
         for p in open_raw
     )
     btc_tickers = await public_btc_option_tickers() if has_btc_opt else []
-    tickers = [*btc_tickers, *(await public_option_tickers("XAUT"))] if has_xaut_pos else btc_tickers
+    xaut_tickers = await public_option_tickers("XAUT") if has_xaut_pos else []
+    tickers = [*btc_tickers, *xaut_tickers] if has_xaut_pos else btc_tickers
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
     await _attach_position_entry_meta(db, account, positions, client)
     total_bal = sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in balances_raw)
     total_upnl = sum(p["unrealized_pnl_usd"] for p in positions)
     net_delta = sum(_num((p.get("greeks") or {}).get("delta")) for p in positions)
-    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
-    if spot is None:
-        spot = await public_btc_spot()
+    btc_spot_val = next((_num(t.get("spot_price")) for t in btc_tickers if t.get("spot_price")), None)
+    if btc_spot_val is None:
+        btc_spot_val = await public_btc_spot()
+    xaut_spot_val = next((_num(t.get("spot_price")) for t in xaut_tickers if t.get("spot_price")), None)
+    spot = btc_spot_val
 
     now_utc = datetime.now(UTC)
     today_ist = now_utc.astimezone(IST).date()
@@ -741,6 +744,23 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
                 bp_loss = round(day_cap * (bp_raw / 100.0), 2) if day_cap > 0 else 0.0
             else:
                 bp_loss = bp_raw
+            all_xaut = all("XAUT" in str(s).upper() or "XAUUSD" in str(s).upper() for s in new_syms)
+            email_spot = xaut_spot_val if all_xaut else btc_spot_val
+            if all_xaut and email_spot is None:
+                email_spot = await public_xaut_spot()
+            entry_time_lbl = next((p.get("entry_time_ist") for p in positions if p.get("entry_time_ist")), None) or now_utc.astimezone(IST).strftime("%d %b, %I:%M:%S %p IST")
+            bp_details: dict[str, Any] = {
+                "New Positions": ", ".join(sorted(new_syms)),
+                "Total Open Legs": len(positions),
+                "Entry Time (IST)": entry_time_lbl,
+                "Wallet Balance": f"${total_bal:,.2f}",
+                "Net Delta": f"{net_delta:+.4f}",
+                "Hard Stop Loss": f"-${bp_loss:.2f}" if (bp_enabled and bp_loss > 0) else "Disabled",
+            }
+            if getattr(account, "balance_protection_breakeven_enabled", False):
+                bp_details["Breakeven Lock"] = f"At {account.balance_protection_breakeven_activation_usd} -> +${account.balance_protection_breakeven_profit_usd or '1'} buffer"
+            if getattr(account, "balance_protection_trailing_enabled", False):
+                bp_details["Trailing SL"] = f"At {account.balance_protection_trail_activation_usd} · Trail offset {account.balance_protection_trail_offset_usd}"
             fire_action_email(
                 account,
                 event_type="ACTIVE TRADE ENTERED",
@@ -751,14 +771,9 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
                 fees_usd=est_fees,
                 peak_pnl_usd=round(max(0.0, total_upnl), 2),
                 floor_pnl_usd=-abs(bp_loss) if (bp_enabled and bp_loss > 0) else None,
-                spot_usd=spot,
+                spot_usd=email_spot,
                 positions=positions,
-                details={
-                    "New Positions": ", ".join(sorted(new_syms)),
-                    "Total Open Legs": len(positions),
-                    "Wallet Balance": f"${total_bal:,.2f}",
-                    "Net Delta": f"{net_delta:+.4f}",
-                },
+                details=bp_details,
             )
 
     db.add(row)
@@ -1005,7 +1020,7 @@ async def portfolio_overview(account, db=None) -> dict:
         for k in net_greeks:
             net_greeks[k] += _num(g.get(k))
 
-    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    spot = next((_num(t.get("spot_price")) for t in btc_tickers if t.get("spot_price")), None)
     if spot is None:
         spot, xaut_spot = await asyncio.gather(public_btc_spot(), public_xaut_spot())
     else:
@@ -1421,6 +1436,7 @@ async def evaluate_balance_protection(
                 )
                 if newly_locked_be or newly_activated_trail:
                     spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
+                    bp_entry_ist = next((p.get("entry_time_ist") for p in positions if p.get("entry_time_ist")), None)
                     fire_action_email(
                         account,
                         event_type="TRAILING SL ACTIVE" if trail_active else "BREAKEVEN LOCKED",
@@ -1436,6 +1452,7 @@ async def evaluate_balance_protection(
                         details={
                             "Protection Mode": "Trailing SL" if trail_active else "Breakeven Lock",
                             "Open Positions": len(positions),
+                            "Entry Time (IST)": bp_entry_ist or "—",
                             "Hard Stop Loss": f"-${max_loss:.2f}" if hard_loss_enabled else "Disabled",
                             "Floor Calculation": "; ".join(floor_notes),
                         },
@@ -1511,12 +1528,16 @@ async def evaluate_balance_protection(
         spot_val = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None)
         combined_entry_px = round(sum(_num(p.get("entry_price")) for p in positions), 2)
         combined_mark_px = round(sum(_num(p.get("mark_price")) for p in positions), 2)
+        bp_entry_ist = next((p.get("entry_time_ist") for p in positions if p.get("entry_time_ist")), None)
+        bp_exit_ist = now_utc.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
         hit_details: dict[str, Any] = {
             "Trigger": trigger_kind,
             "Closed Positions": f"{len(closed)}/{len(positions)}",
             "Symbols": ", ".join(str(c.get("symbol") or "") for c in closed) or "None",
+            "Entry Time (IST)": bp_entry_ist or "—",
+            "Exit Time (IST)": bp_exit_ist,
             "Current P&L at Hit": f"{'+' if total_upnl >= 0 else '-'}${abs(total_upnl):.2f}",
-            "Max Loss Limit": f"-${max_loss:.2f}",
+            "Max Loss Limit": f"-${max_loss:.2f}" if hard_loss_enabled else "Disabled",
         }
         if new_peak is not None:
             hit_details["Peak P&L"] = f"{'+' if new_peak >= 0 else '-'}${abs(new_peak):.2f}"
@@ -1636,7 +1657,7 @@ async def active_trades(account, db=None) -> dict:
                 "created_at": o.get("created_at"),
             }
         )
-    spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+    spot = next((_num(t.get("spot_price")) for t in btc_tickers if t.get("spot_price")), None)
     if spot is None:
         spot = await public_btc_spot()
     return {
@@ -1762,7 +1783,7 @@ async def trade_history(
 
 async def send_active_trade_ai_email(account, db) -> dict:
     """Manually trigger an AI-enriched analysis email for the account's currently open Delta positions."""
-    from app.services.email_notifications import send_action_email
+    from app.services.email_notifications import _detect_asset, send_action_email
 
     data = await active_trades(account, db=db)
     positions = data.get("positions") or []
@@ -1770,7 +1791,14 @@ async def send_active_trade_ai_email(account, db) -> dict:
         raise HTTPException(status_code=400, detail="No open active positions found to analyze.")
     upnl = round(sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions), 2)
     fees = _estimate_positions_roundtrip_fee_usd(positions)
-    spot = data.get("btc_spot_usd")
+    asset = _detect_asset(positions)
+    if asset in {"XAUT", "XAUUSD"}:
+        spot = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None) or data.get("xaut_spot_usd")
+    elif asset == "BTC":
+        spot = next((_num(p.get("spot_price")) for p in positions if p.get("spot_price")), None) or data.get("btc_spot_usd")
+    else:
+        spot = data.get("btc_spot_usd")
+
     bp_on = bool(getattr(account, "balance_protection_enabled", False))
     bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
     bp_unit = getattr(account, "balance_protection_max_loss_unit", "usd") or "usd"
@@ -1779,24 +1807,57 @@ async def send_active_trade_ai_email(account, db) -> dict:
         bp_loss = round(day_cap * (bp_raw / 100.0), 2) if day_cap > 0 else 0.0
     else:
         bp_loss = bp_raw
+    locked_floor = getattr(account, "balance_protection_locked_floor_usd", None)
+    active_floor = float(locked_floor) if locked_floor is not None else (-abs(bp_loss) if (bp_on and bp_loss > 0) else None)
+
+    entry_ist = next((p.get("entry_time_ist") for p in positions if p.get("entry_time_ist")), None)
+    entry_utc_raw = next((p.get("entry_time_utc") for p in positions if p.get("entry_time_utc")), None)
+    dur_lbl = None
+    if entry_utc_raw:
+        dt_e = _parse_iso_dt(entry_utc_raw)
+        if dt_e is not None:
+            mins = max(1, int((datetime.now(UTC) - (dt_e if dt_e.tzinfo else dt_e.replace(tzinfo=UTC))).total_seconds() // 60))
+            dur_lbl = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m"
+    valid_entry_spot = next(
+        (
+            float(p["entry_spot_usd"])
+            for p in positions
+            if p.get("entry_spot_usd") and not (asset in {"XAUT", "XAUUSD"} and float(p["entry_spot_usd"]) >= 15000.0)
+        ),
+        None,
+    )
+    det: dict[str, Any] = {
+        "Open Legs": ", ".join(p["symbol"] for p in positions),
+        "Entry Spot": f"${valid_entry_spot:,.2f}" if valid_entry_spot else "—",
+        "Expiry Left": positions[0].get("expiry_remaining") or "—",
+        "Entry Time (IST)": entry_ist or "—",
+        "Holding Duration": dur_lbl or "—",
+        "Hard Stop Loss": f"-${bp_loss:.2f}" if (bp_on and bp_loss > 0) else "Disabled",
+    }
+    if asset in {"BTC & XAUT", "PORTFOLIO"} and data.get("btc_spot_usd") and data.get("xaut_spot_usd"):
+        det["_spot_label"] = "BTC / XAUT Spot"
+        det["_spot_summary"] = f"${data['btc_spot_usd']:,.0f} / ${data['xaut_spot_usd']:,.0f}"
+        det["Market Spots"] = f"BTC ${data['btc_spot_usd']:,.2f} · XAUT ${data['xaut_spot_usd']:,.2f}"
+    if getattr(account, "balance_protection_breakeven_enabled", False):
+        det["Breakeven Lock"] = f"At {account.balance_protection_breakeven_activation_usd} -> +${account.balance_protection_breakeven_profit_usd or '1'} buffer"
+    if getattr(account, "balance_protection_trailing_enabled", False):
+        det["Trailing SL"] = f"At {account.balance_protection_trail_activation_usd} · Trail offset {account.balance_protection_trail_offset_usd}"
+    if locked_floor is not None:
+        det["Locked Floor"] = f"+${float(locked_floor):.2f}" if float(locked_floor) >= 0 else f"-${abs(float(locked_floor)):.2f}"
+
     sent = await send_action_email(
         account,
-        event_type="ACTIVE TRADE ENTERED",
-        title=f"Active Trade AI Brief · {', '.join(p['symbol'] for p in positions[:2])}",
+        event_type="ACTIVE POSITION BRIEF",
+        title=f"{', '.join(p['symbol'] for p in positions[:2])}",
         subtitle=f"On-demand AI analysis for {len(positions)} active position(s) on Delta Exchange India.",
         mode="LIVE",
         pnl_usd=upnl,
         fees_usd=fees,
         peak_pnl_usd=round(max(0.0, upnl), 2),
-        floor_pnl_usd=-abs(bp_loss) if (bp_on and bp_loss > 0) else None,
+        floor_pnl_usd=active_floor,
         spot_usd=spot,
         positions=positions,
-        details={
-            "Open Legs": ", ".join(p["symbol"] for p in positions),
-            "Entry Spot": f"${positions[0].get('entry_spot_usd'):,.2f}" if positions[0].get("entry_spot_usd") else "—",
-            "Expiry Left": positions[0].get("expiry_remaining") or "—",
-            "Executed (IST)": positions[0].get("entry_time_ist") or "—",
-        },
+        details=det,
         raise_on_error=True,
     )
     if not sent:

@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import type { UserProfile } from "../../api/authApi";
 import { deleteSmtpConfig, saveSmtpConfig, sendDigestNow, testSmtpConfig } from "../../api/profileApi";
 import { CustomSelect } from "../ui/CustomSelect";
+import { useConfirmDialog } from "../ui/ConfirmDialog";
 import { Icon } from "../ui/Icon";
 import { requestError } from "../ui/Workspace";
 
@@ -25,6 +26,7 @@ interface Props {
 }
 
 export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage }: Props) {
+  const confirm = useConfirmDialog();
   const [enabled, setEnabled] = useState(false);
   const [host, setHost] = useState("");
   const [port, setPort] = useState("587");
@@ -109,6 +111,19 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
+    if (profile?.smtp_enabled && !enabled) {
+      confirm.ask({
+        tone: "warning",
+        icon: "bell",
+        badge: "ALERTS OFF",
+        title: "Disable SMTP Email Alerts?",
+        description: "Turn off automated trade execution, stop-loss, trailing SL, and balance protection emails?",
+        note: "Saved SMTP credentials are kept, but no email alerts or scheduled digests will be delivered while disabled.",
+        confirmLabel: "Save & Disable Alerts",
+        onConfirm: () => saveMut.mutate(),
+      });
+      return;
+    }
     saveMut.mutate();
   };
 
@@ -247,7 +262,18 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
             type="button"
             className="danger"
             disabled={clearMut.isPending}
-            onClick={() => clearMut.mutate()}
+            onClick={() =>
+              confirm.ask({
+                tone: "danger",
+                icon: "trash",
+                badge: "CREDENTIALS",
+                title: "Clear Saved SMTP Settings?",
+                description: `Delete SMTP host (${host || "configured server"}), credentials, and disable automated email delivery.`,
+                note: "All trade notifications, SL/TP alerts, and AI Account Digests will stop until reconfigured.",
+                confirmLabel: "Clear SMTP",
+                onConfirm: () => clearMut.mutate(),
+              })
+            }
           >
             Clear SMTP
           </button>
@@ -265,7 +291,17 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
           type="button"
           className="secondary"
           disabled={digestMut.isPending || !profile?.smtp_configured}
-          onClick={() => digestMut.mutate()}
+          onClick={() =>
+            confirm.ask({
+              tone: "primary",
+              icon: "sparkles",
+              badge: "AI DIGEST",
+              title: "Send AI Account Digest Now?",
+              description: `Generate a fresh AI portfolio review and send it to ${toAddr || profile?.email || "your configured recipient"}?`,
+              confirmLabel: "Send AI Digest",
+              onConfirm: () => digestMut.mutate(),
+            })
+          }
           title={!profile?.smtp_configured ? "Save SMTP settings first" : "Generate & send AI Account Digest now"}
         >
           {digestMut.isPending ? "Analyzing…" : "Send AI Digest Now"}
@@ -275,6 +311,7 @@ export function SmtpConfigForm({ profile, compact = false, onUpdated, onMessage 
           {saveMut.isPending ? "Saving…" : "Save SMTP Settings"}
         </button>
       </div>
+      {confirm.dialog}
     </form>
   );
 }

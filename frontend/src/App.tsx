@@ -1,5 +1,6 @@
 import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
 import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useConfirmDialog } from "./components/ui/ConfirmDialog";
 import TradingModeControl from "./components/ui/TradingModeControl";
 import EmergencyStopControl from "./components/ui/EmergencyStopControl";
 import { ThemeSwitch } from "./components/ui/ThemeSwitch";
@@ -158,6 +159,7 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
+  const confirm = useConfirmDialog();
   useEffect(() => {
     const open = (e: Event) => setProfileModal((e as CustomEvent<ProfileModalSection>).detail);
     window.addEventListener("open-profile-modal", open);
@@ -308,10 +310,25 @@ export default function App() {
     refreshAuth();
   }
 
+  function requestSignOut() {
+    confirm.ask({
+      tone: "warning",
+      icon: "logout",
+      badge: "SESSION",
+      title: "Sign Out of Delta Research",
+      description: `End your active session${user?.email ? ` for ${user.email}` : ""}?`,
+      note: "Server-side Balance Protection and active scheduled algos continue running independently of your browser session.",
+      confirmLabel: "Sign Out",
+      busyLabel: "Signing out…",
+      onConfirm: handleSignOut,
+    });
+  }
+
   if (isGoogleCallback) {
     return (
       <main className="page">
         <GoogleCallbackPage onAuthenticated={refreshAuth} />
+        {confirm.dialog}
       </main>
     );
   }
@@ -324,10 +341,11 @@ export default function App() {
           <button type="button" onClick={() => void session.refetch()} disabled={session.isFetching}>
             Retry connection
           </button>
-          <button className="secondary" onClick={handleSignOut}>
+          <button className="secondary" onClick={requestSignOut}>
             Sign out
           </button>
         </div>
+        {confirm.dialog}
       </main>
     );
   }
@@ -672,7 +690,7 @@ export default function App() {
                     role="menuitem"
                     onClick={() => {
                       setProfileMenuOpen(false);
-                      void handleSignOut();
+                      requestSignOut();
                     }}
                   >
                     <Icon name="logout" width="15" height="15" />
@@ -892,6 +910,7 @@ export default function App() {
           },
         ]}
       />
+      {confirm.dialog}
     </div>
   );
 }

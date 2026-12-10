@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
-import re
 import smtplib
 from datetime import UTC, datetime, timedelta, timezone
 from email.message import EmailMessage
@@ -31,6 +30,7 @@ _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
     "TRADE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
     "STRADDLE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
     "ACTIVE TRADE ENTERED": ("#0284c7", "#e0f2fe", "#0369a1"),
+    "ACTIVE POSITION BRIEF": ("#0284c7", "#e0f2fe", "#0369a1"),
     "TAKE PROFIT HIT": ("#10b981", "#d1fae5", "#047857"),
     "BREAKEVEN LOCKED": ("#0ea5e9", "#e0f2fe", "#0369a1"),
     "TRAILING SL ACTIVE": ("#6366f1", "#e0e7ff", "#4338ca"),
@@ -70,18 +70,63 @@ def _event_category(event_type: str) -> str:
     return "entry"
 
 
+def _symbol_asset(symbol: str | None) -> str | None:
+    s = (symbol or "").strip().upper()
+    if not s:
+        return None
+    if "XAUT" in s:
+        return "XAUT"
+    if "XAUUSD" in s:
+        return "XAUUSD"
+    if "BTC" in s:
+        return "BTC"
+    return None
+
+
+def _is_option_symbol(symbol: str | None, contract_type: str | None = None) -> bool:
+    ct = (contract_type or "").lower()
+    if "option" in ct:
+        return True
+    s = (symbol or "").strip().upper()
+    return s.startswith(("C-", "P-"))
+
+
+def _spot_valid_for_asset(asset: str, val: float | None) -> bool:
+    if val is None or val <= 0:
+        return False
+    return not (asset in {"XAUT", "XAUUSD"} and val >= 15000.0)
+
+
 def _detect_asset(
     positions: list[dict[str, Any]] | None,
     title: str = "",
     subtitle: str = "",
     details: dict[str, Any] | None = None,
 ) -> str:
-    blobs = [title, subtitle]
+    pos_assets: set[str] = set()
     for p in positions or []:
-        blobs.append(str(p.get("symbol") or p.get("product_symbol") or ""))
+        sym_asset = _symbol_asset(str(p.get("symbol") or p.get("product_symbol") or ""))
+        if sym_asset:
+            pos_assets.add(sym_asset)
+    if len(pos_assets) == 1:
+        return next(iter(pos_assets))
+    if len(pos_assets) > 1:
+        return "BTC & XAUT" if pos_assets <= {"BTC", "XAUT", "XAUUSD"} else "PORTFOLIO"
+
+    detail_blobs = []
     for k, v in (details or {}).items():
-        blobs.append(f"{k} {v}")
-    joined = " ".join(blobs).upper()
+        if str(k).startswith("_"):
+            continue
+        detail_blobs.append(f"{k} {v}")
+    detail_joined = " ".join(detail_blobs).upper()
+    if "XAUT" in detail_joined:
+        return "XAUT"
+    if "XAUUSD" in detail_joined:
+        return "XAUUSD"
+    if "BTC" in detail_joined:
+        return "BTC"
+
+    joined = f"{title} {subtitle}".upper()
     if "XAUT" in joined or "GOLD" in joined:
         return "XAUT"
     if "XAUUSD" in joined:
@@ -142,11 +187,120 @@ def _fmt_money(val: float | None, *, signed: bool = False) -> str:
     return f"${val:,.2f}"
 
 
+def _resolve_spot_for_asset(
+    asset: str,
+    positions: list[dict[str, Any]] | None,
+    spot_usd: float | None,
+) -> float | None:
+    """Return a spot price consistent with `asset`, rejecting leaked cross-asset spots."""
+    if spot_usd is not None and _spot_valid_for_asset(asset, spot_usd):
+        return round(float(spot_usd), 2)
+    for p in positions or []:
+        sym_asset = _symbol_asset(str(p.get("symbol") or p.get("product_symbol") or "")) or asset
+        if asset not in {"BTC & XAUT", "PORTFOLIO"} and sym_asset != asset:
+            continue
+        sp = p.get("spot_price")
+        if sp is not None:
+            sp_f = float(sp)
+            if _spot_valid_for_asset(sym_asset, sp_f):
+                return round(sp_f, 2)
+    return round(float(spot_usd), 2) if (spot_usd is not None and _spot_valid_for_asset(asset, spot_usd)) else None
+
+
+def _classify_exposure(positions: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Classify positions by LONG/SHORT/MIXED/FUTURES exposure and sum position-scaled Greeks."""
+    if not positions:
+        return {
+            "direction": "NONE",
+            "option_count": 0,
+            "futures_count": 0,
+            "short_credit_usd": 0.0,
+            "long_cost_usd": 0.0,
+            "short_mark_usd": 0.0,
+            "long_mark_usd": 0.0,
+            "kpi_entry_label": "Open P&L",
+            "card_entry_label": "Combined Option Premium",
+            "net_delta": 0.0,
+            "net_gamma": 0.0,
+            "net_theta": 0.0,
+            "net_vega": 0.0,
+        }
+
+    opt_long = opt_short = fut_count = 0
+    short_credit = long_cost = short_mark = long_mark = 0.0
+    net_delta = net_gamma = net_theta = net_vega = 0.0
+    for p in positions:
+        sz = float(p.get("size") or 0)
+        cv = float(p.get("contract_value") or 0.001)
+        ep = float(p.get("entry_price") or 0)
+        mp_raw = p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price")
+        mp = float(mp_raw) if mp_raw is not None else ep
+        sym = str(p.get("symbol") or p.get("product_symbol") or "")
+        if _is_option_symbol(sym, p.get("contract_type")):
+            if sz < 0:
+                opt_short += 1
+                short_credit += ep * abs(sz) * cv
+                short_mark += mp * abs(sz) * cv
+            elif sz > 0:
+                opt_long += 1
+                long_cost += ep * abs(sz) * cv
+                long_mark += mp * abs(sz) * cv
+        elif sz != 0:
+            fut_count += 1
+        g = p.get("greeks") or {}
+        net_delta += float(g.get("delta") or 0)
+        net_gamma += float(g.get("gamma") or 0)
+        net_theta += float(g.get("theta") or 0)
+        net_vega += float(g.get("vega") or 0)
+
+    opt_count = opt_long + opt_short
+    if opt_count > 0 and opt_short == opt_count and fut_count == 0:
+        direction = "SHORT"
+        kpi_lbl = "Combined Credit"
+        card_lbl = "Combined Option Premium"
+    elif opt_count > 0 and opt_long == opt_count and fut_count == 0:
+        direction = "LONG"
+        kpi_lbl = "Position Cost" if opt_count == 1 else "Combined Cost"
+        card_lbl = "Position Entry Cost" if opt_count == 1 else "Combined Option Cost"
+    elif opt_count > 0:
+        direction = "MIXED"
+        kpi_lbl = "Net Entry Value"
+        card_lbl = "Combined Option Premium"
+    elif fut_count > 0:
+        net_fut_sz = sum(float(p.get("size") or 0) for p in positions)
+        direction = "LONG_FUTURES" if net_fut_sz > 0 else ("SHORT_FUTURES" if net_fut_sz < 0 else "FUTURES")
+        kpi_lbl = "Notional Exposure"
+        card_lbl = "Futures Position Value"
+    else:
+        direction = "NONE"
+        kpi_lbl = "Open P&L"
+        card_lbl = "Combined Option Premium"
+
+    return {
+        "direction": direction,
+        "option_count": opt_count,
+        "futures_count": fut_count,
+        "short_credit_usd": round(short_credit, 2),
+        "long_cost_usd": round(long_cost, 2),
+        "short_mark_usd": round(short_mark, 2),
+        "long_mark_usd": round(long_mark, 2),
+        "kpi_entry_label": kpi_lbl,
+        "card_entry_label": card_lbl,
+        "net_delta": round(net_delta, 6),
+        "net_gamma": round(net_gamma, 6),
+        "net_theta": round(net_theta, 4),
+        "net_vega": round(net_vega, 4),
+    }
+
+
 def _compute_premium_and_spot_metrics(
     positions: list[dict[str, Any]] | None,
     spot_usd: float | None,
+    *,
+    asset: str = "BTC",
 ) -> dict[str, Any]:
     """Compute combined entry/mark premium totals (pts & USD) and Entry -> Current/Exit spot move."""
+    clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
     if not positions:
         return {
             "entry_pts": None,
@@ -156,7 +310,7 @@ def _compute_premium_and_spot_metrics(
             "decay_pts": None,
             "decay_pct": None,
             "entry_spot_usd": None,
-            "current_spot_usd": spot_usd,
+            "current_spot_usd": clean_spot,
             "spot_delta_usd": None,
             "spot_delta_pct": None,
         }
@@ -185,12 +339,16 @@ def _compute_premium_and_spot_metrics(
             mark_pts += mp_f
             mark_usd += mp_f * sz * cv
         if entry_spot is None and p.get("entry_spot_usd"):
-            entry_spot = float(p["entry_spot_usd"])
+            pos_asset = _symbol_asset(str(p.get("symbol") or p.get("product_symbol") or "")) or asset
+            if pos_asset == asset or asset in {"BTC & XAUT", "PORTFOLIO"}:
+                cand_es = float(p["entry_spot_usd"])
+                if _spot_valid_for_asset(pos_asset, cand_es):
+                    entry_spot = cand_es
 
     decay_pts = round(entry_pts - mark_pts, 2) if (has_entry and has_mark) else None
     decay_pct = round(((entry_pts - mark_pts) / entry_pts) * 100.0, 1) if (has_entry and has_mark and entry_pts > 0) else None
-    spot_delta_usd = round(spot_usd - entry_spot, 2) if (entry_spot and spot_usd) else None
-    spot_delta_pct = round(((spot_usd - entry_spot) / entry_spot) * 100.0, 2) if (entry_spot and spot_usd and entry_spot > 0) else None
+    spot_delta_usd = round(clean_spot - entry_spot, 2) if (entry_spot and clean_spot) else None
+    spot_delta_pct = round(((clean_spot - entry_spot) / entry_spot) * 100.0, 2) if (entry_spot and clean_spot and entry_spot > 0) else None
 
     return {
         "entry_pts": round(entry_pts, 2) if has_entry else None,
@@ -200,10 +358,40 @@ def _compute_premium_and_spot_metrics(
         "decay_pts": decay_pts,
         "decay_pct": decay_pct,
         "entry_spot_usd": round(entry_spot, 2) if entry_spot else None,
-        "current_spot_usd": round(spot_usd, 2) if spot_usd else None,
+        "current_spot_usd": round(clean_spot, 2) if clean_spot else None,
         "spot_delta_usd": spot_delta_usd,
         "spot_delta_pct": spot_delta_pct,
     }
+
+
+def _extract_guardrail_summary(
+    details: dict[str, Any] | None,
+    floor_pnl_usd: float | None,
+    exp: dict[str, Any],
+) -> str:
+    """Summarize actual configured guardrails from details & floor_pnl_usd (never invent fake TP/SL)."""
+    det = details or {}
+    parts: list[str] = []
+    if det.get("Hard SL / TP"):
+        parts.append(f"Hard SL / TP: {det['Hard SL / TP']}")
+    elif det.get("Hard Stop Loss") or det.get("Max Loss Limit"):
+        sl_val = det.get("Hard Stop Loss") or det.get("Max Loss Limit")
+        parts.append(f"Hard SL: {sl_val}")
+    elif floor_pnl_usd is not None:
+        lbl = "Locked Floor" if floor_pnl_usd >= 0 else "Hard SL Floor"
+        parts.append(f"{lbl}: {_fmt_money(floor_pnl_usd, signed=True)}")
+
+    for k in ("Protection Mode", "Breakeven Lock", "Trailing SL", "Locked Floor", "Trailing SL Calculation", "Floor Calculation"):
+        if det.get(k) and k not in {"Locked Floor"} or (k == "Locked Floor" and det.get(k)):
+            parts.append(f"{k}: {det[k]}")
+
+    if parts:
+        return " · ".join(parts) + "."
+    if exp["direction"] == "LONG" and exp["long_cost_usd"] > 0:
+        return f"No automated Hard SL/TP floor active; maximum expiry risk on long option cost is -${exp['long_cost_usd']:,.2f}."
+    if exp["direction"] == "SHORT" and exp["short_credit_usd"] > 0:
+        return f"No automated Hard SL/TP floor active; initial combined option credit is +${exp['short_credit_usd']:,.2f}."
+    return "No automated Hard SL/TP floor configured for this position."
 
 
 def _compute_pnl_behavior_and_confidence(
@@ -211,53 +399,52 @@ def _compute_pnl_behavior_and_confidence(
     spot_usd: float | None,
     *,
     asset: str = "BTC",
+    details: dict[str, Any] | None = None,
+    floor_pnl_usd: float | None = None,
 ) -> dict[str, Any]:
-    """Compute P&L behavior across spot shocks & time horizons, confidence %, and exact TP/SL bounds."""
-    if not positions or not spot_usd or spot_usd <= 0:
+    """Compute P&L behavior across spot shocks & time horizons, confidence %, and truthful guardrails."""
+    exp = _classify_exposure(positions)
+    clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
+    guardrail_txt = _extract_guardrail_summary(details, floor_pnl_usd, exp)
+
+    if not positions or not clean_spot or clean_spot <= 0:
         return {
             "rows": [],
             "confidence_pct": 62,
             "confidence_label": "Moderate",
             "spot_breakeven": None,
-            "tp_sl_summary": "Hard SL -$50.00 · Breakeven Lock +20% TP (+$1.00 floor) · Trailing SL +20% TP / 50% Peak trail.",
-            "behavior_summary": f"Short option P&L rises as time to expiry shrinks (theta decay) while {asset} holds near ATM strike, and turns negative if spot moves beyond ±1.5%–2.0%.",
+            "tp_sl_summary": guardrail_txt,
+            "behavior_summary": f"Track {asset} spot movement and execution prices closely against your active parameters.",
         }
 
     total_upnl = sum(float(p.get("unrealized_pnl_usd") or 0) for p in positions)
-    net_delta = sum(float((p.get("greeks") or {}).get("delta") or 0) for p in positions)
-    total_credit = sum(
-        float(p.get("entry_price") or 0) * abs(float(p.get("size") or 0)) * float(p.get("contract_value") or 0.001)
-        for p in positions
-        if float(p.get("size") or 0) < 0
-    )
-
-    parsed_legs: list[tuple[str, float, float, float, float]] = []
-    for p in positions:
-        sym = str(p.get("symbol") or p.get("product_symbol") or "")
-        m = re.match(r"^([CP])-(BTC|XAUT)-(\d+)-", sym.upper())
-        if not m:
-            continue
-        parsed_legs.append((
-            m.group(1),
-            float(m.group(3)),
-            float(p.get("size") or 0),
-            float(p.get("entry_price") or 0),
-            float(p.get("contract_value") or 0.001),
-        ))
+    net_delta = exp["net_delta"]
+    net_gamma = exp["net_gamma"]
+    net_theta = exp["net_theta"]
+    total_credit = exp["short_credit_usd"]
+    total_cost = exp["long_cost_usd"]
+    meta = payoff_chart_metadata(positions, clean_spot)
+    parsed_legs = meta["parsed"] if meta else []
+    futures_legs = meta.get("futures_legs", []) if meta else []
 
     rows: list[dict[str, Any]] = []
     for pct in (-2.0, -1.0, 0.0, 1.0, 2.0):
-        shock_spot = round(spot_usd * (1.0 + pct / 100.0), 2)
-        ds = shock_spot - spot_usd
-        now_pnl = round(total_upnl + net_delta * ds, 2)
-        if parsed_legs:
+        shock_spot = round(clean_spot * (1.0 + pct / 100.0), 2)
+        ds = shock_spot - clean_spot
+        raw_now = total_upnl + net_delta * ds + 0.5 * net_gamma * (ds ** 2)
+        # Enforce option premium non-negativity bounds on immediate mark shock
+        if exp["direction"] == "LONG" and total_cost > 0:
+            raw_now = max(-total_cost, raw_now)
+        elif exp["direction"] == "SHORT" and total_credit > 0:
+            raw_now = min(total_credit, raw_now)
+        now_pnl = round(raw_now, 2)
+        if parsed_legs or futures_legs:
             exp_pnl_val = 0.0
             for opt_type, strike, sz, entry_px, cv in parsed_legs:
                 intrinsic = max(0.0, shock_spot - strike) if opt_type == "C" else max(0.0, strike - shock_spot)
-                if sz < 0:
-                    exp_pnl_val += (entry_px - intrinsic) * abs(sz) * cv
-                else:
-                    exp_pnl_val += (intrinsic - entry_px) * abs(sz) * cv
+                exp_pnl_val += ((entry_px - intrinsic) if sz < 0 else (intrinsic - entry_px)) * abs(sz) * cv
+            for sz, _ep, cv, upnl in futures_legs:
+                exp_pnl_val += upnl + sz * cv * ds
             exp_pnl = round(exp_pnl_val, 2)
             mid_pnl = round((now_pnl + exp_pnl) / 2.0, 2)
         else:
@@ -274,9 +461,10 @@ def _compute_pnl_behavior_and_confidence(
             }
         )
 
-    conf = 68
-    if total_credit > 0:
-        pnl_ratio = total_upnl / total_credit
+    conf = 66
+    basis = total_credit or total_cost
+    if basis > 0:
+        pnl_ratio = total_upnl / basis
         if pnl_ratio >= 0.2:
             conf += 10
         elif pnl_ratio <= -0.3:
@@ -285,46 +473,68 @@ def _compute_pnl_behavior_and_confidence(
             conf -= 6
     if parsed_legs:
         avg_strike = sum(leg[1] for leg in parsed_legs) / len(parsed_legs)
-        dist_pct = abs(spot_usd - avg_strike) / avg_strike * 100.0 if avg_strike > 0 else 0.0
-        if dist_pct <= 0.6:
-            conf += 8
-        elif dist_pct >= 1.5:
-            conf -= 12
+        dist_pct = abs(clean_spot - avg_strike) / avg_strike * 100.0 if avg_strike > 0 else 0.0
+        if exp["direction"] == "SHORT":
+            if dist_pct <= 0.6:
+                conf += 8
+            elif dist_pct >= 1.5:
+                conf -= 12
+        elif exp["direction"] == "LONG":
+            # Long option benefits from strong ITM/move or suffers far OTM near expiry
+            if dist_pct >= 3.0 and total_upnl <= 0:
+                conf -= 10
+            elif total_upnl > 0:
+                conf += 6
     conf = max(35, min(88, conf))
     conf_label = "High" if conf >= 75 else ("Moderate-High" if conf >= 65 else ("Moderate" if conf >= 50 else "Low / Cautious"))
 
     spot_be = None
-    if parsed_legs and total_credit > 0:
+    if len(parsed_legs) == 1:
+        opt_type, strike, sz, entry_px, _cv = parsed_legs[0]
+        be_px = round(strike + entry_px if opt_type == "C" else strike - entry_px, 2)
+        dir_txt = "Above" if ((opt_type == "C" and sz > 0) or (opt_type == "P" and sz < 0)) else "Below"
+        spot_be = f"{dir_txt} ${be_px:,.2f}"
+    elif meta and meta.get("breakevens"):
+        bes = meta["breakevens"]
+        if len(bes) >= 2:
+            spot_be = f"${min(bes):,.0f} – ${max(bes):,.0f}"
+        elif len(bes) == 1:
+            spot_be = f"${bes[0]:,.2f}"
+    elif parsed_legs and total_credit > 0:
         avg_strike = sum(leg[1] for leg in parsed_legs) / len(parsed_legs)
         total_qty = sum(abs(leg[2]) * leg[4] for leg in parsed_legs) / max(1, len(parsed_legs))
         pts_cushion = (total_credit / total_qty) if total_qty > 0 else 0.0
         if pts_cushion > 0:
             spot_be = f"${avg_strike - pts_cushion:,.0f} – ${avg_strike + pts_cushion:,.0f}"
 
-    if total_credit > 0:
-        tp_rec = round(max(1.0, total_credit * 0.50), 2)
-        hard_sl = round(max(1.0, total_credit * 0.50), 2)
-        be_act = round(max(0.5, tp_rec * 0.20), 2)
-        trail_act = round(max(0.5, tp_rec * 0.20), 2)
-        tp_sl_summary = (
-            f"Take Profit: +${tp_rec:.2f} · Hard Stop Loss: -${hard_sl:.2f} · "
-            f"Breakeven Lock: +${be_act:.2f} (+$1.00 floor) · Trailing SL: +${trail_act:.2f} (50% Peak trail)"
-            f"{f' · {asset} Breakevens: {spot_be}' if spot_be else ''}."
+    exp_rem = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+    theta_str = f"{'+' if net_theta >= 0 else '-'}${abs(net_theta):.2f}/day" if net_theta != 0 else "minimal theta"
+    if exp["direction"] == "LONG":
+        behavior_summary = (
+            f"Long option position carries {theta_str} time decay toward {exp_rem}, so holding flat erodes option value "
+            f"while a directional move past breakeven{f' ({spot_be})' if spot_be else ''} builds intrinsic payoff."
+        )
+    elif exp["direction"] == "SHORT":
+        behavior_summary = (
+            f"Short option position earns {theta_str} time decay toward {exp_rem} while {asset} stays inside breakeven"
+            f"{f' ({spot_be})' if spot_be else ''}; moves beyond ±1.5%–2.0% expand gamma risk."
+        )
+    elif futures_legs and not parsed_legs:
+        behavior_summary = (
+            f"Linear futures exposure moves ~${abs(sum(sz * cv for sz, _, cv, _ in futures_legs)):,.4f} per $1 move in {asset} "
+            f"with zero option time decay."
         )
     else:
-        tp_sl_summary = "Hard SL -$50.00 · Breakeven Lock +20% TP (+$1.00 floor) · Trailing SL +20% TP / 50% Peak trail."
+        behavior_summary = (
+            f"Combined portfolio has net delta {net_delta:+.4f}, gamma {net_gamma:+.6f}, and {theta_str} time decay toward {exp_rem}."
+        )
 
-    exp_rem = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
-    behavior_summary = (
-        f"As time passes toward {exp_rem}, theta decay pushes P&L higher while {asset} holds near strike"
-        f"{f' ({spot_be})' if spot_be else ''}; ±1% holds near breakeven mid-session while ±2% expands gamma risk."
-    )
     return {
         "rows": rows,
         "confidence_pct": conf,
         "confidence_label": conf_label,
         "spot_breakeven": spot_be,
-        "tp_sl_summary": tp_sl_summary,
+        "tp_sl_summary": guardrail_txt,
         "behavior_summary": behavior_summary,
     }
 
@@ -343,10 +553,13 @@ def _fallback_ai_analysis(
     spot_usd: float | None,
     positions: list[dict[str, Any]] | None,
     configured_model: str | None = None,
+    details: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    spot_txt = f"${spot_usd:,.2f}" if spot_usd else "unavailable"
+    clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
+    spot_txt = f"${clean_spot:,.2f}" if clean_spot else "unavailable"
     net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else pnl_usd
-    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
+    pm = _compute_premium_and_spot_metrics(positions, clean_spot, asset=asset)
+    exp = _classify_exposure(positions)
     model_short = _short_model_name(configured_model)
 
     if category == "test":
@@ -377,9 +590,9 @@ def _fallback_ai_analysis(
         }
 
     if category == "exit":
-        gross_txt = _fmt_money(pnl_usd, signed=True)
-        fees_txt = _fmt_money(fees_usd)
-        net_txt = _fmt_money(net_after_fees, signed=True)
+        gross_txt = _fmt_money(pnl_usd, signed=True) if pnl_usd is not None else "unavailable"
+        fees_txt = _fmt_money(fees_usd) if fees_usd is not None else "unavailable"
+        net_txt = _fmt_money(net_after_fees, signed=True) if net_after_fees is not None else gross_txt
         capture_note = ""
         if peak_pnl_usd is not None and peak_pnl_usd > 0 and pnl_usd is not None:
             pct_cap = round((pnl_usd / peak_pnl_usd) * 100.0, 1)
@@ -393,15 +606,19 @@ def _fallback_ai_analysis(
 
         is_net_pos = (net_after_fees or 0.0) > 0
         is_gross_pos_fee_neg = (pnl_usd or 0.0) > 0 and not is_net_pos
-        conf = 82 if is_net_pos else (58 if is_gross_pos_fee_neg else 44)
-        conf_lbl = "Profitable Close" if is_net_pos else ("Fee-Negative Close" if is_gross_pos_fee_neg else "Loss Contained")
+        conf = 82 if is_net_pos else (58 if is_gross_pos_fee_neg else (68 if pnl_usd is None else 44))
+        conf_lbl = "Profitable Close" if is_net_pos else ("Fee-Negative Close" if is_gross_pos_fee_neg else ("Order Submitted" if pnl_usd is None else "Loss Contained"))
         eff_note = (
-            f"Net profit remained positive ({net_txt}) after {fees_txt} est. fees."
-            if is_net_pos
+            f"Close order submitted cleanly ({subtitle})."
+            if pnl_usd is None
             else (
-                f"Positive gross ({gross_txt}) turned negative ({net_txt}) after {fees_txt} est. fees, indicating the exit floor was too tight relative to fee drag."
-                if is_gross_pos_fee_neg
-                else f"Loss contained at {net_txt} net (including {fees_txt} est. fees)."
+                f"Net profit remained positive ({net_txt}) after {fees_txt} est. fees."
+                if is_net_pos
+                else (
+                    f"Positive gross ({gross_txt}) turned negative ({net_txt}) after {fees_txt} est. fees, indicating the exit floor was too tight relative to fee drag."
+                    if is_gross_pos_fee_neg
+                    else f"Loss contained at {net_txt} net (including {fees_txt} est. fees)."
+                )
             )
         )
         return {
@@ -411,20 +628,19 @@ def _fallback_ai_analysis(
             "confidence_pct": conf,
             "confidence_label": conf_lbl,
             "sections": [
-                ("Exit Outcome Summary", f"{event_type} closed all legs at {gross_txt} gross ({net_txt} net).{capture_note}{spot_note}{prem_note}"),
+                ("Exit Outcome Summary", f"{event_type} closed all legs at {gross_txt} gross ({net_txt} net).{capture_note}{spot_note}{prem_note}" if pnl_usd is not None else f"{event_type}: {subtitle}"),
                 ("Execution & Fee Efficiency", eff_note),
             ],
             "next_steps": [
-                "Ensure Breakeven / Trailing floors exceed estimated round-trip fees plus minimum buffer before locking exits." if is_gross_pos_fee_neg else "Review peak-to-exit capture vs trailing offset width for optimal profit retention.",
-                f"Check {asset} intraday volatility around exit time before scheduling the next cycle.",
-                "Verify updated wallet margin and realized P&L in Portfolio Overview.",
+                "Ensure Breakeven / Trailing floors exceed estimated round-trip fees plus minimum buffer before locking exits." if is_gross_pos_fee_neg else "Verify closed trade fills and updated realized P&L in Portfolio History.",
+                f"Review {asset} spot levels around {spot_txt} before scheduling or opening the next trade.",
             ],
         }
 
     if category == "protection_lock":
         cushion = round((pnl_usd or 0.0) - (floor_pnl_usd or 0.0), 2) if (pnl_usd is not None and floor_pnl_usd is not None) else None
         cushion_txt = f" Safety cushion above floor: {_fmt_money(cushion, signed=True)}." if cushion is not None else ""
-        prem_txt = f" Combined premium decayed from {pm['entry_pts']:.2f} pts to {pm['mark_pts']:.2f} pts." if (pm["entry_pts"] and pm["mark_pts"]) else ""
+        prem_txt = f" Combined premium moved from {pm['entry_pts']:.2f} pts to {pm['mark_pts']:.2f} pts." if (pm["entry_pts"] and pm["mark_pts"]) else ""
         return {
             "category": "protection_lock",
             "source": "Protection Monitor",
@@ -433,26 +649,57 @@ def _fallback_ai_analysis(
             "confidence_label": "Profit Protected",
             "sections": [
                 ("Locked Floor & Cushion", f"Protective floor is locked at {_fmt_money(floor_pnl_usd, signed=True)} with open P&L at {_fmt_money(pnl_usd, signed=True)} (peak {_fmt_money(peak_pnl_usd, signed=True)}).{cushion_txt}{prem_txt}"),
-                (f"{asset} Risk Outlook", f"{asset} spot is at {spot_txt}" + (f" (entry ${pm['entry_spot_usd']:,.2f}, {pm['spot_delta_pct']:+.2f}%)." if pm["entry_spot_usd"] else ".") + " Range-bound consolidation keeps lifting P&L and ratcheting the trailing floor upward."),
+                (f"{asset} Risk Outlook", f"{asset} spot is at {spot_txt}" + (f" (entry ${pm['entry_spot_usd']:,.2f}, {pm['spot_delta_pct']:+.2f}%)." if pm["entry_spot_usd"] else ".") + " Profit protection will exit automatically if open P&L drops below the locked floor."),
             ],
             "next_steps": [
                 f"Hold open legs while P&L stays above {_fmt_money(floor_pnl_usd, signed=True)}; protection checks run automatically.",
-                "Avoid manual early exit unless spot breaks sharply past your option strikes.",
+                "Avoid manual early exit unless price action breaks cleanly against your open exposure.",
             ],
         }
 
-    # Entry / Open position
-    quant = _compute_pnl_behavior_and_confidence(positions, spot_usd, asset=asset)
-    total_credit_est = pm["entry_usd"] or 0.0
-    exp_str = next((str(p.get("expiry_remaining")) for p in (positions or []) if p.get("expiry_remaining")), "expiry")
-    if total_credit_est > 0:
+    # Entry / Open position / Order receipt
+    if not positions:
+        return {
+            "category": "entry",
+            "source": "Order Execution Desk",
+            "model_short": model_short,
+            "confidence_pct": 75,
+            "confidence_label": "Order Submitted",
+            "sections": [
+                ("Order Confirmation", subtitle or f"{event_type} submitted on {title} ({asset} spot {spot_txt})."),
+                ("Risk Guardrails", _extract_guardrail_summary(details, floor_pnl_usd, exp)),
+            ],
+            "next_steps": [
+                "Confirm fill status and open position size under Active Positions.",
+                "Verify Balance Protection limits match your intended exposure.",
+            ],
+        }
+
+    quant = _compute_pnl_behavior_and_confidence(positions, clean_spot, asset=asset, details=details, floor_pnl_usd=floor_pnl_usd)
+    entry_usd_val = pm["entry_usd"] or 0.0
+    exp_str = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+    if exp["direction"] == "SHORT" and entry_usd_val > 0:
         trade_pred = (
-            f"Verdict: HOLD & MONITOR. Combined entry credit is ${total_credit_est:.2f} ({pm['entry_pts']:.2f} pts); "
-            f"expected theta capture over {exp_str} is +${round(total_credit_est * 0.25, 2):.2f} to +${round(total_credit_est * 0.60, 2):.2f} "
+            f"Verdict: HOLD & MONITOR. Combined entry credit is ${entry_usd_val:,.2f} ({pm['entry_pts']:.2f} pts); "
+            f"expected theta capture over {exp_str} is +${round(entry_usd_val * 0.25, 2):,.2f} to +${round(entry_usd_val * 0.60, 2):,.2f} "
             f"while {asset} holds near {spot_txt}."
         )
+    elif exp["direction"] == "LONG" and entry_usd_val > 0:
+        trade_pred = (
+            f"Verdict: MONITOR CLOSELY. Long option cost is ${entry_usd_val:,.2f} ({pm['entry_pts']:.2f} pts; current mark ${pm['mark_usd'] or entry_usd_val:,.2f}); "
+            f"open P&L is {_fmt_money(pnl_usd, signed=True)} with theta decay at {'-' if exp['net_theta'] < 0 else '+'}${abs(exp['net_theta']):,.2f}/day over {exp_str}."
+        )
     else:
-        trade_pred = f"Verdict: MONITOR. Track {asset} spot ({spot_txt}) vs entry levels over {exp_str}."
+        trade_pred = f"Verdict: MONITOR. Track {asset} spot ({spot_txt}) vs entry levels over {exp_str}; current open P&L is {_fmt_money(pnl_usd, signed=True)}."
+
+    pos_line = f"{asset} spot is {spot_txt}."
+    if pm["entry_spot_usd"] and clean_spot:
+        pos_line = f"{asset} spot moved from ${pm['entry_spot_usd']:,.2f} at entry to {spot_txt} ({pm['spot_delta_pct']:+.2f}%)."
+    if exp["direction"] == "SHORT":
+        pos_line += f" Short exposure carries net theta +${max(0.0, exp['net_theta']):,.2f}/day and gamma {exp['net_gamma']:+.6f}."
+    elif exp["direction"] == "LONG":
+        pos_line += f" Long option exposure carries net delta {exp['net_delta']:+.4f}, gamma {exp['net_gamma']:+.6f}, and theta {'-' if exp['net_theta'] < 0 else '+'}${abs(exp['net_theta']):,.2f}/day."
+
     return {
         "category": "entry",
         "source": "Quantitative Risk Engine",
@@ -461,15 +708,15 @@ def _fallback_ai_analysis(
         "confidence_label": quant["confidence_label"],
         "pnl_matrix": quant["rows"],
         "sections": [
-            (f"Current {asset} Price & Strike Positioning", f"{asset} spot is near {spot_txt}. Monitor ±1.0% spot expansion from ATM strike as the primary gamma threshold."),
+            (f"Current {asset} Price & Strike Positioning", pos_line),
             ("P&L vs. Time & Spot Behavior", quant["behavior_summary"]),
             ("Trade Trajectory & Verdict", trade_pred),
             ("Risk Guardrails", quant["tp_sl_summary"]),
         ],
         "next_steps": [
-            "Confirm both option legs are filled and Balance Protection / Trailing SL is armed.",
-            f"Watch {asset} spot relative to strike breakevens ({quant['spot_breakeven'] or '±1.2%'}).",
-            "Allow Breakeven Lock and Trailing SL to manage upside lock-in automatically.",
+            f"Watch {asset} spot relative to breakeven ({quant['spot_breakeven'] or '±1.2%'}).",
+            "Monitor unrealized P&L against configured Hard SL / Trailing SL guardrails.",
+            "Review remaining time to expiry before holding through low-liquidity windows.",
         ],
     }
 
@@ -494,10 +741,16 @@ async def _generate_email_ai_analysis(
     if category == "test":
         return {"category": "test", "source": "SMTP Verification", "model_short": "System", "next_steps": []}
 
+    clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
     api_key, model = resolve_user_nim_credentials(account) if account is not None else (None, "")
-    quant = _compute_pnl_behavior_and_confidence(positions, spot_usd, asset=asset) if category == "entry" else None
-    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
-    if not api_key:
+    quant = (
+        _compute_pnl_behavior_and_confidence(positions, clean_spot, asset=asset, details=details, floor_pnl_usd=floor_pnl_usd)
+        if (category == "entry" and positions)
+        else None
+    )
+    pm = _compute_premium_and_spot_metrics(positions, clean_spot, asset=asset)
+    exp = _classify_exposure(positions)
+    if not api_key or (category == "entry" and not positions):
         return _fallback_ai_analysis(
             category=category,
             event_type=event_type,
@@ -508,9 +761,10 @@ async def _generate_email_ai_analysis(
             fees_usd=fees_usd,
             peak_pnl_usd=peak_pnl_usd,
             floor_pnl_usd=floor_pnl_usd,
-            spot_usd=spot_usd,
+            spot_usd=clean_spot,
             positions=positions,
             configured_model=model,
+            details=details,
         )
 
     pos_summary = [
@@ -518,12 +772,17 @@ async def _generate_email_ai_analysis(
             "symbol": p.get("symbol") or p.get("product_symbol"),
             "side": p.get("side") or ("short" if float(p.get("size") or 0) < 0 else "long"),
             "size": p.get("size"),
+            "contract_value": p.get("contract_value"),
             "entry_price": p.get("entry_price"),
-            "mark_price": p.get("mark_price"),
+            "mark_price": p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price"),
             "pnl_usd": p.get("unrealized_pnl_usd"),
-            "entry_spot_usd": p.get("entry_spot_usd"),
+            "entry_spot_usd": (
+                p.get("entry_spot_usd")
+                if p.get("entry_spot_usd") and _spot_valid_for_asset(asset, float(p["entry_spot_usd"]))
+                else None
+            ),
             "expiry_remaining": p.get("expiry_remaining"),
-            "greeks": p.get("greeks"),
+            "position_scaled_greeks_usd": p.get("greeks"),
         }
         for p in (positions or [])[:6]
     ]
@@ -532,22 +791,27 @@ async def _generate_email_ai_analysis(
         "category": category,
         "event_type": event_type,
         "asset": asset,
+        "exposure_direction": exp["direction"],
         "title": title,
         "subtitle": subtitle,
         "mode": mode,
         "entry_spot_usd": pm["entry_spot_usd"],
-        f"current_or_exit_{asset.lower()}_spot_usd": spot_usd,
+        f"current_or_exit_{asset.lower()}_spot_usd": clean_spot,
         "spot_change_pct": pm["spot_delta_pct"],
-        "combined_entry_premium_pts": pm["entry_pts"],
-        "combined_entry_premium_usd": pm["entry_usd"],
-        "combined_current_or_exit_premium_pts": pm["mark_pts"],
-        "combined_current_or_exit_premium_usd": pm["mark_usd"],
+        "entry_premium_pts": pm["entry_pts"],
+        "entry_premium_usd": pm["entry_usd"],
+        "current_or_exit_premium_pts": pm["mark_pts"],
+        "current_or_exit_premium_usd": pm["mark_usd"],
+        "position_scaled_net_delta_usd_per_dollar": exp["net_delta"],
+        "position_scaled_net_gamma": exp["net_gamma"],
+        "position_scaled_net_theta_usd_per_day": exp["net_theta"],
         "gross_pnl_usd": pnl_usd,
         "est_roundtrip_fees_usd": fees_usd,
         "net_after_fees_usd": net_after,
         "is_net_profitable": (net_after > 0) if net_after is not None else None,
         "peak_pnl_usd": peak_pnl_usd,
         "locked_floor_usd": floor_pnl_usd,
+        "active_guardrails": _extract_guardrail_summary(details, floor_pnl_usd, exp),
         "details": details or {},
         "positions": pos_summary,
     }
@@ -559,9 +823,9 @@ async def _generate_email_ai_analysis(
         sys_prompt = (
             f"You are an institutional {asset} derivatives post-trade analyst. The trade is ALREADY CLOSED. "
             "Never call the trade a net loss if is_net_profitable is true (net_after_fees_usd > 0). Do NOT predict future expiry P&L or say HOLD. "
-            "Cite exact combined entry/exit premium, entry-to-exit spot move, gross P&L, fees, and net P&L. "
+            "Cite exact entry/exit premium, entry-to-exit spot move, gross P&L, fees, and net P&L from ctx. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100), "confidence_label" ("Profitable Close" if is_net_profitable else "Fee-Negative Close" or "Loss Contained"), '
-            '"outcome_summary" (2 concise sentences on trigger, entry->exit spot move, and combined premium change), '
+            '"outcome_summary" (2 concise sentences on trigger, entry->exit spot move, and premium change), '
             '"execution_efficiency" (2 concise sentences comparing peak capture %, gross P&L, fees, and net realized P&L), '
             '"next_steps" (array of 3 short concrete post-trade improvements).'
         )
@@ -570,7 +834,7 @@ async def _generate_email_ai_analysis(
         sys_prompt = (
             f"You are an institutional {asset} options risk manager. A protective profit floor just locked/ratcheted on an open position. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100 safety score), "confidence_label" ("Profit Protected" / "Tight Cushion"), '
-            '"cushion_analysis" (2 sentences comparing open P&L, locked floor, combined premium decay, and safety cushion), '
+            '"cushion_analysis" (2 sentences comparing open P&L, locked floor, premium movement, and safety cushion), '
             '"ratchet_outlook" (2 sentences on entry->current spot move and trailing ratchet vs pullback risk), '
             '"next_steps" (array of 2-3 short monitoring actions).'
         )
@@ -585,13 +849,24 @@ async def _generate_email_ai_analysis(
         )
         user_msg = f"Diagnose this trading incident:\n{ctx}"
     else:
+        side_note = (
+            "This is a LONG option position (premium paid is entry cost/max loss at expiry; negative theta hurts P&L over time)."
+            if exp["direction"] == "LONG"
+            else (
+                "This is a SHORT option position (entry premium is credit collected; positive theta helps P&L while spot holds)."
+                if exp["direction"] == "SHORT"
+                else f"Exposure direction is {exp['direction']}."
+            )
+        )
         sys_prompt = (
-            f"You are an institutional {asset} options strategist for Delta Exchange India. A trade was just entered or actively analyzed. "
+            f"You are an institutional {asset} derivatives strategist for Delta Exchange India. {side_note} "
+            "Never invent SL, TP, or Breakeven levels that are not in active_guardrails or ctx; state only configured numbers. "
+            "Note that position_scaled_net_theta_usd_per_day is already scaled for total contract size in USD/day. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100), "confidence_label" ("High"/"Moderate-High"/"Moderate"/"Cautious"), '
-            '"spot_analysis" (2 concise sentences on current spot, strike distance, combined premium credit, & gamma exposure), '
-            '"pnl_behavior" (2 sentences on theta decay pace and quant_pnl_matrix breakevens), '
-            '"verdict" (2 sentences stating expected P&L range and explicit HOLD/MONITOR verdict), '
-            '"risk_guardrails" (1-2 sentences citing exact Hard SL, TP, Breakeven, and Trailing SL numbers), '
+            '"spot_analysis" (2 concise sentences on current spot, strike distance, entry credit/cost accurately labeled, & Greeks exposure), '
+            '"pnl_behavior" (2 sentences on actual net theta effect and quant_pnl_matrix breakevens), '
+            '"verdict" (2 sentences stating current P&L / trajectory and explicit HOLD/MONITOR verdict), '
+            '"risk_guardrails" (1-2 sentences quoting active_guardrails accurately without inventing unconfigured TP/SL numbers), '
             '"next_steps" (array of 3 concise actionable bullets).'
         )
         user_msg = f"Analyze this live {asset} entry/open trade:\n{ctx}"
@@ -671,15 +946,17 @@ async def _generate_email_ai_analysis(
         fees_usd=fees_usd,
         peak_pnl_usd=peak_pnl_usd,
         floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
+        spot_usd=clean_spot,
         positions=positions,
         configured_model=model,
+        details=details,
     )
 
 
 def _build_kpi_items(
     *,
     category: str,
+    event_type: str,
     asset: str,
     pnl_usd: float | None,
     fees_usd: float | None,
@@ -691,10 +968,12 @@ def _build_kpi_items(
     positions: list[dict[str, Any]] | None,
     details: dict[str, Any],
 ) -> list[tuple[str, str, str]]:
-    """Return (label, value, hex_color) cards specific to this email category."""
+    """Return (label, value, hex_color) cards specific to this email category, avoiding blank dashes."""
     pnl_col = "#10b981" if (pnl_usd or 0) > 0 else ("#ef4444" if (pnl_usd or 0) < 0 else "#475569")
     net_col = "#10b981" if (net_after_fees or 0) > 0 else ("#ef4444" if (net_after_fees or 0) < 0 else "#475569")
-    spot_txt = f"${spot_usd:,.2f}" if spot_usd else "—"
+    spot_txt = str(details.get("_spot_summary") or (f"${spot_usd:,.2f}" if spot_usd else "—"))
+    exp = _classify_exposure(positions)
+    spot_label = str(details.get("_spot_label") or f"{asset} Spot")
 
     if category == "test":
         return [
@@ -703,11 +982,15 @@ def _build_kpi_items(
             ("TLS Security", str(details.get("TLS") or "Enabled"), "#0284c7"),
         ]
     if category == "incident":
-        return [
+        cards = [
             ("Open / Affected", f"{len(positions or [])} leg(s)", "#dc2626" if positions else "#0f172a"),
-            (f"{asset} Spot", spot_txt, "#0f172a"),
-            ("Unrealized P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
+            (spot_label, spot_txt, "#0f172a"),
         ]
+        if pnl_usd is not None:
+            cards.append(("Unrealized P&L", _fmt_money(pnl_usd, signed=True), pnl_col))
+        elif details.get("Paused Algos"):
+            cards.append(("Paused Algos", str(details["Paused Algos"]), "#0f172a"))
+        return cards
     if category == "digest":
         return [
             ("Wallet Balance", str(details.get("Wallet Balance") or "—").split(" ")[0], "#0f172a"),
@@ -715,17 +998,28 @@ def _build_kpi_items(
             ("Today Net", str(details.get("_today_net") or _fmt_money(pnl_usd, signed=True)), "#10b981" if "+" in str(details.get("_today_net") or "") else "#0f172a"),
             ("Yesterday Net", str(details.get("_yest_net") or "—"), "#475569"),
             ("Today Fees", _fmt_money(fees_usd), "#475569"),
-            (f"{asset} Spot", spot_txt, "#0f172a"),
+            (spot_label, spot_txt, "#0f172a"),
         ]
     if category == "exit":
-        return [
-            ("Realized Gross", _fmt_money(pnl_usd, signed=True), pnl_col),
-            ("Est. Fees", _fmt_money(fees_usd), "#475569"),
-            ("Net After Fees", _fmt_money(net_after_fees, signed=True), net_col),
-            ("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), "#10b981"),
-            ("Trigger Floor", _fmt_money(floor_pnl_usd, signed=True), "#b45309" if (floor_pnl_usd or 0) >= 0 else "#ef4444"),
-            (f"Exit {asset} Spot", spot_txt, "#0f172a"),
-        ]
+        ev_u = event_type.upper()
+        cards: list[tuple[str, str, str]] = []
+        if pnl_usd is not None:
+            cards.append(("Realized Gross", _fmt_money(pnl_usd, signed=True), pnl_col))
+        if fees_usd is not None:
+            cards.append(("Est. Fees", _fmt_money(fees_usd), "#475569"))
+        if net_after_fees is not None:
+            cards.append(("Net After Fees", _fmt_money(net_after_fees, signed=True), net_col))
+        if peak_pnl_usd is not None:
+            cards.append(("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), "#10b981"))
+        if floor_pnl_usd is not None:
+            fl_lbl = "Target TP" if "TAKE PROFIT" in ev_u else ("Hard SL" if "STOP LOSS" in ev_u else "Trigger Floor")
+            cards.append((fl_lbl, _fmt_money(floor_pnl_usd, signed=True), "#10b981" if "TAKE PROFIT" in ev_u else ("#b45309" if floor_pnl_usd >= 0 else "#ef4444")))
+        if not cards and details.get("Symbol"):
+            cards.append(("Contract", str(details["Symbol"]), "#0f172a"))
+        if not cards and details.get("Closed Size") is not None:
+            cards.append(("Closed Size", f"{details['Closed Size']} lots", "#0f172a"))
+        cards.append((f"Exit {asset} Spot" if asset not in {"BTC & XAUT", "PORTFOLIO"} else spot_label, spot_txt, "#0f172a"))
+        return cards
     if category == "protection_lock":
         cushion = round((pnl_usd or 0.0) - (floor_pnl_usd or 0.0), 2) if (pnl_usd is not None and floor_pnl_usd is not None) else None
         return [
@@ -734,17 +1028,44 @@ def _build_kpi_items(
             ("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), "#10b981"),
             ("Floor Cushion", _fmt_money(cushion, signed=True), "#10b981" if (cushion or 0) > 0 else "#f59e0b"),
             ("Est. Fees", _fmt_money(fees_usd), "#475569"),
-            (f"{asset} Spot", spot_txt, "#0f172a"),
+            (spot_label, spot_txt, "#0f172a"),
         ]
-    # entry
+
+    # entry (fresh trade, straddle, manual order, or active position AI brief)
+    if not positions:
+        cards = []
+        if details.get("Symbol"):
+            cards.append(("Symbol", str(details["Symbol"]), "#0f172a"))
+        if details.get("Side") and details.get("Size") is not None:
+            side_str = str(details["Side"]).upper()
+            cards.append(("Side & Size", f"{side_str} {details['Size']}", "#047857" if side_str == "BUY" else "#b91c1c"))
+        if details.get("Limit Price") is not None:
+            px_raw = details["Limit Price"]
+            px_txt = px_raw if isinstance(px_raw, str) else f"${float(px_raw):,.2f}"
+            cards.append(("Order Price", str(px_txt), "#0f172a"))
+        if fees_usd is not None:
+            cards.append(("Est. Fee", _fmt_money(fees_usd), "#475569"))
+        cards.append((spot_label, spot_txt, "#0f172a"))
+        return cards
+
     comb_prem_txt = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)" if pm["entry_usd"] is not None else _fmt_money(pnl_usd, signed=True)
-    return [
-        ("Combined Credit" if pm["entry_usd"] else "Open P&L", comb_prem_txt, "#0284c7" if pm["entry_usd"] else pnl_col),
+    is_brief = "BRIEF" in event_type.upper() or (
+        pm["entry_spot_usd"] is not None
+        and spot_usd is not None
+        and abs(pm["entry_spot_usd"] - spot_usd) > 0.01
+    )
+    entry_spot_lbl = f"Current {asset} Spot" if is_brief else f"Entry {asset} Spot"
+    cards = [
+        (exp["kpi_entry_label"] if pm["entry_usd"] else "Open P&L", comb_prem_txt, "#0284c7" if pm["entry_usd"] else pnl_col),
         ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
-        ("Est. Fees", _fmt_money(fees_usd), "#475569"),
-        ("Hard SL Floor", _fmt_money(floor_pnl_usd, signed=True), "#ef4444" if (floor_pnl_usd or 0) < 0 else "#0f172a"),
-        (f"Entry {asset} Spot", spot_txt, "#0f172a"),
     ]
+    if fees_usd is not None:
+        cards.append(("Est. Fees", _fmt_money(fees_usd), "#475569"))
+    if floor_pnl_usd is not None:
+        fl_lbl = "Locked Floor" if floor_pnl_usd >= 0 else "Hard SL Floor"
+        cards.append((fl_lbl, _fmt_money(floor_pnl_usd, signed=True), "#0284c7" if floor_pnl_usd >= 0 else "#ef4444"))
+    cards.append((entry_spot_lbl, spot_txt, "#0f172a"))
+    return cards
 
 
 def _render_html_bar_row(label: str, value_str: str, pct: float, bar_color: str, negative: bool = False) -> str:
@@ -784,7 +1105,8 @@ def _render_infographic_html(
     """Render event-focused crisp HTML/CSS infographic cards + 2x Payoff PNG when applicable."""
     blocks: list[str] = []
 
-    # 1. Combined Premium + Spot Journey Strip (for entry, protection_lock, exit when data exists)
+    # 1. Combined Premium / Position Value + Spot Journey Strip
+    exp = _classify_exposure(positions)
     if category in {"entry", "protection_lock", "exit"} and (pm["entry_pts"] is not None or pm["entry_spot_usd"] is not None):
         cards: list[str] = []
         if pm["entry_pts"] is not None:
@@ -793,7 +1115,7 @@ def _render_infographic_html(
                 prem_sub = (
                     f"Current mark ${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
                     if pm["mark_pts"] is not None
-                    else "Combined entry premium"
+                    else f"{exp['direction'].title()} option entry"
                 )
             else:
                 decay_txt = f" · {pm['decay_pct']:+.1f}% decay" if pm["decay_pct"] is not None else ""
@@ -801,7 +1123,7 @@ def _render_infographic_html(
                 prem_sub = f"{pm['entry_pts']:.2f} pts → {pm['mark_pts']:.2f} pts{decay_txt}" if pm["mark_pts"] is not None else f"{pm['entry_pts']:.2f} pts total"
             cards.append(
                 f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
-                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">Combined Option Premium</div>'
+                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{html.escape(exp["card_entry_label"])}</div>'
                 f'<div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(prem_body)}</div>'
                 f'<div style="font-size:12px;color:#475569;margin-top:3px;">{html.escape(prem_sub)}</div>'
                 f"</div>"
@@ -817,7 +1139,7 @@ def _render_infographic_html(
                 val = c_sp or e_sp or 0.0
                 sp_body = f"${val:,.2f}"
                 sp_col = "#475569"
-                sp_sub = f"{asset} Spot at trigger"
+                sp_sub = f"{asset} Spot"
             cards.append(
                 f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
                 f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{asset} Spot (Entry → {"Exit" if category == "exit" else "Current"})</div>'
@@ -830,7 +1152,7 @@ def _render_infographic_html(
 
     # 1b. Trade Timing (Entry Time, Exit Time & Holding Duration) Highlight Card
     _det = details or {}
-    _entry_t = str(_det.get("Entry Time (IST)") or "").strip()
+    _entry_t = str(_det.get("Entry Time (IST)") or _det.get("Executed (IST)") or "").strip()
     _exit_t = str(_det.get("Exit Time (IST)") or "").strip()
     _dur_t = str(_det.get("Holding Duration") or _det.get("Elapsed Duration") or "").strip()
     _win_t = str(_det.get("Scheduled Window") or _det.get("Window") or "").strip()
@@ -871,11 +1193,13 @@ def _render_infographic_html(
                 for p, v in ticks
             )
             axis_html = f'<table width="100%" cellpadding="0" cellspacing="0"><tr>{tick_cells}</tr></table>'
+        max_exp_val = meta["max_pnl"] if meta else None
+        max_exp_col = "#047857" if (max_exp_val or 0) >= 0 else "#dc2626"
         blocks.append(
             f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
             f'<div style="margin-bottom:8px;">'
             f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;">{asset} Payoff at Expiry vs Spot</span>'
-            f'<span style="float:right;font-size:11px;color:#64748b;">Max Expiry: <strong style="color:#047857;">{_fmt_money(meta["max_pnl"] if meta else None, signed=True)}</strong></span>'
+            f'<span style="float:right;font-size:11px;color:#64748b;">Max Expiry (±4%): <strong style="color:{max_exp_col};">{_fmt_money(max_exp_val, signed=True)}</strong></span>'
             f"</div>"
             f'<img class="chart-img" src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" style="width:100%;height:auto;display:block;border-radius:6px;" />'
             f"{axis_html}"
@@ -969,29 +1293,34 @@ def build_action_email_bundle(
     now_ist = datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
+    clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
     accent, pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
     net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None
-    pm = _compute_premium_and_spot_metrics(positions, spot_usd)
+    pm = _compute_premium_and_spot_metrics(positions, clean_spot, asset=asset)
+    exp = _classify_exposure(positions)
     subject = f"[Delta Research · {mode.upper()}] {event_type}: {title}"
 
     raw_details = dict(details or {})
-    if category in {"entry", "protection_lock", "exit"}:
-        if pm["entry_pts"] is not None and "Combined Entry Premium" not in raw_details:
-            raw_details["Combined Entry Premium"] = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
-        if pm["mark_pts"] is not None and category != "entry" and "Combined Exit/Mark Premium" not in raw_details:
-            raw_details["Combined Exit/Mark Premium"] = f"${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
+    if category in {"entry", "protection_lock", "exit"} and positions:
+        entry_key = "Entry Position Cost" if exp["direction"] == "LONG" else "Combined Entry Premium"
+        exit_key = "Exit/Mark Position Value" if exp["direction"] == "LONG" else "Combined Exit/Mark Premium"
+        if pm["entry_pts"] is not None and entry_key not in raw_details and "Combined Entry Premium" not in raw_details:
+            raw_details[entry_key] = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
+        if pm["mark_pts"] is not None and category != "entry" and exit_key not in raw_details and "Combined Exit/Mark Premium" not in raw_details:
+            raw_details[exit_key] = f"${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
         if pm["entry_spot_usd"] and pm["current_spot_usd"] and "Spot Trajectory" not in raw_details:
             raw_details["Spot Trajectory"] = f"${pm['entry_spot_usd']:,.2f} → ${pm['current_spot_usd']:,.2f} ({pm['spot_delta_pct']:+.2f}%)"
 
     kpi_items = _build_kpi_items(
         category=category,
+        event_type=event_type,
         asset=asset,
         pnl_usd=pnl_usd,
         fees_usd=fees_usd,
         net_after_fees=net_after_fees,
         peak_pnl_usd=peak_pnl_usd,
         floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
+        spot_usd=clean_spot,
         pm=pm,
         positions=positions,
         details=raw_details,
@@ -1008,13 +1337,14 @@ def build_action_email_bundle(
         fees_usd=fees_usd,
         peak_pnl_usd=peak_pnl_usd,
         floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
+        spot_usd=clean_spot,
         positions=positions,
+        details=raw_details,
     )
 
     inline_charts: list[tuple[str, bytes, str]] = list(charts or [])
-    if not inline_charts and category == "entry":
-        png = render_payoff_chart(positions, spot_usd, asset=asset, floor_usd=floor_pnl_usd)
+    if not inline_charts and category == "entry" and asset not in {"BTC & XAUT", "PORTFOLIO"}:
+        png = render_payoff_chart(positions, clean_spot, asset=asset, floor_usd=floor_pnl_usd)
         if png:
             inline_charts.append(("chart_main", png, f"{asset} Payoff at Expiry vs Spot"))
 
@@ -1060,12 +1390,12 @@ def build_action_email_bundle(
         net_after_fees=net_after_fees,
         peak_pnl_usd=peak_pnl_usd,
         floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
+        spot_usd=clean_spot,
         pm=pm,
         positions=positions,
         digest_stats=digest_stats,
         charts=inline_charts,
-        details=details,
+        details=raw_details,
     )
 
     positions_html = ""
@@ -1360,9 +1690,21 @@ async def send_action_email(
         return False
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
+    spot_usd = _resolve_spot_for_asset(asset, positions, spot_usd)
     if spot_usd is None and category != "test":
         try:
-            spot_usd = await (public_xaut_spot() if asset == "XAUT" else public_btc_spot())
+            if asset in {"XAUT", "XAUUSD"}:
+                spot_usd = await public_xaut_spot()
+            elif asset == "BTC":
+                spot_usd = await public_btc_spot()
+            else:
+                btc_sp, xaut_sp = await asyncio.gather(public_btc_spot(), public_xaut_spot())
+                spot_usd = btc_sp
+                details = dict(details or {})
+                if btc_sp and xaut_sp:
+                    details.setdefault("_spot_label", "BTC / XAUT Spot")
+                    details.setdefault("_spot_summary", f"${btc_sp:,.0f} / ${xaut_sp:,.0f}")
+                    details.setdefault("Market Spots", f"BTC ${btc_sp:,.2f} · XAUT ${xaut_sp:,.2f}")
         except (httpx.HTTPError, ValueError, TypeError):
             spot_usd = None
 
@@ -1459,18 +1801,20 @@ async def send_account_digest_email(
 
     summary = overview.get("summary") or {}
     positions: list[dict[str, Any]] = list(overview.get("positions") or [])
+    btc_spot_usd = overview.get("btc_spot_usd")
+    xaut_spot_usd = overview.get("xaut_spot_usd")
+    if btc_spot_usd is None:
+        try:
+            btc_spot_usd = await public_btc_spot()
+        except (httpx.HTTPError, ValueError, TypeError):
+            btc_spot_usd = None
+    if xaut_spot_usd is None:
+        try:
+            xaut_spot_usd = await public_xaut_spot()
+        except (httpx.HTTPError, ValueError, TypeError):
+            xaut_spot_usd = None
     asset = _detect_asset(positions)
-    spot_usd = overview.get("btc_spot_usd")
-    if asset == "XAUT":
-        try:
-            spot_usd = await public_xaut_spot() or spot_usd
-        except (httpx.HTTPError, ValueError, TypeError):
-            pass
-    if spot_usd is None:
-        try:
-            spot_usd = await public_btc_spot()
-        except (httpx.HTTPError, ValueError, TypeError):
-            spot_usd = None
+    spot_usd = xaut_spot_usd if asset in {"XAUT", "XAUUSD"} else btc_spot_usd
 
     wallet_usd = float(summary.get("total_balance_usd") or 0.0)
     avail_usd = float(summary.get("available_balance_usd") or 0.0)
@@ -1551,7 +1895,8 @@ async def send_account_digest_email(
             "asset": asset,
             "wallet_balance_usd": round(wallet_usd, 2),
             "available_balance_usd": round(avail_usd, 2),
-            f"{asset.lower()}_spot_usd": spot_usd,
+            "btc_spot_usd": btc_spot_usd,
+            "xaut_spot_usd": xaut_spot_usd,
             "active_positions_count": len(positions),
             "active_unrealized_pnl_usd": round(open_upnl, 2),
             "current_day": t_stats,
@@ -1622,9 +1967,11 @@ async def send_account_digest_email(
                     ),
                 ),
                 (
-                    f"{asset} Market & Exposure Outlook",
-                    f"{len(positions)} active position(s) open at {_fmt_money(open_upnl, signed=True)} with {asset} spot at "
-                    f"{'$' + f'{spot_usd:,.2f}' if spot_usd else 'current levels'}." if positions else f"No open exposure currently; {asset} spot is {'$' + f'{spot_usd:,.2f}' if spot_usd else 'updating'}.",
+                    "Portfolio Market & Exposure Outlook",
+                    f"{len(positions)} active position(s) open at {_fmt_money(open_upnl, signed=True)} "
+                    f"(BTC {'$' + f'{btc_spot_usd:,.2f}' if btc_spot_usd else '—'} · XAUT {'$' + f'{xaut_spot_usd:,.2f}' if xaut_spot_usd else '—'})."
+                    if positions
+                    else f"No open exposure currently (BTC {'$' + f'{btc_spot_usd:,.2f}' if btc_spot_usd else '—'} · XAUT {'$' + f'{xaut_spot_usd:,.2f}' if xaut_spot_usd else '—'}).",
                 ),
             ],
             "next_steps": [
@@ -1633,10 +1980,19 @@ async def send_account_digest_email(
             ],
         }
 
+    spot_k_lbl = "BTC / XAUT Spot" if (btc_spot_usd and xaut_spot_usd) else f"{asset} Spot"
+    spot_k_val = (
+        f"${btc_spot_usd:,.0f} / ${xaut_spot_usd:,.0f}"
+        if (btc_spot_usd and xaut_spot_usd)
+        else (f"${spot_usd:,.2f}" if spot_usd else "—")
+    )
     details = {
         "_today_net": _fmt_money(t_stats["net_pnl_usd"], signed=True),
         "_yest_net": _fmt_money(y_stats["net_pnl_usd"], signed=True),
+        "_spot_label": spot_k_lbl,
+        "_spot_summary": spot_k_val,
         "Wallet Balance": f"${wallet_usd:,.2f} (Available ${avail_usd:,.2f})",
+        "Market Spots": f"BTC ${btc_spot_usd:,.2f} · XAUT ${xaut_spot_usd:,.2f}" if (btc_spot_usd and xaut_spot_usd) else (f"{asset} ${spot_usd:,.2f}" if spot_usd else "—"),
         "Active Positions": f"{len(positions)} open ({_fmt_money(open_upnl, signed=True)} unrealized)",
         f"Current Day ({today_ist})": (
             f"Net {_fmt_money(t_stats['net_pnl_usd'], signed=True)} · Gross {_fmt_money(t_stats['gross_pnl_usd'], signed=True)} "

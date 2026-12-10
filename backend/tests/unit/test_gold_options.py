@@ -121,7 +121,9 @@ def test_gold_options_algo_paper_cycle(monkeypatch):
     assert any(getattr(x, "call_symbol", None) == "C-XAUT-3730-281230" for x in db.added)
 
 
-def test_gold_options_straddle_backtest_replay(monkeypatch):
+def test_gold_options_straddle_backtest_replay(monkeypatch, tmp_path):
+    # Hermetic: ignore any local (gitignored) gold-data/ spot history, which would let day 2 trade on simulated prices.
+    monkeypatch.setattr("app.backtesting.gold_options_straddle.settings.gold_data_dir", tmp_path)
     # Entry: 2026-12-01 10:00 IST (04:30 UTC) -> Expiry: 2026-12-01 21:30 IST (16:00 UTC)
     entry_ts = int(datetime(2026, 12, 1, 4, 30, tzinfo=UTC).timestamp())
     mid_ts = int(datetime(2026, 12, 1, 10, 0, tzinfo=UTC).timestamp())

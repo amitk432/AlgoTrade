@@ -18,7 +18,17 @@ import { SmtpConfigForm } from "../components/forms/SmtpConfigForm";
 import { PremiumField } from "../components/forms/PremiumField";
 import { profileThresholds } from "../components/forms/premiumThresholds";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";
+import {
+  buildBalanceProtectionConfirm,
+  buildRemoveDeltaKeyConfirm,
+  buildRemoveOperatorTokenConfirm,
+  buildSaveOperatorTokenConfirm,
+  buildReplaceDeltaKeyConfirm,
+  buildUnlinkGoogleConfirm,
+  buildUpdatePasswordConfirm,
+} from "../components/modals/profileConfirmPresets";
 import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
 
 const TIMEZONES = [
@@ -57,6 +67,7 @@ const settingsSections = [
 
 export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
   const qc = useQueryClient();
+  const confirm = useConfirmDialog();
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
   const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
   const [params] = useSearchParams();
@@ -448,6 +459,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
             className="form"
             onSubmit={(e) => {
               e.preventDefault();
+              if (p?.delta_configured) {
+                confirm.ask(buildReplaceDeltaKeyConfirm(p.delta_key_hint, () => saveDelta.mutate()));
+                return;
+              }
               saveDelta.mutate();
             }}
           >
@@ -478,7 +493,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 <Icon name="key" width="15" height="15" /> {saveDelta.isPending ? "Verifying with Delta…" : p?.delta_configured ? "Verify & Replace Key" : "Verify & Save Key"}
               </button>
               {p?.delta_configured && (
-                <button type="button" className="danger" disabled={removeDelta.isPending} onClick={() => removeDelta.mutate()}>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={removeDelta.isPending}
+                  onClick={() => confirm.ask(buildRemoveDeltaKeyConfirm(p.delta_key_hint, () => removeDelta.mutate()))}
+                >
                   Remove Key
                 </button>
               )}
@@ -541,7 +561,26 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 }
               }
               setMsg(null);
-              saveProtection.mutate();
+              confirm.ask(
+                buildBalanceProtectionConfirm(
+                  {
+                    wasEnabled: Boolean(p?.balance_protection_enabled),
+                    protectionEnabled,
+                    maxLossValue: protectionMaxLossUsd,
+                    maxLossUnit: protectionMaxLossUnit,
+                    breakevenEnabled,
+                    breakevenActivation: breakevenActivationUsd,
+                    breakevenUnit,
+                    breakevenProfit: breakevenProfitUsd,
+                    trailingEnabled,
+                    trailActivation: trailActivationUsd,
+                    trailActivateUnit,
+                    trailOffset: trailOffsetUsd,
+                    trailOffsetUnit,
+                  },
+                  () => saveProtection.mutate(),
+                ),
+              );
             }}
           >
             <div className="form-grid-2">
@@ -809,7 +848,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               className="form"
               onSubmit={(e) => {
                 e.preventDefault();
-                saveOp.mutate();
+                confirm.ask(buildSaveOperatorTokenConfirm(Boolean(p?.operator_configured), () => saveOp.mutate()));
               }}
             >
               <label>
@@ -828,7 +867,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Add Operator Token"}
                 </button>
                 {p?.operator_configured && (
-                  <button type="button" className="danger" disabled={removeOp.isPending} onClick={() => removeOp.mutate()}>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={removeOp.isPending}
+                    onClick={() => confirm.ask(buildRemoveOperatorTokenConfirm(() => removeOp.mutate()))}
+                  >
                     Remove Operator Token
                   </button>
                 )}
@@ -856,7 +900,11 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   </p>
                 </div>
                 {p?.google_linked ? (
-                  <button type="button" className="secondary" onClick={() => void handleUnlinkGoogle()}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => confirm.ask(buildUnlinkGoogleConfirm(handleUnlinkGoogle))}
+                  >
                     Unlink Google
                   </button>
                 ) : (
@@ -870,7 +918,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 className="form modal-sep"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  savePw.mutate();
+                  confirm.ask(buildUpdatePasswordConfirm(() => savePw.mutate()));
                 }}
               >
                 <div className="fields">
@@ -896,6 +944,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         )}
       </div>
       </div>
+      {confirm.dialog}
     </div>
   );
 }
