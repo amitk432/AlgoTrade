@@ -220,10 +220,10 @@ export async function straddleJob(jobId: string) {
   return (await api.get<StraddleJob>(`/backtests/jobs/${jobId}`)).data;
 }
 
-export async function listSavedBacktests(mode?: "manual") {
+export async function listSavedBacktests(mode?: "manual", symbol?: "BTCUSD" | "XAUT") {
   return (await api.get<SavedBacktestItem[]>(
     "/backtests/saved",
-    { params: mode ? { mode } : undefined },
+    { params: { ...(mode ? { mode } : {}), ...(symbol ? { symbol } : {}) } },
   )).data;
 }
 

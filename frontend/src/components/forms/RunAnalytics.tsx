@@ -15,13 +15,16 @@ import type { StraddleSummary } from "../../api/backtestApi";
 import { useBacktestCurrency } from "./BacktestCurrency";
 import { CustomSelect } from "../ui/CustomSelect";
 import { scheduledExitTotals } from "./scheduledExitTotals";
+import { BTC_ASSET, type StraddleAsset } from "./straddleAsset";
 
 export function RunAnalytics({
   result,
   inputs,
+  asset = BTC_ASSET,
 }: {
   result: StraddleSummary;
   inputs?: FormData;
+  asset?: StraddleAsset;
 }) {
   const { currency, fromInr, fromUsd, compactInr } = useBacktestCurrency();
   const [windowSize, setWindowSize] = useState(0);
@@ -32,7 +35,7 @@ export function RunAnalytics({
   const hasCosts = result.net_pnl_inr != null;
   const scheduled = scheduledExitTotals(trades);
   const exitClock = String(inputs?.get("exit_time") ?? "");
-  const scheduledLabel = !exitClock || exitClock === "17:30" ? "Expiry" : "Scheduled";
+  const scheduledLabel = !exitClock || exitClock === asset.settlementIst ? "Expiry" : "Scheduled";
 
   let cumulativeGross = 0;
   let cumulativeNet = 0;
@@ -94,7 +97,7 @@ export function RunAnalytics({
     [
       "Lots per leg",
       String(inputs?.get("lot_size") ?? "—"),
-      inputs?.get("lot_size") ? `${(Number(inputs.get("lot_size")) / 1000).toFixed(3)} BTC per leg` : "Position size",
+      inputs?.get("lot_size") ? `${(Number(inputs.get("lot_size")) * asset.unitsPerLot).toFixed(3)} ${asset.code} per leg` : "Position size",
     ],
     [
       "Selected sessions",
@@ -142,12 +145,12 @@ export function RunAnalytics({
   if (result.average_strike != null && result.average_spot_at_entry_usd != null) {
     metrics.push(
       ["Average strike", fromUsd(Number(result.average_strike)), "ATM option strike"],
-      ["Average BTC spot", fromUsd(Number(result.average_spot_at_entry_usd)), "Index & parity spot"],
+      [`Average ${asset.code} spot`, fromUsd(Number(result.average_spot_at_entry_usd)), "Index & parity spot"],
     );
   }
   metrics.push(
-    ["Avg combined entry premium", fromUsd(premiumTotals.entry / trades.length), "Per BTC"],
-    ["Avg combined exit premium", fromUsd(premiumTotals.exit / trades.length), "Per BTC"],
+    ["Avg combined entry premium", fromUsd(premiumTotals.entry / trades.length), `Per ${asset.code}`],
+    ["Avg combined exit premium", fromUsd(premiumTotals.exit / trades.length), `Per ${asset.code}`],
   );
 
   const outcomes: [string, string | number, string?, string?][] = [
@@ -187,7 +190,7 @@ export function RunAnalytics({
           <button type="button" className="secondary" onClick={() => downloadCsv(visible.map(row => ({
             session_date_ist: row.date, daily_pnl_inr: row.daily, cumulative_gross_inr: row.cumulative,
             ...(hasCosts ? { cumulative_net_inr: row.cumulativeNet } : {}),
-          })), "btc-replay-pnl-inr.csv")}>Export INR CSV</button></div>
+          })), asset.code === "BTC" ? "btc-replay-pnl-inr.csv" : `${asset.csvPrefix}-pnl-inr.csv`)}>Export INR CSV</button></div>
           {showTable ? <div className="scroll pnl-data"><table><caption>Session P&amp;L ({currency})</caption>
             <thead><tr><th>Session (IST)</th><th>Daily {hasCosts ? "net" : "gross"}</th><th>Cumulative gross</th>{hasCosts && <th>Cumulative net</th>}</tr></thead>
             <tbody>{visible.map(row => <tr key={row.date}><th scope="row">{row.date}</th><td className="num">{fromInr(row.daily,true)}</td>

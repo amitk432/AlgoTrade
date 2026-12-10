@@ -209,9 +209,10 @@ async def list_saved_backtests(
     db: Database,
     account: Account,
     mode: Literal["manual", "automation"] | None = Query(default=None),
+    symbol: Annotated[str | None, Query(max_length=32)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ):
-    rows = await backtest_repository.list_saved(db, account, mode=mode, limit=limit)
+    rows = await backtest_repository.list_saved(db, account, mode=mode, symbol=symbol, limit=limit)
     return [
         {
             "backtest_id": r.backtest_code,

@@ -249,6 +249,7 @@ export interface GoldOptionsStraddleTrade {
 }
 
 export interface GoldOptionsStraddleResponse {
+  backtest_id?: string;
   symbol: "XAUT";
   resolution: string;
   settlement_ist: string;

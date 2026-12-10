@@ -106,7 +106,7 @@ export default function Backtesting({
               Gold Futures
             </button>
           </div>
-          {isBtc && (
+          {(isBtc || mode === "gold-options") && (
             <AiAdvisorControl
               module="manual_backtest"
               getContext={() => aiContextRef.current()}
@@ -139,7 +139,7 @@ export default function Backtesting({
 
       <Suspense fallback={<DataState kind="loading" title="Loading backtesting engine…" />}>
         {mode === "gold-options" ? (
-          <GoldOptionsBacktest />
+          <GoldOptionsBacktest user={user} onAiContextChange={(getter) => { aiContextRef.current = getter; }} />
         ) : mode === "gold" ? (
           <GoldBacktest />
         ) : (

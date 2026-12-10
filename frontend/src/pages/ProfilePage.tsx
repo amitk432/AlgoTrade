@@ -85,7 +85,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
-  const [feeBps, setFeeBps] = useState("1.5");
+  const [feeBps, setFeeBps] = useState("1");
   const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
