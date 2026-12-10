@@ -36,3 +36,4 @@ gold-*.log
 
 # UI audit screenshots
 docs/ui-ux/screenshots/
+.coverage
