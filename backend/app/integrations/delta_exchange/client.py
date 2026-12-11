@@ -1,4 +1,5 @@
 from time import monotonic
+from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException
@@ -370,6 +371,11 @@ class DeltaClient:
         await self._authorize("place_order", reduce_only=payload.get("reduce_only") is True)
         data = await _request("POST", "/v2/orders", auth=self.auth, json_body=payload)
         return data.get("result") or data
+
+    async def order_by_client_id(self, order_id: str) -> dict:
+        path = f"/v2/orders/client_order_id/{quote(order_id, safe='')}"
+        data = await _request("GET", path, auth=self.auth)
+        return data.get("result") or {}
 
     async def set_leverage(self, product_id: int, leverage: int) -> dict | None:
         """Set order leverage for a product (best-effort; Portfolio Margin accounts may ignore)."""

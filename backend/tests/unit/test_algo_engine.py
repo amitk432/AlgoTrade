@@ -140,16 +140,17 @@ def test_failed_entry_unwinds_filled_and_ambiguous_legs_only():
     rejected = RuntimeError("insufficient margin")
 
     # Call filled, put rejected and absent on exchange -> flatten call only
-    legs = _legs_to_unwind([(call, {"id": 9}), (put, rejected)], 100, [])
+    legs = _legs_to_unwind([(call, {"id": 9, "size": 100, "unfilled_size": 0}), (put, rejected)], 100, [], [])
     assert [(leg["symbol"], leg["size"]) for leg in legs] == [("C-BTC-60000-041226", -100)]
 
     # Put "failed" (timeout) but exchange shows it filled; manual extra lots on it are left alone
     live = [{"symbol": "P-BTC-60000-041226", "size": -250}]
-    legs = _legs_to_unwind([(call, {"id": 9}), (put, TimeoutError())], 100, live)
+    before = [{"symbol": put["symbol"], "size": -150}]
+    legs = _legs_to_unwind([(call, {"id": 9, "size": 100, "unfilled_size": 0}), (put, TimeoutError())], 100, live, before)
     assert [(leg["symbol"], leg["abs_size"]) for leg in legs] == [("C-BTC-60000-041226", 100), ("P-BTC-60000-041226", 100)]
 
     # Both rejected, nothing on exchange -> nothing to close
-    assert _legs_to_unwind([(call, rejected), (put, rejected)], 100, []) == []
+    assert _legs_to_unwind([(call, rejected), (put, rejected)], 100, [], []) == []
 
 
 def test_atm_straddle_never_mixes_expiries():
@@ -278,6 +279,23 @@ def test_partial_ioc_fill_is_a_failed_entry_unwound_by_filled_size():
     partial = {"id": 2, "size": 100, "unfilled_size": 60}
     none = {"id": 3, "size": 100, "unfilled_size": 100, "state": "cancelled"}
     assert (_filled_lots(full, 100), _filled_lots(partial, 100), _filled_lots(none, 100)) == (100, 40, 0)
-    legs = _legs_to_unwind([(call, full), (put, partial)], 100, [])
+    legs = _legs_to_unwind([(call, full), (put, partial)], 100, [], [])
     assert [(leg["symbol"], leg["abs_size"]) for leg in legs] == [(call["symbol"], 100), (put["symbol"], 40)]
-    assert _legs_to_unwind([(call, none), (put, none)], 100, []) == []
+    assert _legs_to_unwind([(call, none), (put, none)], 100, [], []) == []
+
+
+def test_delta_acknowledgement_does_not_imply_an_entry_fill():
+    from app.services.algo_engine import _filled_lots, _leg_outcome, _legs_to_unwind
+
+    call = {"symbol": "C-XAUT-3690-121226", "product_id": 1}
+    existing = [{"symbol": call["symbol"], "size": -50}]
+    payloads = [
+        None, {"success": True}, {"id": 10}, {"id": 10, "size": 100},
+        {"size": 100, "unfilled_size": "bad"}, {"size": 100, "unfilled_size": -1},
+        {"size": 100, "unfilled_size": 110}, {"unfilled_size": 0},
+    ]
+    for payload in payloads:
+        assert _filled_lots(payload, 100) is None
+        assert _leg_outcome(payload, 100) == "fill unverified"
+    assert _legs_to_unwind([(call, {"id": 10})], 100, existing, existing) == []
+    assert _filled_lots({"size": "100", "state": "closed"}, 100) == 100
