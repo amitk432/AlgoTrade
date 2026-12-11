@@ -1,3 +1,5 @@
+import { DataScene } from "../components/visuals/DataScene";
+import { ProcessScene, PORTFOLIO_STAGES } from "../components/visuals/ProcessScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { isAxiosError } from "axios";
@@ -656,6 +658,46 @@ export default function PortfolioPage({
 
       {actionNotice && <Notice kind={actionNotice.kind}>{actionNotice.text}</Notice>}
 
+      <ProcessScene key={tab} title={tab === "overview" ? "Portfolio data flow" : tab === "active" ? "Live positions workflow" : "Trade history workflow"}
+        stages={PORTFOLIO_STAGES[tab]} />
+      {hasDelta && !hideBalances && tab === "overview" && overviewView === "performance" && overview.data && (
+        <DataScene title="Daily portfolio P&L" description="Daily net results from the reconciled exchange ledger."
+          points={overview.data.charts.daily_pnl.map((day) => ({ label: day.date, value: day.net_pnl_usd }))}
+          format={(value) => fmtAcct(value, true)}
+        />
+      )}
+      {hasDelta && !hideBalances && tab === "active" && activeView === "positions" && active.data && (
+        <DataScene title="Open position P&L" playback={false}
+          description="Compare the exchange-reported unrealized P&L of each open position."
+          points={active.data.positions.flatMap((position) => position.unrealized_pnl_usd == null ? [] : [{
+            label: position.symbol,
+            value: position.unrealized_pnl_usd,
+          }])}
+          format={(value) => fmtAcct(value, true)}
+        />
+      )}
+      {hasDelta && !hideBalances && tab === "active" && activeView === "timeline" && (
+        <DataScene key={intradaySymbol ?? "portfolio"} title={intradaySymbol ? "Position P&L replay" : "Portfolio equity replay"}
+          description="Scrub the recorded intraday snapshots. Times are shown in IST."
+          points={activeSeriesRaw.filter((point) => Number.isFinite(sampleTime(point))).map((point) => ({
+            label: intradayClock.format(sampleTime(point)), value: pointValue(point),
+          }))}
+          baseline={intradaySymbol ? "zero" : "range"}
+          format={(value) => fmtAcct(value, Boolean(intradaySymbol))}
+        />
+      )}
+      {hasDelta && !hideBalances && tab === "history" && history.data && (
+        <DataScene key={histTab} title={histTab === "fills" ? "Realized fill P&L" : "Net order P&L"}
+          description="Scrub the reported P&L records in the current history range."
+          points={(histTab === "fills"
+            ? history.data.fills.map((fill) => ({ timestamp: fill.created_at, detail: fill.symbol, value: fill.realized_pnl_usd }))
+            : history.data.orders.map((order) => ({ timestamp: order.created_at, detail: order.symbol, value: order.net_pnl_usd }))
+          ).filter(({ value }) => value != null)
+            .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+            .map(({ timestamp, value, detail }) => ({ label: new Date(timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }), value: value!, detail }))}
+          format={(value) => fmtAcct(value, true)}
+        />
+      )}
       {/* SUB-MODULE 1: OVERVIEW & PORTFOLIO GRAPHS */}
       {tab === "overview" && (
         !hasDelta ? (

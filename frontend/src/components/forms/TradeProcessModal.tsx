@@ -1,3 +1,4 @@
+import { DataScene } from "../visuals/DataScene";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -306,6 +307,12 @@ export function TradeProcessModal({
               </div>
             </dl>
 
+            <DataScene key={date} title="Intraday trade replay"
+              description="Scrub the P&L path and see the active protection rule at each recorded interval."
+              points={chartData.map((point) => ({ label: point.label, value: point.netPnl, reference: point.slFloor, detail: point.stateLabel }))}
+              referenceLabel="P&L floor"
+              format={(value) => `${curSymbol}${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
+            />
             <div className="process-toolbar">
               <div className="process-tabs" role="tablist" aria-label="Trade process view mode">
                 <button

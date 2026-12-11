@@ -1,3 +1,6 @@
+import { OptionChainScene } from "../visuals/OptionChainScene";
+import { DataScene } from "../visuals/DataScene";
+import { ProcessScene, STRADDLE_STAGES } from "../visuals/ProcessScene";
 // Gold (XAUT) options straddle backtest. Mirrors StraddleBacktest (BTC) — same layout, controls, analytics,
 // trade log, process view and saved runs — via shared components; Gold results go through goldStraddleAdapter.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -389,6 +392,7 @@ export function GoldOptionsBacktest({
         ) : (
           <>
             <OptionsFeedKpis feed={chain.data} spotLabel="XAUT Spot (.DEXAUTUSD)" />
+            {chainOpen && <OptionChainScene key={chain.data.active_expiry} asset="Gold" feed={chain.data} />}
             {chainOpen && chain.data.chain.length > 0 && (
               <div className="scroll">
                 <table aria-label="Live Delta Exchange XAUT Option Chain">
@@ -435,6 +439,10 @@ export function GoldOptionsBacktest({
 
       <WorkspaceViews label="Gold backtest workspace" value={view} onChange={setView}
         options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !result }, { value: "saved", label: "Saved runs" }]} />
+      {(view === "configure" || busy) && (
+        <ProcessScene title="Gold options replay" stages={STRADDLE_STAGES} busy={busy}
+          status={busy ? "Replaying XAUT options…" : undefined} />
+      )}
       <form hidden={view !== "configure"} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Gold straddle replay settings">
         <div className="stack">
           <section className="panel replay-group">
@@ -574,7 +582,17 @@ export function GoldOptionsBacktest({
       <div className="results">
         {savedError && view !== "configure" && <Notice kind="error">{savedError}</Notice>}
         {run.isError && <Notice kind="error">{requestError(run.error, "Gold options straddle backtest failed. Try again.")}</Notice>}
-        {busy && <Notice kind="info">Replaying XAUT options from Delta Exchange history…</Notice>}
+        {view === "results" && !busy && result && (
+          <DataScene key={displayBacktestId} title="Gold options session P&L"
+            description="Inspect the net result for each replayed trade and see which prices came from the exchange or the simulation."
+            points={result.trades.map((trade) => ({
+              label: displayDate(trade.date),
+              value: Number(trade.net_pnl_inr),
+              detail: trade.pricing_source === "bs_simulated" ? "Black-Scholes simulated" : trade.pricing_source === "delta_api" ? "Delta Exchange prices" : undefined,
+            }))}
+            format={(value) => fromInr(value, true)}
+          />
+        )}
         <BacktestDisplayCurrency.Provider value={currency}>
           {view === "results" && result && summary && (
             <section className="panel" aria-labelledby="gold-straddle-result-heading">

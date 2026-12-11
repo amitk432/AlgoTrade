@@ -1,3 +1,4 @@
+import { ProcessScene, SETTINGS_STAGES } from "../components/visuals/ProcessScene";
 import { ThemeSwitch } from "../components/ui/ThemeSwitch";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useEffect, useState } from "react";
@@ -327,6 +328,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       </div>
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
+      <ProcessScene title="Workspace controls" stages={SETTINGS_STAGES} />
 
       <div className="settings-layout">
       <nav className="settings-nav" aria-label="Profile settings sections">

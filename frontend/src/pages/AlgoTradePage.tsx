@@ -1,3 +1,6 @@
+import { OptionChainScene } from "../components/visuals/OptionChainScene";
+import { DataScene } from "../components/visuals/DataScene";
+import { ProcessScene, EXECUTION_STAGES } from "../components/visuals/ProcessScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1163,6 +1166,9 @@ export default function AlgoTradePage() {
                   </dd>
                 </div>
               </dl>
+              {chainOpen && (
+                <OptionChainScene key={`${activeFeedSymbol}:${previewQuery.data.active_expiry}`} asset={activeFeedSymbol} feed={previewQuery.data} />
+              )}
               {chainOpen && previewQuery.data.chain.length > 0 && (
                 <div className="scroll">
                   <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
@@ -1204,6 +1210,21 @@ export default function AlgoTradePage() {
           { value: "performance", label: assetTab === "gold" ? "Gold performance" : assetTab === "btc" ? "BTC performance" : "Overall performance" },
           { value: "activity", label: assetTab === "gold" ? "Gold execution history" : assetTab === "btc" ? "BTC execution history" : "Execution history" },
         ]} />
+      {(workspace !== "performance" || evalMut.isPending) && (
+        <ProcessScene title="Algo execution workflow" stages={EXECUTION_STAGES}
+          busy={evalMut.isPending} status={evalMut.isPending ? "Evaluating strategy…" : undefined} />
+      )}
+      {workspace === "performance" && !hideBalances && (
+        <DataScene key={`${assetTab}:${chartAlgoFilter}`} title="Algo cycle P&L"
+          description="Net P&L per cycle for the selected asset and strategy."
+          points={mainChartFiltered.map((point) => ({
+            label: fmtIstDateTime(point.time),
+            value: point.pnl_usd,
+            detail: point.algo_name,
+          }))}
+          format={(value) => fmtSignedUsd(value, true)}
+        />
+      )}
       {workspace !== "strategies" && algosQuery.isError && (
         <DataError title="Strategy activity unavailable" error={algosQuery.error} retry={() => void algosQuery.refetch()} />
       )}
@@ -1975,6 +1996,19 @@ export default function AlgoTradePage() {
               </div>
             </dl>
 
+            {!hideBalances && (
+              <DataScene key={viewCycle.id} title="Execution cycle replay"
+                description="Cycle P&L by recorded interval. The dashed line marks a recorded stop or target threshold."
+                points={tlBars.map((bar) => ({
+                  label: bar.time_ist,
+                  value: bar.net_pnl_usd ?? bar.pnl_usd,
+                  reference: bar.sl_usd,
+                  detail: bar.sl_rule?.replaceAll("_", " "),
+                }))}
+                referenceLabel="Protection threshold"
+                format={(value) => fmtSignedUsd(value, true)}
+              />
+            )}
             <div className="ai-section">
               <div className="panel-head" style={{ marginBottom: "var(--s2)" }}>
                 <div>

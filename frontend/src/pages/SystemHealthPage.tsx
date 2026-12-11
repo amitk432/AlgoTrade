@@ -1,3 +1,4 @@
+import { ProcessScene, HEALTH_STAGES } from "../components/visuals/ProcessScene";
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -39,6 +40,8 @@ export default function SystemHealthPage({
         </div>
       </div>
 
+      <ProcessScene title="System diagnostics workflow" stages={HEALTH_STAGES} busy={health.isPending}
+        status={health.isPending ? "Checking backend…" : undefined} />
       <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
         options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
       {view === "services" && <section className="panel">

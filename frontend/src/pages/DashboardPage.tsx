@@ -1,3 +1,6 @@
+import { OptionChainScene } from "../components/visuals/OptionChainScene";
+import { DataScene } from "../components/visuals/DataScene";
+import { ProcessScene, TERMINAL_STAGES } from "../components/visuals/ProcessScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useCallback, useRef, useState } from "react";
@@ -148,6 +151,19 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
         </Notice>
       )}
 
+      {view === "overview" && (
+        <ProcessScene title="Trading desk workflow" stages={TERMINAL_STAGES} />
+      )}
+      {view === "review" && !hideBalances && (
+        <DataScene title="Recent trade P&L" description="Review the realized net result of the most recent trades."
+          points={stats.recent_trades.filter((trade) => trade.net_pnl_usd != null).slice().reverse().map((trade) => ({
+            label: trade.trade_date_ist ?? trade.symbol,
+            value: trade.net_pnl_usd!,
+            detail: trade.symbol,
+          }))}
+          format={(value) => fmtUsd(value, true)}
+        />
+      )}
       <section className="desk-launchpad" aria-label="Quick desk workflows">
         <Link to="/backtesting" className="launch-tile" data-asset="btc">
           <span className="launch-icon"><Icon name="sliders" width="16" height="16" /></span>
@@ -313,6 +329,9 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
         </div>
       </section>}
 
+      {view === "markets" && assetScope !== "btc" && goldChain.data && (
+        <OptionChainScene key={goldChain.data.active_expiry} asset="Gold" feed={goldChain.data} />
+      )}
       {view === "markets" && assetScope !== "btc" && (
         <section className="panel" aria-label="Gold XAUT Options Trading and Backtesting">
           <SectionHeading

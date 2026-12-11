@@ -1,3 +1,6 @@
+import { OptionChainScene } from "../visuals/OptionChainScene";
+import { DataScene } from "../visuals/DataScene";
+import { ProcessScene, STRADDLE_STAGES } from "../visuals/ProcessScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
@@ -438,10 +441,20 @@ export default function StraddleBacktest({
             description="Live mark, bid/ask, IV, and 17:30 IST daily settlement contracts fetched from Delta Exchange API."
           />
           <OptionsFeedKpis feed={btcFeedQuery.data} spotLabel="BTC Spot (.DEXBTUSD)" />
+          {btcFeedQuery.data.chain.length > 0 && (
+            <details className="spatial-disclosure">
+              <summary>Explore BTC option marks</summary>
+              <OptionChainScene key={btcFeedQuery.data.active_expiry} asset="BTC" feed={btcFeedQuery.data} />
+            </details>
+          )}
         </section>
       )}
       <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
         options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
+      {(view === "configure" || busy) && (
+        <ProcessScene title="BTC options replay" stages={STRADDLE_STAGES} busy={busy}
+          status={run.isPending ? "Queueing replay…" : running ? job.data?.progress ?? "Awaiting replay result…" : undefined} />
+      )}
       <form hidden={view !== "configure"} ref={form} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
         <div className="stack">
           <section className="panel replay-group">
@@ -594,6 +607,17 @@ export default function StraddleBacktest({
         )}
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
+        )}
+        {view === "results" && !busy && result && (
+          <DataScene key={displayBacktestId} title="BTC session P&L"
+            description="Each column is a replayed trade. Scrub through the run to inspect its result and data source."
+            points={(result.trades ?? []).map((trade) => ({
+              label: displayDate(trade.date),
+              value: Number(trade.net_pnl_inr ?? trade.gross_pnl_inr),
+              detail: trade.data_source ? trade.data_source.replaceAll("_", " ") : undefined,
+            }))}
+            format={(value) => fromInr(value, true)}
+          />
         )}
         <BacktestDisplayCurrency.Provider value={currency}>
           {view === "results" && result && (

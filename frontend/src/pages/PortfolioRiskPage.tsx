@@ -1,3 +1,4 @@
+import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useMemo, useState } from "react";
@@ -189,6 +190,12 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
       <WorkspaceViews label="Risk analysis" value={view} onChange={setView}
         options={[{ value: "exposure", label: "Position exposure" }, { value: "scenarios", label: "Stress scenarios" }]} />
       <div className="stack">
+        {view === "exposure" && !hidden && (
+          <DataScene title="Margin by expiry" playback={false} description="Explore the blocked margin grouped by contract expiry."
+            points={riskSummary.expiries.map((row) => ({ label: row.expiry, value: row.margin, detail: `${row.count} ${row.count === 1 ? "position" : "positions"}` }))}
+            format={(value) => amount(value, "USD")}
+          />
+        )}
         {view === "exposure" && <section className="panel">
           <SectionHeading title="Exposure by Expiry" description="Net Delta, Unrealized P&L, and Margin grouped by contract expiry." />
           {riskSummary.expiries.length === 0 ? (
@@ -221,6 +228,12 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
           )}
         </section>}
 
+        {view === "scenarios" && !hidden && (
+          <DataScene title="Projected BTC scenario P&L" playback={false} description="Compare estimated P&L changes from spot shocks using the current portfolio Greeks."
+            points={spotShocks.map((shock) => ({ label: `${shock.pct > 0 ? "+" : ""}${shock.pct}% spot move`, value: shock.estPnlChange }))}
+            format={(value) => amount(value, "USD", undefined, true)}
+          />
+        )}
         {view === "scenarios" && <section className="panel">
           <SectionHeading title="BTC Spot Shock Scenarios" description="First/second-order Delta + Gamma approximation from current portfolio Greeks." />
           {spotShocks.length === 0 ? (
