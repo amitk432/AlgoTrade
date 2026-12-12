@@ -19,6 +19,7 @@ import { CommandPalette } from "./components/ui/CommandPalette";
 import { MarketTicker } from "./components/ui/MarketTicker";
 import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
+import { MotionLayer } from "./motion/MotionLayer";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -476,6 +477,7 @@ export default function App() {
 
   return (
     <div className="terminal-shell">
+      <MotionLayer />
       <a className="skip-link" href="#workspace">
         Skip to content
       </a>
