@@ -141,7 +141,7 @@ function placeIndicator(instant: boolean) {
 
 const MOTION_OK = "(prefers-reduced-motion: no-preference)";
 
-/* Persistent layer: live-update observer, pointer effects, ambient aurora. Its tweens are fire-and-forget
+/* Persistent layer: live-update observer, click ripple, ambient aurora. Its tweens are fire-and-forget
    (clearProps) and deliberately not recorded in a context, so an all-day session does not accumulate them. */
 function usePersistentMotion() {
   useGSAP(() => {
@@ -214,52 +214,6 @@ function usePersistentMotion() {
       });
       observer.observe(document.body, { childList: true, subtree: true, characterData: true, characterDataOldValue: true });
 
-      const cursor = document.querySelector<HTMLElement>(".fx-cursor");
-      const cx = cursor ? gsap.quickTo(cursor, "x", { duration: 0.6, ease: "power3" }) : null;
-      const cy = cursor ? gsap.quickTo(cursor, "y", { duration: 0.6, ease: "power3" }) : null;
-      let tilted: HTMLElement | null = null;
-      let magnet: HTMLElement | null = null;
-
-      const onMove = (e: PointerEvent) => {
-        if (e.pointerType !== "mouse") return;
-        if (cursor && cx && cy) {
-          cx(e.clientX);
-          cy(e.clientY);
-          if (cursor.style.opacity !== "1") cursor.style.opacity = "1";
-        }
-        const target = e.target as Element;
-        const panel = target.closest<HTMLElement>(".terminal-main .panel:not(.modal-dialog)");
-        if (panel) {
-          const r = panel.getBoundingClientRect();
-          panel.style.setProperty("--mx", `${e.clientX - r.left}px`);
-          panel.style.setProperty("--my", `${e.clientY - r.top}px`);
-        }
-
-        const tile = target.closest<HTMLElement>(".terminal-main :is(.kpis, .stats) > div");
-        if (tilted && tilted !== tile) {
-          gsap.to(tilted, { rotationX: 0, rotationY: 0, scale: 1, duration: 0.6, ease: "elastic.out(1, 0.5)", clearProps: "transform" });
-          tilted = null;
-        }
-        if (tile && allowed(tile)) {
-          const r = tile.getBoundingClientRect();
-          const px = (e.clientX - r.left) / r.width - 0.5;
-          const py = (e.clientY - r.top) / r.height - 0.5;
-          gsap.to(tile, { rotationY: px * 14, rotationX: -py * 14, scale: 1.035, transformPerspective: 600, duration: 0.4, ease: "power2.out" });
-          tilted = tile;
-        }
-
-        const mag = target.closest<HTMLElement>(".dock-tab, .terminal-logo");
-        if (magnet && magnet !== mag) {
-          gsap.to(magnet, { x: 0, y: 0, duration: 0.7, ease: "elastic.out(1, 0.4)", clearProps: "transform" });
-          magnet = null;
-        }
-        if (mag) {
-          const r = mag.getBoundingClientRect();
-          gsap.to(mag, { x: (e.clientX - r.left - r.width / 2) * 0.25, y: (e.clientY - r.top - r.height / 2) * 0.35, duration: 0.3, ease: "power2.out" });
-          magnet = mag;
-        }
-      };
-
       const onDown = (e: PointerEvent) => {
         if (!(e.target as Element).closest("button, .button, a.dock-tab")) return;
         const ring = document.createElement("span");
@@ -271,14 +225,12 @@ function usePersistentMotion() {
       };
 
       const onResize = () => placeIndicator(true);
-      window.addEventListener("pointermove", onMove, { passive: true });
       window.addEventListener("pointerdown", onDown, { passive: true });
       window.addEventListener("resize", onResize);
 
       return () => {
         observer.disconnect();
         if (raf) cancelAnimationFrame(raf);
-        window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerdown", onDown);
         window.removeEventListener("resize", onResize);
         dock?.querySelector(".dock-indicator")?.remove();
@@ -335,7 +287,6 @@ export function MotionLayer() {
         <i />
         <i />
       </div>
-      <div className="fx-cursor" aria-hidden="true" />
       <div className="fx-curtain" aria-hidden="true" />
       <div className="fx-progress" aria-hidden="true" />
     </>,
