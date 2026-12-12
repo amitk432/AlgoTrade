@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Updating · Delta Research</title>
+  <!-- Served by Caddy while the app containers restart. Self-contained: no fonts, scripts or images from elsewhere. -->
+  <noscript><meta http-equiv="refresh" content="30"></noscript>
+  <style>
+    :root {
+      --bg: #0c2224;
+      --plane: #113234;
+      --edge: rgb(197 255 231 / .14);
+      --text: #e6f9f1;
+      --muted: rgb(214 240 232 / .74);
+      --gain: #63ddc4;
+      --gain-dim: #2c8f8b;
+      --amber: #f7cf88;
+      --text-body: 1.0625rem;
+      --text-sm: .875rem;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      background: radial-gradient(ellipse at 80% 0%, #1b4142, transparent 70%), var(--bg);
+      color: var(--text);
+      font: 400 var(--text-body)/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    header { display: flex; align-items: center; gap: .65rem; padding: 1.1rem clamp(1rem, 4vw, 2.5rem); }
+    header svg { width: 1.6rem; height: 1.6rem; color: var(--gain); }
+    header strong { font-size: 1.15rem; letter-spacing: -.01em; }
+    main { display: grid; place-items: center; padding: 1.5rem clamp(1rem, 5vw, 3rem) 3rem; }
+    .stage { width: min(44rem, 100%); display: grid; gap: 1.6rem; justify-items: center; text-align: center; }
+    h1 { margin: 0; font-size: clamp(2.3rem, 6vw, 4.2rem); line-height: 1; letter-spacing: -.04em; font-weight: 700; }
+    p { margin: 0; max-width: 52ch; color: var(--muted); }
+
+    /* A small 3D column field that echoes the app's data scenes. */
+    .scene { width: min(26rem, 90%); height: 9.5rem; perspective: 700px; }
+    .floor {
+      position: relative; width: 100%; height: 100%;
+      transform: rotateX(58deg) rotateZ(-22deg); transform-style: preserve-3d;
+      background-image: linear-gradient(rgb(134 181 186 / .18) 1px, transparent 1px), linear-gradient(90deg, rgb(134 181 186 / .18) 1px, transparent 1px);
+      background-size: 2rem 2rem; border: 1px solid var(--edge); border-radius: .5rem;
+    }
+    .col {
+      position: absolute; bottom: 30%; width: 1.1rem; height: 1.1rem; transform-style: preserve-3d;
+      transform-origin: bottom; animation: rise 2.4s cubic-bezier(.22, 1, .36, 1) infinite;
+    }
+    .col i { position: absolute; inset: 0; background: var(--gain); }
+    .col i:nth-child(1) { transform: translateZ(var(--h)); background: #c0ffe0; }
+    .col i:nth-child(2) { transform-origin: bottom; transform: rotateX(-90deg); height: var(--h); top: auto; background: linear-gradient(var(--gain), var(--gain-dim)); }
+    .col i:nth-child(3) { transform-origin: right; transform: rotateY(90deg); width: var(--h); left: auto; background: var(--gain-dim); }
+    @keyframes rise { 0% { --h: 0rem; } 55%, 100% { --h: var(--to); } }
+    @property --h { syntax: "<length>"; inherits: true; initial-value: 0rem; }
+
+    .status { display: inline-flex; align-items: center; gap: .55rem; font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+    .status::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 4px rgb(247 207 136 / .18); }
+    .status[data-up]::before { background: var(--gain); box-shadow: 0 0 0 4px rgb(99 221 196 / .2); }
+    button {
+      font: 600 var(--text-sm)/1 inherit; color: #062224; background: var(--gain); border: 0; border-radius: .6rem;
+      padding: .8rem 1.25rem; cursor: pointer; transition: transform 160ms cubic-bezier(.22, 1, .36, 1), background-color 160ms cubic-bezier(.22, 1, .36, 1);
+    }
+    button:hover { background: #8ff0d9; transform: translateY(-1px); }
+    button:focus-visible { outline: 2px solid #a2f4d6; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+      .col { animation: none; --h: var(--to); }
+      button { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <path d="M12 2.5 21 20H3L12 2.5Z" /><path d="M12 9v11M7.5 14.5h9" />
+    </svg>
+    <strong>Delta Research</strong>
+  </header>
+  <main>
+    <div class="stage">
+      <div class="scene" aria-hidden="true">
+        <div class="floor">
+          <span class="col" style="left:12%;--to:2.4rem;animation-delay:0s"><i></i><i></i><i></i></span>
+          <span class="col" style="left:26%;--to:3.6rem;animation-delay:.12s"><i></i><i></i><i></i></span>
+          <span class="col" style="left:40%;--to:2.9rem;animation-delay:.24s"><i></i><i></i><i></i></span>
+          <span class="col" style="left:54%;--to:4.4rem;animation-delay:.36s"><i></i><i></i><i></i></span>
+          <span class="col" style="left:68%;--to:3.2rem;animation-delay:.48s"><i></i><i></i><i></i></span>
+          <span class="col" style="left:82%;--to:3.9rem;animation-delay:.6s"><i></i><i></i><i></i></span>
+        </div>
+      </div>
+      <h1>We're updating Delta Research</h1>
+      <p>A new version is being installed. This usually takes a minute or two. Open positions stay on Delta Exchange; automated algos and protection resume as soon as the update finishes.</p>
+      <span class="status" id="status" role="status">Checking again in a few seconds</span>
+      <button type="button" id="retry">Try now</button>
+    </div>
+  </main>
+  <script>
+    // Poll the API; once it answers, reload into the app.
+    const statusEl = document.getElementById("status");
+    let wait = 5;
+    async function check() {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (res.ok) {
+          statusEl.dataset.up = "";
+          statusEl.textContent = "Back online. Opening the app";
+          location.reload();
+          return;
+        }
+      } catch (_) { /* still restarting */ }
+      statusEl.textContent = "Still updating. Checking again in " + wait + " seconds";
+      setTimeout(check, wait * 1000);
+      wait = Math.min(wait + 5, 20);
+    }
+    document.getElementById("retry").addEventListener("click", () => location.reload());
+    setTimeout(check, 3000);
+  </script>
+</body>
+</html>

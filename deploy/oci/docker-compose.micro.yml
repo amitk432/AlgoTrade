@@ -36,6 +36,7 @@ services:
       - "0.0.0.0:443:443"
     volumes:
       - ./deploy/oci/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/oci/maintenance:/srv/maintenance:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [frontend]
