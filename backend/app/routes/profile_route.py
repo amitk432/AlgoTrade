@@ -329,7 +329,7 @@ async def test_smtp_config(account: Account):
         sent = await send_action_email(
             account,
             event_type="TEST NOTIFICATION",
-            title="SMTP Email Alerts Connected",
+            title="Email alerts connected",
             subtitle="Your Delta Research account is verified to receive responsive trade, protection, incident, and digest alerts.",
             mode="LIVE" if account.delta_key_encrypted else "PAPER",
             details={

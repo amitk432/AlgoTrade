@@ -108,7 +108,7 @@ async def place_order(payload: PlaceOrderRequest, account: Account):
     fire_action_email(
         account,
         event_type="TRADE EXECUTED",
-        title=f"Live Order Submitted · {payload.side.upper()} {sym}",
+        title=f"Live order submitted · {payload.side.upper()} {sym}",
         subtitle=f"{payload.order_type.replace('_', ' ').title()} for {payload.size} contract(s) on {sym}.",
         mode="LIVE",
         spot_usd=order_spot,
@@ -206,7 +206,7 @@ async def close_position(payload: ClosePositionRequest, account: Account, db: Da
     fire_action_email(
         account,
         event_type="POSITION CLOSED",
-        title=f"Position Closed · {sym}",
+        title=f"Position closed · {sym}",
         subtitle=f"Submitted reduce-only {close_side.upper()} order for {size} contract(s).",
         mode="LIVE",
         pnl_usd=close_pnl,
@@ -319,7 +319,7 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
-        title=f"Live Straddle Executed · {payload.side.upper()} {'XAUT' if is_xaut else 'BTC'}",
+        title=f"Live straddle executed · {payload.side.upper()} {'XAUT' if is_xaut else 'BTC'}",
         subtitle=f"Submitted {call_sym} and {put_sym} legs for {payload.size} lots each.",
         mode="LIVE",
         pnl_usd=0.0 if straddle_positions else None,

@@ -1,4 +1,3 @@
-import { OptionChainScene } from "../components/visuals/OptionChainScene";
 import { PipelineScene } from "../components/visuals/PipelineScene";
 import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -158,6 +157,41 @@ function formatTimeUntilNextEntry(entryTimeIst: string, activeDays: number[], no
 const readNumber = (e: { target: { value: string } }) => (e.target.value === "" ? Number.NaN : Number(e.target.value));
 const shownNumber = (v: number) => (Number.isNaN(v) ? "" : v);
 
+type PerfPeriod = "all" | "week" | "month" | "year";
+const PERF_PERIODS: Array<{ value: PerfPeriod; label: string }> = [
+  { value: "all", label: "All time" },
+  { value: "year", label: "This year" },
+  { value: "month", label: "This month" },
+  { value: "week", label: "This week" },
+];
+const IST_OFFSET_MS = 330 * 60_000;
+
+/** Start of the current IST week (Monday 00:00), month or year as a UTC timestamp; null = all time. */
+function periodStartMs(period: PerfPeriod, nowMs = Date.now()): number | null {
+  if (period === "all") return null;
+  const ist = new Date(nowMs + IST_OFFSET_MS); // read with getUTC* to get IST wall-clock fields
+  const y = ist.getUTCFullYear();
+  const m = ist.getUTCMonth();
+  const d = ist.getUTCDate();
+  const startIst =
+    period === "year" ? Date.UTC(y, 0, 1)
+    : period === "month" ? Date.UTC(y, m, 1)
+    : Date.UTC(y, m, d - ((ist.getUTCDay() + 6) % 7)); // Monday
+  return startIst - IST_OFFSET_MS;
+}
+
+/** Keep points inside the period and restart the cumulative P&L at its start. */
+function withinPeriod<T extends { time: string; pnl_usd: number; cumulative_pnl_usd: number }>(pts: T[], start: number | null): T[] {
+  if (start == null) return pts;
+  let running = 0;
+  return pts
+    .filter((pt) => (Date.parse(pt.time) || 0) >= start)
+    .map((pt) => {
+      running = Number((running + (pt.pnl_usd || 0)).toFixed(2));
+      return { ...pt, cumulative_pnl_usd: running };
+    });
+}
+
 export default function AlgoTradePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<"strategies" | "performance" | "activity">("strategies");
@@ -172,6 +206,8 @@ export default function AlgoTradePage() {
   const [builderOpen, setBuilderOpen] = useState(false);
   const [chainOpen, setChainOpen] = useState(false);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
+  const [perfPeriod, setPerfPeriod] = useState<PerfPeriod>("all");
+  const perfStart = periodStartMs(perfPeriod);
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
@@ -228,7 +264,7 @@ export default function AlgoTradePage() {
     queryKey: ["algo-options-preview", activeFeedSymbol, "daily"],
     queryFn: () => getOptionsPreview(activeFeedSymbol, "daily"),
     enabled: assetTab === "btc" || assetTab === "gold",
-    refetchInterval: 5_000,
+    refetchInterval: chainOpen ? 5_000 : false,
     refetchIntervalInBackground: false,
     retry: 1,
   });
@@ -392,8 +428,13 @@ export default function AlgoTradePage() {
     () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
     [algosQuery.data?.logs, matchAsset],
   );
+  const perfCycles = useMemo(
+    () => (perfStart == null ? cycles : cycles.filter((c) => (Date.parse(c.exit_time_utc ?? c.entry_time_utc ?? "") || 0) >= perfStart)),
+    [cycles, perfStart],
+  );
   const perf = useMemo(() => {
-    if (assetTab === "all" && algosQuery.data?.performance) return algosQuery.data.performance;
+    if (assetTab === "all" && perfStart == null && algosQuery.data?.performance) return algosQuery.data.performance;
+    const cycles = perfCycles;
     const closed = cycles.filter((c) => c.status === "closed");
     const wins = closed.filter((c) => c.net_pnl_usd > 0).length;
     const losses = closed.filter((c) => c.net_pnl_usd < 0).length;
@@ -410,7 +451,7 @@ export default function AlgoTradePage() {
           .toFixed(2),
       ),
     };
-  }, [algosQuery.data?.performance, assetTab, cycles]);
+  }, [algosQuery.data?.performance, assetTab, perfCycles, perfStart]);
 
   const [algoSearch, setAlgoSearch] = useState("");
   const matchingAlgos = algos.filter(algo => [algo.name, algo.symbol, algo.execution_mode, algo.last_status].join(" ").toLowerCase().includes(algoSearch.trim().toLowerCase()));
@@ -460,18 +501,17 @@ export default function AlgoTradePage() {
   );
 
   const mainChartFiltered = useMemo(() => {
-    if (!chartAlgoFilter) return mainChartRaw;
+    if (!chartAlgoFilter) return withinPeriod(mainChartRaw, perfStart);
     const id = Number(chartAlgoFilter);
     const chosen = algos.find((a) => a.id === id);
     if (chosen?.stats?.equity_curve?.length) {
-      return chosen.stats.equity_curve.map((pt) => ({
-        ...pt,
-        algo_id: chosen.id,
-        algo_name: chosen.name,
-      }));
+      return withinPeriod(
+        chosen.stats.equity_curve.map((pt) => ({ ...pt, algo_id: chosen.id, algo_name: chosen.name })),
+        perfStart,
+      );
     }
-    return mainChartRaw.filter((pt) => pt.algo_id === id);
-  }, [algos, chartAlgoFilter, mainChartRaw]);
+    return withinPeriod(mainChartRaw.filter((pt) => pt.algo_id === id), perfStart);
+  }, [algos, chartAlgoFilter, mainChartRaw, perfStart]);
 
   const mainChartTitleName = useMemo(() => {
     if (chartAlgoFilter) {
@@ -1083,10 +1123,22 @@ export default function AlgoTradePage() {
             </button>
           </div>
           <span className="pill pill-gain">{algos.filter((a) => a.is_active).length} Active</span>
-          {assetTab === "all" && (
-            <Link className="button secondary btn-sm" to="/backtesting">
-              Test Straddle
-            </Link>
+          <Link
+            className="button secondary btn-sm"
+            to={assetTab === "gold" ? "/backtesting?asset=gold-options" : "/backtesting"}
+          >
+            {assetTab === "all" ? "Test Straddle" : `Test ${activeFeedSymbol} Straddle →`}
+          </Link>
+          {assetTab !== "all" && (
+            <button
+              type="button"
+              className="secondary btn-sm"
+              aria-expanded={chainOpen}
+              onClick={() => setChainOpen((o) => !o)}
+              disabled={!previewQuery.data?.chain.length}
+            >
+              {chainOpen ? "Hide Option Chain" : `Option Chain (${previewQuery.data?.chain.length ?? 0})`}
+            </button>
           )}
           <button
             type="button"
@@ -1102,80 +1154,17 @@ export default function AlgoTradePage() {
 
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
-      {(assetTab === "gold" || assetTab === "btc") && (
-        <section className="panel" aria-label={`Live Delta Exchange ${activeFeedSymbol} Options Feed`}>
+      {assetTab !== "all" && chainOpen && (
+        <section className="panel" aria-label={`Live ${activeFeedSymbol} option chain`}>
           <SectionHeading
-            title={`Delta Exchange India · Live ${activeFeedSymbol === "XAUT" ? "Gold (XAUT)" : "BTC"} Options Feed`}
-            description={`Real-time Spot, ATM straddle bid/mark/ask, IV, Greeks, and ${activeFeedSymbol === "XAUT" ? "21:30 IST" : "17:30 IST"} daily expiry chain.`}
-            action={
-              <div className="actions">
-                <Link
-                  className="button secondary btn-sm"
-                  to={activeFeedSymbol === "XAUT" ? "/backtesting?asset=gold-options" : "/backtesting"}
-                >
-                  Test {activeFeedSymbol} Straddle →
-                </Link>
-                <button
-                  type="button"
-                  className="secondary btn-sm"
-                  onClick={() => setChainOpen((o) => !o)}
-                  disabled={!previewQuery.data?.chain.length}
-                >
-                  {chainOpen ? "Hide Option Chain" : `Option Chain (${previewQuery.data?.chain.length ?? 0})`}
-                </button>
-              </div>
-            }
+            title={`${activeFeedSymbol === "XAUT" ? "Gold (XAUT)" : "BTC"} option chain`}
+            description={`Live Delta Exchange India daily expiry chain, settling ${activeFeedSymbol === "XAUT" ? "21:30" : "17:30"} IST.`}
           />
           {previewQuery.isError ? (
             <DataError error={previewQuery.error} retry={() => void previewQuery.refetch()} title={`Could not fetch Delta ${activeFeedSymbol} options`} />
-          ) : previewQuery.isPending ? (
-            <DataState kind="loading" title={`Fetching live ${activeFeedSymbol} options from Delta Exchange…`} />
           ) : previewQuery.data ? (
             <div className="stack">
-              <dl className="kpis">
-                <div>
-                  <dt>{activeFeedSymbol} Spot</dt>
-                  <dd className="mono">
-                    {previewQuery.data.spot_usd != null ? `$${previewQuery.data.spot_usd.toLocaleString()}` : "—"}
-                    <small>{previewQuery.data.contract_count} listed contracts · {previewQuery.data.settlement_ist}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>ATM Straddle Strike</dt>
-                  <dd className="mono">
-                    {previewQuery.data.atm?.strike != null ? `$${previewQuery.data.atm.strike.toLocaleString()}` : "—"}
-                    <small>Expiry {previewQuery.data.atm?.expiry_date ?? previewQuery.data.active_expiry ?? "—"}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Combined ATM Premium</dt>
-                  <dd className="mono">
-                    {previewQuery.data.atm ? `$${previewQuery.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
-                    <small>
-                      {previewQuery.data.atm
-                        ? `Bid $${previewQuery.data.atm.combined_bid_usd.toFixed(2)} · 100 lots = $${previewQuery.data.atm.credit_100_lots_usd.toFixed(2)}`
-                        : "Waiting for ATM pair"}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>ATM Legs (Mark · IV)</dt>
-                  <dd className="mono" style={{ fontSize: "0.95rem" }}>
-                    {previewQuery.data.atm?.call && previewQuery.data.atm?.put
-                      ? `CE $${previewQuery.data.atm.call.mark_price.toFixed(2)} · PE $${previewQuery.data.atm.put.mark_price.toFixed(2)}`
-                      : "—"}
-                    <small>
-                      {previewQuery.data.atm?.call && previewQuery.data.atm?.put
-                        ? `IV ${previewQuery.data.atm.call.mark_iv ?? "—"}% / ${previewQuery.data.atm.put.mark_iv ?? "—"}%`
-                        : "—"}
-                    </small>
-                  </dd>
-                </div>
-              </dl>
-              {chainOpen && (
-                <OptionChainScene key={`${activeFeedSymbol}:${previewQuery.data.active_expiry}`} asset={activeFeedSymbol} feed={previewQuery.data} />
-              )}
-              {chainOpen && previewQuery.data.chain.length > 0 && (
+              {previewQuery.data.chain.length > 0 && (
                 <div className="scroll">
                   <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
                     <thead>
@@ -1206,7 +1195,9 @@ export default function AlgoTradePage() {
                 </div>
               )}
             </div>
-          ) : null}
+          ) : (
+            <DataState kind="loading" title={`Fetching live ${activeFeedSymbol} options from Delta Exchange…`} />
+          )}
         </section>
       )}
 
@@ -1224,17 +1215,6 @@ export default function AlgoTradePage() {
             { label: "Orders and log", state: "idle" },
           ]} />
       )}
-      {workspace === "performance" && !hideBalances && (
-        <DataScene key={`${assetTab}:${chartAlgoFilter}`} title="Algo cycle P&L"
-          description="Net P&L per cycle for the selected asset and strategy."
-          points={mainChartFiltered.map((point) => ({
-            label: fmtIstDateTime(point.time),
-            value: point.pnl_usd,
-            detail: point.algo_name,
-          }))}
-          format={(value) => fmtSignedUsd(value, true)}
-        />
-      )}
       {workspace !== "strategies" && algosQuery.isError && (
         <DataError title="Strategy activity unavailable" error={algosQuery.error} retry={() => void algosQuery.refetch()} />
       )}
@@ -1243,6 +1223,30 @@ export default function AlgoTradePage() {
       )}
           {workspace === "performance" && perf && (
             <section className="panel">
+          <SectionHeading
+            title="Performance"
+            description={
+              perfPeriod === "all"
+                ? "All recorded algo cycles."
+                : `Cycles closed since ${new Date(perfStart ?? 0).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })} (IST${perfPeriod === "week" ? ", week starts Monday" : ""}).`
+            }
+            action={
+              <div className="seg-group" role="tablist" aria-label="Performance period">
+                {PERF_PERIODS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={perfPeriod === p.value}
+                    className={perfPeriod === p.value ? "btn-sm active" : "btn-sm secondary"}
+                    onClick={() => setPerfPeriod(p.value)}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            }
+          />
           <dl className="kpis">
             <div>
               <dt>Algo Trade Cycles</dt>
@@ -1262,7 +1266,7 @@ export default function AlgoTradePage() {
               <dt>Total Algo Net P&amp;L</dt>
               <dd className={perf.total_net_pnl_usd > 0 ? "gain" : perf.total_net_pnl_usd < 0 ? "loss" : ""}>
                 {fmtSignedUsd(perf.total_net_pnl_usd, true)}
-                <small>Across closed algo cycles</small>
+                <small>{perfPeriod === "all" ? "Across closed algo cycles" : PERF_PERIODS.find((p) => p.value === perfPeriod)?.label}</small>
               </dd>
             </div>
             <div>
@@ -1586,7 +1590,7 @@ export default function AlgoTradePage() {
       {workspace === "performance" && algosQuery.isSuccess && <section className="panel">
         <SectionHeading
           title={`Algo Performance Curve · ${mainChartTitleName}`}
-          description="Cumulative P&L across executed algo trade cycles. Select an algo or click any strategy below for its dedicated P&L statement."
+          description={`Cumulative P&L across executed algo trade cycles${perfPeriod === "all" ? "" : `, ${PERF_PERIODS.find((p) => p.value === perfPeriod)?.label.toLowerCase()}`}. Select an algo or click any strategy below for its dedicated P&L statement.`}
           action={
             algos.length > 0 ? (
               <CustomSelect

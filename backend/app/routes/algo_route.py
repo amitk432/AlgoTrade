@@ -699,14 +699,16 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
     fire_action_email(
         account,
         event_type="EMERGENCY STOP",
-        title="Emergency Stop Activated" + (" · Positions Closed" if flatten else ""),
-        subtitle=summary,
+        title="Emergency stop activated" + (" · positions closed" if flatten else ""),
+        subtitle=summary[:1].upper() + summary[1:] + ".",
         mode="LIVE",
         pnl_usd=es_pnl,
         fees_usd=es_fees,
         spot_usd=es_spot,
         positions=positions or None,
         details={
+            # Contained only when every open position was closed (or there were none).
+            "_exposure_unconfirmed": bool(positions) and (not flatten or len(closed) < len(positions)),
             "Paused Algos": ", ".join(paused) or "none",
             "Cancelled Orders": ", ".join(f"{c['symbol']} #{c['id']}" for c in cancelled) or "none",
             "Closed Positions": ", ".join(str(c["symbol"]) for c in closed) or ("none" if flatten else "not requested"),
