@@ -5662,3 +5662,9 @@ button.confirm-btn-warn:hover:not(:disabled) {
 .perf-controls .cselect { width: 15rem; max-width: 100%; }
 .perf-controls .cselect-trigger { min-height: 2.125rem; }
 .perf-controls .seg-group { flex-wrap: nowrap; white-space: nowrap; }
+
+/* Algo performance KPIs: 4 + 4 slots (risk guard spans two) */
+.kpis.kpis-perf { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.kpis.kpis-perf > .span-2 { grid-column: span 2; }
+@media (max-width: 900px) { .kpis.kpis-perf { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .kpis.kpis-perf { grid-template-columns: 1fr; } .kpis.kpis-perf > .span-2 { grid-column: auto; } }

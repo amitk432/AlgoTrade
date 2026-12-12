@@ -437,9 +437,19 @@ export default function AlgoTradePage() {
       (pt) => (algoId == null || pt.algo_id === algoId) && (perfStart == null || (Date.parse(pt.time) || 0) >= perfStart),
     );
     const closed = pts.filter((pt) => pt.status === "closed");
-    const wins = closed.filter((pt) => pt.pnl_usd > 0).length;
-    const losses = closed.filter((pt) => pt.pnl_usd < 0).length;
+    const winPts = closed.filter((pt) => pt.pnl_usd > 0);
+    const lossPts = closed.filter((pt) => pt.pnl_usd < 0);
+    const wins = winPts.length;
+    const losses = lossPts.length;
+    const grossWin = winPts.reduce((sum, pt) => sum + pt.pnl_usd, 0);
+    const grossLoss = Math.abs(lossPts.reduce((sum, pt) => sum + pt.pnl_usd, 0));
     return {
+      gross_win_usd: Number(grossWin.toFixed(2)),
+      gross_loss_usd: Number(grossLoss.toFixed(2)),
+      avg_win_usd: wins ? Number((grossWin / wins).toFixed(2)) : null,
+      avg_loss_usd: losses ? Number((-grossLoss / losses).toFixed(2)) : null,
+      // Total won / total lost on closed cycles; null when there are no losses to divide by.
+      profit_factor: grossLoss > 0 ? Number((grossWin / grossLoss).toFixed(2)) : null,
       total_cycles: pts.length,
       closed_cycles: closed.length,
       wins,
@@ -1262,7 +1272,7 @@ export default function AlgoTradePage() {
               </div>
             }
           />
-          <dl className="kpis">
+          <dl className="kpis kpis-perf">
             <div>
               <dt>Algo Trade Cycles</dt>
               <dd>
@@ -1285,6 +1295,31 @@ export default function AlgoTradePage() {
               </dd>
             </div>
             <div>
+              <dt>Profit Factor</dt>
+              <dd className={perf.profit_factor == null ? "" : perf.profit_factor >= 1 ? "gain" : "loss"}>
+                {perf.profit_factor != null ? perf.profit_factor.toFixed(2) : perf.wins ? "No losses" : "—"}
+                <small>
+                  {hideBalances
+                    ? "Total won ÷ total lost"
+                    : `${fmtUsd(perf.gross_win_usd)} won ÷ ${fmtUsd(perf.gross_loss_usd)} lost`}
+                </small>
+              </dd>
+            </div>
+            <div>
+              <dt>Avg Win</dt>
+              <dd className={perf.avg_win_usd != null ? "gain" : ""}>
+                {perf.avg_win_usd != null ? fmtSignedUsd(perf.avg_win_usd, true) : "—"}
+                <small>{perf.wins} winning cycle{perf.wins === 1 ? "" : "s"}</small>
+              </dd>
+            </div>
+            <div>
+              <dt>Avg Loss</dt>
+              <dd className={perf.avg_loss_usd != null ? "loss" : ""}>
+                {perf.avg_loss_usd != null ? fmtSignedUsd(perf.avg_loss_usd, true) : "—"}
+                <small>{perf.losses} losing cycle{perf.losses === 1 ? "" : "s"}</small>
+              </dd>
+            </div>
+            <div className="span-2">
               <dt>Portfolio Risk Guard</dt>
               <dd>
                 Trailing + Breakeven
