@@ -1,0 +1,4 @@
+# Used on the 1 GB VM: deploy.sh builds dist/ locally, so the server only copies static files (no Node build).
+FROM nginx:alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY dist /usr/share/nginx/html

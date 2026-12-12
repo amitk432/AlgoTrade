@@ -15,11 +15,14 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 
 SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
 
+echo "[0/3] Building the frontend locally (the VM only packages dist/)..."
+(cd "$ROOT_DIR/frontend" && npm ci --no-audit --no-fund && npm run build)
+test -f "$ROOT_DIR/frontend/dist/index.html"
+
 echo "[1/3] Syncing application code + .env to ${OCI_HOST}:${REMOTE_DIR}..."
 rsync -azP --delete \
   --exclude '.git' \
   --exclude 'node_modules' \
-  --exclude 'frontend/dist' \
   --exclude 'backend/.venv' \
   --exclude '__pycache__' \
   --exclude 'options-data' \
@@ -37,7 +40,7 @@ rsync -azP --partial \
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/oci/docker-compose.prod.yml}"
 
 echo "[3/3] Building & starting Docker Compose stack on OCI VM (${COMPOSE_FILE})..."
-ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && docker compose -f docker-compose.yml -f ${COMPOSE_FILE} up -d --build --remove-orphans"
+ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f docker-compose.yml -f ${COMPOSE_FILE} up -d --build --remove-orphans && docker image prune -f >/dev/null"
 
 if [[ "${GOLD_SYNC:-0}" == "1" ]]; then
   echo "[4/4] Syncing XAUTUSD history into the gold_data volume (public market data only)..."

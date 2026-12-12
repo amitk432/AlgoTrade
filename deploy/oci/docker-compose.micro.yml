@@ -1,5 +1,11 @@
 # Memory-tuned production override for OCI Always Free VM.Standard.E2.1.Micro (1 GB RAM + 4 GB swap)
 services:
+  migrate:
+    # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
+    build: !reset null
+    image: algotrade-backend:latest
+    pull_policy: never
+
   postgres:
     restart: unless-stopped
     ports: []
@@ -10,21 +16,44 @@ services:
     command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save ""
 
   backend:
+    image: algotrade-backend:latest
     restart: unless-stopped
     ports: []
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 
   worker:
+    # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
+    build: !reset null
+    image: algotrade-backend:latest
+    pull_policy: never
     restart: unless-stopped
     command: celery -A app.workers.worker:worker worker -B -Q celery --concurrency=1 --max-tasks-per-child=200 -s /tmp/celerybeat-schedule
 
   protection:
+    # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
+    build: !reset null
+    image: algotrade-backend:latest
+    pull_policy: never
+    # Trading-critical: more CPU under contention, and the last thing the OOM killer picks.
+    cpu_shares: 2048
+    oom_score_adj: -500
     restart: unless-stopped
 
   realtime-worker:
+    # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
+    build: !reset null
+    image: algotrade-backend:latest
+    pull_policy: never
+    # Trading-critical: more CPU under contention, and the last thing the OOM killer picks.
+    cpu_shares: 2048
+    oom_score_adj: -500
     restart: unless-stopped
 
   frontend:
+    # dist/ is built locally by deploy.sh; the server never runs the Node build (it overloads 1 GB RAM).
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prebuilt
     restart: unless-stopped
     ports: []
 
