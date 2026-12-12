@@ -136,6 +136,9 @@
 .spatial-readout .spatial-reference { color: #f7cf88; }
 
 .spatial-canvas { display: block; width: 100%; height: clamp(10rem, 20vw, 15rem); }
+.spatial-canvas[hidden] { display: none; }
+.spatial-gl { cursor: grab; touch-action: pan-y; }
+.spatial-gl:active { cursor: grabbing; }
 .spatial-axis { display: flex; justify-content: space-between; gap: 1rem; padding: 0 1rem .6rem; }
 
 .spatial-controls {
@@ -281,4 +284,24 @@
 
 @media (min-width: 56rem) and (max-height: 36rem) {
   .auth-landing .auth-lead { display: none; }
+}
+
+/* 3D pipeline (processing jobs, service map) */
+.spatial-pipeline .spatial-pipeline-canvas { height: clamp(7rem, 13vw, 10rem); }
+.spatial-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: .5rem 1rem;
+  margin: 0;
+  padding: .2rem 1rem .9rem;
+  list-style: none;
+}
+.spatial-steps li { display: grid; gap: .1rem; padding-left: .75rem; border-left: 2px solid #2c5d5f; }
+.spatial-steps li[data-state="done"] { border-color: #63ddc4; }
+.spatial-steps li[data-state="active"] { border-color: #f7cf88; }
+.spatial-steps li[data-state="error"] { border-color: #ee7a66; }
+.spatial-steps span { font-weight: 650; }
+.spatial-steps small { color: var(--terminal-plane-muted, rgb(214 240 232 / .72)); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .spatial-pipeline .spatial-pipeline-canvas { height: 5.5rem; }
 }

@@ -1,4 +1,5 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
+import { PipelineScene } from "../visuals/PipelineScene";
 import { DataScene } from "../visuals/DataScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
@@ -595,10 +596,17 @@ export default function StraddleBacktest({
         {run.isError && <Notice kind="error">{requestError(run.error, "Could not queue the backtest. Try again.")}</Notice>}
         {job.isError && <Notice kind="info">Could not check status. Retrying…</Notice>}
         {running && !job.isError && (
-          <Notice kind="info">
-            {job.data?.progress ?? (status === "STARTED" ? "Backtest running…" : "Backtest queued.")}{" "}
+          <PipelineScene
+            title={status === "STARTED" ? "Backtest running" : "Backtest queued"}
+            description={job.data?.progress ?? "Waiting for a backtest worker to pick up the job."}
+            nodes={[
+              { label: "Queued", state: status === "STARTED" ? "done" : "active" },
+              { label: "Replaying sessions", state: status === "STARTED" ? "active" : "idle", detail: status === "STARTED" ? job.data?.progress : undefined },
+              { label: "Results saved", state: "idle" },
+            ]}
+          >
             {activeBacktestId && <span className="pill mono">{activeBacktestId}</span>}
-          </Notice>
+          </PipelineScene>
         )}
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>

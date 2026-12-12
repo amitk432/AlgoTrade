@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ColumnScene } from "./three/columnScene";
+import { useLazyScene } from "./three/useLazyScene";
 
 export interface ScenePoint {
   label: string;
@@ -156,6 +158,10 @@ function drawScene(
 export function DataScene({ title, description, points, format, referenceLabel, baseline = "zero", playback = true, compact = false, followLatest = false }: DataSceneProps) {
   const id = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
+  // Real 3D (WebGL) once the scene nears the viewport; three.js is code-split so pages without a scene never load it.
+  const { canvas: glCanvas, watch: stage, scene: gl } = useLazyScene<ColumnScene>(
+    (el) => import("./three/columnScene").then((m) => m.createColumnScene(el)),
+  );
   const values = useMemo(() => points.filter(({ value }) => Number.isFinite(value)), [points]);
   const lastIndex = Math.max(0, values.length - 1);
   const [position, setPosition] = useState<number | null>(null);
@@ -191,14 +197,19 @@ export function DataScene({ title, description, points, format, referenceLabel, 
   }, [playback, lastIndex]);
 
   useEffect(() => {
+    if (!gl || !values.length) return;
+    gl.update(sample(values, selected), values.length, selected, baseline);
+  }, [gl, baseline, selected, values]);
+
+  useEffect(() => {
     const element = canvas.current;
-    if (!element || !values.length) return;
+    if (gl || !element || !values.length) return;
     const repaint = () => drawScene(element, values, selected, baseline);
     const observer = new ResizeObserver(repaint);
     observer.observe(element);
     repaint();
     return () => observer.disconnect();
-  }, [baseline, selected, values]);
+  }, [gl, baseline, selected, values]);
 
   if (!current) return null;
 
@@ -218,7 +229,11 @@ export function DataScene({ title, description, points, format, referenceLabel, 
           )}
         </div>
       </header>
-      <canvas ref={canvas} className="spatial-canvas" aria-hidden="true" />
+      <div ref={stage} className="spatial-stage">
+        <canvas ref={canvas} className="spatial-canvas" aria-hidden="true" hidden={Boolean(gl)} />
+        <canvas ref={glCanvas} className="spatial-canvas spatial-gl" aria-hidden="true" hidden={!gl}
+          title="Drag to rotate the 3D view" />
+      </div>
       <div className="spatial-axis" aria-hidden="true">
         <span>{values[0].label}</span>
         {values.length > MAX_COLUMNS && <span>{MAX_COLUMNS} of {values.length} records plotted</span>}

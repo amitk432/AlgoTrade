@@ -1,4 +1,5 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
+import { PipelineScene } from "../visuals/PipelineScene";
 import { DataScene } from "../visuals/DataScene";
 // Gold (XAUT) options straddle backtest. Mirrors StraddleBacktest (BTC) — same layout, controls, analytics,
 // trade log, process view and saved runs — via shared components; Gold results go through goldStraddleAdapter.
@@ -577,6 +578,14 @@ export function GoldOptionsBacktest({
       <div className="results">
         {savedError && view !== "configure" && <Notice kind="error">{savedError}</Notice>}
         {run.isError && <Notice kind="error">{requestError(run.error, "Gold options straddle backtest failed. Try again.")}</Notice>}
+        {busy && (
+          <PipelineScene title="Replaying XAUT options" description="Delta Exchange option candles are replayed session by session; missing quotes use Black-Scholes."
+            nodes={[
+              { label: "Request sent", state: "done" },
+              { label: "Replaying sessions", state: "active" },
+              { label: "Results saved", state: "idle" },
+            ]} />
+        )}
         {view === "results" && !busy && result && (
           <DataScene key={displayBacktestId} title="Gold options session P&L"
             description="Inspect the net result for each replayed trade and see which prices came from the exchange or the simulation."

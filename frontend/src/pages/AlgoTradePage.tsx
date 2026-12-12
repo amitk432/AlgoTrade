@@ -1,4 +1,5 @@
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
+import { PipelineScene } from "../components/visuals/PipelineScene";
 import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { Link, useSearchParams } from "react-router-dom";
@@ -1215,7 +1216,14 @@ export default function AlgoTradePage() {
           { value: "performance", label: assetTab === "gold" ? "Gold performance" : assetTab === "btc" ? "BTC performance" : "Overall performance" },
           { value: "activity", label: assetTab === "gold" ? "Gold execution history" : assetTab === "btc" ? "BTC execution history" : "Execution history" },
         ]} />
-      {evalMut.isPending && <Notice kind="info">Evaluating strategy…</Notice>}
+      {evalMut.isPending && (
+        <PipelineScene title="Evaluating strategy" description="Checking positions, exits and entry rules against live Delta Exchange data."
+          nodes={[
+            { label: "Request sent", state: "done" },
+            { label: "Exit and entry checks", state: "active" },
+            { label: "Orders and log", state: "idle" },
+          ]} />
+      )}
       {workspace === "performance" && !hideBalances && (
         <DataScene key={`${assetTab}:${chartAlgoFilter}`} title="Algo cycle P&L"
           description="Net P&L per cycle for the selected asset and strategy."

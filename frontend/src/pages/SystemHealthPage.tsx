@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { PipelineScene } from "../components/visuals/PipelineScene";
 import { useState } from "react";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useQuery } from "@tanstack/react-query";
@@ -41,6 +42,16 @@ export default function SystemHealthPage({
 
       <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
         options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
+      {view === "services" && (
+        <PipelineScene title="Service map" description="Each node is one connection the workspace depends on. Light flows up to the furthest connection that is working."
+          nodes={[
+            { label: "API backend", state: health.isPending ? "active" : health.data?.status === "ok" ? "done" : "error",
+              detail: health.isPending ? "checking" : health.data?.status === "ok" ? "healthy" : "unreachable" },
+            { label: "Delta Exchange", state: user?.delta_configured ? "done" : "idle", detail: user?.delta_configured ? "key saved" : "not configured" },
+            { label: `${execution.toUpperCase()} execution`, state: execution === "live" ? "active" : "done", detail: execution === "live" ? "live orders on" : "no live orders" },
+            { label: "NVIDIA NIM AI", state: user?.nvidia_nim_configured ? "done" : "idle", detail: user?.nvidia_nim_configured ? "key saved" : "not configured" },
+          ]} />
+      )}
       {view === "services" && <section className="panel">
         <SectionHeading
           title="Core Services & Connectivity"
