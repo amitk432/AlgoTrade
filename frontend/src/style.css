@@ -5656,3 +5656,9 @@ button.confirm-btn-warn:hover:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .modal-backdrop.confirm-backdrop, .panel.modal-dialog.confirm-dialog { animation: none; }
 }
+
+/* Algo performance header: algo picker + period buttons on one line */
+.perf-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--s2); }
+.perf-controls .cselect { width: 15rem; max-width: 100%; }
+.perf-controls .cselect-trigger { min-height: 2.125rem; }
+.perf-controls .seg-group { flex-wrap: nowrap; white-space: nowrap; }

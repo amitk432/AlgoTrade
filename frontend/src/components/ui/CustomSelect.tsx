@@ -53,6 +53,7 @@ export function CustomSelect({
         position: "fixed",
         zIndex: 400,
         minWidth: `${minW}px`,
+        maxWidth: "calc(100vw - 16px)",
         top: openUp ? "auto" : `${rect.bottom + gap}px`,
         bottom: openUp ? `${window.innerHeight - rect.top + gap}px` : "auto",
       };
@@ -73,6 +74,22 @@ export function CustomSelect({
       window.removeEventListener("scroll", updatePosition, true);
     };
   }, [open, align, compact, options.length]);
+
+  // The menu is often wider than its trigger (long labels): measure it and keep it on screen,
+  // right-aligning to the trigger when it would overflow. Runs before paint, so no flicker.
+  useLayoutEffect(() => {
+    const menuEl = menuRef.current;
+    const trigger = triggerRef.current;
+    if (!open || !menuStyle || !menuEl || !trigger) return;
+    const menu = menuEl.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    if (menu.right <= vw - 8 && menu.left >= 8) return;
+    const left = Math.max(8, Math.min(rect.right, vw - 8) - menu.width);
+    if (Math.abs(left - menu.left) > 0.5) {
+      setMenuStyle((cur) => (cur ? { ...cur, left: `${left}px`, right: "auto" } : cur));
+    }
+  }, [open, menuStyle]);
 
   useEffect(() => {
     if (!open) return;

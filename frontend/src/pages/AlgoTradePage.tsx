@@ -207,6 +207,8 @@ export default function AlgoTradePage() {
   const [chainOpen, setChainOpen] = useState(false);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [perfPeriod, setPerfPeriod] = useState<PerfPeriod>("all");
+  // Algo ids belong to one asset: clear the choice whenever BTC / Gold / All changes (tabs or nav links).
+  useEffect(() => setChartAlgoFilter(""), [assetTab]);
   const perfStart = periodStartMs(perfPeriod);
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const algosQuery = useQuery({
@@ -428,30 +430,29 @@ export default function AlgoTradePage() {
     () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
     [algosQuery.data?.logs, matchAsset],
   );
-  const perfCycles = useMemo(
-    () => (perfStart == null ? cycles : cycles.filter((c) => (Date.parse(c.exit_time_utc ?? c.entry_time_utc ?? "") || 0) >= perfStart)),
-    [cycles, perfStart],
-  );
+  // Every cycle (main_chart is uncapped, unlike the 50-row cycle table), filtered by asset, algo and period.
   const perf = useMemo(() => {
-    if (assetTab === "all" && perfStart == null && algosQuery.data?.performance) return algosQuery.data.performance;
-    const cycles = perfCycles;
-    const closed = cycles.filter((c) => c.status === "closed");
-    const wins = closed.filter((c) => c.net_pnl_usd > 0).length;
-    const losses = closed.filter((c) => c.net_pnl_usd < 0).length;
+    const algoId = chartAlgoFilter ? Number(chartAlgoFilter) : null;
+    const pts = mainChartRaw.filter(
+      (pt) => (algoId == null || pt.algo_id === algoId) && (perfStart == null || (Date.parse(pt.time) || 0) >= perfStart),
+    );
+    const closed = pts.filter((pt) => pt.status === "closed");
+    const wins = closed.filter((pt) => pt.pnl_usd > 0).length;
+    const losses = closed.filter((pt) => pt.pnl_usd < 0).length;
     return {
-      total_cycles: cycles.length,
+      total_cycles: pts.length,
       closed_cycles: closed.length,
       wins,
       losses,
       win_rate_pct: wins + losses ? Number(((wins / (wins + losses)) * 100).toFixed(1)) : null,
       total_net_pnl_usd: Number(
-        cycles
-          .filter((c) => c.status === "closed" || c.status === "open" || c.status === "paper")
-          .reduce((s, c) => s + (c.net_pnl_usd || 0), 0)
+        pts
+          .filter((pt) => pt.status === "closed" || pt.status === "open" || pt.status === "paper")
+          .reduce((sum, pt) => sum + (pt.pnl_usd || 0), 0)
           .toFixed(2),
       ),
     };
-  }, [algosQuery.data?.performance, assetTab, perfCycles, perfStart]);
+  }, [chartAlgoFilter, mainChartRaw, perfStart]);
 
   const [algoSearch, setAlgoSearch] = useState("");
   const matchingAlgos = algos.filter(algo => [algo.name, algo.symbol, algo.execution_mode, algo.last_status].join(" ").toLowerCase().includes(algoSearch.trim().toLowerCase()));
@@ -1224,13 +1225,26 @@ export default function AlgoTradePage() {
           {workspace === "performance" && perf && (
             <section className="panel">
           <SectionHeading
-            title="Performance"
+            title={`Performance · ${mainChartTitleName}`}
             description={
               perfPeriod === "all"
-                ? "All recorded algo cycles."
+                ? "All recorded cycles for the selected algo."
                 : `Cycles closed since ${new Date(perfStart ?? 0).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })} (IST${perfPeriod === "week" ? ", week starts Monday" : ""}).`
             }
             action={
+              <div className="perf-controls">
+              {algos.length > 0 && (
+                <CustomSelect
+                  compact
+                  ariaLabel="Filter performance by algo"
+                  value={chartAlgoFilter}
+                  onChange={setChartAlgoFilter}
+                  options={[
+                    { value: "", label: `All Algos (${algos.length})` },
+                    ...algos.map((a) => ({ value: String(a.id), label: a.name })),
+                  ]}
+                />
+              )}
               <div className="seg-group" role="tablist" aria-label="Performance period">
                 {PERF_PERIODS.map((p) => (
                   <button
@@ -1244,6 +1258,7 @@ export default function AlgoTradePage() {
                     {p.label}
                   </button>
                 ))}
+              </div>
               </div>
             }
           />
@@ -1590,21 +1605,7 @@ export default function AlgoTradePage() {
       {workspace === "performance" && algosQuery.isSuccess && <section className="panel">
         <SectionHeading
           title={`Algo Performance Curve · ${mainChartTitleName}`}
-          description={`Cumulative P&L across executed algo trade cycles${perfPeriod === "all" ? "" : `, ${PERF_PERIODS.find((p) => p.value === perfPeriod)?.label.toLowerCase()}`}. Select an algo or click any strategy below for its dedicated P&L statement.`}
-          action={
-            algos.length > 0 ? (
-              <CustomSelect
-                compact
-                ariaLabel="Filter performance chart by algo"
-                value={chartAlgoFilter}
-                onChange={setChartAlgoFilter}
-                options={[
-                  { value: "", label: `All Algos (${algos.length})` },
-                  ...algos.map((a) => ({ value: String(a.id), label: a.name })),
-                ]}
-              />
-            ) : undefined
-          }
+          description={`Cumulative P&L across executed algo trade cycles${perfPeriod === "all" ? "" : `, ${PERF_PERIODS.find((p) => p.value === perfPeriod)?.label.toLowerCase()}`}. Change the algo or period in Performance above.`}
         />
         {mainChartFiltered.length > 0 ? (
           <div className="chart-frame" aria-label="Algo performance cumulative P&L chart">
