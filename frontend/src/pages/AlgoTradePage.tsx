@@ -1232,7 +1232,7 @@ export default function AlgoTradePage() {
                 : `Cycles closed since ${new Date(perfStart ?? 0).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })} (IST${perfPeriod === "week" ? ", week starts Monday" : ""}).`
             }
             action={
-              <div className="actions">
+              <div className="perf-controls">
               {algos.length > 0 && (
                 <CustomSelect
                   compact
