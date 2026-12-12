@@ -123,7 +123,9 @@ async def owned_by_code(
     return await session.scalar(stmt)
 
 
-async def list_saved(session, account, *, mode: str | None = None, limit: int = 50) -> list[Backtest]:
+async def list_saved(
+    session, account, *, mode: str | None = None, symbol: str | None = None, limit: int = 50
+) -> list[Backtest]:
     stmt = (
         select(Backtest)
         .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
@@ -133,6 +135,8 @@ async def list_saved(session, account, *, mode: str | None = None, limit: int = 
     )
     if mode:
         stmt = stmt.where(Backtest.mode == mode)
+    if symbol:
+        stmt = stmt.where(Backtest.symbol == symbol)
     return list((await session.scalars(stmt)).all())
 
 

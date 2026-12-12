@@ -1,3 +1,28 @@
 algotradedelta.duckdns.org {
-    reverse_proxy frontend:80
+	# While the app restarts (deploys), the health check fails and every request gets the maintenance page.
+	reverse_proxy frontend:80 {
+		health_uri /api/health
+		health_interval 5s
+		health_timeout 10s
+		health_fails 3
+		health_passes 1
+	}
+
+	handle_errors 502 503 504 {
+		header Cache-Control "no-store"
+		header Retry-After "60"
+		@api path /api/* /health
+		handle @api {
+			respond `{"detail":"Delta Research is being updated. Try again in a minute."}` 503 {
+				close
+			}
+		}
+		handle {
+			root * /srv/maintenance
+			rewrite * /index.html
+			file_server {
+				status 503
+			}
+		}
+	}
 }

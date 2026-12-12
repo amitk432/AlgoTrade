@@ -2515,6 +2515,12 @@ td.reasons b {
   vertical-align: middle;
 }
 
+@media (min-width: 48.01rem) {
+  .algo-cycle-table td:is([data-label="Entry (IST)"], [data-label="Exit (IST)"], [data-label="Algo"]) {
+    white-space: normal;
+  }
+}
+
 .algo-mode-cell .cselect-trigger {
   min-height: 1.85rem;
   padding: 0 var(--s2);

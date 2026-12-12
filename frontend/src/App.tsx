@@ -355,20 +355,20 @@ export default function App() {
       saveAuthToken("");
     }
     return (
-      <>
+      <div className="auth-landing">
         <header className="topbar auth-topbar">
           <div className="brand">
-            <Icon name="brand" width="20" height="20" />
+            <span className="terminal-logo-mark" aria-hidden="true"><Icon name="brand" width="19" height="19" /></span>
             <span>Delta Research</span>
           </div>
           <div className="topbar-end">
             <ThemeSwitch />
           </div>
         </header>
-        <main className="page">
+        <main className="page auth-landing-main">
           <AuthPage onAuthenticated={refreshAuth} />
         </main>
-      </>
+      </div>
     );
   }
 

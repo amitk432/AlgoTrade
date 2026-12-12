@@ -1,3 +1,5 @@
+import { DataScene } from "../visuals/DataScene";
+import { PipelineScene } from "../visuals/PipelineScene";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -404,6 +406,25 @@ export function GoldBacktest() {
         ))}
       </nav>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
+      {runMutation.isPending && (
+        <PipelineScene title="Running Gold futures backtest" description="Replaying the pinned XAUTUSD archive snapshot with your rules."
+          nodes={[
+            { label: "Request sent", state: "done" },
+            { label: "Simulating trades", state: "active" },
+            { label: "Results saved", state: "idle" },
+          ]} />
+      )}
+      {view === "results" && activeRun && !hiddenBalances && (
+        <DataScene key={activeRun.backtest_id ?? activeRun.created_at} title="Gold futures trade P&L"
+          description="Replay net results across the closed trades for this strategy."
+          points={activeRun.trades.map((trade) => ({
+            label: formatUtcEpoch(trade.exit_time),
+            value: trade.net_usd,
+            detail: EXIT_REASON_LABELS[trade.reason] ?? trade.reason,
+          }))}
+          format={(value) => maskMoney(value, true)}
+        />
+      )}
       {view === "configure" && <form className="gold-config-layout" onSubmit={handleSubmit} aria-label="Gold XAUTUSD backtest configuration">
         <div className="stack">
           <section className="panel">

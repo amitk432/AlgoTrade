@@ -1,3 +1,4 @@
+import { DataScene } from "../visuals/DataScene";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -14,6 +15,7 @@ import {
 import {
   fetchStraddleDayTimeline,
   type StraddleDayTimelineRequest,
+  type StraddleDayTimelineResponse,
   type StraddleTimelineInterval,
 } from "../../api/backtestApi";
 import { downloadCsv } from "../../utils/csv";
@@ -21,6 +23,7 @@ import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
 import { convertBacktestAmount, INR_PER_USD, useBacktestCurrency } from "./BacktestCurrency";
 import { displayDate, displayDateTime } from "./backtestDate";
+import { BTC_ASSET, type StraddleAsset } from "./straddleAsset";
 
 export type TimelineContext = Omit<StraddleDayTimelineRequest, "date" | "entry_ist">;
 
@@ -79,12 +82,16 @@ export function TradeProcessModal({
   timelineContext,
   hasCosts,
   onClose,
+  asset = BTC_ASSET,
+  preloaded,
 }: {
   date: string;
   entryIst: string;
   timelineContext: TimelineContext;
   hasCosts: boolean;
   onClose: () => void;
+  asset?: StraddleAsset;
+  preloaded?: StraddleDayTimelineResponse;
 }) {
   const { currency, fromUsd, fromInr } = useBacktestCurrency();
   const [viewMode, setViewMode] = useState<"both" | "table" | "charts">("both");
@@ -114,9 +121,10 @@ export function TradeProcessModal({
       ),
     staleTime: 300_000,
     retry: 1,
+    enabled: !preloaded,
   });
 
-  const data = timeline.data;
+  const data = preloaded ?? timeline.data;
   const rows = data?.intervals ?? [];
   const milestoneRows = rows.filter((item, idx) => {
     if (idx === 0 || idx === rows.length - 1) return true;
@@ -191,7 +199,7 @@ export function TradeProcessModal({
                   <span className="pill">
                     {displayDateTime(data.entry_ist)} → {displayDateTime(data.exit_ist)}
                   </span>
-                  <span className="pill mono">{rows.length} snapshots · 3m step</span>
+                  <span className="pill mono">{rows.length} snapshots · {data.interval_minutes}m step</span>
                   <span className={`timeline-state-pill ${stateToneClass(data.exit_reason)}`}>
                     {EXIT_REASON_LABELS[data.exit_reason] ?? data.exit_reason}
                   </span>
@@ -209,7 +217,7 @@ export function TradeProcessModal({
                   rows.map((r) => ({
                     date,
                     time_ist: r.time_ist,
-                    btc_spot_usd: r.btc_spot ?? "",
+                    [`${asset.code.toLowerCase()}_spot_usd`]: r.btc_spot ?? "",
                     sl_spot_usd: r.sl_spot ?? "",
                     sl_lower_spot_usd: r.sl_lower_spot ?? "",
                     sl_upper_spot_usd: r.sl_upper_spot ?? "",
@@ -225,11 +233,11 @@ export function TradeProcessModal({
                     return_pct: r.return_pct ?? "",
                     status: r.status,
                   })),
-                  `straddle-process-${date}-3m.csv`,
+                  `${asset.code === "BTC" ? "straddle" : asset.csvPrefix}-process-${date}-${data?.interval_minutes ?? 3}m.csv`,
                 )
               }
             >
-              <Icon name="download" width="14" height="14" /> Export 3m CSV
+              <Icon name="download" width="14" height="14" /> Export {data?.interval_minutes ?? 3}m CSV
             </button>
             <button type="button" className="icon-button" aria-label="Close popup" onClick={onClose}>
               <Icon name="close" width="16" height="16" />
@@ -237,12 +245,12 @@ export function TradeProcessModal({
           </div>
         </header>
 
-        {timeline.isPending && (
-          <DataState kind="loading" title="Loading trade replay process, trailing SL steps & BTC spot path…" />
+        {!preloaded && timeline.isPending && (
+          <DataState kind="loading" title={`Loading trade replay process, trailing SL steps & ${asset.code} spot path…`} />
         )}
-        {timeline.isError && (
+        {!preloaded && timeline.isError && (
           <Notice kind="error">
-            {requestError(timeline.error, "Could not load 3-minute trade process for this date.")}
+            {requestError(timeline.error, "Could not load the trade process for this date.")}
           </Notice>
         )}
 
@@ -285,7 +293,7 @@ export function TradeProcessModal({
                 <dt>Delta Commission</dt>
                 <dd>
                   {data.commission_inr != null ? fromInr(Number(data.commission_inr)) : "—"}
-                  <small>{data.commission_fee_bps ?? "1.5"} bps Delta rate + 18% GST</small>
+                  <small>{data.commission_fee_bps ?? "1"} bps Delta rate + 18% GST</small>
                 </dd>
               </div>
               <div>
@@ -299,6 +307,12 @@ export function TradeProcessModal({
               </div>
             </dl>
 
+            <DataScene key={date} title="Intraday trade replay" compact
+              description="Recorded P&L and the active protection rule at each interval."
+              points={chartData.map((point) => ({ label: point.label, value: point.netPnl, reference: point.slFloor, detail: point.stateLabel }))}
+              referenceLabel="P&L floor"
+              format={(value) => `${curSymbol}${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
+            />
             <div className="process-toolbar">
               <div className="process-tabs" role="tablist" aria-label="Trade process view mode">
                 <button
@@ -356,10 +370,10 @@ export function TradeProcessModal({
               <div className="process-charts">
                 <div className="process-chart-box">
                   <div className="process-chart-title">
-                    <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; BTC Spot</strong>
+                    <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; {asset.code} Spot</strong>
                     <span className="hint">
                       Stepped orange line shows how Trailing / Active SL tightens toward Entry vs Combined Option Price
-                      and BTC Spot.
+                      and {asset.code} Spot.
                     </span>
                   </div>
                   <ResponsiveContainer width="100%" height={viewMode === "charts" ? 280 : 195}>
@@ -391,8 +405,8 @@ export function TradeProcessModal({
                           return row ? `${row.fullTime} (${row.stateLabel})` : "";
                         }}
                         formatter={(val: number, name: string) => {
-                          if (name === "BTC Spot") return [fromUsd(val), name];
-                          return [`$${Number(val).toFixed(2)} / BTC`, name];
+                          if (name === `${asset.code} Spot`) return [fromUsd(val), name];
+                          return [`$${Number(val).toFixed(2)} / ${asset.code}`, name];
                         }}
                       />
                       <ReferenceLine
@@ -435,7 +449,7 @@ export function TradeProcessModal({
                         yAxisId="spot"
                         type="monotone"
                         dataKey="btcSpot"
-                        name="BTC Spot"
+                        name={`${asset.code} Spot`}
                         stroke="var(--chart-trail)"
                         strokeWidth={1.6}
                         strokeDasharray="4 2"
@@ -525,7 +539,7 @@ export function TradeProcessModal({
                   <thead>
                     <tr>
                       <th>Time (IST)</th>
-                      <th className="num">BTC Spot</th>
+                      <th className="num">{asset.code} Spot</th>
                       <th className="num">SL Spot</th>
                       <th className="num">CE</th>
                       <th className="num">PE</th>

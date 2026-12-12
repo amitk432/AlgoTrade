@@ -11,7 +11,7 @@ const paths = {
   warning: "M12 3 2 20h20L12 3Zm0 6v5m0 3h.01",
   download: "M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4",
   refresh: "M4 11a8 8 0 0 1 14-5l2 2m0-5v5h-5M20 13a8 8 0 0 1-14 5l-2-2m0 5v-5h5",
-  brand: "m3 18 9-14 9 14h-6l-3-5-3 5z",
+  brand: "M3 16 12 3l9 13-9 5-9-5Zm0 0 9-4 9 4M12 3v9m0 0v9",
   chevronDown: "m6 9 6 6 6-6",
   chevronLeft: "m15 18-6-6 6-6",
   chevronRight: "m9 18 6-6-6-6",

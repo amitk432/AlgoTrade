@@ -293,8 +293,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
     <div className="auth-shell">
       <div className="auth-layout">
         <section className="auth-hero" aria-label="Platform overview">
-          <div className="terminal-label"><span className="terminal-rule" /> Multi-asset terminal</div>
-          <h2>BTC options.<br /><em>Gold perpetuals.</em></h2>
+          <h2>BTC options and Gold trading</h2>
           <p className="auth-lead">Replay market history, run trading algorithms, and monitor your exposure in one workspace.</p>
           <ArchiveChart />
         </section>

@@ -4,8 +4,12 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from json import loads
 
+import pytest
+from fastapi import HTTPException
+
 from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 from app.services import algo_engine
+from app.services.portfolio_services import close_all_active_positions
 
 CALL, PUT = "C-BTC-90000-311230", "P-BTC-90000-311230"
 
@@ -93,3 +97,85 @@ def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
     assert algo.total_pnl_usd == -62.0
     exits = [o for o in loads(cycle.orders_json) if o["action"] == "EXIT"]
     assert {o["symbol"] for o in exits} == {CALL, PUT}
+
+
+@pytest.mark.parametrize(
+    ("put_result", "lookup_result", "close_result", "expected_closes", "expected_status", "expected_unwind"),
+    [
+        ({"size": 100, "unfilled_size": 100}, None, None, 0, "entry_failed", "0/0"),
+        ({"success": True}, None, None, 0, "entry_failed", "0/0"),
+        ({"id": 2}, {"size": 100, "unfilled_size": 60}, {"id": 3}, 1, "open", "0/1"),
+        ({"id": 2}, {"size": 100, "unfilled_size": 60}, {"size": 40, "state": "closed"}, 1, "entry_failed", "1/1"),
+    ],
+)
+def test_evaluate_now_sends_live_entry_outside_window(
+    monkeypatch, put_result, lookup_result, close_result, expected_closes, expected_status, expected_unwind,
+):
+    algo, intent, db = _setup(monkeypatch, closed_legs=0)
+    db.cycle = None  # no open cycle: the manual check should enter now
+    algo.entry_time_ist = (datetime.now(UTC) + timedelta(hours=6)).strftime("%H:%M")  # far outside the window
+    algo.sideways_filter_enabled = False
+    algo.min_combined_premium_usd = 0.0
+    sent: list[dict] = []
+    lookups: list[str] = []
+
+    class _EntryClient(_FakeClient):
+        async def margined_positions(self):
+            return []
+
+        async def set_leverage(self, *_a):
+            return None
+
+        async def place_order(self, payload):
+            sent.append(payload)
+            if payload.get("reduce_only"):
+                return close_result
+            if payload["product_id"] == 2:
+                return put_result
+            return {"size": payload["size"], "unfilled_size": payload["size"], "state": "cancelled"}
+
+        async def order_by_client_id(self, order_id):
+            lookups.append(order_id)
+            if lookup_result is None:
+                raise HTTPException(422, "order_not_found")
+            return lookup_result
+
+    async def _live():
+        return algo_engine.LIVE
+
+    async def _zero(*_a, **_k):
+        return 0.0
+
+    async def _tick(_s):
+        return 0.05
+
+    async def _intent(*_a, **_k):
+        return 99
+
+    async def _get(*_a):
+        return intent
+
+    call_t = {"symbol": CALL, "product_id": 1, "mark_price": "500"}
+    put_t = {"symbol": PUT, "product_id": 2, "mark_price": "500"}
+    monkeypatch.setattr(algo_engine, "DeltaClient", _EntryClient)
+    monkeypatch.setattr(algo_engine, "permission_for", lambda _a: _live)
+    monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", _zero)
+    monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **k: (call_t, put_t, 1000.0))
+    monkeypatch.setattr(algo_engine, "public_tick_size", _tick)
+    monkeypatch.setattr(algo_engine, "_commit_entry_intent", _intent)
+    monkeypatch.setattr(algo_engine, "close_all_active_positions", close_all_active_positions)
+    db.get = _get
+
+    res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), force_check=True))
+    assert [o["side"] for o in sent] == ["sell", "sell"] + ["buy"] * expected_closes
+    if expected_closes:
+        assert sent[-1]["size"] == 40 and sent[-1]["reduce_only"] is True
+    if "unfilled_size" not in put_result:
+        assert lookups == [sent[1]["client_order_id"]]
+    else:
+        assert lookups == []
+    assert res["status"] == "error"
+    assert f"Unwind fills confirmed: {expected_unwind}" in res["message"]
+    assert intent.status == expected_status
+    if lookup_result is None and "unfilled_size" not in put_result:
+        assert "PUT: fill unverified" in res["message"]

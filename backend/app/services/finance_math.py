@@ -11,12 +11,13 @@ INR_PER_USD = 85.0
 DEFAULT_BTC_OPTION_CONTRACT_VALUE = 0.001
 
 # Delta Exchange India fees (delta.exchange/fees): option fee = rate x underlying notional, capped at
-# 10% of premium; 18% GST on top of every trading fee; open contracts pay the taker fee at settlement.
-# The rates are fallbacks: a position's own product.taker_commission_rate wins when Delta returns it.
-# ponytail: 1.5 bps is the conservative end of what we've seen (live code used 1.1); confirm against a real fill.
+# a share of premium; 18% GST on top of every trading fee; open contracts pay the taker fee at settlement.
+# Rates match Delta's live product specs for BTC/ETH/XAUT options (api.india.delta.exchange/v2/products,
+# checked 2026-12-10): maker = taker_commission_rate = 0.0001, product_specs.premium_commission_rate = 0.035.
+# These are fallbacks: a position's own product.taker_commission_rate wins when Delta returns it.
 GST_ON_FEES = 0.18
-OPTION_FEE_PREMIUM_CAP = 0.10
-DEFAULT_OPTION_TAKER_FEE_RATE = 0.00015
+OPTION_FEE_PREMIUM_CAP = 0.035
+DEFAULT_OPTION_TAKER_FEE_RATE = 0.0001
 DEFAULT_FUTURES_TAKER_FEE_RATE = 0.0005
 
 

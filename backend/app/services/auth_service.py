@@ -236,7 +236,7 @@ def operator_virtual_profile() -> dict:
         "default_expiry_mode": "daily",
         "default_entry_time_ist": "23:00",
         "default_exit_time_ist": "09:00",
-        "default_fee_bps": "1.5",
+        "default_fee_bps": "1",
         "default_stop_loss_usd": "30",
         "default_take_profit_usd": "30",
         "delta_configured": status["configured"],

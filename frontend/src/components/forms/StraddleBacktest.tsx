@@ -1,9 +1,12 @@
+import { OptionChainScene } from "../visuals/OptionChainScene";
+import { PipelineScene } from "../visuals/PipelineScene";
+import { DataScene } from "../visuals/DataScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
 import {
   BacktestDisplayCurrency, INR_PER_USD, backtestCurrency, convertBacktestAmount,
-  useBacktestCurrency, type Currency,
+  type Currency,
 } from "./BacktestCurrency";
 import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, profileThresholds, readThreshold } from "./premiumThresholds";
@@ -32,457 +35,30 @@ import {
   type CompletenessReport,
   type PremiumUnit,
   type PremiumThreshold,
-  type StraddleEntryTotals,
   type StraddleSummary,
-  type StraddleTradeRow,
 } from "../../api/backtestApi";
 import { displayDateTime } from "./backtestDate";
-import { TradeProcessModal, type TimelineContext } from "./TradeProcessModal";
+import { DailyTrades, profitClass, signedPercent } from "./StraddleTradeLog";
+import { DEFAULT_LEVERAGE, MarginField } from "./MarginField";
+import { BTC_ASSET } from "./straddleAsset";
+import { OptionsFeedKpis } from "./OptionsFeedKpis";
+import { DEFAULT_STOPS, StraddleStopsPanel, stopsError, type StopSettings } from "./StraddleStopsPanel";
 
 const RunAnalytics = lazy(() => import("./RunAnalytics").then((module) => ({ default: module.RunAnalytics })));
 
 const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const terminalStates = ["SUCCESS", "FAILURE", "REVOKED"];
-const signedPercent = new Intl.NumberFormat("en-IN", {
-  style: "percent",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-  signDisplay: "exceptZero",
-});
 
 const COST_PRESETS = [
-  { value: "1.5|0", label: "Delta Exchange Fee (1.5 bps)" },
-  { value: "3|0", label: "Delta Taker Fee (3.0 bps)" },
-  { value: "1.5|2", label: "Delta Maker + Slippage (1.5 bps + 2 pts)" },
-  { value: "3|5", label: "Delta Taker + Slippage (3 bps + 5 pts)" },
+  { value: "1|0", label: "Delta Exchange Fee (1 bp maker/taker)" },
+  { value: "1|2", label: "Delta Fee + Slippage (2 pts/leg)" },
+  { value: "1|5", label: "Delta Fee + Wide slippage (5 pts/leg)" },
   { value: "0|0", label: "Zero costs (Gross)" },
   { value: "custom", label: "Custom" },
 ];
+const presetFor = (fee: number, slip: number) =>
+  COST_PRESETS.find((p) => p.value === `${fee}|${slip}`)?.value ?? "custom";
 
-function profitClass(value: string | null | undefined) {
-  const amount = Number(value);
-  if (amount > 0) return "gain";
-  if (amount < 0) return "loss";
-}
-
-function ProfitCells({
-  amount,
-  percent,
-}: {
-  amount?: string;
-  percent?: string | null;
-}) {
-  const { fromInr } = useBacktestCurrency();
-  return (
-    <>
-      <td className={["num", profitClass(amount)].join(" ")}>
-        {amount === undefined ? "—" : fromInr(Number(amount), true)}
-      </td>
-      <td className={["num", profitClass(percent)].join(" ")}>
-        {percent == null ? "—" : signedPercent.format(Number(percent) / 100)}
-      </td>
-    </>
-  );
-}
-
-const TRADE_BATCH_SIZE = 30;
-const exitReasons: Record<string, string> = {
-  stop_loss: "Stop loss",
-  take_profit: "Take profit",
-  breakeven_stop: "Breakeven SL",
-  trailing_stop_loss: "Trailing SL",
-  scheduled_exit: "Scheduled exit",
-  premium_imbalance: "3× imbalance",
-};
-const SL_EXIT_REASONS = new Set(["stop_loss", "breakeven_stop", "trailing_stop_loss"]);
-
-function shortIstClock(stamp: string) {
-  return stamp.slice(11).split(/[Z+-]/)[0].split(".")[0].slice(0, 5);
-}
-
-function estimateDeltaCommissionInr(
-  trade: StraddleTradeRow,
-  lotSize: number,
-  feeBps: number,
-): number {
-  if (trade.commission_inr != null) return Number(trade.commission_inr);
-  const spot = Number(trade.spot_at_entry ?? trade.strike ?? 0);
-  if (!(spot > 0) || !(lotSize > 0)) return 0;
-  const rate = feeBps > 0 ? feeBps : 1.5;
-  const notionalFee = (spot * rate) / 10_000;
-  const legs = [
-    Number(trade.ce.entry_price),
-    Number(trade.pe.entry_price),
-    Number(trade.ce.exit_price),
-    Number(trade.pe.exit_price),
-  ];
-  const ptsFee = legs.reduce((acc, px) => acc + (px > 0 ? Math.min(notionalFee, px * 0.1) : 0), 0);
-  return ptsFee * (lotSize * 0.001) * INR_PER_USD;
-}
-
-function unifiedTradeRows(trades: StraddleTradeRow[], lotSize: number, feeBps: number) {
-  return trades.map((trade) => {
-    const entryCombined =
-      trade.combined_entry_price_usd != null
-        ? Number(trade.combined_entry_price_usd)
-        : Number(trade.ce.entry_price) + Number(trade.pe.entry_price);
-    const exitCombined = Number(trade.ce.exit_price) + Number(trade.pe.exit_price);
-    const effectivePnl = Number(trade.net_pnl_inr ?? trade.gross_pnl_inr);
-    const grossPnl = Number(trade.gross_pnl_inr);
-    const commissionInr = estimateDeltaCommissionInr(trade, lotSize, feeBps);
-    return {
-      ...trade,
-      entry_combined: entryCombined,
-      exit_combined: exitCombined,
-      effective_pnl_inr: effectivePnl,
-      gross_num_inr: grossPnl,
-      commission_num_inr: commissionInr,
-      sl_spot_sort: trade.spot_at_exit != null ? Number(trade.spot_at_exit) : undefined,
-      return_num: trade.return_pct == null ? undefined : Number(trade.return_pct),
-      strike_num: trade.strike == null ? undefined : Number(trade.strike),
-      entry_spot_num: trade.spot_at_entry == null ? undefined : Number(trade.spot_at_entry),
-    };
-  });
-}
-
-type UnifiedTradeRow = ReturnType<typeof unifiedTradeRows>[number];
-type SortValue = (row: UnifiedTradeRow) => number | string | undefined;
-
-const tradeColumns: [string, SortValue, boolean?][] = [
-  ["Timestamp", (row) => row.ce.entry_ist],
-  ["Strike", (row) => row.strike_num, true],
-  ["Entry Spot", (row) => row.entry_spot_num, true],
-  ["SL Spot", (row) => row.sl_spot_sort, true],
-  ["Exit / Hold", (row) => (row.exit_reason ? exitReasons[row.exit_reason] : undefined)],
-  ["Entry (CE / PE)", (row) => row.entry_combined, true],
-  ["Exit (CE / PE)", (row) => row.exit_combined, true],
-  ["Delta Fee", (row) => row.commission_num_inr, true],
-  ["P&L", (row) => row.effective_pnl_inr, true],
-  ["Return", (row) => row.return_num, true],
-  ["Process", () => undefined],
-];
-
-function DailyTrades({
-  trades,
-  entryTotals,
-  totalPnl,
-  totalPercent,
-  totalCommissionInr,
-  hasCosts,
-  timelineContext,
-}: {
-  trades: StraddleTradeRow[];
-  entryTotals?: StraddleEntryTotals;
-  totalPnl: string;
-  totalPercent?: string | null;
-  totalCommissionInr?: string;
-  hasCosts: boolean;
-  timelineContext: TimelineContext;
-}) {
-  const { currency, fromUsd, fromInr } = useBacktestCurrency();
-  const [limit, setLimit] = useState(TRADE_BATCH_SIZE);
-  const [sort, setSort] = useState({ column: 0, ascending: true });
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [filters, setFilters] = useState({ reason: "", outcome: "" });
-  const [modalTrade, setModalTrade] = useState<UnifiedTradeRow | null>(null);
-  const { reason, outcome } = filters;
-  const filterCount = Object.values(filters).filter(Boolean).length;
-  const more = useRef<HTMLButtonElement>(null);
-  const getSortValue = tradeColumns[sort.column][1];
-  const allUnified = unifiedTradeRows(
-    trades,
-    Number(timelineContext.lot_size) || 100,
-    Number(timelineContext.fee_bps ?? 1.5),
-  );
-  const rows = allUnified
-    .filter((row) =>
-      (!reason || row.exit_reason === reason) &&
-      (!outcome || String(Math.sign(row.effective_pnl_inr)) === outcome)
-    )
-    .sort((left, right) => {
-      const a = getSortValue(left);
-      const b = getSortValue(right);
-      if (a == null || b == null) return Number(a == null) - Number(b == null);
-      const order = typeof a === "number" && typeof b === "number"
-        ? a - b
-        : String(a).localeCompare(String(b));
-      return sort.ascending ? order : -order;
-    });
-  const hasMore = limit < rows.length;
-  const visibleRows = rows.slice(0, limit);
-  const computedTotalCommInr =
-    totalCommissionInr != null
-      ? Number(totalCommissionInr)
-      : allUnified.reduce((sum, r) => sum + r.commission_num_inr, 0);
-
-  function updateFilter(field: keyof typeof filters, value: string) {
-    setFilters((current) => ({ ...current, [field]: value }));
-    setLimit(TRADE_BATCH_SIZE);
-  }
-
-  useEffect(() => {
-    if (!more.current || !hasMore || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) {
-        observer.disconnect();
-        setLimit((count) => count + TRADE_BATCH_SIZE);
-      }
-    });
-    observer.observe(more.current);
-    return () => observer.disconnect();
-  }, [limit, hasMore]);
-
-  return (
-    <section className="panel" aria-labelledby="straddle-trades-heading">
-      <SectionHeading
-        id="straddle-trades-heading"
-        title={`Trade log (${rows.length})`}
-        description={`One consolidated row per trade (IST). Includes CE & PE premiums, Entry & SL BTC Spot, and Delta Exchange commission. Click Process on any row for full 3-minute graphs.`}
-        action={
-          <>
-            <button
-              className="secondary"
-              type="button"
-              aria-expanded={filtersOpen}
-              aria-controls="trade-filters"
-              onClick={() => setFiltersOpen(!filtersOpen)}
-            >
-              Filter{filterCount > 0 && ` (${filterCount})`}
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              disabled={!rows.length}
-              title="Exports the filtered rows in the current sort order"
-              onClick={() =>
-                downloadCsv(
-                  rows.map((row) => ({
-                    date: row.date,
-                    entry_ist: row.ce.entry_ist,
-                    exit_ist: row.ce.exit_ist,
-                    strike: row.strike ?? "",
-                    entry_btc_spot: row.spot_at_entry ?? "",
-                    sl_exit_btc_spot: row.spot_at_exit ?? "",
-                    sl_lower_spot: row.sl_lower_spot ?? "",
-                    sl_upper_spot: row.sl_upper_spot ?? "",
-                    holding_minutes: row.holding_minutes ?? "",
-                    exit_reason: row.exit_reason ?? "",
-                    ce_entry_usd: row.ce.entry_price,
-                    pe_entry_usd: row.pe.entry_price,
-                    combined_entry_usd: row.entry_combined.toFixed(2),
-                    ce_exit_usd: row.ce.exit_price,
-                    pe_exit_usd: row.pe.exit_price,
-                    combined_exit_usd: row.exit_combined.toFixed(2),
-                    delta_commission_inr: row.commission_num_inr.toFixed(2),
-                    gross_pnl_inr: row.gross_pnl_inr,
-                    net_pnl_inr: row.net_pnl_inr ?? row.gross_pnl_inr,
-                    return_pct: row.return_pct ?? "",
-                  })),
-                  "straddle-trades.csv",
-                )
-              }
-            >
-              <Icon name="download" width="16" height="16" /> Export CSV
-            </button>
-          </>
-        }
-      />
-      <div id="trade-filters" className="inline-form" hidden={!filtersOpen}>
-        <label>
-          Exit reason
-          <CustomSelect
-            ariaLabel="Filter by exit reason"
-            value={reason}
-            onChange={(val) => updateFilter("reason", val)}
-            options={[
-              { value: "", label: "All exit reasons" },
-              ...Object.entries(exitReasons).map(([value, label]) => ({ value, label })),
-            ]}
-          />
-        </label>
-        <label>
-          Outcome
-          <CustomSelect
-            ariaLabel="Filter by outcome"
-            value={outcome}
-            onChange={(val) => updateFilter("outcome", val)}
-            options={[
-              { value: "", label: "All results" },
-              { value: "1", label: "Profit" },
-              { value: "-1", label: "Loss" },
-              { value: "0", label: "Breakeven" },
-            ]}
-          />
-        </label>
-        {filterCount > 0 && (
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => {
-              setFilters({ reason: "", outcome: "" });
-              setLimit(TRADE_BATCH_SIZE);
-            }}
-          >
-            Clear filters
-          </button>
-        )}
-      </div>
-      <div className="scroll" role="region" aria-label="Trade log table" tabIndex={0}>
-        <table aria-labelledby="straddle-trades-heading">
-          <thead>
-            <tr>
-              {tradeColumns.map(([label, , isNum], column) => (
-                <th
-                  key={label}
-                  scope="col"
-                  className={isNum ? "num" : undefined}
-                  aria-sort={sort.column === column ? (sort.ascending ? "ascending" : "descending") : undefined}
-                >
-                  {label === "Process" ? (
-                    label
-                  ) : (
-                    <button
-                      type="button"
-                      className="sort"
-                      onClick={() => {
-                        setSort({ column, ascending: column !== sort.column || !sort.ascending });
-                        setLimit(TRADE_BATCH_SIZE);
-                      }}
-                    >
-                      {label === "P&L" ? `${hasCosts ? "Net " : ""}P&L (${currency})` : label}
-                      <span aria-hidden="true">
-                        {sort.column === column ? (sort.ascending ? "↑" : "↓") : "↕"}
-                      </span>
-                    </button>
-                  )}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {visibleRows.map((row) => {
-              const exitDifferentDate = row.ce.exit_ist.slice(0, 10) !== row.date;
-              const isSlExit = Boolean(row.exit_reason && SL_EXIT_REASONS.has(row.exit_reason));
-              return (
-                <tr key={row.ce.entry_ist + row.date}>
-                  <td>
-                    <strong><time dateTime={row.date}>{displayDate(row.date)}</time></strong>
-                    <small className="sub">
-                      {shortIstClock(row.ce.entry_ist)} →{" "}
-                      {exitDifferentDate ? `${displayDate(row.ce.exit_ist.slice(0, 10))} ` : ""}
-                      {shortIstClock(row.ce.exit_ist)}
-                    </small>
-                  </td>
-                  <td className="num">
-                    <strong>{row.strike == null ? "—" : fromUsd(Number(row.strike))}</strong>
-                  </td>
-                  <td className="num">{row.spot_at_entry == null ? "—" : fromUsd(Number(row.spot_at_entry))}</td>
-                  <td className="num">
-                    {row.spot_at_exit != null ? (
-                      <>
-                        <strong>{fromUsd(Number(row.spot_at_exit))}</strong>
-                        <small className="sub">
-                          {isSlExit ? (row.exit_reason ? exitReasons[row.exit_reason] : "SL Trigger") : "Exit Spot"}
-                          {row.sl_lower_spot && row.sl_upper_spot
-                            ? ` · SL ${fromUsd(Number(row.sl_lower_spot))}–${fromUsd(Number(row.sl_upper_spot))}`
-                            : ""}
-                        </small>
-                      </>
-                    ) : row.sl_lower_spot && row.sl_upper_spot ? (
-                      `${fromUsd(Number(row.sl_lower_spot))}–${fromUsd(Number(row.sl_upper_spot))}`
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td>
-                    <span className={`timeline-state-pill ${row.exit_reason === "stop_loss" ? "st-stop_loss" : row.exit_reason === "take_profit" ? "st-take_profit" : isSlExit ? "st-breakeven" : ""}`}>
-                      {row.exit_reason ? exitReasons[row.exit_reason] : "—"}
-                    </span>
-                    <small className="sub">
-                      {row.holding_minutes == null
-                        ? "—"
-                        : `${Math.floor(row.holding_minutes / 60)}h ${row.holding_minutes % 60}m`}
-                    </small>
-                  </td>
-                  <td className="num">
-                    <strong>{fromUsd(row.entry_combined)}</strong>
-                    <small className="sub">
-                      CE {fromUsd(Number(row.ce.entry_price))} · PE {fromUsd(Number(row.pe.entry_price))}
-                    </small>
-                  </td>
-                  <td className="num">
-                    <strong>{fromUsd(row.exit_combined)}</strong>
-                    <small className="sub">
-                      CE {fromUsd(Number(row.ce.exit_price))} · PE {fromUsd(Number(row.pe.exit_price))}
-                    </small>
-                  </td>
-                  <td className="num">{fromInr(row.commission_num_inr)}</td>
-                  <td className={["num", profitClass(String(row.effective_pnl_inr))].join(" ")}>
-                    <strong>{fromInr(row.effective_pnl_inr, true)}</strong>
-                    {hasCosts && row.net_pnl_inr != null && (
-                      <small className="sub">Gross {fromInr(row.gross_num_inr, true)}</small>
-                    )}
-                  </td>
-                  <td className={["num", profitClass(row.return_pct)].join(" ")}>
-                    {row.return_pct == null ? "—" : signedPercent.format(Number(row.return_pct) / 100)}
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="secondary pill-btn"
-                      onClick={() => setModalTrade(row)}
-                    >
-                      <Icon name="activity" width="14" height="14" /> Process
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-            {!rows.length && <tr><td colSpan={tradeColumns.length}>No trades match these filters.</td></tr>}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th scope="row" colSpan={5}>Backtest total ({allUnified.length} trades)</th>
-              <td className="num">
-                {entryTotals && (
-                  <>
-                    <strong>{fromUsd(Number(entryTotals.combined_usd))}</strong>
-                    <small className="sub">{fromUsd(Number(entryTotals.credit_usd))} credit</small>
-                  </>
-                )}
-              </td>
-              <td />
-              <td className="num">
-                <strong>{fromInr(computedTotalCommInr)}</strong>
-                <small className="sub">Delta fees</small>
-              </td>
-              <ProfitCells amount={totalPnl} percent={totalPercent} />
-              <td />
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-      <div className="pagination">
-        <span role="status">Showing {visibleRows.length} of {rows.length} trades</span>
-        {hasMore && (
-          <button type="button" className="secondary" ref={more} onClick={() => setLimit((count) => count + TRADE_BATCH_SIZE)}>
-            Show more
-          </button>
-        )}
-      </div>
-
-      {modalTrade && (
-        <TradeProcessModal
-          date={modalTrade.date}
-          entryIst={modalTrade.ce.entry_ist}
-          timelineContext={timelineContext}
-          hasCosts={hasCosts}
-          onClose={() => setModalTrade(null)}
-        />
-      )}
-    </section>
-  );
-}
 
 export default function StraddleBacktest({
   operator = true,
@@ -510,7 +86,7 @@ export default function StraddleBacktest({
   const [activeBacktestId, setActiveBacktestId] = useState("");
   const savedList = useQuery({
     queryKey: ["saved-backtests", "manual"],
-    queryFn: () => listSavedBacktests("manual"),
+    queryFn: () => listSavedBacktests("manual", "BTCUSD"),
     enabled: operator,
   });
   const { fromUsd, fromInr } = backtestCurrency(currency);
@@ -523,35 +99,15 @@ export default function StraddleBacktest({
   const [stopLoss, setStopLoss] = useState(() => seed?.stop_loss ?? profileThresholds(user).stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => seed?.take_profit ?? profileThresholds(user).take_profit);
   const [capitalVal, setCapitalVal] = useState(() => String(Number(seed?.initial_capital_usd ?? user?.default_capital_usd ?? 100) * prefMult));
-  const [lotSize, setLotSize] = useState(() => String(seed?.lot_size ?? user?.default_lot_size ?? 100));
+  const [lotSize, setLotSize] = useState(() => String(seed?.lot_size ?? 1000));
   const [selectedDays, setSelectedDays] = useState<number[]>(() => seed?.weekdays?.length ? seed.weekdays : [0, 1, 2, 3, 4, 5, 6]);
-  const [costPreset, setCostPreset] = useState(() => {
-    const f = Number(seed?.fee_bps ?? 1.5);
-    const s = Number(seed?.slippage_points ?? 0);
-    return f === 0 && s === 0
-      ? "0|0"
-      : f === 1.5 && s === 0
-        ? "1.5|0"
-        : f === 3 && s === 0
-          ? "3|0"
-          : f === 1.5 && s === 2
-            ? "1.5|2"
-            : f === 3 && s === 5
-              ? "3|5"
-              : "custom";
-  });
-  const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? user?.default_fee_bps ?? "1.5");
+  const [costPreset, setCostPreset] = useState(() => presetFor(Number(seed?.fee_bps ?? 1), Number(seed?.slippage_points ?? 0)));
+
+  const [feeBps, setFeeBps] = useState(() => seed?.fee_bps ?? "1");
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
-  const [breakevenEnabled, setBreakevenEnabled] = useState(false);
-  const [breakevenActivationUsd, setBreakevenActivationUsd] = useState("30");
-  const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("percent");
-  const [breakevenBufferUsd, setBreakevenBufferUsd] = useState("1");
-  const [trailingEnabled, setTrailingEnabled] = useState(false);
-  const [trailingActivationUsd, setTrailingActivationUsd] = useState("30");
-  const [trailingActivationUnit, setTrailingActivationUnit] = useState<"usd" | "percent">("percent");
-  const [trailingOffsetUsd, setTrailingOffsetUsd] = useState("30");
-  const [trailingOffsetUnit, setTrailingOffsetUnit] = useState<"usd" | "percent">("percent");
-  const [disableTpOnTrailing, setDisableTpOnTrailing] = useState(false);
+  const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
+  const [stops, setStops] = useState<StopSettings>(DEFAULT_STOPS);
+  const patchStops = (patch: Partial<StopSettings>) => setStops((cur) => ({ ...cur, ...patch }));
 
   const btcFeedQuery = useQuery({
     queryKey: ["btc-options", "feed", "daily"],
@@ -613,19 +169,7 @@ export default function StraddleBacktest({
     if (seed.fee_bps != null || seed.slippage_points != null) {
       const f = Number(seed.fee_bps ?? 0);
       const s = Number(seed.slippage_points ?? 0);
-      setCostPreset(
-        f === 0 && s === 0
-          ? "0|0"
-          : f === 1.5 && s === 0
-            ? "1.5|0"
-            : f === 3 && s === 0
-              ? "3|0"
-              : f === 1.5 && s === 2
-                ? "1.5|2"
-                : f === 3 && s === 5
-                  ? "3|5"
-                  : "custom",
-      );
+      setCostPreset(presetFor(f, s));
     }
   }, [seed, currency]);
 
@@ -650,16 +194,16 @@ export default function StraddleBacktest({
           rebalance_on_imbalance: false,
           fee_bps: value("fee_bps") || "0",
           slippage_points: value("slippage_points") || "0",
-          breakeven_enabled: breakevenEnabled,
-          breakeven_activation_usd: breakevenActivationUsd || "10",
-          breakeven_activation_unit: breakevenUnit,
-          breakeven_buffer_usd: breakevenBufferUsd || "1",
-          trailing_sl_enabled: trailingEnabled,
-          trailing_activation_usd: trailingActivationUsd || "30",
-          trailing_activation_unit: trailingActivationUnit,
-          trailing_offset_usd: trailingOffsetUsd || "30",
-          trailing_offset_unit: trailingOffsetUnit,
-          disable_tp_on_trailing: disableTpOnTrailing,
+          breakeven_enabled: stops.breakevenEnabled,
+          breakeven_activation_usd: stops.breakevenActivationUsd || "10",
+          breakeven_activation_unit: stops.breakevenUnit,
+          breakeven_buffer_usd: stops.breakevenBufferUsd || "1",
+          trailing_sl_enabled: stops.trailingEnabled,
+          trailing_activation_usd: stops.trailingActivationUsd || "30",
+          trailing_activation_unit: stops.trailingActivationUnit,
+          trailing_offset_usd: stops.trailingOffsetUsd || "30",
+          trailing_offset_unit: stops.trailingOffsetUnit,
+          disable_tp_on_trailing: stops.disableTpOnTrailing,
         },
         Boolean(forceRerun),
       );
@@ -783,37 +327,10 @@ export default function StraddleBacktest({
       setSavedError("Take profit percentage cannot exceed 100% of entry premium.");
       return;
     }
-    if (breakevenEnabled) {
-      const beAct = Number(breakevenActivationUsd);
-      const beBuf = Number(breakevenBufferUsd);
-      if (!Number.isFinite(beAct) || beAct < 0 || !Number.isFinite(beBuf) || beBuf < 0) {
-        setSavedError("Breakeven activation and profit buffer must be 0 or greater.");
-        return;
-      }
-      if (breakevenUnit === "percent" && beAct > 100) {
-        setSavedError("Breakeven activation percentage cannot exceed 100% of TP.");
-        return;
-      }
-    }
-    if (trailingEnabled) {
-      const trAct = Number(trailingActivationUsd);
-      const trOff = Number(trailingOffsetUsd);
-      if (!Number.isFinite(trAct) || trAct < 0) {
-        setSavedError("Trailing activation must be 0 or greater.");
-        return;
-      }
-      if (trailingActivationUnit === "percent" && trAct > 100) {
-        setSavedError("Trailing activation percentage cannot exceed 100% of TP.");
-        return;
-      }
-      if (!Number.isFinite(trOff) || trOff <= 0) {
-        setSavedError("Trailing offset must be greater than 0.");
-        return;
-      }
-      if (trailingOffsetUnit === "percent" && trOff > 100) {
-        setSavedError("Trailing offset percentage from peak cannot exceed 100%.");
-        return;
-      }
+    const stopProblem = stopsError(stops);
+    if (stopProblem) {
+      setSavedError(stopProblem);
+      return;
     }
     setSavedError("");
     const data = buildFormData();
@@ -846,34 +363,22 @@ export default function StraddleBacktest({
         setSlippagePts(sStr);
         const fNum = Number(fStr);
         const sNum = Number(sStr);
-        setCostPreset(
-          fNum === 0 && sNum === 0
-            ? "0|0"
-            : fNum === 1.5 && sNum === 0
-              ? "1.5|0"
-              : fNum === 3 && sNum === 0
-                ? "3|0"
-                : fNum === 1.5 && sNum === 2
-                  ? "1.5|2"
-                  : fNum === 3 && sNum === 5
-                    ? "3|5"
-                    : "custom",
-        );
+        setCostPreset(presetFor(fNum, sNum));
       }
-      if (p.breakeven_enabled != null) setBreakevenEnabled(Boolean(p.breakeven_enabled));
-      if (p.breakeven_activation_usd != null) setBreakevenActivationUsd(String(p.breakeven_activation_usd));
+      if (p.breakeven_enabled != null) patchStops({ breakevenEnabled: Boolean(p.breakeven_enabled) });
+      if (p.breakeven_activation_usd != null) patchStops({ breakevenActivationUsd: String(p.breakeven_activation_usd) });
       if (typeof p.breakeven_activation_unit === "string") {
-        setBreakevenUnit(p.breakeven_activation_unit === "percent" ? "percent" : "usd");
+        patchStops({ breakevenUnit: p.breakeven_activation_unit === "percent" ? "percent" : "usd" });
       }
-      if (p.breakeven_buffer_usd != null) setBreakevenBufferUsd(String(p.breakeven_buffer_usd));
-      if (p.trailing_sl_enabled != null) setTrailingEnabled(Boolean(p.trailing_sl_enabled));
-      if (p.trailing_activation_usd != null) setTrailingActivationUsd(String(p.trailing_activation_usd));
+      if (p.breakeven_buffer_usd != null) patchStops({ breakevenBufferUsd: String(p.breakeven_buffer_usd) });
+      if (p.trailing_sl_enabled != null) patchStops({ trailingEnabled: Boolean(p.trailing_sl_enabled) });
+      if (p.trailing_activation_usd != null) patchStops({ trailingActivationUsd: String(p.trailing_activation_usd) });
       if (typeof p.trailing_activation_unit === "string") {
-        setTrailingActivationUnit(p.trailing_activation_unit === "percent" ? "percent" : "usd");
+        patchStops({ trailingActivationUnit: p.trailing_activation_unit === "percent" ? "percent" : "usd" });
       }
-      if (p.trailing_offset_usd != null) setTrailingOffsetUsd(String(p.trailing_offset_usd));
+      if (p.trailing_offset_usd != null) patchStops({ trailingOffsetUsd: String(p.trailing_offset_usd) });
       if (typeof p.trailing_offset_unit === "string") {
-        setTrailingOffsetUnit(p.trailing_offset_unit === "usd" ? "usd" : "percent");
+        patchStops({ trailingOffsetUnit: p.trailing_offset_unit === "usd" ? "usd" : "percent" });
       }
     } catch (err) {
       setSavedError(requestError(err, `Could not load saved backtest ${backtestId}.`));
@@ -935,46 +440,13 @@ export default function StraddleBacktest({
             title="Delta Exchange India · Live BTC Options Feed"
             description="Live mark, bid/ask, IV, and 17:30 IST daily settlement contracts fetched from Delta Exchange API."
           />
-          <dl className="kpis">
-            <div>
-              <dt>BTC Spot (.DEXBTUSD)</dt>
-              <dd className="mono">
-                {btcFeedQuery.data.spot_usd != null ? `$${btcFeedQuery.data.spot_usd.toLocaleString()}` : "—"}
-                <small>{btcFeedQuery.data.contract_count} listed contracts · {btcFeedQuery.data.settlement_ist}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>ATM Straddle Strike</dt>
-              <dd className="mono">
-                {btcFeedQuery.data.atm?.strike != null ? `$${btcFeedQuery.data.atm.strike.toLocaleString()}` : "—"}
-                <small>Expiry {btcFeedQuery.data.atm?.expiry_date ?? btcFeedQuery.data.active_expiry ?? "—"}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Combined ATM Premium</dt>
-              <dd className="mono">
-                {btcFeedQuery.data.atm ? `$${btcFeedQuery.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
-                <small>
-                  {btcFeedQuery.data.atm
-                    ? `Bid $${btcFeedQuery.data.atm.combined_bid_usd.toFixed(2)} · 100 lots = $${btcFeedQuery.data.atm.credit_100_lots_usd.toFixed(2)}`
-                    : "No matching ATM pair"}
-                </small>
-              </dd>
-            </div>
-            <div>
-              <dt>ATM Call / Put Legs</dt>
-              <dd className="mono" style={{ fontSize: "0.95rem" }}>
-                {btcFeedQuery.data.atm?.call && btcFeedQuery.data.atm?.put
-                  ? `CE $${btcFeedQuery.data.atm.call.mark_price.toFixed(2)} · PE $${btcFeedQuery.data.atm.put.mark_price.toFixed(2)}`
-                  : "—"}
-                <small>
-                  {btcFeedQuery.data.atm?.call?.mark_iv != null && btcFeedQuery.data.atm?.put?.mark_iv != null
-                    ? `IV ${btcFeedQuery.data.atm.call.mark_iv.toFixed(2)}% / ${btcFeedQuery.data.atm.put.mark_iv.toFixed(2)}%`
-                    : "Live mark & IV"}
-                </small>
-              </dd>
-            </div>
-          </dl>
+          <OptionsFeedKpis feed={btcFeedQuery.data} spotLabel="BTC Spot (.DEXBTUSD)" />
+          {btcFeedQuery.data.chain.length > 0 && (
+            <details className="spatial-disclosure">
+              <summary>Explore BTC option marks</summary>
+              <OptionChainScene key={btcFeedQuery.data.active_expiry} asset="BTC" feed={btcFeedQuery.data} />
+            </details>
+          )}
         </section>
       )}
       <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
@@ -1032,6 +504,8 @@ export default function StraddleBacktest({
                   <input name="lot_size" type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" step="1" required />
                 </label>
               </div>
+              <MarginField value={leverage} onChange={setLeverage} spotUsd={btcFeedQuery.data?.spot_usd} lots={Number(lotSize)}
+                capitalUsd={currency === "INR" ? Number(capitalVal) / INR_PER_USD : Number(capitalVal)} asset={BTC_ASSET} formatUsd={(v) => fromUsd(v)} />
             </fieldset>
             <fieldset className="replay-thresholds">
               <legend>Risk limits</legend>
@@ -1043,122 +517,7 @@ export default function StraddleBacktest({
               </div>
             </fieldset>
           </section>
-          <section className="panel">
-            <h2>Breakeven &amp; trailing stops</h2>
-            <div className="fields" style={{ marginTop: "var(--s2)" }}>
-              <div className="fields fields-2">
-                <div style={{ display: "grid", gap: "var(--s2)" }}>
-                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={breakevenEnabled}
-                      onChange={(e) => setBreakevenEnabled(e.target.checked)}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
-                    />
-                    <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
-                  </label>
-                  {breakevenEnabled && (
-                    <div className="replay-pair">
-                      <label>
-                        Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
-                        <div className="input-unit-row">
-                          <input type="number" min="0" max={breakevenUnit === "percent" ? 100 : undefined} step="0.5" value={breakevenActivationUsd} onChange={(e) => setBreakevenActivationUsd(e.target.value)} />
-                          <CustomSelect
-                            compact
-                            align="right"
-                            ariaLabel="Breakeven activation unit"
-                            value={breakevenUnit}
-                            onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
-                            options={[
-                              { value: "usd", label: "USD ($)" },
-                              { value: "percent", label: "% of TP" },
-                            ]}
-                          />
-                        </div>
-                      </label>
-                      <label>
-                        Profit Buffer (+Fees) (USD)
-                        <input type="number" min="0" step="0.5" value={breakevenBufferUsd} onChange={(e) => setBreakevenBufferUsd(e.target.value)} />
-                      </label>
-                    </div>
-                  )}
-                  {trailingEnabled && (
-                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer", marginTop: "4px" }}>
-                      <input
-                        type="checkbox"
-                        checked={disableTpOnTrailing}
-                        onChange={(e) => setDisableTpOnTrailing(e.target.checked)}
-                        style={{ width: "16px", height: "16px", margin: 0 }}
-                      />
-                      <span>Disable Take Profit when Trailing SL triggers</span>
-                    </label>
-                  )}
-                </div>
-
-                <div style={{ display: "grid", gap: "var(--s2)" }}>
-                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                    <input
-                      type="checkbox"
-                      checked={trailingEnabled}
-                      onChange={(e) => setTrailingEnabled(e.target.checked)}
-                      style={{ width: "16px", height: "16px", margin: 0 }}
-                    />
-                    <span><strong>Enable Trailing Stop Loss</strong></span>
-                  </label>
-                  {trailingEnabled && (
-                    <div className="replay-pair">
-                      <label>
-                        Trailing Activation ({trailingActivationUnit === "percent" ? "% of TP" : "USD"})
-                        <div className="input-unit-row">
-                          <input type="number" min="0" max={trailingActivationUnit === "percent" ? 100 : undefined} step="0.5" value={trailingActivationUsd} onChange={(e) => setTrailingActivationUsd(e.target.value)} />
-                          <CustomSelect
-                            compact
-                            align="right"
-                            ariaLabel="Trailing activation unit"
-                            value={trailingActivationUnit}
-                            onChange={(v) => setTrailingActivationUnit(v as "usd" | "percent")}
-                            options={[
-                              { value: "usd", label: "USD ($)" },
-                              { value: "percent", label: "% of TP" },
-                            ]}
-                          />
-                        </div>
-                      </label>
-                      <label>
-                        Trailing Offset from Peak ({trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                        <div className="input-unit-row">
-                          <input type="number" min="0.5" max={trailingOffsetUnit === "percent" ? 100 : undefined} step="0.5" value={trailingOffsetUsd} onChange={(e) => setTrailingOffsetUsd(e.target.value)} />
-                          <CustomSelect
-                            compact
-                            align="right"
-                            ariaLabel="Trailing offset unit"
-                            value={trailingOffsetUnit}
-                            onChange={(v) => setTrailingOffsetUnit(v as "usd" | "percent")}
-                            options={[
-                              { value: "usd", label: "USD ($)" },
-                              { value: "percent", label: "% of Peak" },
-                            ]}
-                          />
-                        </div>
-                      </label>
-                    </div>
-                  )}
-                  {trailingEnabled && (
-                    <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer", marginTop: "4px" }}>
-                      <input
-                        type="checkbox"
-                        checked={disableTpOnTrailing}
-                        onChange={(e) => setDisableTpOnTrailing(e.target.checked)}
-                        style={{ width: "16px", height: "16px", margin: 0 }}
-                      />
-                      <span>Disable Take Profit when Trailing SL triggers</span>
-                    </label>
-                  )}
-                </div>
-              </div>
-            </div>
-
-          </section>
+          <StraddleStopsPanel value={stops} onChange={patchStops} />
         </div>
         <aside className="panel replay-group gold-run-card">
           <h2>Run configuration</h2>
@@ -1237,13 +596,31 @@ export default function StraddleBacktest({
         {run.isError && <Notice kind="error">{requestError(run.error, "Could not queue the backtest. Try again.")}</Notice>}
         {job.isError && <Notice kind="info">Could not check status. Retrying…</Notice>}
         {running && !job.isError && (
-          <Notice kind="info">
-            {job.data?.progress ?? (status === "STARTED" ? "Backtest running…" : "Backtest queued.")}{" "}
+          <PipelineScene
+            title={status === "STARTED" ? "Backtest running" : "Backtest queued"}
+            description={job.data?.progress ?? "Waiting for a backtest worker to pick up the job."}
+            nodes={[
+              { label: "Queued", state: status === "STARTED" ? "done" : "active" },
+              { label: "Replaying sessions", state: status === "STARTED" ? "active" : "idle", detail: status === "STARTED" ? job.data?.progress : undefined },
+              { label: "Results saved", state: "idle" },
+            ]}
+          >
             {activeBacktestId && <span className="pill mono">{activeBacktestId}</span>}
-          </Notice>
+          </PipelineScene>
         )}
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
+        )}
+        {view === "results" && !busy && result && (
+          <DataScene key={displayBacktestId} title="BTC session P&L"
+            description="Each column shows a replayed trade and its data source."
+            points={(result.trades ?? []).map((trade) => ({
+              label: displayDate(trade.date),
+              value: Number(trade.net_pnl_inr ?? trade.gross_pnl_inr),
+              detail: trade.data_source ? trade.data_source.replaceAll("_", " ") : undefined,
+            }))}
+            format={(value) => fromInr(value, true)}
+          />
         )}
         <BacktestDisplayCurrency.Provider value={currency}>
           {view === "results" && result && (
@@ -1335,7 +712,7 @@ export default function StraddleBacktest({
               </Suspense>
               <p className="hint">
                 {hasCosts
-                  ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 10% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
+                  ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
                   : "Zero-cost gross simulation. Select a Delta fee preset above to model execution costs."}
                 {" "}1 BTC lot = 0.001 BTC.
               </p>
@@ -1362,15 +739,15 @@ export default function StraddleBacktest({
                 rebalance_on_imbalance: false,
                 fee_bps: feeBps || "0",
                 slippage_points: slippagePts || "0",
-                breakeven_enabled: breakevenEnabled,
-                breakeven_activation_usd: breakevenActivationUsd || "30",
-                breakeven_activation_unit: breakevenUnit,
-                breakeven_buffer_usd: breakevenBufferUsd || "1",
-                trailing_sl_enabled: trailingEnabled,
-                trailing_activation_usd: trailingActivationUsd || "30",
-                trailing_activation_unit: trailingActivationUnit,
-                trailing_offset_usd: trailingOffsetUsd || "30",
-                trailing_offset_unit: trailingOffsetUnit,
+                breakeven_enabled: stops.breakevenEnabled,
+                breakeven_activation_usd: stops.breakevenActivationUsd || "30",
+                breakeven_activation_unit: stops.breakevenUnit,
+                breakeven_buffer_usd: stops.breakevenBufferUsd || "1",
+                trailing_sl_enabled: stops.trailingEnabled,
+                trailing_activation_usd: stops.trailingActivationUsd || "30",
+                trailing_activation_unit: stops.trailingActivationUnit,
+                trailing_offset_usd: stops.trailingOffsetUsd || "30",
+                trailing_offset_unit: stops.trailingOffsetUnit,
               }}
             />
           )}

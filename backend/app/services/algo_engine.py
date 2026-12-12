@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from json import dumps, loads
 from time import monotonic
 from typing import Any
@@ -441,8 +441,8 @@ def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> lis
 def _leg_outcome(res: Any, lots: int) -> str:
     filled = _filled_lots(res, lots)
     if filled is None:
-        return str(res)
-    return "ok" if filled == lots else f"filled {filled}/{lots} inside price band"
+        return str(res) if isinstance(res, BaseException) else "fill unverified"
+    return f"filled {filled}/{lots} inside price band"
 
 
 def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None:
@@ -456,45 +456,67 @@ def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None
 
 
 def _filled_lots(res: Any, lots: int) -> int | None:
-    """Lots Delta reports filled for an order; None if the call raised (fill unknown: ask the exchange).
-    A response without `unfilled_size` is taken as fully filled, as market orders always were."""
-    if isinstance(res, BaseException):
+    """Return the filled quantity only when Delta reports a valid order size and fill evidence."""
+    if not isinstance(res, dict):
         return None
-    unfilled = (res or {}).get("unfilled_size")
-    if unfilled in (None, ""):
-        return lots
-    return max(0, min(lots, int(_num(res.get("size"), lots) - _num(unfilled))))
+    try:
+        size = Decimal(str(res.get("size")))
+        unfilled_raw = res.get("unfilled_size")
+        if unfilled_raw in (None, "") and res.get("state") == "closed":
+            unfilled_raw = 0
+        unfilled = Decimal(str(unfilled_raw))
+    except InvalidOperation:
+        return None
+    if not size.is_finite() or not unfilled.is_finite() or not 0 <= unfilled <= size <= lots:
+        return None
+    if size != size.to_integral_value() or unfilled != unfilled.to_integral_value():
+        return None
+    return int(size - unfilled)
+
+
+async def _resolve_entry_fill(client, response: Any, order_id: str, lots: int) -> Any:
+    if _filled_lots(response, lots) is not None:
+        return response
+    # A transport failure or incomplete acknowledgement can conceal an executed IOC.
+    # Look up the same order without submitting it again.
+    if isinstance(response, HTTPException) and response.status_code == 422:
+        return response
+    try:
+        order = await client.order_by_client_id(order_id)
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        return response
+    return order if _filled_lots(order, lots) is not None else response
 
 
 def _legs_to_unwind(
-    legs: list[tuple[dict, Any]], lots: int, live_positions: list[dict]
+    legs: list[tuple[dict, Any]], lots: int, live_positions: list[dict], before_positions: list[dict],
 ) -> list[dict]:
-    """Pick legs of a half-done straddle entry to flatten.
-
-    A returned order is flattened by what Delta says filled (an IOC can fill partly). A leg whose order raised may
-    still have filled (timeout after send), so it is flattened only if the exchange shows a short on that symbol.
-    Never closes more than our own lots.
-    """
+    """Close confirmed fills or the increase in short lots since the entry was sent."""
     live_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in live_positions if _num(p.get("size")) < 0}
+    before_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in before_positions if _num(p.get("size")) < 0}
     out = []
     for ticker, res in legs:
         sym = ticker["symbol"]
         filled = _filled_lots(res, lots)
-        qty = filled if filled is not None else min(lots, live_short.get(sym, 0))
+        qty = filled if filled is not None else min(lots, live_short.get(sym, 0) - before_short.get(sym, 0))
         if qty > 0:
             out.append({"symbol": sym, "product_id": ticker["product_id"], "size": -qty, "abs_size": qty})
     return out
 
 
-async def _unwind_failed_entry(client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol, tag=None) -> list[dict]:
+async def _unwind_failed_entry(
+    client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol, before_positions, *, tag=None,
+) -> tuple[list[dict], list[dict], bool]:
     try:
         live = _enrich_positions(await client.margined_positions(), ticker_by_symbol)
+        checked_positions = True
     except Exception:
         logger.exception("Could not fetch positions while unwinding failed straddle entry")
         live = []
-    legs = _legs_to_unwind([(call_t, call_res), (put_t, put_res)], lots, live)
-    closed = await close_all_active_positions(client, legs, tag=tag) if legs else []
-    return legs, closed
+        checked_positions = False
+    legs = _legs_to_unwind([(call_t, call_res), (put_t, put_res)], lots, live, before_positions)
+    submitted = await close_all_active_positions(client, legs, tag=tag) if legs else []
+    return legs, submitted, checked_positions
 
 
 def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, *, orders) -> AlgoTradeCycle:
@@ -616,6 +638,7 @@ async def evaluate_algo_cycle(
         spot = await (public_xaut_spot() if asset == "XAUT" else public_btc_spot())
 
     positions: list[dict] = []
+    live_positions: list[dict] = []
     paper_expired = False
     if active_mode == "paper":
         if open_cycle is not None:
@@ -623,7 +646,8 @@ async def evaluate_algo_cycle(
     elif client is not None:
         try:
             positions_raw = await client.margined_positions()
-            positions = _cycle_positions(open_cycle, _enrich_positions(positions_raw, ticker_by_symbol))
+            live_positions = _enrich_positions(positions_raw, ticker_by_symbol)
+            positions = _cycle_positions(open_cycle, live_positions)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
             prev_status = algo.last_status
             algo.last_status = "error"
@@ -1088,15 +1112,8 @@ async def evaluate_algo_cycle(
             await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "error", "message": algo.last_message}
-        if force_check:
-            # Manual "evaluate now" bypasses window/day/once-per-day checks, so it must never send real orders.
-            algo.last_status = "dry_run"
-            algo.last_message = (
-                f"Dry run: would sell {call_t['symbol']} + {put_t['symbol']} ({algo.lots_per_leg} lots/leg, "
-                f"combined ${combined_prem:.2f}). Live entries happen only in the scheduled window."
-            )
-            await db.flush()
-            return {"status": "dry_run", "message": algo.last_message}
+        # Manual "evaluate now" (force_check) enters immediately outside the window: the user confirmed it, LIVE trading
+        # must be on, the per-algo lock stops double clicks, and an open cycle above means it manages instead of re-entering.
         trading_mode = await permission_for(account)()
         if trading_mode != LIVE:
             # Not marked entered: if the owner enables live trading inside the window, entry can still happen.
@@ -1141,6 +1158,8 @@ async def evaluate_algo_cycle(
             client.set_leverage(int(call_t["product_id"]), lev),
             client.set_leverage(int(put_t["product_id"]), lev),
         )
+        call_oid = client_order_id(f"dr{intent_id}-e", call_t["product_id"])
+        put_oid = client_order_id(f"dr{intent_id}-e", put_t["product_id"])
         call_res, put_res = await asyncio.gather(
             client.place_order(
                 {
@@ -1150,7 +1169,7 @@ async def evaluate_algo_cycle(
                     "order_type": "limit_order",
                     "limit_price": limits[0],
                     "time_in_force": "ioc",
-                    "client_order_id": client_order_id(f"dr{intent_id}-e", call_t["product_id"]),
+                    "client_order_id": call_oid,
                 }
             ),
             client.place_order(
@@ -1161,30 +1180,42 @@ async def evaluate_algo_cycle(
                     "order_type": "limit_order",
                     "limit_price": limits[1],
                     "time_in_force": "ioc",
-                    "client_order_id": client_order_id(f"dr{intent_id}-e", put_t["product_id"]),
+                    "client_order_id": put_oid,
                 }
             ),
             return_exceptions=True,
         )
         lots = algo.lots_per_leg
-        if _filled_lots(call_res, lots) != lots or _filled_lots(put_res, lots) != lots:
-            legs, unwound = await _unwind_failed_entry(
-                client, call_t, put_t, algo.lots_per_leg, call_res, put_res, ticker_by_symbol, tag=f"dr{intent_id}-u"
+        call_res, put_res = await asyncio.gather(
+            _resolve_entry_fill(client, call_res, call_oid, lots),
+            _resolve_entry_fill(client, put_res, put_oid, lots),
+        )
+        fills = (_filled_lots(call_res, lots), _filled_lots(put_res, lots))
+        if fills != (lots, lots):
+            legs, submitted, checked_positions = await _unwind_failed_entry(
+                client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol, live_positions, tag=f"dr{intent_id}-u"
             )
+            targets = {leg["symbol"]: int(leg["abs_size"]) for leg in legs}
+            confirmed = [
+                item for item in submitted
+                if item["symbol"] in targets and _filled_lots(item["order"], targets[item["symbol"]]) == targets[item["symbol"]]
+            ]
+            reconciled = (None not in fills or checked_positions) and len(confirmed) == len(legs)
             intent = await db.get(AlgoTradeCycle, intent_id)
-            if intent is not None and len(unwound) >= len(legs):
-                intent.status = "entry_failed"  # flat again; nothing left for this cycle to manage
+            if intent is not None and reconciled:
+                intent.status = "entry_failed"
                 intent.exit_time_utc = now_utc
-                intent.close_reason = "Entry failed; filled legs unwound."
-            # else: legs may still be open -> keep the cycle open so this algo's exits manage them
-            # One attempt per day: never re-fire market orders every tick after a failed entry.
+                intent.close_reason = (
+                    "Entry failed; unwind fills confirmed." if confirmed else "Entry failed; no entry fills found."
+                )
+            # An uncertain unwind leaves the cycle open for the existing position checks.
             algo.last_entered_date_ist = today_ist_str
             algo.last_status = "error"
             algo.last_message = (
                 f"Straddle entry failed (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
                 f"limit {band:g}% under mark). "
-                f"Unwound {len(unwound)} leg(s): {', '.join(u['symbol'] for u in unwound) or 'none'}. "
-                "Verify positions on Delta."
+                f"Unwind fills confirmed: {len(confirmed)}/{len(legs)} leg(s). "
+                f"Close requests accepted: {len(submitted)}. Verify positions and fills on Delta."
             )[:500]
             await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()

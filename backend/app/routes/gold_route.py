@@ -6,6 +6,7 @@ There is no route that can place, edit, or cancel a live Gold exchange order.
 
 import hashlib
 import json
+import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.backtesting.gold_options_straddle import (
     GoldOptionsStraddleConfig,
@@ -21,6 +23,7 @@ from app.backtesting.gold_options_straddle import (
 )
 from app.core.config import settings
 from app.core.security import Account
+from app.db.dependencies import Database
 from app.gold import data
 from app.gold.bars import aggregate
 from app.gold.engine import run_backtest
@@ -35,9 +38,11 @@ from app.gold.strategy import (
     StrategySpec,
     Trailing,
 )
+from app.repositories import backtest_repository
 from app.routes.algo_route import get_options_preview
 from app.services.portfolio_services import owner_key_for
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/gold")
 
 
@@ -339,8 +344,43 @@ async def gold_options_chain(
     return await get_options_preview(account, symbol="XAUT", expiry_mode=expiry_mode)
 
 
+async def _save_options_run(db, account, body: "GoldOptionsStraddleRequest", result: dict) -> str | None:
+    """Persist the run under Saved runs (symbol XAUT) like BTC manual backtests; a save failure never loses the result."""
+    params = body.model_dump(mode="json")
+    params_hash = backtest_repository.compute_params_hash("manual", {"symbol": "XAUT", **params})
+    start_s = backtest_repository._short_date(body.start_date)
+    end_s = backtest_repository._short_date(body.end_date)
+    entry = body.entry_time_ist.replace(":", "")
+    try:
+        async with db.begin_nested():
+            code = await backtest_repository.ensure_unique_code(
+                db, f"XAU-{start_s}-{end_s}-{entry}-L{body.lots_per_leg}-{params_hash[:4].upper()}"
+            )
+            capital = float(body.initial_capital_usd) or 1.0
+            await backtest_repository.save(
+                db,
+                backtest_code=code,
+                mode="manual",
+                params_hash=params_hash,
+                user_id=account.id if account is not None else None,
+                strategy_id=1,
+                symbol="XAUT",
+                title=f"{start_s}–{end_s} · {body.entry_time_ist}→{body.exit_time_ist or '21:30'} · {body.lots_per_leg} lots",
+                params_json=json.dumps(params, sort_keys=True, default=str),
+                result_json=json.dumps({**result, "backtest_id": code}, default=str),
+                return_pct=float(result.get("capital_return_pct") or 0),
+                drawdown_pct=round(abs(float(result.get("max_drawdown_usd") or 0)) / capital * 100, 4),
+                net_pnl_usd=float(result.get("net_pnl_usd") or 0),
+                trades_count=len(result.get("trades") or []),
+            )
+        return code
+    except SQLAlchemyError as exc:
+        logger.warning("Could not save gold options backtest: %s", exc)
+        return None
+
+
 @router.post("/options/straddle-backtest")
-async def gold_options_straddle_backtest(account: Account, body: GoldOptionsStraddleRequest):
+async def gold_options_straddle_backtest(account: Account, db: Database, body: GoldOptionsStraddleRequest):
     _enabled()
     if body.end_date < body.start_date:
         raise HTTPException(422, "End date must be on or after start date.")
@@ -372,4 +412,6 @@ async def gold_options_straddle_backtest(account: Account, body: GoldOptionsStra
         fee_bps=body.fee_bps,
         slippage_points=body.slippage_points,
     )
-    return await run_gold_options_straddle_backtest(cfg)
+    result = await run_gold_options_straddle_backtest(cfg)
+    code = await _save_options_run(db, account, body, result)
+    return {**result, "backtest_id": code} if code else result
