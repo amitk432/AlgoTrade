@@ -99,18 +99,58 @@ def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
     assert {o["symbol"] for o in exits} == {CALL, PUT}
 
 
+FULL = {"size": 100, "unfilled_size": 0, "state": "closed"}
+
+
 @pytest.mark.parametrize(
-    ("put_result", "lookup_result", "close_result", "expected_closes", "expected_status", "expected_unwind"),
+    ("put_result", "call_result", "lookup_result", "close_result", "expected_sides", "expected_status", "expected_unwind"),
     [
-        ({"size": 100, "unfilled_size": 100}, None, None, 0, "entry_failed", "0/0"),
-        ({"success": True}, None, None, 0, "entry_failed", "0/0"),
-        ({"id": 2}, {"size": 100, "unfilled_size": 60}, {"id": 3}, 1, "open", "0/1"),
-        ({"id": 2}, {"size": 100, "unfilled_size": 60}, {"size": 40, "state": "closed"}, 1, "entry_failed", "1/1"),
+        # PUT (thinner book) goes first; it does not fill -> CALL is never sent, nothing to close.
+        ({"size": 100, "unfilled_size": 100}, FULL, None, None, ["sell"], "entry_failed", "0/0"),
+        # PUT ack ambiguous and not found -> CALL never sent; flat positions confirm nothing to close.
+        ({"success": True}, FULL, None, None, ["sell"], "entry_failed", "0/0"),
+        # PUT partly fills -> CALL never sent, the 40 filled PUT lots are bought back.
+        ({"id": 2}, FULL, {"size": 100, "unfilled_size": 60}, {"id": 3}, ["sell", "buy"], "open", "0/1"),
+        ({"id": 2}, FULL, {"size": 100, "unfilled_size": 60}, {"size": 40, "state": "closed"}, ["sell", "buy"], "entry_failed", "1/1"),
+        # PUT fills, CALL rejected -> the PUT is closed immediately.
+        (FULL, HTTPException(422, "insufficient_margin"), None, {"size": 100, "state": "closed"}, ["sell", "sell", "buy"], "entry_failed", "1/1"),
     ],
 )
-def test_evaluate_now_sends_live_entry_outside_window(
-    monkeypatch, put_result, lookup_result, close_result, expected_closes, expected_status, expected_unwind,
+def test_live_entry_never_leaves_a_single_leg(
+    monkeypatch, put_result, call_result, lookup_result, close_result, expected_sides, expected_status, expected_unwind,
 ):
+    sent, lookups, intent, res = _run_entry(
+        monkeypatch, put_result, call_result, lookup_result, close_result, call_bids=500, put_bids=200,
+    )
+    assert [o["side"] for o in sent] == expected_sides
+    assert sent[0]["product_id"] == 2  # thinner book first
+    if expected_sides[-1] == "buy":
+        assert sent[-1]["reduce_only"] is True and sent[-1]["product_id"] == 2
+    assert res["status"] == "error"
+    assert f"Unwind fills confirmed: {expected_unwind}" in res["message"]
+    assert intent.status == expected_status
+    if "sell" not in expected_sides[1:]:
+        assert "CALL: not sent" in res["message"]
+    if lookup_result is None and "unfilled_size" not in put_result:
+        assert lookups == [sent[0]["client_order_id"]]
+        assert "PUT: fill unverified" in res["message"]
+
+
+@pytest.mark.parametrize(("call_bids", "put_bids"), [(500, 60), (None, 500)])
+def test_live_entry_sends_nothing_when_a_book_cannot_fill_both_legs(monkeypatch, call_bids, put_bids):
+    sent, _lookups, intent, res = _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=call_bids, put_bids=put_bids)
+    assert sent == []
+    assert intent.status != "entry_failed"
+    assert res["status"] == "error" and "No order placed" in res["message"]
+
+
+def test_live_entry_opens_both_legs(monkeypatch):
+    sent, _lookups, _intent, res = _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500)
+    assert [(o["side"], o["product_id"]) for o in sent] == [("sell", 1), ("sell", 2)]
+    assert res["status"] != "error"
+
+
+def _run_entry(monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids):
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
     algo.entry_time_ist = (datetime.now(UTC) + timedelta(hours=6)).strftime("%H:%M")  # far outside the window
@@ -118,6 +158,7 @@ def test_evaluate_now_sends_live_entry_outside_window(
     algo.min_combined_premium_usd = 0.0
     sent: list[dict] = []
     lookups: list[str] = []
+    committed: list[int] = []
 
     class _EntryClient(_FakeClient):
         async def margined_positions(self):
@@ -130,9 +171,10 @@ def test_evaluate_now_sends_live_entry_outside_window(
             sent.append(payload)
             if payload.get("reduce_only"):
                 return close_result
-            if payload["product_id"] == 2:
-                return put_result
-            return {"size": payload["size"], "unfilled_size": payload["size"], "state": "cancelled"}
+            result = put_result if payload["product_id"] == 2 else call_result
+            if isinstance(result, BaseException):
+                raise result
+            return result
 
         async def order_by_client_id(self, order_id):
             lookups.append(order_id)
@@ -150,10 +192,16 @@ def test_evaluate_now_sends_live_entry_outside_window(
         return 0.05
 
     async def _intent(*_a, **_k):
+        committed.append(99)
         return 99
 
     async def _get(*_a):
         return intent
+
+    async def _book(symbol):
+        bids = call_bids if symbol == CALL else put_bids
+        # Mark 500, 5% band -> limit 475: only bids at or above it count.
+        return None if bids is None else {"buy": [{"price": "480", "size": bids}, {"price": "400", "size": 9999}], "sell": []}
 
     call_t = {"symbol": CALL, "product_id": 1, "mark_price": "500"}
     put_t = {"symbol": PUT, "product_id": 2, "mark_price": "500"}
@@ -162,20 +210,13 @@ def test_evaluate_now_sends_live_entry_outside_window(
     monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", _zero)
     monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **k: (call_t, put_t, 1000.0))
     monkeypatch.setattr(algo_engine, "public_tick_size", _tick)
+    monkeypatch.setattr(algo_engine, "public_l2_orderbook", _book)
     monkeypatch.setattr(algo_engine, "_commit_entry_intent", _intent)
     monkeypatch.setattr(algo_engine, "close_all_active_positions", close_all_active_positions)
+    monkeypatch.setattr(algo_engine.settings, "entry_price_band_pct", 5.0)
     db.get = _get
 
     res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), force_check=True))
-    assert [o["side"] for o in sent] == ["sell", "sell"] + ["buy"] * expected_closes
-    if expected_closes:
-        assert sent[-1]["size"] == 40 and sent[-1]["reduce_only"] is True
-    if "unfilled_size" not in put_result:
-        assert lookups == [sent[1]["client_order_id"]]
-    else:
-        assert lookups == []
-    assert res["status"] == "error"
-    assert f"Unwind fills confirmed: {expected_unwind}" in res["message"]
-    assert intent.status == expected_status
-    if lookup_result is None and "unfilled_size" not in put_result:
-        assert "PUT: fill unverified" in res["message"]
+    if not sent:
+        assert committed == []  # no intent row when nothing is sent
+    return sent, lookups, intent, res

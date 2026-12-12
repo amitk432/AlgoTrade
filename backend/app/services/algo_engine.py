@@ -19,6 +19,7 @@ from app.integrations.delta_exchange.client import (
     DeltaClient,
     public_btc_option_tickers,
     public_btc_spot,
+    public_l2_orderbook,
     public_option_tickers,
     public_spot_history_move_pct,
     public_tick_size,
@@ -439,6 +440,8 @@ def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> lis
 
 
 def _leg_outcome(res: Any, lots: int) -> str:
+    if isinstance(res, dict) and res.get("not_sent"):
+        return "not sent (first leg did not fully fill)"
     filled = _filled_lots(res, lots)
     if filled is None:
         return str(res) if isinstance(res, BaseException) else "fill unverified"
@@ -453,6 +456,12 @@ def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None
     step = Decimal(str(tick))
     floor = mark * (1 - Decimal(str(band_pct)) / 100)
     return str(max(step, (floor / step).to_integral_value(ROUND_CEILING) * step))
+
+
+def _bid_depth(book: dict | None, limit: str) -> float:
+    """Lots bid at or above our sell limit: what an IOC sell at that limit can fill right now."""
+    lim = float(limit)
+    return sum(_num(lvl.get("size")) for lvl in (book or {}).get("buy") or [] if _num(lvl.get("price")) >= lim)
 
 
 def _filled_lots(res: Any, lots: int) -> int | None:
@@ -1139,13 +1148,29 @@ async def evaluate_algo_cycle(
             tick_error = exc
         band = settings.entry_price_band_pct
         limits = [_entry_limit_price(t, tk, band) for t, tk in zip((call_t, put_t), ticks, strict=True)] if ticks else []
+        lots = algo.lots_per_leg
+        not_sent = None
         if not ticks or None in limits:
+            not_sent = f"no price band ({tick_error if not ticks else 'missing mark price'})"
+        else:
+            # Both legs or neither: only send when each book already shows enough bids inside the band.
+            try:
+                books = await asyncio.gather(public_l2_orderbook(call_t["symbol"]), public_l2_orderbook(put_t["symbol"]))
+            except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+                books = (None, None)
+            depth = [_bid_depth(b, lim) for b, lim in zip(books, limits, strict=True)]
+            if None in books:
+                not_sent = "order book unavailable"
+            elif min(depth) < lots:
+                not_sent = (
+                    f"order book too thin inside {band:g}% band "
+                    f"(CALL bids {depth[0]:g}/{lots}, PUT bids {depth[1]:g}/{lots})"
+                )
+        if not_sent:
             # Nothing sent yet, so nothing to unwind; the next tick in the window retries (logged once).
             prev_status = algo.last_status
             algo.last_status = "entry_not_sent"
-            algo.last_message = (
-                f"Entry not sent: no price band ({tick_error if not ticks else 'missing mark price'})."
-            )[:500]
+            algo.last_message = f"Entry not sent: {not_sent}. No order placed."[:500]
             if prev_status != "entry_not_sent":
                 await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
@@ -1160,36 +1185,36 @@ async def evaluate_algo_cycle(
         )
         call_oid = client_order_id(f"dr{intent_id}-e", call_t["product_id"])
         put_oid = client_order_id(f"dr{intent_id}-e", put_t["product_id"])
-        call_res, put_res = await asyncio.gather(
-            client.place_order(
-                {
-                    "product_id": int(call_t["product_id"]),
-                    "side": "sell",
-                    "size": algo.lots_per_leg,
-                    "order_type": "limit_order",
-                    "limit_price": limits[0],
-                    "time_in_force": "ioc",
-                    "client_order_id": call_oid,
-                }
-            ),
-            client.place_order(
-                {
-                    "product_id": int(put_t["product_id"]),
-                    "side": "sell",
-                    "size": algo.lots_per_leg,
-                    "order_type": "limit_order",
-                    "limit_price": limits[1],
-                    "time_in_force": "ioc",
-                    "client_order_id": put_oid,
-                }
-            ),
-            return_exceptions=True,
-        )
-        lots = algo.lots_per_leg
-        call_res, put_res = await asyncio.gather(
-            _resolve_entry_fill(client, call_res, call_oid, lots),
-            _resolve_entry_fill(client, put_res, put_oid, lots),
-        )
+        orders = [(call_t, limits[0], call_oid), (put_t, limits[1], put_oid)]
+
+        async def send_leg(i: int) -> Any:
+            ticker, limit, oid = orders[i]
+            try:
+                res = await client.place_order(
+                    {
+                        "product_id": int(ticker["product_id"]),
+                        "side": "sell",
+                        "size": lots,
+                        "order_type": "limit_order",
+                        "limit_price": limit,
+                        "time_in_force": "ioc",
+                        "client_order_id": oid,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - any failure is resolved by order lookup / unwind below
+                res = exc
+            return await _resolve_entry_fill(client, res, oid, lots)
+
+        # Sequential, thinner book first: the second leg is only sent once the first is fully filled,
+        # so a failure on the first leg never leaves a single naked short open.
+        first = 0 if depth[0] <= depth[1] else 1
+        results: list[Any] = [None, None]
+        results[first] = await send_leg(first)
+        if _filled_lots(results[first], lots) == lots:
+            results[1 - first] = await send_leg(1 - first)
+        else:
+            results[1 - first] = {"size": lots, "unfilled_size": lots, "not_sent": True}
+        call_res, put_res = results
         fills = (_filled_lots(call_res, lots), _filled_lots(put_res, lots))
         if fills != (lots, lots):
             legs, submitted, checked_positions = await _unwind_failed_entry(
