@@ -68,7 +68,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: symbol === "XAUT" ? 1000 : (user?.default_lot_size ?? 100),
-  leverage: symbol === "XAUT" ? 100 : (user?.default_leverage ?? 50),
+  leverage: 100, // fallback only: entries use the max Delta allows per contract
   margin_mode: user?.default_margin_mode ?? "portfolio",
   sideways_filter_enabled: true,
   max_spot_move_pct: 1.2,
@@ -782,16 +782,9 @@ export default function AlgoTradePage() {
                     onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e) })}
                   />
                 </label>
-                <label>
-                  Leverage (1x–200x)
-                  <input
-                    type="number"
-                    min="1"
-                    max="200"
-                    required
-                    value={shownNumber(form.leverage)}
-                    onChange={(e) => setForm({ ...form, leverage: readNumber(e) })}
-                  />
+                <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
+                  Leverage
+                  <input type="text" readOnly value="Auto · max Delta allows" />
                 </label>
                 <label>
                   Margin Mode
@@ -1396,7 +1389,7 @@ export default function AlgoTradePage() {
                     `Name: ${a.name}`,
                     `Mode: ${a.execution_mode.toUpperCase()} · Margin: ${a.margin_mode} · Expiry: ${a.expiry_mode}`,
                     `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
-                    `Sizing: ${a.lots_per_leg} lots/leg · ${a.leverage ?? 100}x leverage`,
+                    `Sizing: ${a.lots_per_leg} lots/leg · auto (max) leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
                     `Hard SL / TP: -${a.combined_sl_unit === "percent" ? `${a.combined_stop_loss_usd}%` : a.combined_sl_unit === "points" ? `${a.combined_stop_loss_usd} pts` : `$${a.combined_stop_loss_usd}`} / +${a.combined_tp_unit === "percent" ? `${a.combined_take_profit_usd}%` : a.combined_tp_unit === "points" ? `${a.combined_take_profit_usd} pts` : `$${a.combined_take_profit_usd}`}`,
                     `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
@@ -1437,7 +1430,7 @@ export default function AlgoTradePage() {
                                 description: "Real-money orders will be submitted on Delta Exchange India during this strategy's entry window.",
                                 details: [
                                   { label: "Asset", value: a.symbol },
-                                  { label: "Size / Leverage", value: `${a.lots_per_leg} lots · ${a.leverage ?? 100}x` },
+                                  { label: "Size / Leverage", value: `${a.lots_per_leg} lots · Auto (max)` },
                                   { label: "Window (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
                                   { label: "Current Status", value: a.is_active ? "ACTIVE" : "PAUSED", tone: a.is_active ? "gain" : undefined },
                                 ],
@@ -1479,8 +1472,8 @@ export default function AlgoTradePage() {
                         {a.entry_time_ist}→{a.exit_time_ist}
                         {a.exit_next_day ? " (+1d)" : ""}
                       </td>
-                      <td data-label="Size" className="mono" title={`${a.lots_per_leg} lots per leg at ${a.leverage ?? 100}x leverage`}>
-                        {a.lots_per_leg} · {a.leverage ?? 100}x
+                      <td data-label="Size" className="mono" title={`${a.lots_per_leg} lots per leg at the max leverage Delta allows`}>
+                        {a.lots_per_leg} · Auto
                       </td>
                       <td
                         data-label="Net P&L"
@@ -1531,7 +1524,7 @@ export default function AlgoTradePage() {
                                   { label: "Asset", value: a.symbol },
                                   { label: "Mode", value: a.execution_mode.toUpperCase(), tone: isLive ? "loss" : "warn" },
                                   { label: "Window (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
-                                  { label: "Sizing", value: `${a.lots_per_leg} lots · ${a.leverage ?? 100}x` },
+                                  { label: "Sizing", value: `${a.lots_per_leg} lots · Auto (max)` },
                                 ],
                                 note: !activating && (st?.open_cycles ?? 0) > 0
                                   ? "Active cycle monitoring pauses while deactivated. Verify open positions in Portfolio."
@@ -1845,7 +1838,7 @@ export default function AlgoTradePage() {
               <div>
                 <h2 id="algo-detail-title">{activeModalAlgo.name}</h2>
                 <p className="hint">
-                  {activeModalAlgo.execution_mode.toUpperCase()} · {activeModalAlgo.leverage}x ({activeModalAlgo.margin_mode}) · {activeModalAlgo.entry_time_ist} → {activeModalAlgo.exit_time_ist} IST · {activeModalAlgo.lots_per_leg} lots/leg
+                  {activeModalAlgo.execution_mode.toUpperCase()} · Auto (max) leverage ({activeModalAlgo.margin_mode}) · {activeModalAlgo.entry_time_ist} → {activeModalAlgo.exit_time_ist} IST · {activeModalAlgo.lots_per_leg} lots/leg
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close algo detail" onClick={() => setSelectedAlgo(null)}>

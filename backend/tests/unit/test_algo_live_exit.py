@@ -150,7 +150,25 @@ def test_live_entry_opens_both_legs(monkeypatch):
     assert res["status"] != "error"
 
 
-def _run_entry(monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids):
+def test_live_entry_sets_each_legs_max_leverage(monkeypatch):
+    calls: list[tuple[int, int]] = []
+    _run_entry(
+        monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500,
+        max_lev={CALL: 200, PUT: 100}, lev_calls=calls,
+    )
+    assert sorted(calls) == [(1, 200), (2, 100)]
+
+
+def test_live_entry_falls_back_to_saved_leverage_when_delta_is_silent(monkeypatch):
+    calls: list[tuple[int, int]] = []
+    _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500, max_lev={}, lev_calls=calls)
+    assert len(calls) == 2 and calls[0][1] == calls[1][1] > 0  # both legs at the algo's saved value
+
+
+def _run_entry(
+    monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids,
+    max_lev=None, lev_calls=None,
+):
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
     algo.entry_time_ist = (datetime.now(UTC) + timedelta(hours=6)).strftime("%H:%M")  # far outside the window
@@ -164,8 +182,9 @@ def _run_entry(monkeypatch, put_result, call_result, lookup_result, close_result
         async def margined_positions(self):
             return []
 
-        async def set_leverage(self, *_a):
-            return None
+        async def set_leverage(self, product_id, leverage):
+            if lev_calls is not None:
+                lev_calls.append((product_id, leverage))
 
         async def place_order(self, payload):
             sent.append(payload)
@@ -203,8 +222,12 @@ def _run_entry(monkeypatch, put_result, call_result, lookup_result, close_result
         # Mark 500, 5% band -> limit 475: only bids at or above it count.
         return None if bids is None else {"buy": [{"price": "480", "size": bids}, {"price": "400", "size": 9999}], "sell": []}
 
+    async def _max_lev(symbol):
+        return (max_lev or {}).get(symbol)
+
     call_t = {"symbol": CALL, "product_id": 1, "mark_price": "500"}
     put_t = {"symbol": PUT, "product_id": 2, "mark_price": "500"}
+    monkeypatch.setattr(algo_engine, "public_max_leverage", _max_lev)
     monkeypatch.setattr(algo_engine, "DeltaClient", _EntryClient)
     monkeypatch.setattr(algo_engine, "permission_for", lambda _a: _live)
     monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", _zero)

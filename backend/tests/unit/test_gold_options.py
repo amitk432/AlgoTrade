@@ -78,6 +78,11 @@ def test_gold_options_algo_paper_cycle(monkeypatch):
     monkeypatch.setattr(algo_engine, "public_option_tickers", _fake_tickers)
     monkeypatch.setattr(algo_engine, "public_spot_history_move_pct", _fake_move)
 
+    async def _max_lev(_symbol):
+        return 100  # XAUT options: 1% initial margin
+
+    monkeypatch.setattr(algo_engine, "public_max_leverage", _max_lev)
+
     algo = AlgoStrategy(
         id=1,
         owner_key="operator",
