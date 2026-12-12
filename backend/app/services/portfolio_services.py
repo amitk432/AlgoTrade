@@ -764,7 +764,7 @@ async def capture_active_snapshot(db, account=None, *, force: bool = False) -> d
             fire_action_email(
                 account,
                 event_type="ACTIVE TRADE ENTERED",
-                title=f"New Active Trade · {', '.join(sorted(new_syms)[:3])}",
+                title=f"New active trade · {', '.join(sorted(new_syms)[:3])}",
                 subtitle=f"Detected {len(new_syms)} new open position(s) on Delta Exchange ({len(positions)} total active).",
                 mode="LIVE",
                 pnl_usd=round(total_upnl, 2),
@@ -1440,7 +1440,7 @@ async def evaluate_balance_protection(
                     fire_action_email(
                         account,
                         event_type="TRAILING SL ACTIVE" if trail_active else "BREAKEVEN LOCKED",
-                        title="Portfolio Trailing SL Activated" if trail_active else "Portfolio Breakeven Floor Locked",
+                        title="Portfolio trailing SL activated" if trail_active else "Portfolio breakeven floor locked",
                         subtitle=f"Combined unrealized P&L reached +${total_upnl:.2f}, locking a protective floor at +${new_floor:.2f}.",
                         mode="LIVE",
                         pnl_usd=total_upnl,
@@ -1550,7 +1550,7 @@ async def evaluate_balance_protection(
         fire_action_email(
             account,
             event_type=event_map.get(trigger_kind, "BALANCE PROTECTION"),
-            title="Portfolio Balance Protection Triggered",
+            title="Portfolio balance protection triggered",
             subtitle=reason,
             mode="LIVE",
             pnl_usd=total_upnl,
@@ -1848,7 +1848,7 @@ async def send_active_trade_ai_email(account, db) -> dict:
     sent = await send_action_email(
         account,
         event_type="ACTIVE POSITION BRIEF",
-        title=f"{', '.join(p['symbol'] for p in positions[:2])}",
+        title=f"Position brief · {', '.join(p['symbol'] for p in positions[:2])}",
         subtitle=f"On-demand AI analysis for {len(positions)} active position(s) on Delta Exchange India.",
         mode="LIVE",
         pnl_usd=upnl,

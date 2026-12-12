@@ -32,7 +32,7 @@ from app.services.delta_credentials import (
     env_delta_credentials,
     resolve_user_delta_credentials,
 )
-from app.services.email_notifications import fire_action_email
+from app.services.email_notifications import _event_label, fire_action_email
 from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
 from app.services.finance_math import option_exit_price as _option_exit_price
 from app.services.portfolio_services import (
@@ -666,7 +666,7 @@ async def evaluate_algo_cycle(
                 fire_action_email(
                     account,
                     event_type="ALGO ERROR",
-                    title=f"{algo.name} · Exchange Check Error",
+                    title=f"{algo.name} · Exchange check error",
                     subtitle=algo.last_message,
                     mode=active_mode.upper(),
                     spot_usd=spot,
@@ -759,7 +759,7 @@ async def evaluate_algo_cycle(
                         fire_action_email(
                             account,
                             event_type="ALGO ERROR",
-                            title=f"{algo.name} · Exit Failed",
+                            title=f"{algo.name} · Exit failed",
                             subtitle=algo.last_message,
                             mode="LIVE",
                             pnl_usd=total_upnl,
@@ -926,7 +926,7 @@ async def evaluate_algo_cycle(
             fire_action_email(
                 account,
                 event_type=exit_event_map.get(action, "POSITION CLOSED"),
-                title=f"{algo.name} · {exit_event_map.get(action, action).title()}",
+                title=f"{algo.name} · {_event_label(exit_event_map.get(action, 'POSITION CLOSED'))}",
                 subtitle=algo.last_message,
                 mode=active_mode.upper(),
                 pnl_usd=total_upnl,
@@ -969,7 +969,7 @@ async def evaluate_algo_cycle(
             fire_action_email(
                 account,
                 event_type="TRAILING SL ACTIVE" if is_trail_lock else "BREAKEVEN LOCKED",
-                title=f"{algo.name} · Profit Floor Locked",
+                title=f"{algo.name} · Profit floor locked",
                 subtitle=f"Open P&L reached +${total_upnl:.2f}, locking protective floor at +${decision['floor_pnl_usd']:.2f}.",
                 mode=active_mode.upper(),
                 pnl_usd=total_upnl,
@@ -1038,7 +1038,7 @@ async def evaluate_algo_cycle(
         fire_action_email(
             account,
             event_type="POSITION CLOSED",
-            title=f"{algo.name} · Cycle Reconciled",
+            title=f"{algo.name} · Cycle reconciled",
             subtitle=algo.last_message,
             mode="LIVE",
             pnl_usd=open_cycle.gross_pnl_usd if open_cycle.gross_pnl_usd else open_cycle.net_pnl_usd,
@@ -1046,6 +1046,7 @@ async def evaluate_algo_cycle(
             peak_pnl_usd=open_cycle.peak_pnl_usd,
             spot_usd=spot,
             details={
+                "_pnl_basis": "Last MTM",  # legs closed outside the algo: last mark, not a realized fill
                 "Algo": algo.name,
                 "Call": open_cycle.call_symbol,
                 "Put": open_cycle.put_symbol,
@@ -1244,14 +1245,31 @@ async def evaluate_algo_cycle(
             )[:500]
             await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
+            if not reconciled:
+                email_summary = "Straddle not opened, but fills or closes could not be confirmed. Check positions on Delta now."
+            elif not legs:
+                email_summary = "Straddle not opened. Nothing filled, so no position is open."
+            else:
+                email_summary = (
+                    f"Straddle not opened. The filled leg{'s were' if len(legs) > 1 else ' was'} closed straight away; "
+                    "no position is open."
+                )
             fire_action_email(
                 account,
                 event_type="ALGO ERROR",
-                title=f"{algo.name} · Entry Failed",
-                subtitle=algo.last_message,
+                title=f"{algo.name} · Entry cancelled",
+                subtitle=email_summary,
                 mode="LIVE",
                 spot_usd=spot,
-                details={"Algo": algo.name, "Call": call_t["symbol"], "Put": put_t["symbol"]},
+                details={
+                    "_kind": "entry_cancelled",
+                    "_exposure_unconfirmed": not reconciled,
+                    "Algo": algo.name,
+                    "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
+                    "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
+                    "Price band": f"Sell limit {band:g}% under mark",
+                    "Closing fills confirmed": f"{len(confirmed)} of {len(legs)}",
+                },
             )
             return {"status": "error", "message": algo.last_message}
         call_px, put_px = _sell_fill_price(call_t, call_res), _sell_fill_price(put_t, put_res)
@@ -1320,7 +1338,7 @@ async def evaluate_algo_cycle(
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
-        title=f"{algo.name} · {asset} ATM Straddle Entered",
+        title=f"{algo.name} · {asset} ATM straddle entered",
         subtitle=algo.last_message,
         mode=algo.execution_mode.upper(),
         pnl_usd=0.0,
@@ -1335,7 +1353,7 @@ async def evaluate_algo_cycle(
             "Put Leg": put_t["symbol"],
             "Lots Per Leg": algo.lots_per_leg,
             "Leverage": f"{getattr(algo, 'leverage', 100)}x",
-            "Combined Credit": f"${combined_credit_usd:,.2f} ({filled_prem:.2f} pts filled, {combined_prem:.2f} mark)",
+            "Fill vs mark": f"{filled_prem:.2f} pts filled vs {combined_prem:.2f} pts mark (${combined_credit_usd:,.2f} credit)",
             "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
             "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
             "Entry Time (IST)": now_ist.strftime("%d %b %Y, %I:%M %p IST"),

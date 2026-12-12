@@ -446,17 +446,14 @@ def _compute_pnl_behavior_and_confidence(
             for sz, _ep, cv, upnl in futures_legs:
                 exp_pnl_val += upnl + sz * cv * ds
             exp_pnl = round(exp_pnl_val, 2)
-            mid_pnl = round((now_pnl + exp_pnl) / 2.0, 2)
         else:
             exp_pnl = now_pnl
-            mid_pnl = now_pnl
         rows.append(
             {
                 "pct": pct,
-                "label": f"{pct:+.0f}%" if pct != 0 else "0% (Flat)",
+                "label": f"{pct:+.0f}%" if pct != 0 else "Unchanged",
                 "spot_usd": shock_spot,
                 "now_pnl": now_pnl,
-                "mid_pnl": mid_pnl,
                 "expiry_pnl": exp_pnl,
             }
         )
@@ -507,16 +504,17 @@ def _compute_pnl_behavior_and_confidence(
         if pts_cushion > 0:
             spot_be = f"${avg_strike - pts_cushion:,.0f} – ${avg_strike + pts_cushion:,.0f}"
 
-    exp_rem = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+    exp_rem_raw = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), None)
+    exp_rem = f"the {exp_rem_raw} left to expiry" if exp_rem_raw else "the time left to expiry"
     theta_str = f"{'+' if net_theta >= 0 else '-'}${abs(net_theta):.2f}/day" if net_theta != 0 else "minimal theta"
     if exp["direction"] == "LONG":
         behavior_summary = (
-            f"Long option position carries {theta_str} time decay toward {exp_rem}, so holding flat erodes option value "
+            f"Long option position carries {theta_str} time decay over {exp_rem}, so holding flat erodes option value "
             f"while a directional move past breakeven{f' ({spot_be})' if spot_be else ''} builds intrinsic payoff."
         )
     elif exp["direction"] == "SHORT":
         behavior_summary = (
-            f"Short option position earns {theta_str} time decay toward {exp_rem} while {asset} stays inside breakeven"
+            f"Short option position earns {theta_str} time decay over {exp_rem} while {asset} stays inside breakeven"
             f"{f' ({spot_be})' if spot_be else ''}; moves beyond ±1.5%–2.0% expand gamma risk."
         )
     elif futures_legs and not parsed_legs:
@@ -526,7 +524,7 @@ def _compute_pnl_behavior_and_confidence(
         )
     else:
         behavior_summary = (
-            f"Combined portfolio has net delta {net_delta:+.4f}, gamma {net_gamma:+.6f}, and {theta_str} time decay toward {exp_rem}."
+            f"Combined portfolio has net delta {net_delta:+.4f}, gamma {net_gamma:+.6f}, and {theta_str} time decay over {exp_rem}."
         )
 
     return {
@@ -562,31 +560,41 @@ def _fallback_ai_analysis(
     exp = _classify_exposure(positions)
     model_short = _short_model_name(configured_model)
 
-    if category == "test":
-        return {"category": "test", "source": "SMTP Verification", "model_short": "System", "next_steps": []}
+    if category in {"test", "digest"}:
+        return {"category": category, "source": "Rules engine", "model_short": "System", "next_steps": []}
 
     if category == "incident":
         is_estop = "EMERGENCY" in event_type.upper()
         pos_cnt = len(positions or [])
+        unconfirmed = bool((details or {}).get("_exposure_unconfirmed"))
         return {
             "category": "incident",
             "source": "Operational Risk Engine",
             "model_short": model_short,
-            "confidence_pct": 85 if pos_cnt == 0 else 45,
-            "confidence_label": "Contained" if pos_cnt == 0 else "Attention Needed",
+            "confidence_pct": 85 if ((pos_cnt == 0 or is_estop) and not unconfirmed) else 40,
+            "confidence_label": "Contained" if ((pos_cnt == 0 or is_estop) and not unconfirmed) else "Action required",
             "sections": [
-                ("Incident Root Cause", subtitle or f"{event_type} triggered on {title}."),
+                ("What went wrong", subtitle or f"{_event_label(event_type)} on {title}."),
                 (
-                    "Current Exposure & Safety",
-                    f"{pos_cnt} position(s) reported at check time ({asset} spot {spot_txt}). "
+                    "Exposure now",
+                    ("Closing a filled leg could not be confirmed, so a position may still be open. " if unconfirmed else "")
+                    + f"{pos_cnt} position(s) were open at check time ({asset} spot {spot_txt}). "
                     + ("Emergency Stop switched trading mode to Close-Only." if is_estop else "Confirm open orders and position state on Delta Exchange before re-enabling automation."),
                 ),
             ],
-            "next_steps": [
-                "Inspect System Health and Algo Logs for the exact exchange/API error code.",
-                "Verify Delta Exchange India open orders & positions tab has no unintended legs.",
-                "Confirm API IP whitelist and margin availability before resuming live trading.",
-            ],
+            "next_steps": (
+                [
+                    "No action needed: no position is open.",
+                    "The algo tries again at its next scheduled entry window.",
+                    "If this repeats, the option book is too thin inside the price band at entry time; consider fewer lots.",
+                ]
+                if (details or {}).get("_kind") == "entry_cancelled" and pos_cnt == 0 and not unconfirmed
+                else [
+                    "Inspect System Health and Algo Logs for the exact exchange/API error code.",
+                    "Verify Delta Exchange India open orders & positions tab has no unintended legs.",
+                    "Confirm API IP whitelist and margin availability before resuming live trading.",
+                ]
+            ),
         }
 
     if category == "exit":
@@ -594,7 +602,7 @@ def _fallback_ai_analysis(
         fees_txt = _fmt_money(fees_usd) if fees_usd is not None else "unavailable"
         net_txt = _fmt_money(net_after_fees, signed=True) if net_after_fees is not None else gross_txt
         capture_note = ""
-        if peak_pnl_usd is not None and peak_pnl_usd > 0 and pnl_usd is not None:
+        if peak_pnl_usd is not None and peak_pnl_usd > 0 and pnl_usd is not None and pnl_usd > 0:
             pct_cap = round((pnl_usd / peak_pnl_usd) * 100.0, 1)
             capture_note = f" Gross captured {pct_cap}% of the {_fmt_money(peak_pnl_usd, signed=True)} peak."
         prem_note = ""
@@ -628,7 +636,7 @@ def _fallback_ai_analysis(
             "confidence_pct": conf,
             "confidence_label": conf_lbl,
             "sections": [
-                ("Exit Outcome Summary", f"{event_type} closed all legs at {gross_txt} gross ({net_txt} net).{capture_note}{spot_note}{prem_note}" if pnl_usd is not None else f"{event_type}: {subtitle}"),
+                ("Exit outcome", f"{_event_label(event_type)}: all legs closed at {gross_txt} gross ({net_txt} net).{capture_note}{spot_note}{prem_note}" if pnl_usd is not None else f"{event_type}: {subtitle}"),
                 ("Execution & Fee Efficiency", eff_note),
             ],
             "next_steps": [
@@ -663,8 +671,6 @@ def _fallback_ai_analysis(
             "category": "entry",
             "source": "Order Execution Desk",
             "model_short": model_short,
-            "confidence_pct": 75,
-            "confidence_label": "Order Submitted",
             "sections": [
                 ("Order Confirmation", subtitle or f"{event_type} submitted on {title} ({asset} spot {spot_txt})."),
                 ("Risk Guardrails", _extract_guardrail_summary(details, floor_pnl_usd, exp)),
@@ -677,12 +683,12 @@ def _fallback_ai_analysis(
 
     quant = _compute_pnl_behavior_and_confidence(positions, clean_spot, asset=asset, details=details, floor_pnl_usd=floor_pnl_usd)
     entry_usd_val = pm["entry_usd"] or 0.0
-    exp_str = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), "expiry")
+    exp_raw = next((str(p.get("expiry_remaining")) for p in positions if p.get("expiry_remaining")), None)
+    exp_str = f"{exp_raw} to expiry" if exp_raw else "the time to expiry"
     if exp["direction"] == "SHORT" and entry_usd_val > 0:
         trade_pred = (
-            f"Verdict: HOLD & MONITOR. Combined entry credit is ${entry_usd_val:,.2f} ({pm['entry_pts']:.2f} pts); "
-            f"expected theta capture over {exp_str} is +${round(entry_usd_val * 0.25, 2):,.2f} to +${round(entry_usd_val * 0.60, 2):,.2f} "
-            f"while {asset} holds near {spot_txt}."
+            f"Verdict: HOLD & MONITOR. Credit collected is ${entry_usd_val:,.2f} ({pm['entry_pts']:.2f} pts), the most this "
+            f"position can make; open P&L is {_fmt_money(pnl_usd, signed=True)} with {exp_str} while {asset} trades near {spot_txt}."
         )
     elif exp["direction"] == "LONG" and entry_usd_val > 0:
         trade_pred = (
@@ -693,7 +699,7 @@ def _fallback_ai_analysis(
         trade_pred = f"Verdict: MONITOR. Track {asset} spot ({spot_txt}) vs entry levels over {exp_str}; current open P&L is {_fmt_money(pnl_usd, signed=True)}."
 
     pos_line = f"{asset} spot is {spot_txt}."
-    if pm["entry_spot_usd"] and clean_spot:
+    if pm["entry_spot_usd"] and clean_spot and abs(pm["entry_spot_usd"] - clean_spot) > 0.01:
         pos_line = f"{asset} spot moved from ${pm['entry_spot_usd']:,.2f} at entry to {spot_txt} ({pm['spot_delta_pct']:+.2f}%)."
     if exp["direction"] == "SHORT":
         pos_line += f" Short exposure carries net theta +${max(0.0, exp['net_theta']):,.2f}/day and gamma {exp['net_gamma']:+.6f}."
@@ -826,7 +832,7 @@ async def _generate_email_ai_analysis(
             "Cite exact entry/exit premium, entry-to-exit spot move, gross P&L, fees, and net P&L from ctx. "
             'Return ONLY JSON with keys: "confidence_pct" (0-100), "confidence_label" ("Profitable Close" if is_net_profitable else "Fee-Negative Close" or "Loss Contained"), '
             '"outcome_summary" (2 concise sentences on trigger, entry->exit spot move, and premium change), '
-            '"execution_efficiency" (2 concise sentences comparing peak capture %, gross P&L, fees, and net realized P&L), '
+            '"execution_efficiency" (2 concise sentences comparing gross P&L, fees and net P&L; mention peak capture % only when gross P&L is positive), '
             '"next_steps" (array of 3 short concrete post-trade improvements).'
         )
         user_msg = f"Review this CLOSED trade exit:\n{ctx}"
@@ -893,6 +899,8 @@ async def _generate_email_ai_analysis(
         conf_lbl = str(parsed.get("confidence_label") or "Verified").strip()
         if category == "exit" and net_after is not None:
             conf_lbl = "Profitable Close" if net_after > 0 else ("Fee-Negative Close" if (pnl_usd or 0) > 0 else "Loss Contained")
+        if category == "incident" and (details or {}).get("_exposure_unconfirmed"):
+            conf_pct, conf_lbl = min(conf_pct, 40), "Action required"
 
         sections: list[tuple[str, str]] = []
         if category == "exit":
@@ -953,6 +961,51 @@ async def _generate_email_ai_analysis(
     )
 
 
+# Email design tokens (inline styles only: Gmail/Outlook ignore most <style> rules and all gradients).
+_INK, _MUTED, _LINE, _SOFT, _PAGE = "#0b1220", "#5b6576", "#e3e8ef", "#f6f8fb", "#eef1f5"
+_POS, _NEG = "#0a7a4f", "#c0262d"
+_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_NUM = "font-variant-numeric:tabular-nums;"
+# Detail keys that the timing, price-journey and KPI blocks already show; hidden from the details table.
+_TIMING_KEYS = {"Entry Time (IST)", "Executed (IST)", "Exit Time (IST)", "Holding Duration", "Elapsed Duration", "Scheduled Window", "Window"}
+_SHOWN_KEYS = {
+    "Spot Trajectory", "Peak P&L", "Locked Floor", "Current P&L at Hit", "Combined Entry Premium",
+    "Combined Exit/Mark Premium", "Entry Position Cost", "Exit/Mark Position Value", "Price at Hit",
+}
+_ACRONYMS = {"SL": "SL", "TP": "TP", "SMTP": "SMTP", "AI": "AI", "P&L": "P&L"}
+
+
+def _event_label(event_type: str) -> str:
+    """'TRAILING SL HIT' -> 'Trailing SL hit' (sentence case, acronyms kept)."""
+    words = (event_type or "").strip().split()
+    out = [_ACRONYMS.get(w.upper(), w.lower()) for w in words]
+    if out:
+        out[0] = out[0] if out[0] in _ACRONYMS.values() else out[0].capitalize()
+    return " ".join(out)
+
+
+def _sentence(text: str) -> str:
+    """'Lots Per Leg' -> 'Lots per leg'; keeps all-caps tokens (SL, XAUT, (IST), P&L) as written."""
+    words = str(text).split(" ")
+    out = [w if (sum(c.isalpha() for c in w) >= 2 and w.upper() == w) else w.lower() for w in words]
+    for i, w in enumerate(out):
+        if w:
+            out[i] = w[0].upper() + w[1:]
+            break
+    return " ".join(out)
+
+
+def _pnl_color(val: float | None) -> str:
+    return _POS if (val or 0) > 0 else (_NEG if (val or 0) < 0 else _INK)
+
+
+def _strip_mode_prefix(text: str) -> str:
+    for p in ("[LIVE] ", "[PAPER] "):
+        if text.startswith(p):
+            return text[len(p):]
+    return text
+
+
 def _build_kpi_items(
     *,
     category: str,
@@ -967,123 +1020,160 @@ def _build_kpi_items(
     pm: dict[str, Any],
     positions: list[dict[str, Any]] | None,
     details: dict[str, Any],
+    digest_stats: dict[str, Any] | None = None,
 ) -> list[tuple[str, str, str]]:
-    """Return (label, value, hex_color) cards specific to this email category, avoiding blank dashes."""
-    pnl_col = "#10b981" if (pnl_usd or 0) > 0 else ("#ef4444" if (pnl_usd or 0) < 0 else "#475569")
-    net_col = "#10b981" if (net_after_fees or 0) > 0 else ("#ef4444" if (net_after_fees or 0) < 0 else "#475569")
+    """(label, value, color) cards for this event. The first card is the email's headline figure."""
     spot_txt = str(details.get("_spot_summary") or (f"${spot_usd:,.2f}" if spot_usd else "—"))
+    spot_label = str(details.get("_spot_label") or f"{asset} spot")
     exp = _classify_exposure(positions)
-    spot_label = str(details.get("_spot_label") or f"{asset} Spot")
+    ev = event_type.upper()
 
     if category == "test":
         return [
-            ("SMTP Status", "Connected", "#10b981"),
-            ("Recipient", str(details.get("Recipient") or "Configured"), "#0f172a"),
-            ("TLS Security", str(details.get("TLS") or "Enabled"), "#0284c7"),
+            ("Email alerts", "Connected", _POS),
+            ("Recipient", str(details.get("Recipient") or "Configured"), _INK),
+            ("TLS", str(details.get("TLS") or "Enabled"), _INK),
         ]
     if category == "incident":
-        cards = [
-            ("Open / Affected", f"{len(positions or [])} leg(s)", "#dc2626" if positions else "#0f172a"),
-            (spot_label, spot_txt, "#0f172a"),
-        ]
+        n = len(positions or [])
+        cards = [("Positions affected", f"{n} leg{'s' if n != 1 else ''}" if n else "None reported", _NEG if n else _INK)]
         if pnl_usd is not None:
-            cards.append(("Unrealized P&L", _fmt_money(pnl_usd, signed=True), pnl_col))
-        elif details.get("Paused Algos"):
-            cards.append(("Paused Algos", str(details["Paused Algos"]), "#0f172a"))
+            cards.append(("Unrealized P&L", _fmt_money(pnl_usd, signed=True), _pnl_color(pnl_usd)))
+        cards.append((spot_label, spot_txt, _INK))
         return cards
     if category == "digest":
+        ds = digest_stats or {}
+        today_net = (ds.get("today") or {}).get("net_pnl_usd")
+        yest_net = (ds.get("yesterday") or {}).get("net_pnl_usd")
+        open_u = ds.get("open_upnl") if ds else pnl_usd
         return [
-            ("Wallet Balance", str(details.get("Wallet Balance") or "—").split(" ")[0], "#0f172a"),
-            ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
-            ("Today Net", str(details.get("_today_net") or _fmt_money(pnl_usd, signed=True)), "#10b981" if "+" in str(details.get("_today_net") or "") else "#0f172a"),
-            ("Yesterday Net", str(details.get("_yest_net") or "—"), "#475569"),
-            ("Today Fees", _fmt_money(fees_usd), "#475569"),
-            (spot_label, spot_txt, "#0f172a"),
+            ("Wallet balance", str(details.get("Wallet Balance") or "—").split(" ")[0], _INK),
+            ("Open P&L", _fmt_money(open_u, signed=True), _pnl_color(open_u)),
+            ("Today net", _fmt_money(today_net, signed=True), _pnl_color(today_net)),
+            ("Yesterday net", _fmt_money(yest_net, signed=True), _pnl_color(yest_net)),
+            ("Today fees", _fmt_money((ds.get("today") or {}).get("fees_usd", fees_usd)), _INK),
+            (spot_label, spot_txt, _INK),
         ]
     if category == "exit":
-        ev_u = event_type.upper()
-        cards: list[tuple[str, str, str]] = []
-        if pnl_usd is not None:
-            cards.append(("Realized Gross", _fmt_money(pnl_usd, signed=True), pnl_col))
-        if fees_usd is not None:
-            cards.append(("Est. Fees", _fmt_money(fees_usd), "#475569"))
+        basis = str(details.get("_pnl_basis") or "")
+        pre = f"{basis} " if basis else ""
+        cards = []
         if net_after_fees is not None:
-            cards.append(("Net After Fees", _fmt_money(net_after_fees, signed=True), net_col))
+            cards.append((_sentence(f"{pre}net after fees"), _fmt_money(net_after_fees, signed=True), _pnl_color(net_after_fees)))
+        if pnl_usd is not None:
+            cards.append((_sentence(f"{pre}gross P&L"), _fmt_money(pnl_usd, signed=True), _pnl_color(pnl_usd)))
+        if fees_usd is not None:
+            cards.append(("Est. fees", _fmt_money(fees_usd), _INK))
         if peak_pnl_usd is not None:
-            cards.append(("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), "#10b981"))
+            cards.append(("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), _pnl_color(peak_pnl_usd)))
         if floor_pnl_usd is not None:
-            fl_lbl = "Target TP" if "TAKE PROFIT" in ev_u else ("Hard SL" if "STOP LOSS" in ev_u else "Trigger Floor")
-            cards.append((fl_lbl, _fmt_money(floor_pnl_usd, signed=True), "#10b981" if "TAKE PROFIT" in ev_u else ("#b45309" if floor_pnl_usd >= 0 else "#ef4444")))
+            fl_lbl = (
+                "Take-profit target" if "TAKE PROFIT" in ev
+                else "Stop-loss level" if "STOP LOSS" in ev
+                else "Exit floor"
+            )
+            cards.append((fl_lbl, _fmt_money(floor_pnl_usd, signed=True), _pnl_color(floor_pnl_usd)))
         if not cards and details.get("Symbol"):
-            cards.append(("Contract", str(details["Symbol"]), "#0f172a"))
+            cards.append(("Contract", str(details["Symbol"]), _INK))
         if not cards and details.get("Closed Size") is not None:
-            cards.append(("Closed Size", f"{details['Closed Size']} lots", "#0f172a"))
-        cards.append((f"Exit {asset} Spot" if asset not in {"BTC & XAUT", "PORTFOLIO"} else spot_label, spot_txt, "#0f172a"))
+            cards.append(("Closed size", f"{details['Closed Size']} lots", _INK))
+        spot_when = "now" if basis else "at exit"  # reconciled cycles closed outside the algo: spot is current
+        cards.append((f"{asset} spot {spot_when}" if asset not in {"BTC & XAUT", "PORTFOLIO"} else spot_label, spot_txt, _INK))
         return cards
     if category == "protection_lock":
-        cushion = round((pnl_usd or 0.0) - (floor_pnl_usd or 0.0), 2) if (pnl_usd is not None and floor_pnl_usd is not None) else None
-        return [
-            ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
-            ("Locked Floor", _fmt_money(floor_pnl_usd, signed=True), "#0284c7"),
-            ("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), "#10b981"),
-            ("Floor Cushion", _fmt_money(cushion, signed=True), "#10b981" if (cushion or 0) > 0 else "#f59e0b"),
-            ("Est. Fees", _fmt_money(fees_usd), "#475569"),
-            (spot_label, spot_txt, "#0f172a"),
+        cushion = round(pnl_usd - floor_pnl_usd, 2) if (pnl_usd is not None and floor_pnl_usd is not None) else None
+        cards = [
+            ("Locked floor", _fmt_money(floor_pnl_usd, signed=True), _pnl_color(floor_pnl_usd)),
+            ("Open P&L", _fmt_money(pnl_usd, signed=True), _pnl_color(pnl_usd)),
+            ("Cushion above floor", _fmt_money(cushion, signed=True), _pnl_color(cushion)),
         ]
-
-    # entry (fresh trade, straddle, manual order, or active position AI brief)
-    if not positions:
-        cards = []
-        if details.get("Symbol"):
-            cards.append(("Symbol", str(details["Symbol"]), "#0f172a"))
-        if details.get("Side") and details.get("Size") is not None:
-            side_str = str(details["Side"]).upper()
-            cards.append(("Side & Size", f"{side_str} {details['Size']}", "#047857" if side_str == "BUY" else "#b91c1c"))
-        if details.get("Limit Price") is not None:
-            px_raw = details["Limit Price"]
-            px_txt = px_raw if isinstance(px_raw, str) else f"${float(px_raw):,.2f}"
-            cards.append(("Order Price", str(px_txt), "#0f172a"))
+        if peak_pnl_usd is not None:
+            cards.append(("Peak P&L", _fmt_money(peak_pnl_usd, signed=True), _pnl_color(peak_pnl_usd)))
         if fees_usd is not None:
-            cards.append(("Est. Fee", _fmt_money(fees_usd), "#475569"))
-        cards.append((spot_label, spot_txt, "#0f172a"))
+            cards.append(("Est. fees", _fmt_money(fees_usd), _INK))
+        cards.append((spot_label, spot_txt, _INK))
         return cards
 
-    comb_prem_txt = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)" if pm["entry_usd"] is not None else _fmt_money(pnl_usd, signed=True)
-    is_brief = "BRIEF" in event_type.upper() or (
-        pm["entry_spot_usd"] is not None
-        and spot_usd is not None
-        and abs(pm["entry_spot_usd"] - spot_usd) > 0.01
+    # entry: order receipt (no positions yet) or open position(s)
+    if not positions:
+        cards = []
+        side_str = str(details.get("Side") or "").upper()
+        if side_str and details.get("Size") is not None:
+            cards.append(("Order", f"{side_str} {details['Size']}", _POS if side_str == "BUY" else _NEG))
+        if details.get("Symbol"):
+            cards.append(("Contract", str(details["Symbol"]), _INK))
+        if details.get("Limit Price") is not None:
+            px_raw = details["Limit Price"]
+            try:
+                px_txt = f"${float(px_raw):,.2f}"
+            except (TypeError, ValueError):
+                px_txt = str(px_raw)
+            cards.append(("Limit price", px_txt, _INK))
+        if fees_usd is not None:
+            cards.append(("Est. fee", _fmt_money(fees_usd), _INK))
+        cards.append((spot_label, spot_txt, _INK))
+        return cards
+
+    is_brief = "BRIEF" in ev or (
+        pm["entry_spot_usd"] is not None and spot_usd is not None and abs(pm["entry_spot_usd"] - spot_usd) > 0.01
     )
-    entry_spot_lbl = f"Current {asset} Spot" if is_brief else f"Entry {asset} Spot"
-    cards = [
-        (exp["kpi_entry_label"] if pm["entry_usd"] else "Open P&L", comb_prem_txt, "#0284c7" if pm["entry_usd"] else pnl_col),
-        ("Open P&L", _fmt_money(pnl_usd, signed=True), pnl_col),
-    ]
+    cards = []
+    if pm["entry_usd"] is not None:
+        entry_lbl = {"SHORT": "Credit collected", "LONG": "Premium paid"}.get(exp["direction"], _sentence(exp["kpi_entry_label"]))
+        cards.append((entry_lbl, f"${pm['entry_usd']:,.2f}", _INK))
+    if is_brief or (pnl_usd or 0) != 0 or not cards:
+        cards.append(("Open P&L", _fmt_money(pnl_usd, signed=True), _pnl_color(pnl_usd)))
+    if pm["entry_pts"] is not None:
+        cards.append(("Premium (points)", f"{pm['entry_pts']:,.2f} pts", _INK))
     if fees_usd is not None:
-        cards.append(("Est. Fees", _fmt_money(fees_usd), "#475569"))
+        cards.append(("Est. round-trip fees", _fmt_money(fees_usd), _INK))
     if floor_pnl_usd is not None:
-        fl_lbl = "Locked Floor" if floor_pnl_usd >= 0 else "Hard SL Floor"
-        cards.append((fl_lbl, _fmt_money(floor_pnl_usd, signed=True), "#0284c7" if floor_pnl_usd >= 0 else "#ef4444"))
-    cards.append((entry_spot_lbl, spot_txt, "#0f172a"))
+        cards.append(("Locked floor" if floor_pnl_usd >= 0 else "Stop loss", _fmt_money(floor_pnl_usd, signed=True), _pnl_color(floor_pnl_usd)))
+    cards.append((f"{'Current' if is_brief else 'Entry'} {asset} spot", spot_txt, _INK))
     return cards
 
 
-def _render_html_bar_row(label: str, value_str: str, pct: float, bar_color: str, negative: bool = False) -> str:
-    width_pct = max(4, min(100, round(pct)))
-    val_col = bar_color if not negative else "#ef4444"
+def _section(title: str, inner: str) -> str:
     return (
-        f'<table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:8px;">'
-        f"<tr>"
-        f'<td style="width:120px;font-size:12px;font-weight:600;color:#334155;padding-right:10px;white-space:nowrap;">{html.escape(label)}</td>'
-        f'<td style="padding-right:10px;">'
-        f'<div style="width:100%;background:#f1f5f9;border-radius:999px;height:12px;overflow:hidden;">'
-        f'<div style="width:{width_pct}%;background:{bar_color};height:12px;border-radius:999px;"></div>'
-        f"</div>"
-        f"</td>"
-        f'<td align="right" style="width:82px;font-size:12px;font-weight:700;color:{val_col};white-space:nowrap;">{html.escape(value_str)}</td>'
-        f"</tr>"
-        f"</table>"
+        f'<tr><td class="px" style="padding:24px 32px 0 32px;">'
+        f'<div style="font-size:15px;font-weight:700;color:{_INK};margin:0 0 12px 0;">{html.escape(title)}</div>'
+        f"{inner}</td></tr>"
     )
+
+
+def _tiles(items: list[tuple[str, str, str, str]], *, per_row: int = 3) -> str:
+    """Inline-block metric tiles (label, value, color, sub) that wrap cleanly on narrow screens."""
+    w = {2: "50%", 3: "33.33%"}.get(per_row, "33.33%")
+    cells = "".join(
+        f'<div class="tile" style="display:inline-block;vertical-align:top;width:{w};box-sizing:border-box;padding:0 6px 12px 6px;">'
+        f'<div style="background:#ffffff;border:1px solid {_LINE};border-radius:10px;padding:12px 14px;">'
+        f'<div style="font-size:13px;color:{_MUTED};line-height:1.3;">{html.escape(lbl)}</div>'
+        f'<div style="font-size:17px;font-weight:700;color:{col};margin-top:4px;line-height:1.3;word-break:break-word;{_NUM}">{html.escape(val)}</div>'
+        + (f'<div style="font-size:13px;color:{_MUTED};margin-top:3px;line-height:1.4;{_NUM}">{html.escape(sub)}</div>' if sub else "")
+        + "</div></div>"
+        for lbl, val, col, sub in items
+    )
+    return f'<div style="font-size:0;margin:0 -6px;">{cells}</div>'
+
+
+def _render_html_bar_row(label: str, value_str: str, pct: float, bar_color: str, negative: bool = False) -> str:
+    width_pct = max(3, min(100, round(pct)))
+    return (
+        f'<tr><td style="padding:6px 12px 6px 0;font-size:13px;color:{_INK};white-space:nowrap;width:130px;">{html.escape(label)}</td>'
+        f'<td style="padding:6px 0;"><div style="background:{_SOFT};border-radius:4px;height:10px;">'
+        f'<div style="width:{width_pct}%;background:{bar_color};height:10px;border-radius:4px;font-size:0;line-height:0;">&nbsp;</div></div></td>'
+        f'<td align="right" style="padding:6px 0 6px 12px;font-size:13px;font-weight:700;color:{_NEG if negative else _INK};white-space:nowrap;width:84px;{_NUM}">{html.escape(value_str)}</td></tr>'
+    )
+
+
+def _bars(items: list[tuple[str, float, str, bool, bool]]) -> str:
+    """items: (label, value, color, is_cost, negative). Costs render as -$x."""
+    max_mag = max([abs(v) for _, v, _, _, _ in items] + [0.01])
+    rows = "".join(
+        _render_html_bar_row(lbl, _fmt_money(-abs(val), signed=True) if cost else _fmt_money(val, signed=True), abs(val) / max_mag * 100.0, col, neg)
+        for lbl, val, col, cost, neg in items
+    )
+    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}</table>'
 
 
 def _render_infographic_html(
@@ -1101,174 +1191,131 @@ def _render_infographic_html(
     digest_stats: dict[str, Any] | None,
     charts: list[tuple[str, bytes, str]],
     details: dict[str, Any] | None = None,
+    event_type: str = "",
 ) -> str:
-    """Render event-focused crisp HTML/CSS infographic cards + 2x Payoff PNG when applicable."""
-    blocks: list[str] = []
-
-    # 1. Combined Premium / Position Value + Spot Journey Strip
+    """Section rows: price journey, timing, payoff chart, P&L breakdown, digest comparison."""
+    out: list[str] = []
+    det = details or {}
     exp = _classify_exposure(positions)
-    if category in {"entry", "protection_lock", "exit"} and (pm["entry_pts"] is not None or pm["entry_spot_usd"] is not None):
-        cards: list[str] = []
-        if pm["entry_pts"] is not None:
-            if category == "entry":
-                prem_body = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
-                prem_sub = (
-                    f"Current mark ${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
-                    if pm["mark_pts"] is not None
-                    else f"{exp['direction'].title()} option entry"
-                )
-            else:
-                decay_txt = f" · {pm['decay_pct']:+.1f}% decay" if pm["decay_pct"] is not None else ""
-                prem_body = f"${pm['entry_usd']:,.2f} → ${pm['mark_usd']:,.2f}" if pm["mark_usd"] is not None else f"${pm['entry_usd']:,.2f}"
-                prem_sub = f"{pm['entry_pts']:.2f} pts → {pm['mark_pts']:.2f} pts{decay_txt}" if pm["mark_pts"] is not None else f"{pm['entry_pts']:.2f} pts total"
-            cards.append(
-                f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
-                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{html.escape(exp["card_entry_label"])}</div>'
-                f'<div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(prem_body)}</div>'
-                f'<div style="font-size:12px;color:#475569;margin-top:3px;">{html.escape(prem_sub)}</div>'
-                f"</div>"
-            )
-        if pm["entry_spot_usd"] is not None or pm["current_spot_usd"] is not None:
-            e_sp = pm["entry_spot_usd"]
-            c_sp = pm["current_spot_usd"]
-            if e_sp and c_sp:
-                sp_body = f"${e_sp:,.2f} → ${c_sp:,.2f}"
-                sp_col = "#10b981" if abs(pm["spot_delta_pct"] or 0) <= 1.0 else "#f59e0b"
-                sp_sub = f"{pm['spot_delta_usd']:+,.2f} ({pm['spot_delta_pct']:+.2f}%) since entry"
-            else:
-                val = c_sp or e_sp or 0.0
-                sp_body = f"${val:,.2f}"
-                sp_col = "#475569"
-                sp_sub = f"{asset} Spot"
-            cards.append(
-                f'<div class="split-card" style="display:inline-block;vertical-align:top;width:48%;min-width:220px;margin:4px 1%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 14px;text-align:left;">'
-                f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{asset} Spot (Entry → {"Exit" if category == "exit" else "Current"})</div>'
-                f'<div style="font-size:15px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(sp_body)}</div>'
-                f'<div style="font-size:12px;color:{sp_col};font-weight:600;margin-top:3px;">{html.escape(sp_sub)}</div>'
-                f"</div>"
-            )
-        if cards:
-            blocks.append(f'<div style="text-align:center;margin-bottom:8px;">{"".join(cards)}</div>')
+    ev = event_type.upper()
 
-    # 1b. Trade Timing (Entry Time, Exit Time & Holding Duration) Highlight Card
-    _det = details or {}
-    _entry_t = str(_det.get("Entry Time (IST)") or _det.get("Executed (IST)") or "").strip()
-    _exit_t = str(_det.get("Exit Time (IST)") or "").strip()
-    _dur_t = str(_det.get("Holding Duration") or _det.get("Elapsed Duration") or "").strip()
-    _win_t = str(_det.get("Scheduled Window") or _det.get("Window") or "").strip()
-    if (_entry_t and _entry_t != "—") or (_exit_t and _exit_t != "—") or _win_t:
-        if _entry_t and _entry_t != "—" and _exit_t and _exit_t != "—":
-            timing_body = f"{_entry_t} → {_exit_t}"
-        elif _entry_t and _entry_t != "—":
-            timing_body = f"Entered {_entry_t}"
-        elif _exit_t and _exit_t != "—":
-            timing_body = f"Exited {_exit_t}"
-        else:
-            timing_body = f"Window {_win_t}"
-        sub_parts = []
-        if _dur_t and _dur_t != "—":
-            sub_parts.append(f"Held {_dur_t}")
-        if _win_t:
-            sub_parts.append(f"Window {_win_t}")
-        timing_sub = " · ".join(sub_parts) if sub_parts else "IST Exchange Timing"
-        blocks.append(
-            f'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;padding:11px 14px;margin-bottom:10px;text-align:left;">'
-            f'<div style="font-size:10px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.05em;">Trade Timing (IST)</div>'
-            f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:4px;">{html.escape(timing_body)}</div>'
-            f'<div style="font-size:12px;color:#475569;margin-top:3px;">{html.escape(timing_sub)}</div>'
-            f"</div>"
+    # Price journey: premium and spot, entry -> now/exit (skipped at entry when nothing has moved yet)
+    if category in {"entry", "protection_lock", "exit"} and positions:
+        tiles: list[tuple[str, str, str, str]] = []
+        moved = category != "entry" or (pm["entry_spot_usd"] and pm["current_spot_usd"] and pm["entry_spot_usd"] != pm["current_spot_usd"])
+        if pm["entry_usd"] is not None and pm["mark_usd"] is not None and moved:
+            chg = pm["mark_usd"] - pm["entry_usd"]
+            pct = (chg / pm["entry_usd"] * 100.0) if pm["entry_usd"] else 0.0
+            # Short premium falling is profit; long premium rising is profit.
+            good = (chg < 0) if exp["direction"] == "SHORT" else (chg > 0)
+            tiles.append((
+                f"{_sentence(exp['card_entry_label'])}, entry → {'exit' if category == 'exit' else 'now'}",
+                f"${pm['entry_usd']:,.2f} → ${pm['mark_usd']:,.2f}",
+                _INK,
+                f"{pct:+.1f}% ({'in your favour' if good else 'against you'})" if chg else "Unchanged",
+            ))
+        if pm["entry_spot_usd"] and pm["current_spot_usd"] and moved:
+            tiles.append((
+                f"{asset} spot, entry → {'exit' if category == 'exit' else 'now'}",
+                f"${pm['entry_spot_usd']:,.2f} → ${pm['current_spot_usd']:,.2f}",
+                _INK,
+                f"{pm['spot_delta_usd']:+,.2f} ({pm['spot_delta_pct']:+.2f}%)",
+            ))
+        if tiles:
+            out.append(_section("Price journey", _tiles(tiles, per_row=2)))
+
+    # Timing
+    entry_t = str(det.get("Entry Time (IST)") or det.get("Executed (IST)") or "").strip()
+    exit_t = str(det.get("Exit Time (IST)") or "").strip()
+    dur_t = str(det.get("Holding Duration") or det.get("Elapsed Duration") or "").strip()
+    win_t = str(det.get("Scheduled Window") or det.get("Window") or "").strip()
+    timing = [
+        (lbl, val) for lbl, val in (
+            ("Entered", entry_t), ("Exited", exit_t), ("Held" if exit_t else "Open for", dur_t), ("Algo window", win_t),
+        ) if val and val != "—"
+    ]
+    if timing:
+        rows = "".join(
+            f'<tr><td style="padding:8px 0;border-bottom:1px solid {_LINE};font-size:13px;color:{_MUTED};width:38%;">{html.escape(lbl)}</td>'
+            f'<td style="padding:8px 0;border-bottom:1px solid {_LINE};font-size:14px;color:{_INK};font-weight:600;{_NUM}">{html.escape(val)}</td></tr>'
+            for lbl, val in timing
         )
+        out.append(_section("Timing (IST)", f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}</table>'))
 
-    # 2. Entry Payoff Curve (2x smooth PNG + crisp HTML axis/legend)
+    # Payoff at expiry (entry / open-position emails)
     if category == "entry" and charts:
         meta = payoff_chart_metadata(positions, spot_usd)
         cid, _, alt = charts[0]
         sp = spot_usd or 0.0
-        axis_html = ""
+        axis = ""
         if meta and sp > 0:
-            ticks = [(-4, sp * 0.96), (-2, sp * 0.98), (0, sp), (2, sp * 1.02), (4, sp * 1.04)]
-            tick_cells = "".join(
-                f'<td align="center" style="font-size:11px;color:{"#1d4ed8" if p == 0 else "#64748b"};font-weight:{"700" if p == 0 else "500"};padding-top:6px;">'
-                f'{p:+d}%<br/><span style="color:#94a3b8;font-size:10px;">${v:,.0f}</span></td>'
-                for p, v in ticks
+            cells = "".join(
+                f'<td align="center" style="font-size:12px;color:{_INK if p == 0 else _MUTED};font-weight:{700 if p == 0 else 400};padding-top:6px;{_NUM}">'
+                f'{p:+d}%<br/>${v:,.0f}</td>'
+                for p, v in ((-4, sp * 0.96), (-2, sp * 0.98), (0, sp), (2, sp * 1.02), (4, sp * 1.04))
             )
-            axis_html = f'<table width="100%" cellpadding="0" cellspacing="0"><tr>{tick_cells}</tr></table>'
-        max_exp_val = meta["max_pnl"] if meta else None
-        max_exp_col = "#047857" if (max_exp_val or 0) >= 0 else "#dc2626"
-        blocks.append(
-            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
-            f'<div style="margin-bottom:8px;">'
-            f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;">{asset} Payoff at Expiry vs Spot</span>'
-            f'<span style="float:right;font-size:11px;color:#64748b;">Max Expiry (±4%): <strong style="color:{max_exp_col};">{_fmt_money(max_exp_val, signed=True)}</strong></span>'
-            f"</div>"
-            f'<img class="chart-img" src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" style="width:100%;height:auto;display:block;border-radius:6px;" />'
-            f"{axis_html}"
-            f"</div>"
-        )
+            axis = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{cells}</tr></table>'
+        notes = []
+        if meta and meta.get("max_pnl") is not None:
+            notes.append(f"Best case within ±4%: {_fmt_money(meta['max_pnl'], signed=True)}")
+        if meta and meta.get("breakevens"):
+            notes.append("Breakeven " + " / ".join(f"${b:,.2f}" for b in sorted(meta["breakevens"])))
+        note_html = f'<div style="font-size:13px;color:{_MUTED};margin-top:10px;{_NUM}">{html.escape(" · ".join(notes))}</div>' if notes else ""
+        out.append(_section(
+            f"{asset} payoff at expiry",
+            f'<div style="border:1px solid {_LINE};border-radius:10px;padding:14px;">'
+            f'<img src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" width="560" style="width:100%;max-width:560px;height:auto;display:block;border:0;" />'
+            f"{axis}{note_html}</div>",
+        ))
 
-    # 3. Exit / Protection Crisp HTML Proportional Bar Infographic
+    # P&L breakdown (exit / protection)
     if category in {"exit", "protection_lock"} and pnl_usd is not None:
-        items: list[tuple[str, float, str, bool]] = []
+        items: list[tuple[str, float, str, bool, bool]] = []
         if peak_pnl_usd is not None:
-            items.append(("Peak P&L", peak_pnl_usd, "#10b981", False))
+            items.append(("Peak P&L", peak_pnl_usd, _POS if peak_pnl_usd >= 0 else _NEG, False, peak_pnl_usd < 0))
         if floor_pnl_usd is not None:
-            items.append(("Locked Floor", floor_pnl_usd, "#f59e0b" if floor_pnl_usd >= 0 else "#ef4444", floor_pnl_usd < 0))
-        items.append(("Gross P&L", pnl_usd, "#2563eb" if pnl_usd >= 0 else "#ef4444", pnl_usd < 0))
-        if fees_usd is not None and fees_usd > 0:
-            items.append(("Est. Fees", fees_usd, "#64748b", True))
+            fl_lbl = (
+                "Locked floor" if category == "protection_lock"
+                else "Take-profit target" if "TAKE PROFIT" in ev
+                else "Stop-loss level" if "STOP LOSS" in ev
+                else "Exit floor"
+            )
+            items.append((fl_lbl, floor_pnl_usd, "#b7791f" if floor_pnl_usd >= 0 else _NEG, False, floor_pnl_usd < 0))
+        items.append(("Gross P&L" if category == "exit" else "Open P&L", pnl_usd, "#2b6cb0" if pnl_usd >= 0 else _NEG, False, pnl_usd < 0))
+        if fees_usd:
+            items.append(("Est. fees", fees_usd, "#8a94a6", True, True))
         if net_after_fees is not None:
-            items.append(("Net After Fees", net_after_fees, "#059669" if net_after_fees >= 0 else "#dc2626", net_after_fees < 0))
+            items.append(("Net after fees", net_after_fees, _POS if net_after_fees >= 0 else _NEG, False, net_after_fees < 0))
+        notes = []
+        if peak_pnl_usd and peak_pnl_usd > 0 and pnl_usd > 0 and category == "exit":
+            notes.append(f"Kept {pnl_usd / peak_pnl_usd * 100.0:.0f}% of the peak")
+        if fees_usd and pnl_usd > 0:
+            notes.append(f"Fees took {fees_usd / pnl_usd * 100.0:.1f}% of gross")
+        note_html = f'<div style="font-size:13px;color:{_MUTED};margin-top:8px;">{html.escape(" · ".join(notes))}</div>' if notes else ""
+        out.append(_section("P&L breakdown" if category == "exit" else "Floor and cushion", _bars(items) + note_html))
 
-        max_mag = max([abs(v) for _, v, _, _ in items] + [1.0])
-        rows_html = "".join(
-            _render_html_bar_row(lbl, _fmt_money(-abs(val) if lbl == "Est. Fees" else val, signed=(lbl != "Est. Fees")), (abs(val) / max_mag) * 100.0, col, neg)
-            for lbl, val, col, neg in items
-        )
-        badges: list[str] = []
-        if peak_pnl_usd and peak_pnl_usd > 0 and pnl_usd is not None:
-            cap_pct = round((pnl_usd / peak_pnl_usd) * 100.0, 1)
-            badges.append(f'<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700;margin-right:6px;">Peak Capture: {cap_pct}%</span>')
-        if fees_usd and pnl_usd and pnl_usd > 0:
-            fee_pct = round((fees_usd / pnl_usd) * 100.0, 1)
-            badges.append(f'<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:11px;font-weight:700;">Fee Drag: {fee_pct}%</span>')
-        title_str = "Trade P&L Lifecycle & Fee Impact" if category == "exit" else "Protection Floor & Profit Cushion"
-        blocks.append(
-            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
-            f'<div style="margin-bottom:12px;">'
-            f'<span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;">{title_str}</span>'
-            f'<div style="margin-top:6px;">{"".join(badges)}</div>'
-            f"</div>"
-            f"{rows_html}"
-            f"</div>"
-        )
-
-    # 4. Digest Crisp HTML Today vs Yesterday Infographic
+    # Digest: today vs yesterday
     if category == "digest" and digest_stats is not None:
-        t = digest_stats["today"]
-        y = digest_stats["yesterday"]
+        t = digest_stats.get("today") or {}
+        y = digest_stats.get("yesterday") or {}
         open_u = float(digest_stats.get("open_upnl") or 0.0)
-        d_items = [
-            ("Today Gross", float(t.get("gross_pnl_usd") or 0), "#3b82f6", float(t.get("gross_pnl_usd") or 0) < 0),
-            ("Today Fees", float(t.get("fees_usd") or 0), "#f59e0b", True),
-            ("Today Net", float(t.get("net_pnl_usd") or 0), "#10b981" if float(t.get("net_pnl_usd") or 0) >= 0 else "#ef4444", float(t.get("net_pnl_usd") or 0) < 0),
-            ("Yesterday Net", float(y.get("net_pnl_usd") or 0), "#64748b", float(y.get("net_pnl_usd") or 0) < 0),
-            ("Open Exposure", open_u, "#6366f1", open_u < 0),
-        ]
-        max_mag = max([abs(v) for _, v, _, _ in d_items] + [1.0])
-        rows_html = "".join(
-            _render_html_bar_row(lbl, _fmt_money(-abs(val) if "Fees" in lbl else val, signed=("Fees" not in lbl)), (abs(val) / max_mag) * 100.0, col, neg)
-            for lbl, val, col, neg in d_items
-        )
-        blocks.append(
-            f'<div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-top:6px;">'
-            f'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;margin-bottom:12px;">Today vs Yesterday Performance Breakdown</div>'
-            f"{rows_html}"
-            f"</div>"
-        )
+        tn, yn = float(t.get("net_pnl_usd") or 0), float(y.get("net_pnl_usd") or 0)
+        out.append(_section("Today vs yesterday", _bars([
+            ("Today gross", float(t.get("gross_pnl_usd") or 0), "#2b6cb0", False, float(t.get("gross_pnl_usd") or 0) < 0),
+            ("Today fees", float(t.get("fees_usd") or 0), "#8a94a6", True, True),
+            ("Today net", tn, _POS if tn >= 0 else _NEG, False, tn < 0),
+            ("Yesterday net", yn, "#8a94a6" if yn >= 0 else _NEG, False, yn < 0),
+            ("Open P&L", open_u, "#5a67d8" if open_u >= 0 else _NEG, False, open_u < 0),
+        ])))
 
-    if not blocks:
+    return "".join(out)
+
+
+def _headline_subject_value(kpi_items: list[tuple[str, str, str]]) -> str:
+    if not kpi_items:
         return ""
-    return f'<tr><td class="pad-section" style="padding:8px 20px;">{"".join(blocks)}</td></tr>'
+    lbl, val, _ = kpi_items[0]
+    return f"{lbl} {val}" if val and val != "—" else ""
 
 
 def build_action_email_bundle(
@@ -1289,28 +1336,19 @@ def build_action_email_bundle(
     charts: list[tuple[str, bytes, str]] | None = None,
     digest_stats: dict[str, Any] | None = None,
 ) -> tuple[str, str, str, list[tuple[str, bytes, str]]]:
-    """Build (subject, plain_text, full_width_responsive_html, inline_charts) tailored to event_type."""
-    now_ist = datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M:%S %p IST")
+    """Build (subject, plain_text, html, inline_charts) for one event email."""
+    now_ist = datetime.now(UTC).astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
     clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
-    accent, pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
+    accent, _pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
     net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None
     pm = _compute_premium_and_spot_metrics(positions, clean_spot, asset=asset)
-    exp = _classify_exposure(positions)
-    subject = f"[Delta Research · {mode.upper()}] {event_type}: {title}"
+    mode_u = (mode or "LIVE").upper()
+    ev_label = _event_label(event_type)
+    summary = _strip_mode_prefix(subtitle or "")
 
     raw_details = dict(details or {})
-    if category in {"entry", "protection_lock", "exit"} and positions:
-        entry_key = "Entry Position Cost" if exp["direction"] == "LONG" else "Combined Entry Premium"
-        exit_key = "Exit/Mark Position Value" if exp["direction"] == "LONG" else "Combined Exit/Mark Premium"
-        if pm["entry_pts"] is not None and entry_key not in raw_details and "Combined Entry Premium" not in raw_details:
-            raw_details[entry_key] = f"${pm['entry_usd']:,.2f} ({pm['entry_pts']:.2f} pts)"
-        if pm["mark_pts"] is not None and category != "entry" and exit_key not in raw_details and "Combined Exit/Mark Premium" not in raw_details:
-            raw_details[exit_key] = f"${pm['mark_usd']:,.2f} ({pm['mark_pts']:.2f} pts)"
-        if pm["entry_spot_usd"] and pm["current_spot_usd"] and "Spot Trajectory" not in raw_details:
-            raw_details["Spot Trajectory"] = f"${pm['entry_spot_usd']:,.2f} → ${pm['current_spot_usd']:,.2f} ({pm['spot_delta_pct']:+.2f}%)"
-
     kpi_items = _build_kpi_items(
         category=category,
         event_type=event_type,
@@ -1324,14 +1362,16 @@ def build_action_email_bundle(
         pm=pm,
         positions=positions,
         details=raw_details,
+        digest_stats=digest_stats,
     )
-    visible_details = {k: v for k, v in raw_details.items() if not str(k).startswith("_")}
+    headline = _headline_subject_value(kpi_items)
+    subject = f"[{mode_u}] {title}" + (f" · {headline}" if headline and category not in {"test", "incident"} else "")
 
     ai = ai_analysis or _fallback_ai_analysis(
         category=category,
         event_type=event_type,
         title=title,
-        subtitle=subtitle,
+        subtitle=summary,
         asset=asset,
         pnl_usd=pnl_usd,
         fees_usd=fees_usd,
@@ -1346,43 +1386,9 @@ def build_action_email_bundle(
     if not inline_charts and category == "entry" and asset not in {"BTC & XAUT", "PORTFOLIO"}:
         png = render_payoff_chart(positions, clean_spot, asset=asset, floor_usd=floor_pnl_usd)
         if png:
-            inline_charts.append(("chart_main", png, f"{asset} Payoff at Expiry vs Spot"))
+            inline_charts.append(("chart_main", png, f"{asset} payoff at expiry vs spot"))
 
-    # Plain-text version
-    text_lines = [
-        f"Delta Research — {event_type} ({mode.upper()})",
-        f"Time: {now_ist} | Account: {account_name}",
-        title,
-        subtitle,
-        "",
-    ]
-    for k_lbl, k_val, _ in kpi_items:
-        text_lines.append(f"{k_lbl}: {k_val}")
-    for k, v in visible_details.items():
-        text_lines.append(f"{k}: {v}")
-    if ai.get("sections"):
-        text_lines.append("")
-        text_lines.append("AI Analysis:")
-        for s_title, s_body in ai["sections"]:
-            text_lines.append(f"- {s_title}: {s_body}")
-    if ai.get("next_steps"):
-        text_lines.append("Recommended Actions:")
-        for st in ai["next_steps"]:
-            text_lines.append(f"  * {st}")
-    plain = "\n".join(text_lines)
-
-    # Full-width desktop KPI grid (23% for 4 cards, 31.3% for 3/5/6 cards) -> stacks cleanly 2-col on mobile
-    n_kpis = len(kpi_items)
-    kpi_w = "23%" if n_kpis == 4 else ("31.3%" if n_kpis in (3, 6) else "18%")
-    kpi_cards_html = "".join(
-        f'<div class="kpi-card" style="display:inline-block;vertical-align:top;width:{kpi_w};min-width:130px;margin:4px 0.8%;box-sizing:border-box;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:11px 13px;text-align:left;">'
-        f'<div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.05em;">{html.escape(k_lbl)}</div>'
-        f'<div style="font-size:16px;font-weight:700;color:{k_col};margin-top:4px;word-break:break-word;">{html.escape(k_val)}</div>'
-        f"</div>"
-        for k_lbl, k_val, k_col in kpi_items
-    )
-
-    infographics_html = _render_infographic_html(
+    sections_html = _render_infographic_html(
         category=category,
         asset=asset,
         pnl_usd=pnl_usd,
@@ -1396,230 +1402,201 @@ def build_action_email_bundle(
         digest_stats=digest_stats,
         charts=inline_charts,
         details=raw_details,
+        event_type=event_type,
     )
-
-    positions_html = ""
+    timing_shown = "Timing (IST)" in sections_html
+    hidden = set(_SHOWN_KEYS) | (_TIMING_KEYS if timing_shown else set())
     if positions:
-        if category == "exit":
-            pos_heading = f"Closed Legs ({len(positions)})"
-            px_label = "Exit/Mark"
-            pnl_label = "Leg P&L"
-        elif category == "protection_lock":
-            pos_heading = f"Protected Positions ({len(positions)})"
-            px_label = "Mark"
-            pnl_label = "Open P&L"
-        elif category == "incident":
-            pos_heading = f"Affected Positions ({len(positions)})"
-            px_label = "Mark"
-            pnl_label = "Open P&L"
-        else:
-            pos_heading = f"Open Positions ({len(positions)})"
-            px_label = "Mark"
-            pnl_label = "Open P&L"
+        hidden |= {"Symbols", "Open Legs", "Open legs"}
+    elif category == "entry":
+        hidden |= {"Symbol", "Side", "Size", "Limit Price"}  # already in the order tiles
+    if category == "test":
+        hidden |= {"Recipient", "TLS"}
+    visible_details = {k: v for k, v in raw_details.items() if not str(k).startswith("_") and k not in hidden}
 
-        pos_cards = []
+    # Positions / legs
+    positions_html = ""
+    leg_lines: list[str] = []
+    if positions:
+        heading, px_label, pnl_label = {
+            "exit": ("Closed legs", "Exit", "Leg P&L"),
+            "protection_lock": ("Protected positions", "Mark", "Open P&L"),
+            "incident": ("Affected positions", "Mark", "Open P&L"),
+        }.get(category, ("Open positions", "Mark", "Open P&L"))
+        rows = []
         for p in positions:
-            sym = html.escape(str(p.get("symbol") or p.get("product_symbol") or "—"))
+            sym = str(p.get("symbol") or p.get("product_symbol") or "—")
             sz = float(p.get("size") or 0)
-            side = "LONG" if sz > 0 else ("SHORT" if sz < 0 else "FLAT")
-            side_bg = "#d1fae5" if sz > 0 else "#fee2e2"
-            side_col = "#047857" if sz > 0 else "#b91c1c"
-            entry_px = p.get("entry_price")
-            mark_px = p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price")
-            entry_spot = p.get("entry_spot_usd")
-            exp_rem = html.escape(str(p.get("expiry_remaining") or ""))
-            upnl = p.get("unrealized_pnl_usd")
-            upnl_val = float(upnl) if upnl is not None else 0.0
-            upnl_col = "#10b981" if upnl_val > 0 else ("#ef4444" if upnl_val < 0 else "#64748b")
-
-            meta_parts = [f"{abs(sz):g} lots"]
+            side = "Long" if sz > 0 else ("Short" if sz < 0 else "Flat")
+            side_col = _POS if sz > 0 else _NEG
+            entry_px, mark_px = p.get("entry_price"), (p.get("mark_price") if p.get("mark_price") is not None else p.get("exit_price"))
+            meta = [f"{abs(sz):g} lots"]
             if entry_px is not None:
-                meta_parts.append(f"Entry ${float(entry_px):,.2f}")
-            if mark_px is not None:
-                meta_parts.append(f"{px_label} ${float(mark_px):,.2f}")
-            if entry_spot and spot_usd and category != "entry":
-                meta_parts.append(f"Spot ${float(entry_spot):,.0f} → ${spot_usd:,.0f}")
-            elif entry_spot:
-                meta_parts.append(f"Entry Spot ${float(entry_spot):,.0f}")
-            if exp_rem and category != "exit":
-                meta_parts.append(f"Exp {exp_rem}")
-
-            pos_cards.append(
-                f'<table width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid #e2e8f0;background:#ffffff;">'
-                f"<tr>"
-                f'<td style="padding:10px 14px;vertical-align:top;">'
-                f'<div style="font-size:13px;font-weight:700;color:#0f172a;word-break:break-word;">'
-                f"{sym}"
-                f'<span style="display:inline-block;margin-left:6px;padding:2px 6px;border-radius:4px;background:{side_bg};color:{side_col};font-size:10px;font-weight:700;">{side}</span>'
-                f"</div>"
-                f'<div style="font-size:12px;color:#475569;margin-top:4px;line-height:1.4;">{html.escape(" · ".join(meta_parts))}</div>'
-                f"</td>"
-                f'<td align="right" style="padding:10px 14px;vertical-align:middle;white-space:nowrap;">'
-                f'<div style="font-size:10px;color:#64748b;text-transform:uppercase;">{pnl_label}</div>'
-                f'<div style="font-size:14px;font-weight:700;color:{upnl_col};margin-top:2px;">{_fmt_money(upnl_val, signed=True)}</div>'
-                f"</td>"
-                f"</tr>"
-                f"</table>"
+                meta.append(f"entry ${float(entry_px):,.2f}")
+            if mark_px is not None and not (category == "entry" and entry_px is not None and float(mark_px) == float(entry_px)):
+                meta.append(f"{px_label.lower()} ${float(mark_px):,.2f}")
+            if p.get("expiry_remaining") and category != "exit":
+                meta.append(f"expires in {p['expiry_remaining']}")
+            upnl = float(p.get("unrealized_pnl_usd") or 0.0)
+            leg_lines.append(f"  {sym} {side.upper()} · {' · '.join(meta)} · {pnl_label} {_fmt_money(upnl, signed=True)}")
+            rows.append(
+                f'<tr><td style="padding:12px 0;border-bottom:1px solid {_LINE};vertical-align:top;">'
+                f'<div style="font-size:14px;font-weight:700;color:{_INK};word-break:break-word;">{html.escape(sym)}'
+                f' <span style="font-size:12px;font-weight:700;color:{side_col};">{side}</span></div>'
+                f'<div style="font-size:13px;color:{_MUTED};margin-top:3px;{_NUM}">{html.escape(" · ".join(meta))}</div></td>'
+                f'<td align="right" style="padding:12px 0 12px 12px;border-bottom:1px solid {_LINE};vertical-align:top;white-space:nowrap;">'
+                f'<div style="font-size:13px;color:{_MUTED};">{pnl_label}</div>'
+                f'<div style="font-size:15px;font-weight:700;color:{_pnl_color(upnl)};{_NUM}">{_fmt_money(upnl, signed=True)}</div></td></tr>'
             )
-        positions_html = (
-            f'<tr><td class="pad-section" style="padding:10px 20px;">'
-            f'<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">{pos_heading}</div>'
-            f'<div style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">{"".join(pos_cards)}</div>'
-            f"</td></tr>"
-        )
+        positions_html = _section(f"{heading} ({len(positions)})", f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{"".join(rows)}</table>')
 
-    detail_rows_html = "".join(
-        f"<tr>"
-        f'<td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:12px;width:32%;vertical-align:top;">{html.escape(str(k))}</td>'
-        f'<td style="padding:9px 14px;border-bottom:1px solid #e2e8f0;color:#0f172a;font-size:12px;font-weight:600;word-break:break-word;">{html.escape(str(v))}</td>'
-        f"</tr>"
-        for k, v in visible_details.items()
-    )
-    details_section_title = {
-        "exit": "Exit & Realization Details",
-        "protection_lock": "Protection Configuration",
-        "incident": "Incident Telemetry",
-        "digest": "Account & Daily Summary",
-        "test": "SMTP Configuration",
-    }.get(category, "Execution & Risk Parameters")
-
-    pnl_matrix_html = ""
-    matrix_rows = ai.get("pnl_matrix") or []
-    if matrix_rows and category == "entry":
-        m_rows_html = "".join(
-            f"<tr>"
-            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#0f172a;">{html.escape(str(mr["label"]))} (${mr["spot_usd"]:,.0f})</td>'
-            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["now_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["now_pnl"], signed=True)}</td>'
-            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["mid_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["mid_pnl"], signed=True)}</td>'
-            f'<td style="padding:7px 10px;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:700;text-align:right;color:{"#10b981" if mr["expiry_pnl"] >= 0 else "#ef4444"};">{_fmt_money(mr["expiry_pnl"], signed=True)}</td>'
-            f"</tr>"
-            for mr in matrix_rows
+    details_html = ""
+    if visible_details:
+        rows = "".join(
+            f'<tr><td style="padding:8px 12px 8px 0;border-bottom:1px solid {_LINE};font-size:13px;color:{_MUTED};width:38%;vertical-align:top;">{html.escape(_sentence(str(k)))}</td>'
+            f'<td style="padding:8px 0;border-bottom:1px solid {_LINE};font-size:14px;color:{_INK};word-break:break-word;{_NUM}">{html.escape(str(v))}</td></tr>'
+            for k, v in visible_details.items()
         )
-        pnl_matrix_html = (
-            f'<div style="margin:10px 0;">'
-            f'<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:#475569;margin-bottom:6px;">Estimated P&amp;L vs. {asset} Spot &amp; Time Decay</div>'
-            f'<table width="100%" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:6px;border-collapse:collapse;">'
-            f'<tr style="background:#f1f5f9;"><th align="left" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">{asset} Spot</th>'
-            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Now</th>'
-            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Mid</th>'
-            f'<th align="right" style="padding:7px 10px;font-size:11px;color:#475569;border-bottom:1px solid #e2e8f0;">Expiry</th></tr>'
-            f"{m_rows_html}</table></div>"
-        )
+        d_title = {"exit": "Exit details", "protection_lock": "Protection settings", "incident": "What happened",
+                   "digest": "Account summary", "test": "Connection"}.get(category, "Trade details")
+        details_html = _section(d_title, f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{rows}</table>')
 
+    # Analysis
     ai_html = ""
     if category != "test" and ai.get("sections"):
-        conf_pct = ai.get("confidence_pct", 65)
-        conf_label = ai.get("confidence_label", "Moderate")
-        conf_bg = "#d1fae5" if conf_pct >= 70 else ("#fef3c7" if conf_pct >= 50 else "#fee2e2")
-        conf_fg = "#047857" if conf_pct >= 70 else ("#b45309" if conf_pct >= 50 else "#b91c1c")
-        ai_heading = {
-            "exit": "AI Post-Trade Debrief",
-            "protection_lock": "AI Floor & Cushion Brief",
-            "incident": "AI Incident Diagnosis",
-            "digest": "AI Portfolio Digest",
-        }.get(category, f"AI {asset} Market & Risk Brief")
-
-        sec_blocks = []
-        for idx, (s_title, s_body) in enumerate(ai["sections"]):
-            sec_blocks.append(
-                f'<div style="font-size:13px;color:#0f172a;line-height:1.55;margin-bottom:8px;">'
-                f"<strong>{html.escape(str(s_title))}:</strong> {html.escape(str(s_body))}</div>"
+        conf_pct = ai.get("confidence_pct")
+        conf_label = str(ai.get("confidence_label") or "")
+        conf_html = ""
+        if conf_pct is not None:
+            cb, cf = ("#e3f5ec", _POS) if conf_pct >= 70 else (("#fdf3dc", "#8a5a00") if conf_pct >= 50 else ("#fde8e8", _NEG))
+            conf_html = f'<span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{cb};color:{cf};font-size:12px;font-weight:700;white-space:nowrap;">{conf_pct}% · {html.escape(conf_label)}</span>'
+        matrix_html = ""
+        matrix_rows = ai.get("pnl_matrix") or []
+        if matrix_rows and category == "entry":
+            th = f"padding:8px 10px;font-size:12px;color:{_MUTED};font-weight:600;border-bottom:1px solid {_LINE};"
+            td = f"padding:8px 10px;font-size:13px;border-bottom:1px solid {_LINE};{_NUM}"
+            body = "".join(
+                f'<tr><td style="{td}color:{_INK};">{html.escape(str(r["label"]))} · ${r["spot_usd"]:,.0f}</td>'
+                f'<td align="right" style="{td}font-weight:700;color:{_pnl_color(r["now_pnl"])};">{_fmt_money(r["now_pnl"], signed=True)}</td>'
+                f'<td align="right" style="{td}font-weight:700;color:{_pnl_color(r["expiry_pnl"])};">{_fmt_money(r["expiry_pnl"], signed=True)}</td></tr>'
+                for r in matrix_rows
             )
-            if idx == 1 and pnl_matrix_html:
-                sec_blocks.append(pnl_matrix_html)
-
-        next_steps_html = "".join(
-            f'<li style="margin:4px 0;color:#1e293b;font-size:13px;line-height:1.5;">{html.escape(str(step))}</li>'
-            for step in (ai.get("next_steps") or [])
+            matrix_html = (
+                f'<div style="font-size:13px;font-weight:700;color:{_INK};margin:14px 0 6px 0;">Estimated P&amp;L if {asset} moves</div>'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {_LINE};border-radius:8px;border-collapse:separate;background:#ffffff;">'
+                f'<tr><th align="left" style="{th}">{asset} spot</th><th align="right" style="{th}">Right now</th><th align="right" style="{th}">At expiry</th></tr>'
+                f"{body}</table>"
+            )
+        paras = []
+        for idx, (s_title, s_body) in enumerate(ai["sections"]):
+            paras.append(
+                f'<div style="font-size:14px;color:{_INK};line-height:1.6;margin:0 0 10px 0;">'
+                f"<strong>{html.escape(_sentence(str(s_title)))}.</strong> {html.escape(str(s_body))}</div>"
+            )
+            if idx == 1 and matrix_html:
+                paras.append(matrix_html)
+                matrix_html = ""
+        paras.append(matrix_html)
+        steps = "".join(
+            f'<li style="margin:0 0 6px 0;font-size:14px;color:{_INK};line-height:1.5;">{html.escape(str(s))}</li>'
+            for s in (ai.get("next_steps") or [])
         )
-        subtle_model = html.escape(str(ai.get("model_short") or "Quantitative Risk Engine"))
-        ai_html = f"""
-        <tr>
-          <td class="pad-section" style="padding:10px 20px 18px 20px;">
-            <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid {accent};border-radius:10px;">
-              <tr>
-                <td style="padding:14px 18px;">
-                  <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:10px;">
-                    <tr>
-                      <td style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:{pill_fg};">
-                        {html.escape(ai_heading)}
-                      </td>
-                      <td align="right">
-                        <span style="display:inline-block;padding:3px 10px;border-radius:999px;background:{conf_bg};color:{conf_fg};font-size:10px;font-weight:700;white-space:nowrap;">
-                          {conf_pct}% {html.escape(str(conf_label).upper())}
-                        </span>
-                      </td>
-                    </tr>
-                  </table>
-                  {"".join(sec_blocks)}
-                  {f'<div style="font-size:12px;font-weight:700;color:#0f172a;margin-top:8px;">Recommended Actions:</div><ul style="margin:6px 0 0 18px;padding:0;">{next_steps_html}</ul>' if next_steps_html else ''}
-                  <div style="font-size:11px;color:#94a3b8;margin-top:10px;text-align:right;">AI analysis · {subtle_model}</div>
-                </td>
-              </tr>
-            </table>
-          </td>
-        </tr>
-        """
+        steps_html = f'<div style="font-size:14px;font-weight:700;color:{_INK};margin:12px 0 6px 0;">Next steps</div><ul style="margin:0;padding:0 0 0 20px;">{steps}</ul>' if steps else ""
+        heading = {"exit": "Trade review", "protection_lock": "Floor check", "incident": "Diagnosis", "digest": "Account review"}.get(category, f"{asset} position analysis")
+        src_parts = [str(ai.get("source") or "Analysis"), str(ai.get("model_short") or "")]
+        src = html.escape(" · ".join(dict.fromkeys(x for x in src_parts if x)))
+        ai_html = (
+            f'<tr><td class="px" style="padding:24px 32px 0 32px;">'
+            f'<div style="background:{_SOFT};border-radius:12px;padding:18px 20px;">'
+            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:10px;"><tr>'
+            f'<td style="font-size:15px;font-weight:700;color:{_INK};">{html.escape(heading)}</td><td align="right">{conf_html}</td></tr></table>'
+            f'{"".join(paras)}{steps_html}'
+            f'<div style="font-size:12px;color:{_MUTED};margin-top:12px;">{src}. Estimates, not advice.</div>'
+            f"</div></td></tr>"
+        )
 
+    # Plain text
+    text = [f"{ev_label} · {mode_u}", title, summary, now_ist, ""]
+    text += [f"{lbl}: {val}" for lbl, val, _ in kpi_items]
+    if pm["entry_spot_usd"] and pm["current_spot_usd"] and category != "entry":
+        text.append(f"{asset} spot: ${pm['entry_spot_usd']:,.2f} → ${pm['current_spot_usd']:,.2f} ({pm['spot_delta_pct']:+.2f}%)")
+    if leg_lines:
+        text += ["", "Positions:", *leg_lines]
+    detail_text = {k: v for k, v in raw_details.items() if not str(k).startswith("_") and (k not in _SHOWN_KEYS)}
+    if detail_text:
+        text += ["", *(f"{k}: {v}" for k, v in detail_text.items())]
+    if category != "test" and ai.get("sections"):
+        text += ["", "Analysis:", *(f"- {t}: {b}" for t, b in ai["sections"])]
+        for r in (ai.get("pnl_matrix") or []) if category == "entry" else []:
+            text.append(f"  {r['label']} (${r['spot_usd']:,.0f}): now {_fmt_money(r['now_pnl'], signed=True)}, expiry {_fmt_money(r['expiry_pnl'], signed=True)}")
+    if ai.get("next_steps"):
+        text += ["", "Next steps:", *(f"  * {s}" for s in ai["next_steps"])]
+    text += ["", f"Delta Research · {account_name}"]
+    plain = "\n".join(text)
+
+    h_lbl, h_val, h_col = kpi_items[0] if kpi_items else ("", "", _INK)
+    grid = [(lbl, val, col, "") for lbl, val, col in kpi_items[1:]]
+    grid_per_row = 2 if len(grid) in (2, 4) else 3
+    mode_bg, mode_fg = ("#5b1a1f", "#ffd7d9") if mode_u == "LIVE" else ("#243042", "#c9d3e3")
+    preheader = html.escape(f"{h_lbl} {h_val}. {summary}"[:180])
     html_body = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="color-scheme" content="light" />
+<meta name="supported-color-schemes" content="light" />
+<title>{html.escape(title)}</title>
 <style>
   @media only screen and (max-width: 620px) {{
-    .outer-pad {{ padding: 6px !important; }}
-    .pad-section {{ padding-left: 14px !important; padding-right: 14px !important; }}
-    .kpi-card {{ width: 47% !important; min-width: 120px !important; }}
-    .split-card {{ width: 98% !important; min-width: 0 !important; }}
-    .hdr-title {{ font-size: 16px !important; }}
+    .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
+    .tile {{ width: 50% !important; }}
+    .hero-num {{ font-size: 30px !important; }}
   }}
   @media only screen and (max-width: 380px) {{
-    .kpi-card {{ width: 98% !important; }}
+    .tile {{ width: 100% !important; }}
   }}
 </style>
 </head>
-<body style="margin:0;padding:10px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;-webkit-text-size-adjust:100%;" class="outer-pad">
-<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;max-width:100%;margin:0;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;box-shadow:0 4px 18px rgba(15,23,42,0.06);">
+<body style="margin:0;padding:0;background:{_PAGE};font-family:{_FONT};color:{_INK};-webkit-text-size-adjust:100%;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{preheader}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{_PAGE}" style="background:{_PAGE};">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;">
   <tr>
-    <td class="pad-section" style="background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);padding:18px 20px;color:#ffffff;">
-      <table width="100%" cellpadding="0" cellspacing="0">
-        <tr>
-          <td>
-            <div class="hdr-title" style="font-size:18px;font-weight:700;letter-spacing:-0.01em;">&#9650; Delta Research Terminal</div>
-            <div style="font-size:12px;color:#94a3b8;margin-top:3px;">{html.escape(account_name)} · {html.escape(mode.upper())}</div>
-          </td>
-          <td align="right" style="vertical-align:middle;">
-            <span style="display:inline-block;padding:5px 12px;border-radius:999px;background:{pill_bg};color:{pill_fg};font-size:10px;font-weight:700;letter-spacing:0.05em;white-space:nowrap;">
-              {html.escape(event_type.upper())}
-            </span>
-          </td>
-        </tr>
-      </table>
+    <td class="px" bgcolor="{_INK}" style="background:{_INK};padding:18px 32px;border-radius:14px 14px 0 0;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td style="font-size:18px;font-weight:800;color:#ffffff;letter-spacing:-0.01em;">Delta Research</td>
+        <td align="right"><span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{mode_bg};color:{mode_fg};font-size:12px;font-weight:700;">{"Live" if mode_u == "LIVE" else mode_u.capitalize()}</span></td>
+      </tr></table>
     </td>
   </tr>
-  <tr><td style="height:4px;background:{accent};"></td></tr>
-  <tr>
-    <td class="pad-section" style="padding:18px 20px 8px 20px;">
-      <div style="font-size:19px;font-weight:700;color:#0f172a;line-height:1.3;">{html.escape(title)}</div>
-      <div style="font-size:14px;color:#475569;margin-top:5px;line-height:1.5;">{html.escape(subtitle)}</div>
-      <div style="font-size:12px;color:#64748b;margin-top:6px;">{html.escape(now_ist)}</div>
-    </td>
-  </tr>
-  <tr>
-    <td class="pad-section" style="padding:6px 14px;text-align:center;">
-      {kpi_cards_html}
-    </td>
-  </tr>
-  {infographics_html}
-  {positions_html}
-  {f'<tr><td class="pad-section" style="padding:10px 20px;"><div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#64748b;margin-bottom:8px;">{details_section_title}</div><table width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;border-collapse:collapse;">{detail_rows_html}</table></td></tr>' if detail_rows_html else ""}
-  {ai_html}
-  <tr>
-    <td class="pad-section" style="background:#f8fafc;padding:12px 20px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
-      Sent automatically by Delta Research · Manage SMTP &amp; AI settings in Workspace Settings.
-    </td>
-  </tr>
+  <tr><td bgcolor="{accent}" style="background:{accent};height:4px;font-size:0;line-height:0;">&nbsp;</td></tr>
+  <tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:0 0 14px 14px;padding:0 0 28px 0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      <tr><td class="px" style="padding:28px 32px 0 32px;">
+        <div style="font-size:13px;font-weight:700;color:{pill_fg};"><span style="color:{accent};">&#9679;</span>&nbsp; {html.escape(ev_label)}</div>
+        <div style="font-size:22px;font-weight:800;color:{_INK};line-height:1.3;margin-top:8px;letter-spacing:-0.01em;">{html.escape(title)}</div>
+        <div style="font-size:14px;color:{_MUTED};line-height:1.55;margin-top:6px;">{html.escape(summary)}</div>
+        <div style="font-size:13px;color:{_MUTED};margin-top:8px;">{html.escape(now_ist)} · {html.escape(account_name)}</div>
+      </td></tr>
+      <tr><td class="px" style="padding:22px 32px 0 32px;">
+        <div style="font-size:13px;color:{_MUTED};">{html.escape(h_lbl)}</div>
+        <div class="hero-num" style="font-size:36px;font-weight:800;color:{h_col};letter-spacing:-0.02em;line-height:1.15;margin-top:2px;word-break:break-word;{_NUM}">{html.escape(h_val)}</div>
+      </td></tr>
+      {f'<tr><td class="px" style="padding:18px 32px 0 32px;">{_tiles(grid, per_row=grid_per_row)}</td></tr>' if grid else ""}
+      {sections_html}
+      {positions_html}
+      {details_html}
+      {ai_html}
+    </table>
+  </td></tr>
+  <tr><td class="px" style="padding:18px 32px;font-size:12px;color:{_MUTED};line-height:1.5;text-align:center;">
+    Sent by Delta Research because email alerts are on for this account. Change them under Profile, Email notifications.<br/>
+    Fees and P&amp;L are estimates from mark prices; Delta Exchange statements are final.
+  </td></tr>
+</table>
+</td></tr>
 </table>
 </body>
 </html>"""
@@ -2007,7 +1984,7 @@ async def send_account_digest_email(
 
     subject, plain, html_body, charts = build_action_email_bundle(
         event_type="ACCOUNT DIGEST",
-        title=f"Account & Performance Brief ({today_ist})",
+        title=f"Account brief · {today_ist:%d %b %Y}",
         subtitle=(
             f"Wallet ${wallet_usd:,.2f} · Open P&L {_fmt_money(open_upnl, signed=True)} · "
             f"Today {_fmt_money(t_stats['net_pnl_usd'], signed=True)} vs Yesterday {_fmt_money(y_stats['net_pnl_usd'], signed=True)}"

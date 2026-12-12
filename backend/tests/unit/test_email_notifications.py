@@ -53,13 +53,13 @@ def test_entry_email_btc_and_xaut_full_width_and_payoff_chart():
             details={"Algo": f"Sideways {asset} ATM Straddle", "Leverage": "50x"},
         )
         assert asset in subj
-        assert "max-width:100%" in html_body
-        assert f"Entry {asset} Spot" in html_body
-        assert "Combined Option Premium" in html_body
-        assert "Open Positions (2)" in html_body
+        assert "max-width:640px" in html_body
+        assert f"Entry {asset} spot" in html_body
+        assert "Credit collected" in html_body
+        assert "Open positions (2)" in html_body
         assert "viewport" in html_body
         assert "@media only screen and (max-width: 620px)" in html_body
-        assert f"Estimated P&amp;L vs. {asset} Spot" in html_body
+        assert f"Estimated P&amp;L if {asset} moves" in html_body
         assert len(charts) == 1
         cid, png_bytes, _ = charts[0]
         assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
@@ -81,18 +81,19 @@ def test_exit_email_has_combined_premium_entry_exit_spot_and_infographic():
         positions=_sample_positions("BTC"),
         details={"Closed Positions": "2/2"},
     )
-    assert "TRAILING SL HIT" in subj
-    assert "Closed Legs (2)" in html_body
-    assert "Open Positions" not in html_body
-    assert "Trade P&L Lifecycle & Fee Impact" in html_body
-    assert "Combined Option Premium" in html_body
+    assert subj.startswith("[PAPER] ") and "Net after fees +$5.03" in subj
+    assert "Closed legs (2)" in html_body
+    assert "Open positions" not in html_body
+    assert "P&amp;L breakdown" in html_body
+    assert "$-" not in html_body  # costs render as -$x
+    assert "Combined option premium, entry → exit" in html_body
     assert "306.00 pts" in html_body
-    assert "BTC Spot (Entry" in html_body
+    assert "BTC spot, entry → exit" in html_body
     assert "47,610.70" in html_body
     assert "47,627.00" in html_body
-    assert "AI Post-Trade Debrief" in html_body
+    assert "Trade review" in html_body
     assert "NVIDIA NIM" not in html_body
-    assert "Estimated P&amp;L vs." not in html_body
+    assert "Estimated P&amp;L if" not in html_body
     assert "Verdict: HOLD" not in plain
     assert charts == []
 
@@ -110,10 +111,10 @@ def test_protection_lock_email_focuses_on_floor_and_cushion():
         spot_usd=47605.0,
         positions=_sample_positions("BTC"),
     )
-    assert "Protected Positions (2)" in html_body
-    assert "Floor Cushion" in html_body
-    assert "Protection Floor & Profit Cushion" in html_body
-    assert "AI Floor &amp; Cushion Brief" in html_body
+    assert "Protected positions (2)" in html_body
+    assert "Cushion above floor" in html_body
+    assert "Floor and cushion" in html_body
+    assert "Floor check" in html_body
     assert charts == []
 
 
@@ -125,8 +126,8 @@ def test_incident_and_test_emails_skip_irrelevant_charts_and_matrices():
         mode="LIVE",
         spot_usd=47600.0,
     )
-    assert "AI Incident Diagnosis" in err_html
-    assert "Estimated P&amp;L vs." not in err_html
+    assert "Diagnosis" in err_html
+    assert "Estimated P&amp;L if" not in err_html
     assert err_charts == []
 
     _, _, test_html, test_charts = build_action_email_bundle(
@@ -136,7 +137,7 @@ def test_incident_and_test_emails_skip_irrelevant_charts_and_matrices():
         mode="PAPER",
         details={"Recipient": "trader@example.com", "TLS": "Enabled"},
     )
-    assert "SMTP Status" in test_html
+    assert "Email alerts" in test_html
     assert "NVIDIA NIM" not in test_html
     assert "Quantitative" not in test_html
     assert test_charts == []
@@ -158,7 +159,7 @@ def test_digest_infographic_and_mime_related_attachment():
             "open_upnl": 1.5,
         },
     )
-    assert "Today vs Yesterday Performance Breakdown" in dig_html
+    assert "Today vs yesterday" in dig_html
 
     png = render_payoff_chart(_sample_positions("BTC"), 47600.0)
     assert png is not None and png.startswith(b"\x89PNG\r\n\x1a\n")
@@ -192,7 +193,7 @@ def test_long_xaut_option_brief_rejects_leaked_btc_spot_and_uses_long_labels():
     ]
     subj, plain, html_body, charts = build_action_email_bundle(
         event_type="ACTIVE POSITION BRIEF",
-        title="P-XAUT-3700-111226",
+        title="Position brief · P-XAUT-3700-111226",
         subtitle="On-demand AI analysis for 1 active position(s) on Delta Exchange India.",
         mode="LIVE",
         pnl_usd=5.16,
@@ -207,15 +208,15 @@ def test_long_xaut_option_brief_rejects_leaked_btc_spot_and_uses_long_labels():
             "Hard Stop Loss": "-$50.00",
         },
     )
-    assert "ACTIVE POSITION BRIEF" in subj
+    assert "Position brief" in subj
     assert "50,860" not in html_body
     assert "1245" not in html_body
     assert "3,779.81" in html_body
-    assert "Current XAUT Spot" in html_body
-    assert "Position Cost" in html_body
-    assert "Combined Credit" not in html_body
-    assert "Trade Timing (IST)" in html_body
-    assert "Held 2h 44m" in html_body
+    assert "Current XAUT spot" in html_body
+    assert "Premium paid" in html_body
+    assert "Credit collected" not in html_body
+    assert "Timing (IST)" in html_body
+    assert "Open for" in html_body and "2h 44m" in html_body
     assert "Negative theta" not in html_body and "theta decay pushes P&L higher" not in html_body
     assert "-$14.08/day" in html_body
     assert "Below $3,679.80" in html_body
@@ -304,9 +305,9 @@ def test_order_receipt_and_manual_close_omit_dash_kpis_and_support_futures():
             "Entry Time (IST)": "09 Dec 2026, 09:10:00 PM IST",
         },
     )
-    assert "Side &amp; Size" in ord_html
-    assert "Hard SL Floor" not in ord_html
-    assert "Trade Timing (IST)" in ord_html
+    assert "SELL 100" in ord_html
+    assert "Stop loss" not in ord_html
+    assert "Timing (IST)" in ord_html
     assert ord_charts == []
 
     # Manual close without peak_pnl_usd -> omits blank Peak P&L dash card
@@ -320,10 +321,10 @@ def test_order_receipt_and_manual_close_omit_dash_kpis_and_support_futures():
         spot_usd=49100.0,
         positions=_sample_positions("BTC")[:1],
     )
-    assert "Realized Gross" in close_html
-    assert "Net After Fees" in close_html
+    assert "Gross P&amp;L" in close_html
+    assert "Net after fees" in close_html
     assert "Peak P&amp;L" not in close_html
-    assert "Trigger Floor" not in close_html
+    assert "Exit floor" not in close_html
 
     # Futures exposure -> linear payoff + no fake option theta claim
     fut_pos = [
@@ -520,3 +521,45 @@ def test_algo_engine_fires_breakeven_locked_not_trailing_when_breakeven_triggers
     assert captured["details"]["Protection Rule"] == "Breakeven Lock"
 
 
+
+
+def test_email_figures_are_labelled_truthfully():
+    # Digest: "Open P&L" is the open positions' P&L, never today's realized net.
+    _, _, dig_html, _ = build_action_email_bundle(
+        event_type="ACCOUNT DIGEST",
+        title="Account & Performance Brief",
+        subtitle="Wallet $134.47",
+        mode="LIVE",
+        pnl_usd=-1.78,
+        fees_usd=0.78,
+        details={"Wallet Balance": "$134.47"},
+        digest_stats={"today": {"net_pnl_usd": -1.78, "fees_usd": 0.78}, "yesterday": {"net_pnl_usd": 0.0}, "open_upnl": 0.0},
+    )
+    assert 'Open P&amp;L</div><div style="font-size:17px;font-weight:700;color:#0b1220' in dig_html
+
+    # Reconciled cycle: last mark-to-market, not a realized fill.
+    subj, _, rec_html, _ = build_action_email_bundle(
+        event_type="POSITION CLOSED",
+        title="Gold · Cycle Reconciled",
+        subtitle="Legs no longer open on Delta.",
+        pnl_usd=4.2,
+        fees_usd=0.08,
+        details={"_pnl_basis": "Last MTM"},
+    )
+    assert "Last MTM net after fees +$4.12" in subj
+    assert "Last MTM gross P&amp;L" in rec_html and "Realized" not in rec_html
+
+    # Entry: no fabricated theta-capture forecast, no meaningless "Mid" column, costs as -$x.
+    _, plain, entry_html, _ = build_action_email_bundle(
+        event_type="STRADDLE EXECUTED",
+        title="Gold ATM Straddle Entered",
+        subtitle="[LIVE] Sold straddle",
+        pnl_usd=0.0,
+        fees_usd=0.5,
+        floor_pnl_usd=-15.9,
+        spot_usd=3740.0,
+        positions=_sample_positions("XAUT"),
+    )
+    assert "expected theta capture" not in plain
+    assert ">Mid<" not in entry_html and "[LIVE]" not in entry_html.split("<body")[1]
+    assert "$-" not in entry_html
