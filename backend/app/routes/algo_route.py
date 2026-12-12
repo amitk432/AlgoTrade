@@ -78,10 +78,11 @@ async def list_algos(account: Account, db: Database):
                 select(AlgoTradeCycle)
                 .where(AlgoTradeCycle.owner_key == owner_key)
                 .order_by(desc(AlgoTradeCycle.entry_time_utc), desc(AlgoTradeCycle.id))
-                .limit(50)
             )
         ).all()
     )
+    # Stats and curves use every cycle; only the cycle table is capped.
+    recent_cycles = cycles[:50]
     closed_cycles = [c for c in cycles if c.status == "closed"]
     wins = sum(1 for c in closed_cycles if c.net_pnl_usd > 0)
     losses = sum(1 for c in closed_cycles if c.net_pnl_usd < 0)
@@ -181,7 +182,7 @@ async def list_algos(account: Account, db: Database):
 
     return {
         "algos": serialized_algos,
-        "cycles": [_serialize_cycle_with_symbol(c) for c in cycles],
+        "cycles": [_serialize_cycle_with_symbol(c) for c in recent_cycles],
         "main_chart": main_chart,
         "performance": {
             "total_cycles": len(cycles),
