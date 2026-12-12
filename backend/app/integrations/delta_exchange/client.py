@@ -216,6 +216,28 @@ async def public_tick_size(symbol: str) -> float:
     return _TICK_SIZES[symbol]
 
 
+_MAX_LEVERAGE: dict[str, tuple[float, int]] = {}
+_MAX_LEVERAGE_TTL_SECONDS = 600.0  # Delta lowers initial margin as expiry nears (BTC 0DTE/1DTE: 1% -> 0.5%)
+
+
+async def public_max_leverage(symbol: str) -> int | None:
+    """Highest order leverage Delta allows for a product right now (100 / initial margin %), or None if unknown."""
+    now = monotonic()
+    cached = _MAX_LEVERAGE.get(symbol)
+    if cached and now - cached[0] < _MAX_LEVERAGE_TTL_SECONDS:
+        return cached[1]
+    try:
+        data = await _request("GET", f"/v2/products/{symbol}")
+        im = float((data.get("result") or {}).get("initial_margin") or 0)
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        return cached[1] if cached else None
+    if im <= 0:
+        return None
+    lev = int(100 / im + 1e-9)
+    _MAX_LEVERAGE[symbol] = (now, lev)
+    return lev
+
+
 async def public_l2_orderbook(symbol: str) -> dict | None:
     """Cached L2 book shared by all users; refetched at most every 0.2s and only within the public budget."""
     now = monotonic()

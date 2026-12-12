@@ -20,6 +20,7 @@ from app.integrations.delta_exchange.client import (
     public_btc_option_tickers,
     public_btc_spot,
     public_l2_orderbook,
+    public_max_leverage,
     public_option_tickers,
     public_spot_history_move_pct,
     public_tick_size,
@@ -528,7 +529,18 @@ async def _unwind_failed_entry(
     return legs, submitted, checked_positions
 
 
-def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, *, orders) -> AlgoTradeCycle:
+async def _entry_leverage(algo, call_t, put_t) -> tuple[int, int]:
+    """Max leverage Delta allows for each leg now; falls back to the algo's saved value when Delta can't say."""
+    fallback = int(getattr(algo, "leverage", 100) or 100)
+    got = await asyncio.gather(public_max_leverage(call_t["symbol"]), public_max_leverage(put_t["symbol"]))
+    return (got[0] or fallback, got[1] or fallback)
+
+
+def _leverage_label(levs: tuple[int, int]) -> str:
+    return f"{levs[0]}x (max)" if levs[0] == levs[1] else f"CALL {levs[0]}x / PUT {levs[1]}x (max)"
+
+
+def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, *, orders, leverage) -> AlgoTradeCycle:
     paper = algo.execution_mode == "paper"
     return AlgoTradeCycle(
         algo_id=algo.id,
@@ -536,7 +548,7 @@ def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital,
         owner_key=algo.owner_key,
         mode=algo.execution_mode,
         status="open",
-        leverage=getattr(algo, "leverage", 100),
+        leverage=min(leverage),
         margin_mode=getattr(algo, "margin_mode", "portfolio"),
         entry_time_utc=now_utc,
         entry_spot_usd=round(spot, 2) if spot else None,
@@ -560,13 +572,13 @@ def _sell_fill_price(ticker: dict, order: dict | None = None) -> float:
     return _option_exit_price(1, _num(ticker.get("mark_price")), ticker.get("quotes"))
 
 
-async def _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital) -> int:
+async def _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, leverage) -> int:
     """Insert the open cycle in its own committed transaction (FK key-share lock is compatible with the caller's
     pending UPDATE of the algo row, so this cannot deadlock against the evaluating transaction)."""
     from app.db.database import sessions
 
     async with sessions.begin() as tx:
-        cycle = _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, orders=[])
+        cycle = _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, orders=[], leverage=leverage)
         tx.add(cycle)
         await tx.flush()
         return cycle.id
@@ -1178,11 +1190,11 @@ async def evaluate_algo_cycle(
             return {"status": "error", "message": algo.last_message}
         # Commit the intent BEFORE any order: if this process dies after the exchange fills but before the
         # main transaction commits, the open cycle still exists, so the next tick manages it instead of re-entering.
-        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital)
-        lev = getattr(algo, "leverage", 100)
+        levs = await _entry_leverage(algo, call_t, put_t)
+        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs)
         await asyncio.gather(
-            client.set_leverage(int(call_t["product_id"]), lev),
-            client.set_leverage(int(put_t["product_id"]), lev),
+            client.set_leverage(int(call_t["product_id"]), levs[0]),
+            client.set_leverage(int(put_t["product_id"]), levs[1]),
         )
         call_oid = client_order_id(f"dr{intent_id}-e", call_t["product_id"])
         put_oid = client_order_id(f"dr{intent_id}-e", put_t["product_id"])
@@ -1294,8 +1306,12 @@ async def evaluate_algo_cycle(
             intent.orders_json = dumps(entry_orders, default=str)
             intent.entry_combined_premium_usd = filled_prem
     else:
+        levs = await _entry_leverage(algo, call_t, put_t)
         db.add(
-            _new_cycle(algo, call_t, put_t, filled_prem, spot, now_utc, start_capital, orders=entry_orders)
+            _new_cycle(
+                algo, call_t, put_t, filled_prem, spot, now_utc, start_capital,
+                orders=entry_orders, leverage=levs,
+            )
         )
 
     algo.last_entered_date_ist = today_ist_str
@@ -1352,7 +1368,7 @@ async def evaluate_algo_cycle(
             "Call Leg": call_t["symbol"],
             "Put Leg": put_t["symbol"],
             "Lots Per Leg": algo.lots_per_leg,
-            "Leverage": f"{getattr(algo, 'leverage', 100)}x",
+            "Leverage": _leverage_label(levs),
             "Fill vs mark": f"{filled_prem:.2f} pts filled vs {combined_prem:.2f} pts mark (${combined_credit_usd:,.2f} credit)",
             "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
             "Starting Capital": f"${start_capital:,.2f}" if start_capital is not None else "—",
