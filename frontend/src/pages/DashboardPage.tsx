@@ -1,6 +1,5 @@
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
 import { DataScene } from "../components/visuals/DataScene";
-import { ProcessScene, TERMINAL_STAGES } from "../components/visuals/ProcessScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useCallback, useRef, useState } from "react";
@@ -151,9 +150,6 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
         </Notice>
       )}
 
-      {view === "overview" && (
-        <ProcessScene title="Trading desk workflow" stages={TERMINAL_STAGES} />
-      )}
       {view === "review" && !hideBalances && (
         <DataScene title="Recent trade P&L" description="Review the realized net result of the most recent trades."
           points={stats.recent_trades.filter((trade) => trade.net_pnl_usd != null).slice().reverse().map((trade) => ({

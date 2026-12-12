@@ -1,5 +1,4 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Icon } from "../ui/Icon";
 
 export interface ScenePoint {
   label: string;
@@ -16,7 +15,8 @@ interface DataSceneProps {
   referenceLabel?: string;
   baseline?: "zero" | "range";
   playback?: boolean;
-  autoLoop?: boolean;
+  compact?: boolean;
+  followLatest?: boolean;
 }
 
 type Vertex = [number, number];
@@ -153,19 +153,19 @@ function drawScene(
   ctx.setLineDash([]);
 }
 
-export function DataScene({ title, description, points, format, referenceLabel, baseline = "zero", playback = true, autoLoop = false }: DataSceneProps) {
+export function DataScene({ title, description, points, format, referenceLabel, baseline = "zero", playback = true, compact = false, followLatest = false }: DataSceneProps) {
   const id = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
   const values = useMemo(() => points.filter(({ value }) => Number.isFinite(value)), [points]);
   const lastIndex = Math.max(0, values.length - 1);
   const [position, setPosition] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
   const selected = position === null ? lastIndex : Math.min(position, lastIndex);
-  const current = values[selected];
+  const current = values[followLatest ? lastIndex : selected];
 
   useEffect(() => {
-    if (!autoLoop || lastIndex === 0) return;
+    if (!playback || lastIndex === 0) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const step = Math.max(1, Math.ceil(lastIndex / 32));
     let timer: number | undefined;
 
     function syncLoop() {
@@ -176,7 +176,7 @@ export function DataScene({ title, description, points, format, referenceLabel, 
       }
       if (document.hidden) return;
       timer = window.setInterval(() => {
-        setPosition((previous) => ((previous ?? lastIndex) + 1) % (lastIndex + 1));
+        setPosition((previous) => previous === null || previous >= lastIndex ? 0 : Math.min(previous + step, lastIndex));
       }, 420);
     }
 
@@ -188,20 +188,7 @@ export function DataScene({ title, description, points, format, referenceLabel, 
       reducedMotion.removeEventListener("change", syncLoop);
       document.removeEventListener("visibilitychange", syncLoop);
     };
-  }, [autoLoop, lastIndex]);
-
-  useEffect(() => {
-    if (!playing) return;
-    const step = Math.max(1, Math.ceil(lastIndex / 80));
-    const interval = window.setInterval(() => {
-      setPosition((previous) => Math.min((previous ?? 0) + step, lastIndex));
-    }, 95);
-    return () => window.clearInterval(interval);
-  }, [lastIndex, playing]);
-
-  useEffect(() => {
-    if (selected === lastIndex && playing) setPlaying(false);
-  }, [lastIndex, playing, selected]);
+  }, [playback, lastIndex]);
 
   useEffect(() => {
     const element = canvas.current;
@@ -215,20 +202,15 @@ export function DataScene({ title, description, points, format, referenceLabel, 
 
   if (!current) return null;
 
-  function jump(index: number | null) {
-    setPlaying(false);
-    setPosition(index);
-  }
-
   return (
-    <section className="spatial-data" aria-labelledby={id}>
+    <section className={compact ? "spatial-data spatial-data-compact" : "spatial-data"} aria-labelledby={id}>
       <header className="spatial-data-head">
         <div>
           <h2 id={id}>{title}</h2>
           <p>{description}</p>
         </div>
         <div className="spatial-readout">
-          <span>{current.label}</span>
+          <span>{followLatest ? `Latest · ${current.label}` : current.label}</span>
           <strong data-negative={(baseline === "zero" && current.value < 0) || undefined}>{format(current.value)}</strong>
           {current.detail && <span>{current.detail}</span>}
           {referenceLabel && current.reference != null && Number.isFinite(current.reference) && (
@@ -242,27 +224,13 @@ export function DataScene({ title, description, points, format, referenceLabel, 
         {values.length > MAX_COLUMNS && <span>{MAX_COLUMNS} of {values.length} records plotted</span>}
         <span>{values[lastIndex].label}</span>
       </div>
-      {lastIndex > 0 && !autoLoop && (
-        <div className="spatial-controls" data-playback={playback}>
-          {playback && <button
-            type="button" className="secondary" aria-label={playing ? "Pause playback" : "Play timeline"}
-            onClick={() => {
-              if (playing) setPlaying(false);
-              else {
-                if (selected === lastIndex) setPosition(0);
-                setPlaying(true);
-              }
-            }}
-          >
-            <Icon name={playing ? "pause" : "play"} width="15" height="15" />
-            {playing ? "Pause" : "Play"}
-          </button>}
+      {lastIndex > 0 && !playback && (
+        <div className="spatial-controls">
           <input
             type="range" min="0" max={lastIndex} value={selected}
-            aria-label={`${title} ${playback ? "timeline" : "selection"}`} aria-valuetext={`${current.label}, ${format(current.value)}`}
-            onChange={(event) => jump(Number(event.target.value))}
+            aria-label={`${title} selection`} aria-valuetext={`${current.label}, ${format(current.value)}`}
+            onChange={(event) => setPosition(Number(event.target.value))}
           />
-          {playback && <button type="button" className="secondary" onClick={() => jump(null)} disabled={position === null && !playing}>Latest</button>}
         </div>
       )}
     </section>

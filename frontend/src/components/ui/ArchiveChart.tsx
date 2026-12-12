@@ -38,7 +38,6 @@ export function ArchiveChart() {
         reference: high,
         detail: `Open ${formatMoney(open, "USD")} · Low ${formatMoney(low, "USD")}`,
       }))}
-      autoLoop
       baseline="range"
       referenceLabel="High"
       format={(value) => formatMoney(value, "USD")}

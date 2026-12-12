@@ -1,6 +1,5 @@
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
 import { DataScene } from "../components/visuals/DataScene";
-import { ProcessScene, EXECUTION_STAGES } from "../components/visuals/ProcessScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -173,12 +172,26 @@ export default function AlgoTradePage() {
   const [chainOpen, setChainOpen] = useState(false);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
-  const [viewCycle, setViewCycle] = useState<AlgoTradeCycle | null>(null);
+  const algosQuery = useQuery({
+    queryKey: ["algo-strategies"],
+    queryFn: listAlgos,
+    refetchInterval: (q) => {
+      const hasOpen = q.state.data?.cycles?.some((c) => c.status === "open" || c.status === "paper");
+      return hasOpen ? 5_000 : 15_000;
+    },
+    refetchIntervalInBackground: false,
+  });
+  const [selectedCycle, setSelectedCycle] = useState<AlgoTradeCycle | null>(null);
+  const viewCycle = selectedCycle
+    ? algosQuery.data?.cycles.find((cycle) => cycle.id === selectedCycle.id) ?? selectedCycle
+    : null;
+  const cycleIsActive = viewCycle?.status === "open" || viewCycle?.status === "paper";
   const cycleTimelineQuery = useQuery({
-    queryKey: ["algo-cycle-timeline", viewCycle?.id],
+    queryKey: ["algo-cycle-timeline", viewCycle?.id, cycleIsActive],
     queryFn: () => getAlgoCycleTimeline(viewCycle!.id),
     enabled: Boolean(viewCycle?.id),
-    refetchInterval: viewCycle && viewCycle.status !== "closed" ? 5_000 : false,
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === viewCycle?.id ? previous : undefined,
+    refetchInterval: cycleIsActive ? 5_000 : false,
     retry: 1,
   });
   const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -191,7 +204,7 @@ export default function AlgoTradePage() {
   const cycleDialogRef = useRef<HTMLElement>(null);
   const closeBuilder = useCallback(() => setBuilderOpen(false), []);
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
-  const closeViewCycle = useCallback(() => setViewCycle(null), []);
+  const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
   useDialogA11y(builderOpen && !selectedAlgo && !viewCycle, closeBuilder, builderDialogRef);
   useDialogA11y(Boolean(selectedAlgo) && !viewCycle, closeSelectedAlgo, detailDialogRef);
@@ -225,16 +238,6 @@ export default function AlgoTradePage() {
     enabled: builderOpen,
     staleTime: 5_000,
     retry: 1,
-  });
-
-  const algosQuery = useQuery({
-    queryKey: ["algo-strategies"],
-    queryFn: listAlgos,
-    refetchInterval: (q) => {
-      const hasOpen = q.state.data?.cycles?.some((c) => c.status === "open" || c.status === "paper");
-      return hasOpen ? 5_000 : 15_000;
-    },
-    refetchIntervalInBackground: false,
   });
 
   function invalidate() {
@@ -428,6 +431,8 @@ export default function AlgoTradePage() {
     accessors: {
       entry: (c) => c.entry_time_utc,
       algo: (c) => c.algo_name,
+      mode: (c) => c.mode,
+      lots: (c) => c.lots_per_leg,
       status: (c) => c.status,
       legs: (c) => c.call_symbol,
       capital: (c) => c.ending_capital_usd ?? c.starting_capital_usd ?? 0,
@@ -1210,10 +1215,7 @@ export default function AlgoTradePage() {
           { value: "performance", label: assetTab === "gold" ? "Gold performance" : assetTab === "btc" ? "BTC performance" : "Overall performance" },
           { value: "activity", label: assetTab === "gold" ? "Gold execution history" : assetTab === "btc" ? "BTC execution history" : "Execution history" },
         ]} />
-      {(workspace !== "performance" || evalMut.isPending) && (
-        <ProcessScene title="Algo execution workflow" stages={EXECUTION_STAGES}
-          busy={evalMut.isPending} status={evalMut.isPending ? "Evaluating strategy…" : undefined} />
-      )}
+      {evalMut.isPending && <Notice kind="info">Evaluating strategy…</Notice>}
       {workspace === "performance" && !hideBalances && (
         <DataScene key={`${assetTab}:${chartAlgoFilter}`} title="Algo cycle P&L"
           description="Net P&L per cycle for the selected asset and strategy."
@@ -1668,12 +1670,14 @@ export default function AlgoTradePage() {
         ) : (
           <>
           <div className="scroll">
-            <table className="mobile-cards algo-saved-table">
+            <table className="mobile-cards algo-saved-table algo-cycle-table">
               <thead>
                 <tr>
                   <SortTh label="Entry (IST)" sortKey="entry" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <th>Exit (IST)</th>
                   <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Mode" sortKey="mode" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
+                  <SortTh label="Lots / leg" sortKey="lots" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="Status" sortKey="status" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Straddle Legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Prem (Entry → Exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
@@ -1697,10 +1701,9 @@ export default function AlgoTradePage() {
                         return <div className="hint" style={{ margin: 0 }}>Held {lbl}</div>;
                       })()}
                     </td>
-                    <td data-label="Algo">
-                      <strong>{c.algo_name}</strong>
-                      <div className="hint" style={{ margin: 0 }}>{c.mode.toUpperCase()} · {c.leverage}x · {c.lots_per_leg} lots</div>
-                    </td>
+                    <td data-label="Algo" className="mobile-span-2"><strong>{c.algo_name}</strong></td>
+                    <td data-label="Mode">{c.mode.toUpperCase()}</td>
+                    <td data-label="Lots / leg" className="num">{c.lots_per_leg.toLocaleString("en-IN")}</td>
                     <td data-label="Status"><span className={c.status === "open" ? "pill pill-gain" : "pill"}>{c.status.toUpperCase()}</span></td>
                     <td data-label="Straddle Legs" className="mobile-span-2">
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
@@ -1717,7 +1720,7 @@ export default function AlgoTradePage() {
                       <strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong>
                     </td>
                     <td className="num actions-cell">
-                      <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>
+                      <button type="button" className="secondary row-action" onClick={() => setSelectedCycle(c)}>
                         View
                       </button>
                     </td>
@@ -1896,7 +1899,7 @@ export default function AlgoTradePage() {
                               <td className="num muted">{fmtUsd(c.fees_usd)}</td>
                               <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
                               <td className="num">
-                                <button type="button" className="secondary row-action" onClick={() => setViewCycle(c)}>View</button>
+                                <button type="button" className="secondary row-action" onClick={() => setSelectedCycle(c)}>View</button>
                               </td>
                             </tr>
                           ))}
@@ -1935,7 +1938,7 @@ export default function AlgoTradePage() {
         const ceEntry = ceOrder?.price != null ? fmtUsd(ceOrder.price) : "—";
         const peEntry = peOrder?.price != null ? fmtUsd(peOrder.price) : "—";
         return (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setViewCycle(null); }}>
+        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeViewCycle(); }}>
           <section ref={cycleDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
             <header className="modal-head">
               <div>
@@ -1944,7 +1947,7 @@ export default function AlgoTradePage() {
                   {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x ({viewCycle.margin_mode}) · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
                 </p>
               </div>
-              <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={() => setViewCycle(null)}>
+              <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={closeViewCycle}>
                 <Icon name="close" width="18" height="18" />
               </button>
             </header>
@@ -1997,8 +2000,8 @@ export default function AlgoTradePage() {
             </dl>
 
             {!hideBalances && (
-              <DataScene key={viewCycle.id} title="Execution cycle replay"
-                description="Cycle P&L by recorded interval. The dashed line marks a recorded stop or target threshold."
+              <DataScene key={viewCycle.id} title="Execution cycle replay" compact followLatest
+                description="Recorded P&L with a dashed protection threshold."
                 points={tlBars.map((bar) => ({
                   label: bar.time_ist,
                   value: bar.net_pnl_usd ?? bar.pnl_usd,

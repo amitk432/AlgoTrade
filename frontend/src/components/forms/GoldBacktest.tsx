@@ -1,5 +1,4 @@
 import { DataScene } from "../visuals/DataScene";
-import { ProcessScene, FUTURES_STAGES } from "../visuals/ProcessScene";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -406,10 +405,6 @@ export function GoldBacktest() {
         ))}
       </nav>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
-      {(view === "configure" || runMutation.isPending) && (
-        <ProcessScene title="Gold futures replay" stages={FUTURES_STAGES} busy={runMutation.isPending}
-          status={runMutation.isPending ? "Running Gold futures replay…" : undefined} />
-      )}
       {view === "results" && activeRun && !hiddenBalances && (
         <DataScene key={activeRun.backtest_id ?? activeRun.created_at} title="Gold futures trade P&L"
           description="Replay net results across the closed trades for this strategy."

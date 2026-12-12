@@ -1,6 +1,5 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { DataScene } from "../visuals/DataScene";
-import { ProcessScene, STRADDLE_STAGES } from "../visuals/ProcessScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
@@ -451,10 +450,6 @@ export default function StraddleBacktest({
       )}
       <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
         options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
-      {(view === "configure" || busy) && (
-        <ProcessScene title="BTC options replay" stages={STRADDLE_STAGES} busy={busy}
-          status={run.isPending ? "Queueing replay…" : running ? job.data?.progress ?? "Awaiting replay result…" : undefined} />
-      )}
       <form hidden={view !== "configure"} ref={form} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
         <div className="stack">
           <section className="panel replay-group">
@@ -610,7 +605,7 @@ export default function StraddleBacktest({
         )}
         {view === "results" && !busy && result && (
           <DataScene key={displayBacktestId} title="BTC session P&L"
-            description="Each column is a replayed trade. Scrub through the run to inspect its result and data source."
+            description="Each column shows a replayed trade and its data source."
             points={(result.trades ?? []).map((trade) => ({
               label: displayDate(trade.date),
               value: Number(trade.net_pnl_inr ?? trade.gross_pnl_inr),

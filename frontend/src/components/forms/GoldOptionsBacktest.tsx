@@ -1,6 +1,5 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { DataScene } from "../visuals/DataScene";
-import { ProcessScene, STRADDLE_STAGES } from "../visuals/ProcessScene";
 // Gold (XAUT) options straddle backtest. Mirrors StraddleBacktest (BTC) — same layout, controls, analytics,
 // trade log, process view and saved runs — via shared components; Gold results go through goldStraddleAdapter.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -439,10 +438,6 @@ export function GoldOptionsBacktest({
 
       <WorkspaceViews label="Gold backtest workspace" value={view} onChange={setView}
         options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !result }, { value: "saved", label: "Saved runs" }]} />
-      {(view === "configure" || busy) && (
-        <ProcessScene title="Gold options replay" stages={STRADDLE_STAGES} busy={busy}
-          status={busy ? "Replaying XAUT options…" : undefined} />
-      )}
       <form hidden={view !== "configure"} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Gold straddle replay settings">
         <div className="stack">
           <section className="panel replay-group">

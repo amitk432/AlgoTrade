@@ -307,8 +307,8 @@ export function TradeProcessModal({
               </div>
             </dl>
 
-            <DataScene key={date} title="Intraday trade replay"
-              description="Scrub the P&L path and see the active protection rule at each recorded interval."
+            <DataScene key={date} title="Intraday trade replay" compact
+              description="Recorded P&L and the active protection rule at each interval."
               points={chartData.map((point) => ({ label: point.label, value: point.netPnl, reference: point.slFloor, detail: point.stateLabel }))}
               referenceLabel="P&L floor"
               format={(value) => `${curSymbol}${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
