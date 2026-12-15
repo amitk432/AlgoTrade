@@ -249,11 +249,18 @@ export function compactBacktestId(backtestId: string): string {
 }
 
 export function backtestConfigTooltip(item: SavedBacktestItem): string {
-  const p = item.params ?? {};
+  const p = { ...item.params };
+  if (item.symbol === "XAUT") {
+    p.entry_time = p.entry_time_ist;
+    p.exit_time = p.exit_time_ist ?? "21:30 expiry";
+    p.lot_size = p.lots_per_leg;
+    p.stop_loss = { unit: p.sl_unit, value: p.sl_value };
+    p.take_profit = { unit: p.tp_unit, value: p.tp_value };
+  }
   const fmtThresh = (t: unknown) => {
     if (t && typeof t === "object" && "value" in t && "unit" in t) {
       const obj = t as { value: unknown; unit: unknown };
-      return `${String(obj.value)}${obj.unit === "percent" ? "%" : " pts"}`;
+      return `${String(obj.value)}${obj.unit === "percent" ? "%" : obj.unit === "usd" ? " USD" : " pts"}`;
     }
     return t != null ? String(t) : "—";
   };

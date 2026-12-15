@@ -11,3 +11,6 @@ export interface StraddleAsset {
 
 export const BTC_ASSET: StraddleAsset = { code: "BTC", label: "BTC", unit: "BTC", settlementIst: "17:30", unitsPerLot: 0.001, csvPrefix: "btc-straddle" };
 export const XAUT_ASSET: StraddleAsset = { code: "XAUT", label: "Gold", unit: "oz gold", settlementIst: "21:30", unitsPerLot: 0.001, csvPrefix: "gold-options-straddle" };
+
+export const DEFAULT_BACKTEST_CAPITAL_USD = 1000;
+export const defaultLots = (symbol: StraddleAsset["code"]) => symbol === "XAUT" ? 1000 : 100;

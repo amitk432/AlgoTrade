@@ -4,7 +4,7 @@ set -euo pipefail
 # Usage:
 #   OCI_HOST=ubuntu@<OCI_PUBLIC_IP> SSH_KEY=~/.ssh/oci_algo bash deploy/oci/deploy.sh
 # Optional:
-#   COMPOSE_FILE=deploy/oci/docker-compose.micro.yml   1 GB Always Free VM override (Caddy HTTPS)
+#   COMPOSE_FILE=deploy/oci/docker-compose.micro.yml   default 1 GB VM override (Caddy HTTPS)
 #   GOLD_SYNC=1   after start, download/refresh XAUTUSD 1m history into the VM's gold_data volume and pin a
 #                 snapshot (public Delta candles API, no credentials; first run takes several minutes)
 
@@ -22,6 +22,11 @@ test -f "$ROOT_DIR/frontend/dist/index.html"
 echo "[1/3] Syncing application code + .env to ${OCI_HOST}:${REMOTE_DIR}..."
 rsync -azP --delete \
   --exclude '.git' \
+  --exclude '/backups/' \
+  --exclude '/trader/' \
+  --exclude '/*.mov' \
+  --exclude '.pytest_cache' \
+  --exclude '.ruff_cache' \
   --exclude 'node_modules' \
   --exclude 'backend/.venv' \
   --exclude '__pycache__' \
@@ -37,14 +42,14 @@ rsync -azP --partial \
   -e "ssh ${SSH_OPTS[*]}" \
   "$ROOT_DIR/options-data/" "${OCI_HOST}:${REMOTE_DIR}/options-data/"
 
-COMPOSE_FILE="${COMPOSE_FILE:-deploy/oci/docker-compose.prod.yml}"
+COMPOSE_FILE="${COMPOSE_FILE:-deploy/oci/docker-compose.micro.yml}"
 
 echo "[3/3] Building & starting Docker Compose stack on OCI VM (${COMPOSE_FILE})..."
-ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f docker-compose.yml -f ${COMPOSE_FILE} up -d --build --remove-orphans && docker image prune -f >/dev/null"
+ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && COMPOSE_PARALLEL_LIMIT=1 BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -f docker-compose.yml -f ${COMPOSE_FILE} up -d --build --remove-orphans && docker image prune -f >/dev/null"
 
 if [[ "${GOLD_SYNC:-0}" == "1" ]]; then
   echo "[4/4] Syncing XAUTUSD history into the gold_data volume (public market data only)..."
   ssh "${SSH_OPTS[@]}" "$OCI_HOST" "cd ${REMOTE_DIR} && docker compose -f docker-compose.yml -f ${COMPOSE_FILE} run --rm --no-deps backend sh -c 'python -m scripts.gold_data spec && python -m scripts.gold_data sync && python -m scripts.gold_data snapshot && python -m scripts.gold_data audit'"
 fi
 
-echo "Done! Check status with: ssh -i ${SSH_KEY} ${OCI_HOST} 'cd ${REMOTE_DIR} && docker compose ps'"
+echo "Done! Check status with: ssh -i ${SSH_KEY} ${OCI_HOST} 'cd ${REMOTE_DIR} && docker compose -f docker-compose.yml -f ${COMPOSE_FILE} ps'"

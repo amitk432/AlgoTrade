@@ -16,7 +16,10 @@ class AlgoStrategyPayload(BaseModel):
     exit_time_ist: str = Field(default="17:20")
     exit_next_day: bool = True
     active_days: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5, 6])
-    lots_per_leg: int = Field(default=100, ge=1, le=100_000)
+    lots_per_leg: int = Field(
+        default_factory=lambda data: 1000 if data.get("symbol") == "XAUT" else 100,
+        ge=1, le=100_000,
+    )
     leverage: int = Field(default=100, ge=1, le=200)
     margin_mode: Literal["portfolio", "cross", "isolated"] = "portfolio"
     sideways_filter_enabled: bool = True

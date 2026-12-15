@@ -25,6 +25,11 @@ worker = Celery(
     task_cls=_LocalAwareTask,
     include=["app.workers.backtest_tasks", "app.workers.portfolio_tasks"],
 )
+if settings.low_memory_mode:
+    worker.conf.broker_transport_options = {"visibility_timeout": 6 * 3600}
+    worker.conf.task_publish_retry = False
+    worker.conf.redis_socket_timeout = 5
+    worker.conf.redis_socket_connect_timeout = 3
 worker.conf.result_expires = 86400
 worker.conf.worker_prefetch_multiplier = 1
 worker.conf.task_acks_late = True

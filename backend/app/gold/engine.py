@@ -27,9 +27,11 @@ Accounting is Decimal; fees are taker fees (+GST) on every fill, including targe
 from __future__ import annotations
 
 import bisect
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import ROUND_FLOOR, Decimal
+from typing import Protocol
 
 from app.gold import indicators as ind
 from app.gold.bars import Bar, aggregate, asof_index
@@ -127,12 +129,16 @@ def _distance(level: Level, entry: float, atr_val: float | None) -> float | None
     return None if atr_val is None else atr_val * level.value
 
 
+class MarkLookup(Protocol):
+    def get(self, stamp: int, /) -> tuple | None: ...
+
+
 def run_backtest(
     spec: StrategySpec,
     inst: InstrumentSpec,
-    trade_1m: list[tuple],
-    mark_1m: dict[int, tuple] | None,
-    funding_1m: list[tuple] | None,
+    trade_1m: Iterable[tuple],
+    mark_1m: MarkLookup | None,
+    funding_1m: Iterable[tuple] | None,
     start: int,
     end: int,
 ) -> BacktestResult:
@@ -159,7 +165,9 @@ def run_backtest(
     bar_ends = [b.end for b in bars]
     decisions = [(b.end, i) for i, b in enumerate(bars) if start <= b.end < end]
     di = 0
-    funding_times = [r[0] for r in funding_1m] if funding_1m else []
+    funding = iter(funding_1m or ())
+    next_rate = next(funding, None)
+    current_rate = None
 
     cash = Decimal(str(spec.capital_usd))
     pos: Trade | None = None
@@ -171,7 +179,8 @@ def run_backtest(
     last_close = None
     day = None
     hour = None
-    trades_1m = [c for c in trade_1m if start <= c[0] < end]
+    trades_1m = (c for c in trade_1m if start <= c[0] < end)
+    last_stamp = start
     res.total_minutes = (end - start) // 60
 
     def equity(price: float | None) -> float:
@@ -194,14 +203,16 @@ def run_backtest(
         last_exit_bar = bisect.bisect_right(bar_ends, t) - 1 if bars else 0
 
     def funding_rate(t: int) -> float | None:
-        if not funding_times:
+        nonlocal current_rate, next_rate
+        while next_rate and next_rate[0] <= t:
+            current_rate = next_rate
+            next_rate = next(funding, None)
+        if current_rate is None or t - current_rate[0] > 2 * FUNDING_INTERVAL_MIN * 60:
             return None
-        k = bisect.bisect_right(funding_times, t) - 1
-        if k < 0 or t - funding_times[k] > 2 * FUNDING_INTERVAL_MIN * 60:
-            return None
-        return funding_1m[k][4]
+        return current_rate[4]
 
     for t, o, h, lo, c, _v in trades_1m:
+        last_stamp = t
         # day / hour sampling of equity (before this candle, using the previous close)
         d = datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%d")
         if d != day:
@@ -372,7 +383,7 @@ def run_backtest(
     # end of window: close any open position at the last close with exit costs (reported as end_of_data)
     if pos is not None and last_close is not None:
         px = Decimal(str(last_close)) - pos.direction * adverse
-        close_pos(trades_1m[-1][0] + 60, px, "end_of_data")
+        close_pos(last_stamp + 60, px, "end_of_data")
     if day is not None:
         res.daily_equity.append((day, equity(last_close)))
     res.final_equity = float(cash)

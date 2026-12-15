@@ -81,3 +81,25 @@
   .algo-toolbar .workspace-views { flex-wrap: nowrap; width: 100%; overflow-x: auto; scrollbar-width: none; }
   .algo-toolbar .workspace-views button { white-space: nowrap; flex: none; }
 }
+
+.modal-backdrop.algo-builder-backdrop {
+  z-index: 80;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: clip;
+}
+
+.panel.algo-builder-dialog {
+  min-height: 0;
+  max-height: 100%;
+  overflow: clip;
+}
+
+.algo-builder-dialog .modal-head {
+  flex-shrink: 0;
+}
+
+.algo-builder-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

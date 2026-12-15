@@ -31,13 +31,18 @@ def loop_interval_seconds(requested_ms: int | None = None) -> float:
     return max(0.5, raw / 1000.0)
 
 
-async def run_once() -> int:
-    """Execute one algo scheduler tick and flush any queued notification emails."""
-    ran = await asyncio.wait_for(run_active_algos_tick(), timeout=TICK_TIMEOUT_SECONDS)
+async def _drain_emails() -> None:
     try:
         await asyncio.wait_for(flush_pending_emails(), timeout=EMAIL_FLUSH_TIMEOUT_SECONDS)
     except Exception:
         logger.warning("Pending email flush failed in algo loop", exc_info=True)
+
+
+async def run_once(*, drain_emails: bool = True) -> int:
+    """One-shot runs drain emails before their loop exits. Persistent runs leave them scheduled."""
+    ran = await asyncio.wait_for(run_active_algos_tick(), timeout=TICK_TIMEOUT_SECONDS)
+    if drain_emails:
+        await _drain_emails()
     return ran
 
 
@@ -52,7 +57,7 @@ async def run_forever() -> None:
         while True:
             started = monotonic()
             try:
-                await run_once()
+                await run_once(drain_emails=False)
             except TimeoutError:
                 logger.warning("Algo loop tick timed out after %.1fs; skipping round", TICK_TIMEOUT_SECONDS)
             except Exception:
@@ -61,6 +66,7 @@ async def run_forever() -> None:
             elapsed = monotonic() - started
             await asyncio.sleep(max(0.2, interval - elapsed))
     finally:
+        await _drain_emails()
         await close_shared_http_client()
         await engine.dispose()
 

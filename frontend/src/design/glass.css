@@ -445,7 +445,7 @@ h2 { letter-spacing: -.025em; }
 .g-hero-card > small { color: var(--muted); font-size: .8125rem; }
 
 /* ======================================================================= Layout */
-.terminal-page > .stack, .g-page { display: grid; gap: clamp(.9rem, 1.4vw, 1.25rem); }
+.terminal-page > .stack, .g-page { display: grid; gap: clamp(.9rem, 1.4vw, 1.25rem); min-width: 0; overflow-x: clip; }
 .g-bento { display: grid; grid-template-columns: var(--cols, repeat(4, minmax(0, 1fr))); gap: clamp(.8rem, 1.2vw, 1.1rem); align-items: stretch; }
 .g-bento > * { min-width: 0; }
 @media (max-width: 1100px) { .g-bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } .g-bento > [style*="span"] { grid-column: 1 / -1 !important; } }
@@ -543,17 +543,21 @@ h2 { letter-spacing: -.025em; }
 .g-segbar i { flex: 1; border-radius: 4px; background: color-mix(in srgb, var(--text) 10%, transparent); }
 .g-segbar i.is-on { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 75%, #fff), var(--accent)); }
 
-.g-thinbars { position: relative; display: grid; grid-template-rows: 1fr auto; gap: .5rem; }
+.g-thinbars { position: relative; display: grid; grid-template-rows: 1fr auto; gap: .5rem; min-width: 0; max-width: 100%; }
 .g-thinbars-plot {
   position: relative;
   display: flex;
   align-items: stretch;
   gap: 2px;
+  min-width: 0;
+  width: 100%;
   background:
     linear-gradient(var(--chart-grid), var(--chart-grid)) 0 var(--zero) / 100% 1px no-repeat,
     repeating-linear-gradient(180deg, transparent 0 calc(25% - 1px), color-mix(in srgb, var(--chart-grid) 60%, transparent) calc(25% - 1px) 25%);
 }
-.g-thinbar { position: relative; flex: 1; min-width: 2px; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none !important; cursor: crosshair; }
+.g-thinbars-plot.is-dense { gap: 1px; }
+.g-thinbar { position: relative; flex: 1 1 0; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none !important; cursor: crosshair; }
+.g-thinbars-plot.is-dense .g-thinbar i { left: 8%; right: 8%; }
 .g-thinbar i { position: absolute; left: 20%; right: 20%; border-radius: 3px; background: color-mix(in srgb, var(--text) 30%, transparent); transition: background-color .15s var(--ease-out); }
 .g-thinbar.is-neg i { background: color-mix(in srgb, var(--loss) 45%, transparent); }
 .g-thinbar.is-hover i { background: var(--text); }

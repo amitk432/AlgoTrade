@@ -259,6 +259,10 @@ async def public_l2_orderbook(symbol: str) -> dict | None:
     data = await _request("GET", f"/v2/l2orderbook/{symbol}", params={"depth": 50})
     book = data.get("result") or None
     if book:
+        if len(_BOOK_CACHE) >= 64:
+            for key, (stamp, _) in list(_BOOK_CACHE.items()):
+                if now - stamp > _BOOK_MAX_AGE_SECONDS:
+                    del _BOOK_CACHE[key]
         _BOOK_CACHE[symbol] = (now, book)
     return book
 
@@ -372,9 +376,18 @@ class DeltaClient:
             cursor = (resp.get("meta") or {}).get("after")
             if not cursor or len(batch) < 50:
                 break
-        if len(_HISTORY_CACHE) > 500:
-            _HISTORY_CACHE.clear()  # ponytail: crude bound, entries are per user×call so this rarely fires
-        _HISTORY_CACHE[key] = (monotonic(), rows)
+        now = monotonic()
+        for old_key, (stamp, _) in list(_HISTORY_CACHE.items()):
+            if now - stamp >= _HISTORY_TTL_SECONDS:
+                del _HISTORY_CACHE[old_key]
+        _HISTORY_CACHE.pop(key, None)
+        # Multiple account/date combinations can each return thousands of fills.
+        retained = sum(len(items) for _, items in _HISTORY_CACHE.values())
+        if len(rows) <= 5000:
+            while len(_HISTORY_CACHE) >= 64 or retained + len(rows) > 5000:
+                _, evicted = _HISTORY_CACHE.pop(next(iter(_HISTORY_CACHE)))
+                retained -= len(evicted)
+            _HISTORY_CACHE[key] = (now, rows)
         return rows
 
     async def all_recent_fills(self, *, max_pages: int = 6, start_time_us: int | None = None, end_time_us: int | None = None) -> list[dict]:

@@ -52,6 +52,7 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **Saved Trade History**: Automatically synced order & fill ledger with balance visibility masking (`eye` toggle).
 
 ### 2. Research & Backtesting (`/backtesting`, `/gold/backtest`, `/option-buying`, `/automation`, `/data-explorer`)
+- **BTC and Gold Options** share the configuration, results, saved runs and daily trade details at `/backtesting` and `/backtesting?asset=gold-options`. The legacy `/gold/backtest` link opens Gold Options. New backtests start with USD 1,000 or the equivalent in the display currency. New option backtests and algo drafts start at 100 BTC lots or 1,000 Gold lots per leg. Saved configurations retain their own sizes.
 - **Strategy Backtest (`/backtesting`)** (`backend/app/services/option_ticks.py`, `backend/app/backtesting/btc_straddle.py`):
   - Attaches `delta_candles_1m.duckdb` (`READ_ONLY`) alongside `trades.duckdb` and `deribit.duckdb`.
   - Uses `.DEXBTUSD` 1-minute index closes (`spot_at`) to select the nearest traded ATM strike, falling back to put-call parity median when index history is unavailable.
@@ -60,7 +61,7 @@ A full-stack quantitative research, hybrid backtesting, automated straddle execu
 - **Option Buying (`/option-buying`)** (`backend/app/services/option_buying.py`, `frontend/src/pages/OptionBuyingPage.tsx`):
   - Scans historical option ticks/bars across selectable **Sunday–Saturday** days for low-cost premiums (`$2–$10`) after `14:30 IST` that surge `20x+` before expiry, with 1m BTC spot movement & move-reason analysis, multi-column sorting, and CSV export.
 - **Parameter Optimization (`/automation`)**: Multi-range sweeps (`Split yearly`, `Last 4 quarters`, custom ranges), ranked by Net Return %, Net P&L, Sharpe, or Drawdown with `.csv.gz` export and one-click `Replay →`.
-- **Gold (XAUTUSD) Candle Backtester (`/gold/backtest`, or Gold switcher in `/backtesting`)** (`backend/app/routes/gold_route.py`, `backend/app/gold/engine.py`, `frontend/src/components/forms/GoldBacktest.tsx`): Simulates XAUTUSD perpetual futures templates over verified 1m archive bars (`POST /api/gold/backtest`, `GET /api/gold/backtest/dates`, `GET|DELETE /api/gold/backtests*`) with risk sizing, stops/targets/trailing/breakeven, spread/slippage/funding modeling, Recharts equity curve (+ CSV/table export), simulated trade log, and one-click Paper Draft creation.
+- **Gold (XAUTUSD) Candle Backtester (`/backtesting?asset=gold`, or Gold Futures switcher in `/backtesting`)** (`backend/app/routes/gold_route.py`, `backend/app/gold/engine.py`, `frontend/src/components/forms/GoldBacktest.tsx`): Simulates XAUTUSD perpetual futures templates over verified 1m archive bars (`POST /api/gold/backtest`, `GET /api/gold/backtest/dates`, `GET|DELETE /api/gold/backtests*`) with risk sizing, stops/targets/trailing/breakeven, spread/slippage/funding modeling, Recharts equity curve (+ CSV/table export), simulated trade log, and one-click Paper Draft creation.
 - **Historical Data Explorer (`/data-explorer`)**: Dynamic DuckDB archive coverage inspection across Deribit & Delta datasets.
 
 ### 3. Combined Algo & Paper Trading (`/algo-trade`)
@@ -122,7 +123,7 @@ Market data, candle backtesting and **paper-only** trading for the Delta India `
 - **Data (`/gold`)**: full public 1-minute history (trade, mark, funding, index) from listing (2026-04-17) via
   `python -m scripts.gold_data sync|snapshot|audit` (resumable, checksummed Parquet snapshots, per-day coverage audit).
   Delta publishes no historical ticks; `python -m scripts.gold_recorder` records public WebSocket ticks going forward.
-- **Backtest engine (`/gold/backtest`)** (`app/gold/engine.py`, `POST /api/gold/backtest`): causal bars, next-candle fills with spread/slippage, conservative
+- **Backtest engine (`/backtesting?asset=gold`)** (`app/gold/engine.py`, `POST /api/gold/backtest`): causal bars, next-candle fills with spread/slippage, conservative
   stop/target rules, Decimal ledger with taker fee + 18% GST and estimated funding (% per 4h), saved per-owner run library and one-click Paper Draft generation.
 - **Paper algos (`/algo-trade?asset=gold`)**: disabled drafts (`enabled: false`, `mode: "paper"`) created from Gold backtests or directly on the Algo & Paper page; paper replays the same engine on live public data
   (simulated fills, never an order route). Legacy `/gold/paper` redirects cleanly to `/algo-trade?asset=gold`. There is no live Gold execution.
@@ -297,7 +298,9 @@ Production deployment scripts and compose overrides live under `deploy/oci/`:
 - `deploy/oci/bootstrap-vm.sh` — Provisions Docker, swap, and firewall rules on an OCI Ubuntu VM.
 - `deploy/oci/Caddyfile` — Automatic HTTPS reverse proxy (`algotradedelta.duckdns.org`).
 - `deploy/oci/docker-compose.micro.yml` — Memory-tuned compose override for micro instances.
-- `deploy/oci/deploy.sh` — Builds and rolls out `migrate`, `backend`, `worker` (backtests), `realtime-worker` (Beat, algos, snapshots, digests), `protection` (250 ms balance protection loop), `frontend`, and `caddy`. Production runs the micro override: `COMPOSE_FILE=deploy/oci/docker-compose.micro.yml` (the default `docker-compose.prod.yml` has no Caddy, and `--remove-orphans` would remove it).
+- `deploy/oci/deploy.sh` defaults to the 1 GB micro override with Caddy HTTPS. It builds the frontend locally and uses a shared backend image. The alternate `COMPOSE_FILE=deploy/oci/docker-compose.prod.yml` omits Caddy.
+- [1 GB deployment, test results and rollback](deploy/oci/MICRO.md) covers the research worker, minute scheduler, always-on trading loops, resource limits and migration 025.
+
 
 ---
 

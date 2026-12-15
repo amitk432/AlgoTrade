@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     gold_enabled: bool = True  # research/paper only; live Gold execution has no code path yet (see docs/gold)
     operator_trading_mode: str = "close_only"  # env OPERATOR_TRADING_MODE for headless API_TOKEN use of env Delta keys
     backtest_data_source: str = "auto"
+    low_memory_mode: bool = False
+    backtest_export_dir: Path = Path("/srv/backtest-exports")
 
     delta_api_key: SecretStr | None = None
     delta_api_secret: SecretStr | None = None

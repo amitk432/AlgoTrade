@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { defaultLots } from "../components/forms/straddleAsset";
 import { PipelineScene } from "../components/visuals/PipelineScene";
 import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -73,7 +75,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_time_ist: symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20"),
   exit_next_day: true,
   active_days: [0, 1, 2, 3, 4, 5, 6],
-  lots_per_leg: symbol === "XAUT" ? 1000 : (user?.default_lot_size ?? 100),
+  lots_per_leg: defaultLots(symbol),
   leverage: 100, // fallback only: entries use the max Delta allows per contract
   margin_mode: user?.default_margin_mode ?? "portfolio",
   sideways_filter_enabled: true,
@@ -235,7 +237,7 @@ function logEventStyle(eventType: string): { icon: IconName; tone: Tone } {
   return { icon: "activity", tone: "neutral" };
 }
 
-export default function AlgoTradePage() {
+export default function AlgoTradePage({ onAction }: { onAction: (title: string, detail: string, to: string) => void }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<"strategies" | "performance" | "activity">("strategies");
   const rawAsset = searchParams.get("asset");
@@ -276,7 +278,7 @@ export default function AlgoTradePage() {
     refetchInterval: cycleIsActive ? 5_000 : false,
     retry: 1,
   });
-  const [notice, setNotice] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [cyclesOpen, setCyclesOpen] = useState(true);
@@ -290,7 +292,7 @@ export default function AlgoTradePage() {
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
   const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
-  useDialogA11y(builderOpen && !selectedAlgo && !viewCycle, closeBuilder, builderDialogRef);
+  useDialogA11y(builderOpen && !selectedAlgo && !viewCycle && !confirm.isOpen, closeBuilder, builderDialogRef);
   useDialogA11y(Boolean(selectedAlgo) && !viewCycle, closeSelectedAlgo, detailDialogRef);
   useDialogA11y(Boolean(viewCycle), closeViewCycle, cycleDialogRef);
 
@@ -332,57 +334,56 @@ export default function AlgoTradePage() {
   const saveMut = useMutation({
     mutationFn: () => (editingId != null ? updateAlgo(editingId, form) : createAlgo(form)),
     onSuccess: (saved) => {
-      setNotice({ kind: "success", text: `Algo "${saved.name}" saved.` });
+      setActionError(null);
+      onAction("Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
       setEditingId(null);
       setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
       setBuilderOpen(false);
       invalidate();
     },
-    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not save algo.") }),
+    onError: (err) => setBuilderError(requestError(err, "Could not save algo.")),
   });
 
   const toggleMut = useMutation({
     mutationFn: (id: number) => toggleAlgo(id),
     onSuccess: (updated) => {
-      setNotice({
-        kind: "success",
-        text: updated.is_active ? `Activated "${updated.name}".` : `Deactivated "${updated.name}".`,
-      });
+      setActionError(null);
+      onAction(updated.is_active ? "Algo activated" : "Algo deactivated", updated.name, "/algo-trade");
       invalidate();
     },
-    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not toggle algo.") }),
+    onError: (err) => setActionError(requestError(err, "Could not toggle algo.")),
   });
 
   const modeMut = useMutation({
     mutationFn: ({ id, execution_mode }: { id: number; execution_mode: "paper" | "live" }) =>
       setAlgoMode(id, execution_mode),
     onSuccess: (updated) => {
-      setNotice({
-        kind: "success",
-        text: `"${updated.name}" execution mode set to ${updated.execution_mode === "live" ? "Live" : "Paper"}.`,
-      });
+      setActionError(null);
+      onAction(`Algo switched to ${updated.execution_mode === "live" ? "Live" : "Paper"}`, updated.name, "/algo-trade");
       invalidate();
     },
-    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not change execution mode.") }),
+    onError: (err) => setActionError(requestError(err, "Could not change execution mode.")),
   });
 
   const evalMut = useMutation({
     mutationFn: (id: number) => evaluateAlgoNow(id),
     onSuccess: (res) => {
-      setNotice({ kind: "success", text: `${res.algo.name}: ${res.evaluation.message}` });
+      setActionError(null);
+      onAction(res.algo.name, res.evaluation.message, "/algo-trade");
       invalidate();
     },
-    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Evaluation failed.") }),
+    onError: (err) => setActionError(requestError(err, "Evaluation failed.")),
   });
 
   const delMut = useMutation({
     mutationFn: (id: number) => deleteAlgo(id),
     onSuccess: () => {
-      setNotice({ kind: "success", text: "Algo deleted." });
+      setActionError(null);
+      onAction("Algo deleted", "The strategy was removed.", "/algo-trade");
       setSelectedAlgo(null);
       invalidate();
     },
-    onError: (err) => setNotice({ kind: "error", text: requestError(err, "Could not delete algo.") }),
+    onError: (err) => setActionError(requestError(err, "Could not delete algo.")),
   });
 
   function payloadFromStrategy(a: AlgoStrategy, nameOverride?: string): AlgoPayload {
@@ -424,7 +425,7 @@ export default function AlgoTradePage() {
     setBuilderOpen(true);
     setSelectedAlgo(null);
     setForm(payloadFromStrategy(a));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setBuilderError(null);
   }
 
   function startDuplicate(a: AlgoStrategy) {
@@ -432,7 +433,7 @@ export default function AlgoTradePage() {
     setBuilderOpen(true);
     setSelectedAlgo(null);
     setForm(payloadFromStrategy(a, `${a.name} (Copy)`));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setBuilderError(null);
   }
 
   function toggleDay(dayIdx: number) {
@@ -1096,7 +1097,7 @@ export default function AlgoTradePage() {
                 <strong>Live Delta {modalPreviewQuery.data.symbol} ATM Straddle:</strong>{" "}
                 Spot ${modalPreviewQuery.data.spot_usd?.toLocaleString() ?? "—"} · Strike ${modalPreviewQuery.data.atm.strike} ·{" "}
                 {modalPreviewQuery.data.atm.call?.symbol} + {modalPreviewQuery.data.atm.put?.symbol} ·{" "}
-                Combined Mark <strong>${modalPreviewQuery.data.atm.combined_mark_usd.toFixed(2)}</strong> ({form.lots_per_leg || 100} lots credit ${(modalPreviewQuery.data.atm.combined_mark_usd * (form.lots_per_leg || 100) * 0.001).toFixed(2)}) · Settles {modalPreviewQuery.data.settlement_ist}
+                Combined Mark <strong>${modalPreviewQuery.data.atm.combined_mark_usd.toFixed(2)}</strong> ({form.lots_per_leg || defaultLots(form.symbol)} lots credit ${(modalPreviewQuery.data.atm.combined_mark_usd * (form.lots_per_leg || defaultLots(form.symbol)) * 0.001).toFixed(2)}) · Settles {modalPreviewQuery.data.settlement_ist}
               </Notice>
             )}
 
@@ -1200,7 +1201,7 @@ export default function AlgoTradePage() {
         }
       />
 
-      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
+      {actionError && <Notice kind="error">{actionError}</Notice>}
 
       {assetTab !== "all" && chainOpen && (
         <Panel
@@ -1707,15 +1708,15 @@ export default function AlgoTradePage() {
       )}
 
       {/* CREATE / EDIT ALGO POP-UP MODAL */}
-      {builderOpen && (
+      {builderOpen && createPortal(
         <div
-          className="modal-backdrop"
+          className="modal-backdrop algo-builder-backdrop"
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setBuilderOpen(false);
           }}
         >
-        <section ref={builderDialogRef} className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
+        <section ref={builderDialogRef} className="panel modal-dialog modal-wide algo-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
           <header className="modal-head">
             <div>
               <h2 id="algo-builder-title">{editingId != null ? "Edit Algo Strategy" : "Create & Save Options Straddle Algo"}</h2>
@@ -1725,9 +1726,10 @@ export default function AlgoTradePage() {
               <Icon name="close" width="18" height="18" />
             </button>
           </header>
-          {builderForm}
+          <div className="algo-builder-body">{builderForm}</div>
         </section>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {workspace === "activity" && algosQuery.isSuccess && <>

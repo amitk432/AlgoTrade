@@ -7,7 +7,7 @@ import { Icon, type IconName } from "../components/ui/Icon";
 import { ago } from "./Glass";
 
 export interface StatusNote { id: string; title: string; detail: string; tone?: "warn" | "gain" | "neutral"; to?: string }
-interface EventNote { id: string; title: string; detail: string; at: string; icon: IconName; tone: "loss" | "gain" | "warn" | "neutral"; to: string }
+export interface EventNote { id: string; title: string; detail: string; at: string; icon: IconName; tone: "loss" | "gain" | "warn" | "neutral"; to: string }
 
 const SEEN_KEY = "delta-notif-seen-at";
 const human = (v: string) => v.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -22,9 +22,10 @@ function eventLook(type: string): { icon: IconName; tone: EventNote["tone"]; lab
 }
 
 export function NotificationCenter({
-  enabled, status, protectionEvent, hideDetails,
+  enabled, status, protectionEvent, hideDetails, actionEvents,
 }: {
   enabled: boolean;
+  actionEvents: EventNote[];
   status: StatusNote[];
   protectionEvent: { at: string; reason: string } | null;
   hideDetails: boolean;
@@ -39,6 +40,7 @@ export function NotificationCenter({
 
   const names = new Map((algos.data?.algos ?? []).map((a) => [a.id, a.name]));
   const events: EventNote[] = [
+    ...actionEvents,
     ...(protectionEvent ? [{
       id: "prot-trigger", title: "Portfolio protection triggered", detail: protectionEvent.reason,
       at: protectionEvent.at, icon: "shield" as IconName, tone: "loss" as const, to: "/portfolio-risk",

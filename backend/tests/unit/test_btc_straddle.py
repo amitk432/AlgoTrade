@@ -116,6 +116,7 @@ def test_inr_summary_includes_intraday_drawdown_and_scales_by_lots(monkeypatch):
             StraddleRules(),
             100,
             weekdays={1, 6},
+            initial_capital_usd=Decimal(100),
         )
     )
     rows = result.pop("trades")

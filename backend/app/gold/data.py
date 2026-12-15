@@ -27,6 +27,7 @@ from pathlib import Path
 import duckdb
 import httpx
 
+from app.core.analytics import duckdb_config
 from app.core.config import settings
 
 API = "https://api.india.delta.exchange"
@@ -266,7 +267,7 @@ def rebuild_partitions(kind: str, csym: str, months: set[str] | None = None) -> 
         csv_tmp = out_dir / f".{mon}.csv.tmp"  # executemany is ~100x slower than a CSV bulk load
         csv_tmp.write_text("".join(",".join("" if v is None else repr(v) for v in row) + "\n" for row in items))
         tmp = out_dir / f".{mon}.parquet.tmp"
-        con = duckdb.connect()
+        con = duckdb.connect(config=duckdb_config())
         try:
             con.execute(
                 f"COPY (SELECT * FROM read_csv('{csv_tmp}', header=false, columns={{'time_s':'BIGINT','open':'DOUBLE',"
@@ -345,8 +346,42 @@ def read_series(snap: dict, kind: str, start_s: int | None = None, end_s: int | 
     sql = "SELECT time_s, open, high, low, close, volume FROM read_parquet(?)"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    con = duckdb.connect()
+    con = duckdb.connect(config=duckdb_config())
     try:
         return con.execute(sql + " ORDER BY time_s", [paths, *params]).fetchall()
     finally:
         con.close()
+
+
+def series_bounds(snap: dict, kind: str):
+    paths = [str(root() / item["path"]) for item in snap["files"].get(kind, [])]
+    if not paths:
+        return None, None
+    with duckdb.connect(config=duckdb_config()) as con:
+        return con.execute("SELECT min(time_s), max(time_s) FROM read_parquet(?)", [paths]).fetchone()
+
+
+@dataclass
+class ReplaySeries:
+    """Re-iterable snapshot. Each pass reads two weeks of candles at a time."""
+    snap: dict
+    kind: str
+    start: int
+    end: int
+
+    def __iter__(self):
+        window = 14 * 86400
+        for start in range(self.start, self.end, window):
+            yield from read_series(self.snap, self.kind, start, min(start + window, self.end))
+
+
+class ReplayMarks:
+    """Exact timestamp lookups for monotonically increasing replay times."""
+    def __init__(self, series: ReplaySeries):
+        self.rows = iter(series)
+        self.row = next(self.rows, None)
+
+    def get(self, stamp: int):
+        while self.row and self.row[0] < stamp:
+            self.row = next(self.rows, None)
+        return self.row[1:5] if self.row and self.row[0] == stamp else None

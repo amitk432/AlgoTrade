@@ -107,7 +107,8 @@ def replay_expiry(
     latest = {}
     cursor = 0
     timestamp = itemgetter(0)
-    for entry_offset in entry_offsets:
+    exit_index = {minute: index for index, minute in enumerate(exit_offsets)}
+    for entry_index, entry_offset in enumerate(entry_offsets):
         stamp = start + timedelta(minutes=entry_offset)
         entry_day = expiry_day - timedelta(days=EXPIRY_MINUTE + entry_offset < MINUTES)
         if not start_date <= entry_day <= end_date or stamp >= min(
@@ -131,12 +132,12 @@ def replay_expiry(
             key=timestamp,
         )
         exits = {clock: offset for clock, offset in scheduled.items() if clock > stamp}
-        row = entry_offset * (MINUTES + 1)
+        row = entry_index * len(exit_offsets)
         for exit_offset, pnl in tick_exits(
             opening, ticks, exits, stop_loss, take_profit, max_exit_points, last_trade
         ):
             traded_dates.add(entry_day)
-            key = row + exit_offset
+            key = row + exit_index[exit_offset]
             totals[key] += pnl
             counts[key] += 1
             wins[key] += pnl > 0
@@ -178,9 +179,7 @@ async def run(
     progress=print,
 ):
     entry_offsets = sorted(clock_grid(entry_from, entry_to, step))
-    exit_offsets = {
-        offset or MINUTES for offset in clock_grid(exit_from, exit_to, step)
-    }
+    exit_offsets = sorted({offset or MINUTES for offset in clock_grid(exit_from, exit_to, step)})
     combinations = sum(
         exit_at > entry for entry in entry_offsets for exit_at in exit_offsets
     )
@@ -193,7 +192,7 @@ async def run(
         root=archive,
         progress=progress,
     )
-    size = MINUTES * (MINUTES + 1)
+    size = len(entry_offsets) * len(exit_offsets)
     totals, counts, wins = (
         array("d", [0]) * size,
         array("I", [0]) * size,
@@ -234,14 +233,15 @@ async def run(
             if number % 5 == 0 or number == len(days):
                 progress(f"Replayed {number} of {len(days)} expiry windows")
 
-    tested = [key for key, count in enumerate(counts) if count]
+    tested = len(counts) - counts.count(0)
     if not tested:
         raise InsufficientHistory("No complete trades were found.")
     usd_per_point = float(BTC_PER_LOT * lot_size)
     fx = float(INR_PER_USD)
 
     def row(key):
-        entry_offset, exit_offset = divmod(key, MINUTES + 1)
+        i, j = divmod(key, len(exit_offsets))
+        entry_offset, exit_offset = entry_offsets[i], exit_offsets[j]
         usd = totals[key] * usd_per_point
         return (
             label(entry_offset),
@@ -254,7 +254,7 @@ async def run(
         )
 
     top = heapq.nlargest(
-        50, tested, key=lambda key: (round(totals[key], 8), counts[key], -key)
+        50, (key for key, count in enumerate(counts) if count), key=lambda key: (round(totals[key], 8), counts[key], -key)
     )
     headers = (
         "entry_ist",
@@ -265,15 +265,14 @@ async def run(
         "gross_inr",
         "average_usd",
     )
-    sorted_exits = sorted(exit_offsets)
-    with gzip.open(output, "xt", newline="") as file:
+    with gzip.open(output, "xt", newline="", compresslevel=1) as file:
         writer = csv.writer(file)
         writer.writerow(headers)
-        for entry in entry_offsets:
-            for exit_at in sorted_exits:
+        for i, entry in enumerate(entry_offsets):
+            for j, exit_at in enumerate(exit_offsets):
                 if exit_at <= entry:
                     continue
-                key = entry * (MINUTES + 1) + exit_at
+                key = i * len(exit_offsets) + j
                 writer.writerow(
                     row(key)
                     if counts[key]
@@ -291,7 +290,7 @@ async def run(
         "last_traded_date": max(traded_dates).isoformat(),
         "traded_dates": len(traded_dates),
         "combinations": combinations,
-        "combinations_with_trades": len(tested),
+        "combinations_with_trades": tested,
         "top": [dict(zip(headers, row(key), strict=True)) for key in top],
     }
 

@@ -2,7 +2,10 @@ import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from uuid import UUID
 
+from fastapi import HTTPException
 from redis import Redis
 
 from app.backtesting.btc_straddle import (
@@ -11,6 +14,7 @@ from app.backtesting.btc_straddle import (
     summarize_inr,
 )
 from app.core.config import settings
+from app.core.exceptions import InsufficientHistory
 from app.db.database import sessions
 from app.repositories import backtest_repository
 from app.schemas.backtest_schemas import (
@@ -18,6 +22,7 @@ from app.schemas.backtest_schemas import (
     StraddleSummaryRequest,
     StraddleSweepRequest,
 )
+from app.services.backtest_exports import expire_exports, export_path
 from app.services.backtest_services import run_straddle
 from app.services.tick_preflight import (
     straddle_session_coverage,
@@ -41,11 +46,14 @@ async def _persist_backtest_record(
     trades_count: int,
     runs_gz: bytes | None = None,
 ) -> None:
+    encoded = json.dumps(result, separators=(",", ":"))
+    if len(encoded) > backtest_repository.MAX_OPEN_RESULT_BYTES:
+        raise InsufficientHistory("Result too large to save. Use a shorter backtest range.")
     async with sessions.begin() as db:
         existing = await backtest_repository.by_code(db, backtest_code, include_blobs=False)
         title = backtest_repository.build_title(mode, params)
         if existing is not None:
-            existing.result_json = json.dumps(result)
+            existing.result_json = encoded
             existing.return_pct = return_pct
             existing.drawdown_pct = drawdown_pct
             existing.net_pnl_usd = net_pnl_usd
@@ -63,7 +71,7 @@ async def _persist_backtest_record(
             symbol="BTCUSD",
             title=title,
             params_json=json.dumps(params, sort_keys=True, default=str),
-            result_json=json.dumps(result),
+            result_json=encoded,
             runs_gz=runs_gz,
             return_pct=return_pct,
             drawdown_pct=drawdown_pct,
@@ -143,13 +151,31 @@ def backtest_straddle_summary(
                 trades_count=int(result.get("traded_sessions") or 0),
             )
         )
+        if settings.low_memory_mode:
+            return {"saved_code": backtest_code}
     return result
+
+
+@worker.task(bind=True, track_started=True)
+def backtest_gold_options(self, options, user_id):
+    from app.services.gold_options_runs import GoldOptionsStraddleRequest, run_options
+
+    async def process():
+        account = SimpleNamespace(id=user_id) if user_id is not None else None
+        async with sessions.begin() as db:
+            result = await run_options(db, account, GoldOptionsStraddleRequest.model_validate(options))
+        return {"saved_code": result["backtest_id"]} if result.get("backtest_id") else result
+
+    return asyncio.run(process())
 
 
 @worker.task(bind=True, track_started=True)
 def backtest_straddle_sweep(self, options):
     request = StraddleSweepRequest.model_validate(options)
-    with TemporaryDirectory() as directory:
+    export_dir = settings.backtest_export_dir if settings.low_memory_mode else None
+    if export_dir:
+        expire_exports(worker.conf.result_expires)
+    with TemporaryDirectory(dir=export_dir) as directory:
         output = Path(directory) / "results.csv.gz"
         arguments = request.model_dump(
             exclude={
@@ -178,6 +204,9 @@ def backtest_straddle_sweep(self, options):
                 **arguments,
             )
         )
+        if export_dir:
+            output.replace(export_path(UUID(self.request.id)))
+            return result
         with Redis.from_url(settings.redis_url) as redis:
             redis.setex(
                 f"straddle-sweep:{self.request.id}",
@@ -185,3 +214,22 @@ def backtest_straddle_sweep(self, options):
                 output.read_bytes(),
             )
     return result
+
+
+@worker.task(bind=True, track_started=True)
+def backtest_gold_perpetual(self, options, owner):
+    from app.services.gold_perpetual_runs import (
+        GoldBacktestRequest,
+        _write_json,
+        run_perpetual,
+    )
+
+    expire_exports(worker.conf.result_expires)
+    try:
+        result = run_perpetual(owner, GoldBacktestRequest.model_validate(options))
+    except HTTPException as exc:
+        raise InsufficientHistory(str(exc.detail)) from exc
+    # FileResponse can send even a large trade list without expanding it in the API.
+    path = export_path(UUID(self.request.id), json_result=True)
+    _write_json(path, {"status": "SUCCESS", "result": result, "backtest_id": result["backtest_id"]})
+    return {"file_result": True}

@@ -310,22 +310,45 @@ export function SegBar({ value, segments = 24, label }: { value: number; segment
 
 export type BarPoint = { label: string; value: number; detail?: string };
 
+const MAX_THINBARS = 120;
+
+/** Bucket dense bar series (e.g. 1,000+ backtest sessions) so bars never overflow horizontally or collapse below 1px. */
+function bucketThinBars(data: BarPoint[]): BarPoint[] {
+  if (data.length <= MAX_THINBARS) return data;
+  const size = Math.ceil(data.length / MAX_THINBARS);
+  const out: BarPoint[] = [];
+  for (let i = 0; i < data.length; i += size) {
+    const slice = data.slice(i, i + size);
+    const value = slice.reduce((sum, pt) => sum + pt.value, 0);
+    const first = slice[0];
+    const last = slice[slice.length - 1];
+    out.push({
+      label: slice.length === 1 || first.label === last.label ? first.label : `${first.label} – ${last.label}`,
+      value,
+      detail: slice.length === 1 ? first.detail : `${slice.length} trades`,
+    });
+  }
+  return out;
+}
+
 /** Dense thin-bar chart with a floating dark tooltip (Revenue Overview style). Negative values point down in loss colour. */
 export function ThinBars({ data, format, height = 220, axisLabels, mark }: {
   data: BarPoint[]; format: (v: number) => string; height?: number; axisLabels?: string[];
   /** Index of a bar to accent (e.g. the ATM strike); it also holds the resting tooltip. */
   mark?: number;
 }) {
-  const rest = mark != null && mark >= 0 ? mark : data.length ? data.length - 1 : null;
+  const bars = useMemo(() => (mark == null ? bucketThinBars(data) : data), [data, mark]);
+  const rest = mark != null && mark >= 0 ? mark : bars.length ? bars.length - 1 : null;
   const [hover, setHover] = useState<number | null>(rest);
-  const { max, min } = useMemo(() => ({ max: Math.max(0, ...data.map((d) => d.value)), min: Math.min(0, ...data.map((d) => d.value)) }), [data]);
+  const { max, min } = useMemo(() => ({ max: Math.max(0, ...bars.map((d) => d.value)), min: Math.min(0, ...bars.map((d) => d.value)) }), [bars]);
   const span = max - min || 1;
   const zero = (max / span) * 100;
-  const cur = hover != null ? data[hover] : null;
+  const cur = hover != null ? bars[hover] : null;
+  const dense = bars.length > 60;
   return (
     <div className="g-thinbars" style={{ height }} onMouseLeave={() => setHover(rest)}>
-      <div className="g-thinbars-plot" style={{ "--zero": `${zero}%` } as CSSProperties}>
-        {data.map((d, i) => {
+      <div className={`g-thinbars-plot${dense ? " is-dense" : ""}`} style={{ "--zero": `${zero}%` } as CSSProperties}>
+        {bars.map((d, i) => {
           const hgt = (Math.abs(d.value) / span) * 100;
           return (
             <button
@@ -345,7 +368,7 @@ export function ThinBars({ data, format, height = 220, axisLabels, mark }: {
             className="g-tip"
             role="status"
             // Keep the tooltip inside the plot: anchor left/right near the edges.
-            style={{ left: `${((hover + 0.5) / data.length) * 100}%`, transform: `translate(${hover / data.length > 0.7 ? "-100%" : hover / data.length < 0.3 ? "0" : "-50%"}, -8px)` }}
+            style={{ left: `${((hover + 0.5) / bars.length) * 100}%`, transform: `translate(${hover / bars.length > 0.7 ? "-100%" : hover / bars.length < 0.3 ? "0" : "-50%"}, -8px)` }}
           >
             <strong className={cur.value < 0 ? "is-loss" : undefined}>{format(cur.value)}</strong>
             <small>{cur.label}{cur.detail ? ` · ${cur.detail}` : ""}</small>

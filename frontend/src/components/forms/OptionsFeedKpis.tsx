@@ -3,7 +3,7 @@ import { Bento, KpiCard } from "../../design/Glass";
 import "../../design/pages/backtest.css";
 
 /** Live ATM straddle figures from Delta Exchange, shared by the BTC and Gold backtests. */
-export function OptionsFeedKpis({ feed, spotLabel }: { feed: OptionsPreviewResponse; spotLabel: string }) {
+export function OptionsFeedKpis({ feed, spotLabel, lots = 100 }: { feed: OptionsPreviewResponse; spotLabel: string; lots?: number }) {
   const atm = feed.atm;
   return (
     <Bento className="bt-feed">
@@ -23,7 +23,7 @@ export function OptionsFeedKpis({ feed, spotLabel }: { feed: OptionsPreviewRespo
         title="Combined ATM premium"
         icon="dollar"
         value={<span>{atm ? `$${atm.combined_mark_usd.toFixed(2)}` : "—"}</span>}
-        foot={atm ? `Bid $${atm.combined_bid_usd.toFixed(2)} · 100 lots = $${atm.credit_100_lots_usd.toFixed(2)}` : "No matching ATM pair"}
+        foot={atm ? `Bid $${atm.combined_bid_usd.toFixed(2)} · ${lots} lots = $${(atm.combined_mark_usd * lots * 0.001).toFixed(2)}` : "No matching ATM pair"}
       />
       <KpiCard
         title="ATM call / put legs"

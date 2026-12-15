@@ -1,11 +1,14 @@
+import logging
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from json import dumps
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import defer
 
 from app.models.backtest_models import Backtest
+
+logger = logging.getLogger(__name__)
 
 
 def _short_date(value: str | date | None) -> str:
@@ -118,11 +121,28 @@ def is_owner(row: Backtest, account) -> bool:
     return row.user_id == (account.id if account is not None else None)
 
 
+# A 212 MB result once took the 1 GB production box down when opened; normal runs are about 1 MB.
+MAX_OPEN_RESULT_BYTES = 25 * 1024 * 1024
+
+
+class RunTooLarge(Exception):
+    """The saved result is too big to load into memory on this server."""
+
+
 async def shared_by_code(session, backtest_code: str, *, include_blobs: bool = True) -> Backtest | None:
     """Saved runs are shared: any signed-in user can open any run by its code."""
-    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code)
-    if not include_blobs:
-        stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+    if include_blobs:
+        size = await session.scalar(
+            select(func.octet_length(Backtest.result_json)).where(Backtest.backtest_code == backtest_code)
+        )
+        if size and size > MAX_OPEN_RESULT_BYTES:
+            raise RunTooLarge(backtest_code)
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code).options(defer(Backtest.runs_gz))
+    if include_blobs:
+        # Check again in the read itself in case a rerun replaced the result.
+        stmt = stmt.where(func.coalesce(func.octet_length(Backtest.result_json), 0) <= MAX_OPEN_RESULT_BYTES)
+    else:
+        stmt = stmt.options(defer(Backtest.result_json))
     return await session.scalar(stmt)
 
 
@@ -153,6 +173,11 @@ async def list_saved(
 
 
 async def save(session, **values):
+    """Persist a run. Results over MAX_OPEN_RESULT_BYTES are not saved: nobody could open them again."""
+    payload = values.get("result_json") or ""
+    if len(payload) > MAX_OPEN_RESULT_BYTES or (not payload.isascii() and len(payload.encode()) > MAX_OPEN_RESULT_BYTES):
+        logger.warning("Not saving backtest %s: result is too large to reopen", values.get("backtest_code"))
+        return None
     row = Backtest(**values)
     session.add(row)
     await session.flush()

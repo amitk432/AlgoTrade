@@ -22,7 +22,7 @@ import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 import { MotionLayer } from "./motion/MotionLayer";
 import { Logo } from "./design/Logo";
 import { TopNav, type TopEntry } from "./design/TopNav";
-import { NotificationCenter } from "./design/Notifications";
+import { NotificationCenter, type EventNote } from "./design/Notifications";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -209,6 +209,7 @@ export default function App() {
     return () => window.removeEventListener("open-profile-modal", open);
   }, []);
 
+  const [actionEvents, setActionEvents] = useState<EventNote[]>([]);
   const [sessionVersion, setSessionVersion] = useState(0);
   const [hasToken, setHasToken] = useState(() => Boolean(storedToken()));
   const [replaySeed, setReplaySeed] = useState<ReplaySeed | null>(null);
@@ -302,7 +303,16 @@ export default function App() {
   }, [profileMenuOpen]);
 
 
+  function notifyAlgoAction(title: string, detail: string, to: string) {
+    const event: EventNote = {
+      id: `action-${Date.now()}-${Math.random()}`,
+      title, detail, to, at: new Date().toISOString(), icon: "check", tone: "gain",
+    };
+    setActionEvents((events) => [event, ...events].slice(0, 30));
+  }
+
   function refreshAuth() {
+    setActionEvents([]);
     setReplaySeed(null);
     setProfileModal(null);
     setProfileMenuOpen(false);
@@ -608,6 +618,7 @@ export default function App() {
               <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
             <NotificationCenter
               enabled={Boolean(session.data)}
+              actionEvents={actionEvents}
               hideDetails={hideBalances}
               protectionEvent={user?.balance_protection_last_triggered_at
                 ? { at: user.balance_protection_last_triggered_at, reason: user.balance_protection_last_reason || "Protection triggered. Review positions and fills for the outcome." }
@@ -690,7 +701,7 @@ export default function App() {
               <Route path="/gold" element={<Navigate to="/gold/backtest" replace />} />
               <Route path="/gold/backtest" element={<GoldPage />} />
               <Route path="/gold/paper" element={<Navigate to="/algo-trade?asset=gold" replace />} />
-              <Route path="/algo-trade" element={<AlgoTradePage />} />
+              <Route path="/algo-trade" element={<AlgoTradePage onAction={notifyAlgoAction} />} />
               <Route
                 path="/portfolio"
                 element={<PortfolioPage tab={portfolioTab} user={user} onOpenKeys={() => setProfileModal("delta")} />}

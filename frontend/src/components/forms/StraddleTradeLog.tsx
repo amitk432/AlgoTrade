@@ -130,7 +130,7 @@ export function DailyTrades({
   hasCosts,
   timelineContext,
   asset = BTC_ASSET,
-  preloaded,
+  loadTimeline,
 }: {
   trades: StraddleTradeRow[];
   entryTotals?: StraddleEntryTotals;
@@ -140,8 +140,7 @@ export function DailyTrades({
   hasCosts: boolean;
   timelineContext: TimelineContext;
   asset?: StraddleAsset;
-  /** Timeline already in the result (Gold): the Process view renders it instead of fetching the BTC replay. */
-  preloaded?: (row: StraddleTradeRow) => StraddleDayTimelineResponse | undefined;
+  loadTimeline?: (row: StraddleTradeRow, signal: AbortSignal) => Promise<StraddleDayTimelineResponse>;
 }) {
   const { currency, fromUsd, fromInr } = useBacktestCurrency();
   const [limit, setLimit] = useState(TRADE_BATCH_SIZE);
@@ -442,7 +441,7 @@ export function DailyTrades({
           timelineContext={timelineContext}
           hasCosts={hasCosts}
           asset={asset}
-          preloaded={preloaded?.(modalTrade)}
+          loadTimeline={loadTimeline ? (signal) => loadTimeline(modalTrade, signal) : undefined}
           onClose={() => setModalTrade(null)}
         />
       )}

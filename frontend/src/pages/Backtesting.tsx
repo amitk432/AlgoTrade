@@ -1,4 +1,4 @@
-import { Suspense, lazy, useRef } from "react";
+import { Suspense, lazy, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { UserProfile } from "../api/authApi";
@@ -31,8 +31,8 @@ const MODES: { value: BacktestAssetMode; label: string; title: string; sub: stri
   {
     value: "gold-options",
     label: "Gold Options",
-    title: "Gold Options Straddle Backtest",
-    sub: "Gold options straddle · Live option chain and 1m/5m historical replay.",
+    title: "Gold options straddle backtest",
+    sub: "Gold ATM short straddle · 1m and 5m candle replay in INR or USD.",
     tip: "Test short ATM Gold option straddles across historical Delta Exchange option & spot candles with 21:30 IST settlement.",
   },
   {
@@ -71,14 +71,16 @@ export default function Backtesting({
   const isBtc = mode === "btc";
   const meta = MODES.find((m) => m.value === mode)!;
   const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
+  const [previewExpiry, setPreviewExpiry] = useState<"daily" | "next_day" | "weekly">(user?.default_expiry_mode ?? "daily");
+  const preview = { previewExpiry, setPreviewExpiry };
   // Same query StraddleBacktest polls (shared cache, no extra requests): read here for the hero strip.
-  const btcFeed = useQuery({
-    queryKey: ["btc-options", "feed", "daily"],
-    queryFn: () => getOptionsPreview("BTC", "daily"),
+  const optionsFeed = useQuery({
+    queryKey: [isBtc ? "btc-options" : "gold-options", "feed", previewExpiry],
+    queryFn: () => getOptionsPreview(isBtc ? "BTC" : "XAUT", previewExpiry),
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
     retry: 1,
-    enabled: isBtc,
+    enabled: operator && mode !== "gold",
   });
 
   function switchAsset(next: BacktestAssetMode) {
@@ -88,10 +90,10 @@ export default function Backtesting({
     setSearchParams(nextParams, { replace: true });
   }
 
-  const feed = isBtc ? btcFeed.data : undefined;
+  const feed = mode !== "gold" ? optionsFeed.data : undefined;
   const strip: StripItem[] | undefined = feed
     ? [
-        { icon: "activity", label: "BTC spot", value: usd(feed.spot_usd) },
+        { icon: "activity", label: isBtc ? "BTC spot" : "Gold spot", value: usd(feed.spot_usd) },
         { icon: "target", label: "ATM strike", value: usd(feed.atm?.strike) },
         { icon: "dollar", label: "ATM straddle", value: feed.atm ? usd(feed.atm.combined_mark_usd, 2) : "—" },
       ]
@@ -100,7 +102,7 @@ export default function Backtesting({
   return (
     <div className="g-page bt-page">
       <PageHero
-        kicker={isBtc && feed ? <>Live Delta Exchange feed · {feed.contract_count} contracts · settles {feed.settlement_ist}</> : undefined}
+        kicker={feed ? <>Live Delta Exchange feed · {feed.contract_count} contracts · settles {feed.settlement_ist}</> : undefined}
         title={<>{meta.title} <InfoTip text={meta.tip} /></>}
         subtitle={meta.sub}
         actions={
@@ -150,11 +152,12 @@ export default function Backtesting({
 
       <Suspense fallback={<DataState kind="loading" title="Loading backtesting engine…" />}>
         {mode === "gold-options" ? (
-          <GoldOptionsBacktest user={user} onAiContextChange={(getter) => { aiContextRef.current = getter; }} />
+          <GoldOptionsBacktest {...preview} operator={operator} user={user} onAiContextChange={(getter) => { aiContextRef.current = getter; }} />
         ) : mode === "gold" ? (
           <GoldBacktest />
         ) : (
           <StraddleBacktest
+            {...preview}
             operator={operator}
             user={user}
             completeness={completeness}

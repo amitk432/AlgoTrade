@@ -1,7 +1,7 @@
 from bisect import bisect_right
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from itertools import groupby
 from math import sqrt
@@ -334,7 +334,7 @@ async def replay_sessions(
             covered_buckets = option_ticks.covered_tick_buckets(
                 store,
                 option_ticks.utc_time(span_start.timestamp()),
-                data_end,
+                min(data_end, datetime.combine(end + timedelta(days=2), time.min)),
             )
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
@@ -372,7 +372,7 @@ async def summarize_inr(
     lot_size,
     *,
     weekdays=range(7),
-    initial_capital_usd=Decimal(100),
+    initial_capital_usd=Decimal(1000),
     excluded_dates=frozenset(),
     rebalance_on_imbalance=False,
     fee_bps=Decimal(0),
@@ -620,7 +620,7 @@ async def simulate(
             covered_buckets = option_ticks.covered_tick_buckets(
                 store,
                 option_ticks.utc_time(start) - option_ticks.FRESHNESS,
-                data_end,
+                min(data_end, option_ticks.utc_time(end)),
             )
         kwargs = {"covered_buckets": covered_buckets} if covered_buckets is not None else {}
         for day, entry, exit_at in sessions:
@@ -1027,7 +1027,7 @@ async def replay_day_timeline(
                 covered_buckets = option_ticks.covered_tick_buckets(
                     store,
                     option_ticks.utc_time(span_start.timestamp()),
-                    data_end,
+                    min(end_utc, data_end),
                 )
             kwargs = {"covered_buckets": covered_buckets} if covered_buckets is not None else {}
             picked_trade = await find_trade(

@@ -1,4 +1,15 @@
 # Memory-tuned production override for OCI Always Free VM.Standard.E2.1.Micro (1 GB RAM + 4 GB swap)
+x-research: &research
+  LOW_MEMORY_MODE: "true"
+  DUCKDB_THREADS: "1"
+  DUCKDB_MEMORY_LIMIT: "64MB"
+  MALLOC_ARENA_MAX: "2"
+  MALLOC_TRIM_THRESHOLD_: "131072"
+
+x-logs: &logs
+  driver: local
+  options: {max-size: "8m", max-file: "3"}
+
 services:
   migrate:
     # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
@@ -8,16 +19,28 @@ services:
 
   postgres:
     restart: unless-stopped
+    logging: *logs
     ports: []
-    command: postgres -c shared_buffers=64MB -c max_connections=30 -c work_mem=4MB
+    command: postgres -c shared_buffers=40MB -c max_connections=30 -c work_mem=1MB -c maintenance_work_mem=16MB -c max_parallel_workers_per_gather=0 -c jit=off
 
   redis:
     restart: unless-stopped
-    command: redis-server --maxmemory 64mb --maxmemory-policy allkeys-lru --save ""
+    logging: *logs
+    command: redis-server --maxmemory 48mb --maxmemory-policy noeviction --save ""
 
   backend:
+    environment: *research
+    mem_limit: 224m
+    memswap_limit: 288m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 45s
     image: algotrade-backend:latest
     restart: unless-stopped
+    logging: *logs
     ports: []
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 
@@ -27,7 +50,34 @@ services:
     image: algotrade-backend:latest
     pull_policy: never
     restart: unless-stopped
-    command: celery -A app.workers.worker:worker worker -B -Q celery --concurrency=1 --max-tasks-per-child=200 -s /tmp/celerybeat-schedule
+    logging: *logs
+    # One process for research, no embedded Beat or prefork children.
+    command: celery -A app.workers.worker:worker worker -Q celery --pool=solo --concurrency=1 --without-gossip --without-mingle
+    environment: *research
+    cpu_shares: 256
+    cpus: 0.65
+    mem_limit: 256m
+    memswap_limit: 352m
+    oom_score_adj: 400
+
+  portfolio-scheduler:
+    extends:
+      file: docker-compose.yml
+      service: realtime-worker
+    build: !reset null
+    image: algotrade-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    command: python -m app.workers.portfolio_loop
+    cpu_shares: 512
+    oom_score_adj: 0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(any(time.time()-os.path.getmtime('/tmp/'+name+'-heartbeat')>limit for name,limit in [('_track_all_accounts',150),('digests',320)]))"]
+      interval: 60s
+      timeout: 8s
+      retries: 2
+      start_period: 180s
 
   protection:
     # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
@@ -38,6 +88,7 @@ services:
     cpu_shares: 2048
     oom_score_adj: -500
     restart: unless-stopped
+    logging: *logs
 
   realtime-worker:
     # Reuse the image built for `backend` instead of building the same image again (saves RAM/time on 1 GB).
@@ -48,6 +99,7 @@ services:
     cpu_shares: 2048
     oom_score_adj: -500
     restart: unless-stopped
+    logging: *logs
 
   frontend:
     # dist/ is built locally by deploy.sh; the server never runs the Node build (it overloads 1 GB RAM).
@@ -55,11 +107,13 @@ services:
       context: ./frontend
       dockerfile: Dockerfile.prebuilt
     restart: unless-stopped
+    logging: *logs
     ports: []
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *logs
     ports:
       - "0.0.0.0:80:80"
       - "0.0.0.0:443:443"

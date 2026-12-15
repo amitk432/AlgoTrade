@@ -1,14 +1,16 @@
+import asyncio
 import logging
 import socket
 import threading
-from json import loads
+import time
+from json import dumps, loads
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from kombu.exceptions import OperationalError as KombuOperationalError
 from redis import Redis
 from redis.exceptions import RedisError
@@ -31,6 +33,7 @@ from app.schemas.backtest_schemas import (
     StraddleSweepRequest,
 )
 from app.services import backtest_services
+from app.services.backtest_exports import export_path
 from app.workers.backtest_tasks import (
     backtest_straddle,
     backtest_straddle_summary,
@@ -91,9 +94,9 @@ def _enqueue_or_local(task_fn, *, args: list, kwargs: dict | None = None, task_i
             job = task_fn.apply_async(args=args, kwargs=kw, task_id=job_id)
             return str(job.id)
         except (KombuOperationalError, RedisError, OSError, RuntimeError) as exc:
-            logger.info("Redis/Celery broker failed (%s); running %s locally in background thread.", exc, job_id)
-    else:
-        logger.info("Redis broker unreachable; running %s locally in background thread.", job_id)
+            logger.warning("Broker failed to enqueue %s: %s", job_id, exc)
+    if settings.low_memory_mode:
+        raise HTTPException(503, "Backtest queue unavailable. Please retry later.")
     _LOCAL_JOBS[job_id] = {"status": "PENDING", "progress": "Starting local run…"}
     threading.Thread(
         target=_run_local_job,
@@ -155,7 +158,7 @@ async def straddle_day_timeline(
                 spec = request
     rules = build_straddle_rules(spec)
     try:
-        return await replay_day_timeline(
+        replay = replay_day_timeline(
             request.date,
             spec.entry_time,
             rules,
@@ -166,6 +169,8 @@ async def straddle_day_timeline(
             interval_seconds=180,
             target_entry_ist=request.entry_ist,
         )
+        # The replay coroutine performs synchronous DuckDB work.
+        return await asyncio.to_thread(asyncio.run, replay)
     except InsufficientHistory as error:
         raise HTTPException(404, str(error)) from error
 
@@ -180,12 +185,16 @@ async def enqueue_straddle_summary(
     del force_rerun  # Always run fresh; saved runs remain accessible in Saved Backtests.
     params = request.model_dump(mode="json")
     params_hash = backtest_repository.compute_params_hash(
-        "manual", params, data_end=_archive_end_stamp()
+        "manual", params, data_end=await asyncio.to_thread(_archive_end_stamp)
     )
     base_code = backtest_repository.generate_backtest_code("manual", params, params_hash)
+    # Identical requests can both be queued before the first worker commits.
+    # Reserve distinct job IDs, even after a previous saved run has been deleted.
+    if settings.low_memory_mode:
+        base_code = f"{base_code}-{uuid4().hex[:8]}"
     code = await backtest_repository.ensure_unique_code(db, base_code)
-    job_id = _enqueue_or_local(
-        backtest_straddle_summary,
+    job_id = await asyncio.to_thread(
+        _enqueue_or_local, backtest_straddle_summary,
         args=[params],
         kwargs={
             "backtest_code": code,
@@ -229,22 +238,40 @@ async def list_saved_backtests(
     ]
 
 
+def _saved_response(row, **metadata):
+    """The worker already encoded the result. Avoid building and re-encoding a large object tree."""
+    payload = row.result_json
+    code = row.backtest_code
+    if '"backtest_id":' not in payload:
+        # Legacy reports predate the embedded identifier.
+        payload = dumps({**loads(payload), "backtest_id": code})
+    prefix = dumps({"backtest_id": code, **metadata})[:-1] + ',"result":'
+
+    async def chunks():
+        yield prefix
+        for offset in range(0, len(payload), 65536):
+            yield payload[offset:offset + 65536]
+        yield "}"
+
+    return StreamingResponse(chunks(), media_type="application/json")
+
+
 @router.get("/saved/{backtest_id}")
 async def get_saved_backtest(backtest_id: str, db: Database, account: Account):
-    row = await backtest_repository.shared_by_code(db, backtest_id)
+    try:
+        row = await backtest_repository.shared_by_code(db, backtest_id)
+    except backtest_repository.RunTooLarge:
+        raise HTTPException(413, f"Saved backtest '{backtest_id}' is too large to open. Re-run it over a shorter period.") from None
     if row is None or not row.result_json:
         raise HTTPException(404, f"Saved backtest '{backtest_id}' was not found.")
-    result = loads(row.result_json)
-    result["backtest_id"] = row.backtest_code
-    return {
-        "backtest_id": row.backtest_code,
-        "mode": row.mode,
-        "title": row.title,
-        "created_at": row.created_at.isoformat(),
-        "params": loads(row.params_json) if row.params_json else {},
-        "result": result,
-        "owned": backtest_repository.is_owner(row, account),
-    }
+    return _saved_response(
+        row,
+        mode=row.mode,
+        title=row.title,
+        created_at=row.created_at.isoformat(),
+        params=loads(row.params_json) if row.params_json else {},
+        owned=backtest_repository.is_owner(row, account),
+    )
 
 
 @router.delete("/saved/{backtest_id}")
@@ -259,6 +286,12 @@ async def delete_saved_backtest(backtest_id: str, db: Database, account: Account
 
 @router.get("/jobs/{job_id}/sweep-export")
 def export_sweep(job_id: UUID):
+    if settings.low_memory_mode:
+        path = export_path(job_id)
+        if not path.is_file() or time.time() - path.stat().st_mtime >= worker.conf.result_expires:
+            raise HTTPException(404, "Sweep export is unavailable or has expired.")
+        return FileResponse(path, media_type="text/csv", filename="straddle-sweep.csv",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "no-store"})
     with Redis.from_url(settings.redis_url) as redis:
         csv = redis.get(f"straddle-sweep:{job_id}")
     if csv is None:
@@ -274,29 +307,42 @@ def export_sweep(job_id: UUID):
     )
 
 
+def _job_metadata(job_id: str):
+    if _broker_reachable():
+        try:
+            job = AsyncResult(job_id, app=worker)
+            return job.state, job.info
+        except (KombuOperationalError, RedisError, OSError, RuntimeError):
+            pass
+    return "PENDING", None
+
+
 @router.get("/jobs/{job_id}")
 async def status(job_id: str, db: Database, account: Account):
     if job_id in _LOCAL_JOBS:
         return _LOCAL_JOBS[job_id]
-    state = "PENDING"
-    if _broker_reachable():
+    state, info = await asyncio.to_thread(_job_metadata, job_id)
+    if state == "SUCCESS" and isinstance(info, dict) and info.get("file_result"):
+        path = export_path(UUID(job_id), json_result=True)
+        if not path.is_file() or time.time() - path.stat().st_mtime >= worker.conf.result_expires:
+            return {"status": "FAILURE", "error": "Job result has expired."}
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-store"})
+    if state == "SUCCESS" and isinstance(info, dict) and "saved_code" not in info:
+        res = dict(info)
+        res.setdefault("backtest_id", job_id)
+        return {"status": state, "result": res, "backtest_id": res["backtest_id"]}
+    if state == "FAILURE" and isinstance(info, InsufficientHistory):
+        return {"status": state, "error": str(info)}
+    if state == "STARTED" and isinstance(info, dict):
+        return {"status": state, "progress": info.get("progress")}
+    if state == "PENDING" or (state == "SUCCESS" and isinstance(info, dict)):
+        code = info["saved_code"] if state == "SUCCESS" else job_id
         try:
-            job = AsyncResult(job_id, app=worker)
-            state = job.state
-            if state == "SUCCESS" and isinstance(job.result, dict):
-                res = dict(job.result)
-                res.setdefault("backtest_id", job_id)
-                return {"status": state, "result": res, "backtest_id": res["backtest_id"]}
-            if state == "FAILURE" and isinstance(job.result, InsufficientHistory):
-                return {"status": state, "error": str(job.result)}
-            if state == "STARTED" and isinstance(job.info, dict):
-                return {"status": state, "progress": job.info.get("progress")}
-        except (KombuOperationalError, RedisError, OSError, RuntimeError):
-            state = "PENDING"
-    if state == "PENDING":
-        saved = await backtest_repository.shared_by_code(db, job_id)
+            saved = await backtest_repository.shared_by_code(db, code)
+        except backtest_repository.RunTooLarge:
+            return {"status": "FAILURE", "error": "This backtest result is too large to open. Re-run it over a shorter period."}
         if saved and saved.result_json:
-            res = loads(saved.result_json)
-            res["backtest_id"] = saved.backtest_code
-            return {"status": "SUCCESS", "result": res, "backtest_id": saved.backtest_code}
+            return _saved_response(saved, status="SUCCESS")
+        if state == "SUCCESS":
+            return {"status": "FAILURE", "error": "Saved backtest no longer available."}
     return {"status": state}

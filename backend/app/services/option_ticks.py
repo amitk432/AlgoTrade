@@ -8,6 +8,7 @@ from statistics import median
 
 import duckdb
 
+from app.core.analytics import duckdb_config
 from app.core.exceptions import InsufficientHistory
 from app.strategies.btc_atm_straddle import EXPIRY as DELTA_EXPIRY
 from app.strategies.btc_atm_straddle import IST
@@ -89,7 +90,7 @@ def _connect_supabase_memory() -> duckdb.DuckDBPyConnection:
     rows = asyncio.run(_fetch())
     if not rows:
         raise InsufficientHistory("No live option bars stored in Supabase live_option_candles_1m yet.")
-    db = duckdb.connect(":memory:", config={"threads": 2})
+    db = duckdb.connect(":memory:", config=duckdb_config(threads=2))
     db.execute(
         "CREATE TABLE ticks (expiry DATE, symbol VARCHAR, traded_at TIMESTAMP, price DECIMAL(18,8), size DECIMAL(18,8), buyer_role VARCHAR, sequence BIGINT, source_file VARCHAR)"
     )
@@ -124,7 +125,7 @@ def connect(root=None):
     refreshed = cache_directory(root) / "trades.duckdb"
     unified = base / "btc_archive.duckdb"
     if not refreshed.is_file() and unified.is_file():
-        return duckdb.connect(str(unified), read_only=True, config={"threads": 2})
+        return duckdb.connect(str(unified), read_only=True, config=duckdb_config(threads=2))
     path = refreshed if refreshed.is_file() else base / "trades.duckdb"
     candles = base / "delta_candles_1m.duckdb"
     deribit = base / "deribit_daily_usd.duckdb"
@@ -135,7 +136,7 @@ def connect(root=None):
             "Import the Options CSV files before running a backtest."
         )
     primary = path if path.is_file() else deribit
-    db = duckdb.connect(str(primary), read_only=True, config={"threads": 2})
+    db = duckdb.connect(str(primary), read_only=True, config=duckdb_config(threads=2))
     if candles.is_file() and not has_candles(db):
         escaped = str(candles).replace("'", "''")
         db.execute(f"ATTACH IF NOT EXISTS '{escaped}' AS candles (READ_ONLY)")
@@ -259,14 +260,19 @@ def events(db, expiry, start, end, symbols=None):
     if symbols is not None:
         conditions += " AND symbol IN (?, ?)"
         args.extend(symbols)
-    return [
-        (stamp, symbol, Decimal(str(price)))
-        for stamp, symbol, price in db.execute(
-            f"""SELECT traded_at, symbol, price FROM {table}
-                WHERE {conditions} ORDER BY traded_at, sequence""",
-            args,
-        ).fetchall()
-    ]
+    cursor = db.execute(
+        f"""SELECT traded_at, symbol, price FROM {table}
+            WHERE {conditions} ORDER BY traded_at, sequence""",
+        args,
+    )
+    events = []
+    symbols_by_name = {}
+    while rows := cursor.fetchmany(4096):
+        events.extend(
+            (stamp, symbols_by_name.setdefault(symbol, symbol), price if isinstance(price, Decimal) else Decimal(str(price)))
+            for stamp, symbol, price in rows
+        )
+    return events
 
 
 def coverage(db):

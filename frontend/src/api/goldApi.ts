@@ -251,6 +251,7 @@ export interface GoldOptionsStraddleTrade {
 }
 
 export interface GoldOptionsStraddleResponse {
+  timeline_storage?: "daily";
   backtest_id?: string;
   symbol: "XAUT";
   resolution: string;
@@ -292,7 +293,7 @@ export interface GoldOptionsStraddleDates {
 export const goldBacktestMeta = async (symbol = "XAUTUSD") =>
   (await api.get<GoldBacktestMeta>("/gold/backtest/dates", { params: { symbol } })).data;
 export const runGoldBacktest = async (payload: GoldBacktestRequest) =>
-  (await api.post<GoldBacktestResponse>("/gold/backtest", payload)).data;
+  runGoldJob<GoldBacktestResponse>("/gold/backtest", payload);
 export const listGoldBacktests = async () =>
   (await api.get<SavedGoldBacktestSummary[]>("/gold/backtests")).data;
 export const getGoldBacktest = async (backtestId: string) =>
@@ -304,5 +305,39 @@ export const getGoldOptionsStraddleDates = async () =>
   (await api.get<GoldOptionsStraddleDates>("/gold/options/straddle-dates")).data;
 export const getGoldOptionsChain = async (expiry_mode: "daily" | "next_day" | "weekly" = "daily") =>
   (await api.get<OptionsPreviewResponse>("/gold/options/chain", { params: { expiry_mode } })).data;
-export const runGoldOptionsStraddleBacktest = async (payload: GoldOptionsStraddleRequest) =>
-  (await api.post<GoldOptionsStraddleResponse>("/gold/options/straddle-backtest", payload)).data;
+export async function submitGoldOptions(payload: GoldOptionsStraddleRequest) {
+  const { data } = await api.post<GoldOptionsStraddleResponse | { job_id: string }>(
+    "/gold/options/straddle-backtest", payload,
+  );
+  if ("job_id" in data) return { job_id: data.job_id, backtest_id: undefined, result: undefined, cached: false };
+  return { job_id: "", backtest_id: data.backtest_id, result: data, cached: false };
+}
+
+export async function goldOptionsJob(jobId: string) {
+  return (await api.get<{ status: string; progress?: string; error?: string; result?: GoldOptionsStraddleResponse }>(
+    `/backtests/jobs/${encodeURIComponent(jobId)}`,
+  )).data;
+}
+
+async function runGoldJob<T extends object>(path: string, payload: unknown): Promise<T> {
+  const { data } = await api.post<T | { job_id: string }>(path, payload);
+  if (!("job_id" in data)) return data;
+  const deadline = Date.now() + 60 * 60 * 1000;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    const { data: job } = await api.get<{ status: string; error?: string; result?: T }>(
+      `/backtests/jobs/${encodeURIComponent(data.job_id)}`,
+    );
+    if (job.status === "SUCCESS" && job.result) return job.result;
+    if (job.status === "FAILURE" || job.status === "REVOKED") {
+      throw new Error(job.error || "Gold backtest failed. Try a shorter period.");
+    }
+  }
+  throw new Error("Still waiting for the backtest. Check Saved runs later.");
+}
+
+export async function getGoldTimeline(code: string, day: string, signal: AbortSignal) {
+  return (await api.get<GoldOptionsStraddleTimelineBar[]>(
+    `/gold/options/${encodeURIComponent(code)}/timeline/${encodeURIComponent(day)}`, { signal },
+  )).data;
+}

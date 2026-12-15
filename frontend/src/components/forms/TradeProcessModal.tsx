@@ -85,7 +85,7 @@ export function TradeProcessModal({
   hasCosts,
   onClose,
   asset = BTC_ASSET,
-  preloaded,
+  loadTimeline,
 }: {
   date: string;
   entryIst: string;
@@ -93,7 +93,7 @@ export function TradeProcessModal({
   hasCosts: boolean;
   onClose: () => void;
   asset?: StraddleAsset;
-  preloaded?: StraddleDayTimelineResponse;
+  loadTimeline?: (signal: AbortSignal) => Promise<StraddleDayTimelineResponse>;
 }) {
   const { currency, fromUsd, fromInr } = useBacktestCurrency();
   const [viewMode, setViewMode] = useState<"both" | "table" | "charts">("both");
@@ -111,9 +111,9 @@ export function TradeProcessModal({
   }, []);
 
   const timeline = useQuery({
-    queryKey: ["straddle-day-timeline", timelineContext.backtest_id ?? "", date, entryIst, timelineContext],
+    queryKey: ["straddle-day-timeline", loadTimeline ? "gold" : "btc", timelineContext.backtest_id ?? "", date, entryIst, timelineContext],
     queryFn: ({ signal }) =>
-      fetchStraddleDayTimeline(
+      loadTimeline ? loadTimeline(signal) : fetchStraddleDayTimeline(
         {
           ...timelineContext,
           date,
@@ -123,10 +123,10 @@ export function TradeProcessModal({
       ),
     staleTime: 300_000,
     retry: 1,
-    enabled: !preloaded,
+    gcTime: 60_000,
   });
 
-  const data = preloaded ?? timeline.data;
+  const data = timeline.data;
   const rows = data?.intervals ?? [];
   const milestoneRows = rows.filter((item, idx) => {
     if (idx === 0 || idx === rows.length - 1) return true;
@@ -247,10 +247,10 @@ export function TradeProcessModal({
           </div>
         </header>
 
-        {!preloaded && timeline.isPending && (
+        {timeline.isPending && (
           <DataState kind="loading" title={`Loading trade replay process, trailing SL steps & ${asset.label} spot path…`} />
         )}
-        {!preloaded && timeline.isError && (
+        {timeline.isError && (
           <Notice kind="error">
             {requestError(timeline.error, "Could not load the trade process for this date.")}
           </Notice>

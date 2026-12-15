@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 
 import duckdb
 
+from app.core.analytics import duckdb_config
+
 
 def convert(source, target, updates=(), *, base_db=None):
     files = sorted({str(path) for path in (*source.rglob("BTC_*.csv"), *updates)})
@@ -17,7 +19,7 @@ def convert(source, target, updates=(), *, base_db=None):
     with TemporaryDirectory(prefix="option-import-", dir=target.parent) as directory:
         staged = Path(directory) / target.name
         with closing(
-            duckdb.connect(str(staged), config={"memory_limit": "2GB", "threads": 4})
+            duckdb.connect(str(staged), config=duckdb_config(memory_limit="2GB", threads=4))
         ) as db:
             if files:
                 db.execute(

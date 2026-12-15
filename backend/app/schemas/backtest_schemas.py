@@ -31,7 +31,7 @@ class StraddleDateRange(BaseModel):
     weekdays: set[Annotated[int, Field(strict=True, ge=0, le=6)]] = Field(
         default_factory=lambda: set(range(7)), min_length=1
     )
-    initial_capital_usd: PremiumPoints = Decimal(100)
+    initial_capital_usd: PremiumPoints = Decimal(1000)
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -132,7 +132,7 @@ class StraddleDayTimelineRequest(_StraddleExecutionFields):
     date: date
     backtest_id: str | None = Field(default=None, max_length=120)
     entry_ist: str | None = Field(default=None, max_length=64)
-    initial_capital_usd: PremiumPoints = Decimal(100)
+    initial_capital_usd: PremiumPoints = Decimal(1000)
 
 
 ClockText = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]

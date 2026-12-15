@@ -188,7 +188,7 @@ export function RunAnalytics({
           <button type="button" className="secondary pill-btn" onClick={() => downloadCsv(visible.map(row => ({
             session_date_ist: row.date, daily_pnl_inr: row.daily, cumulative_gross_inr: row.cumulative,
             ...(hasCosts ? { cumulative_net_inr: row.cumulativeNet } : {}),
-          })), asset.code === "BTC" ? "btc-replay-pnl-inr.csv" : `${asset.csvPrefix}-pnl-inr.csv`)}>Export INR CSV</button></div>
+          })), asset.code === "BTC" ? "btc-replay-pnl-inr.csv" : `${asset.csvPrefix}-pnl-inr.csv`)}>Export P&amp;L CSV</button></div>
           {showTable ? <div className="scroll pnl-data"><table><caption>Session P&amp;L ({currency})</caption>
             <thead><tr><th>Session (IST)</th><th>Daily {hasCosts ? "net" : "gross"}</th><th>Cumulative gross</th>{hasCosts && <th>Cumulative net</th>}</tr></thead>
             <tbody>{visible.map(row => <tr key={row.date}><th scope="row">{row.date}</th><td className="num">{fromInr(row.daily,true)}</td>

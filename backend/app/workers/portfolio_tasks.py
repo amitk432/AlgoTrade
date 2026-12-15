@@ -49,7 +49,7 @@ async def _track_all_accounts() -> int:
     return captured
 
 
-@worker.task(name="app.workers.portfolio_tasks.track_active_portfolios", soft_time_limit=50, time_limit=55)
+@worker.task(name="app.workers.portfolio_tasks.track_active_portfolios", ignore_result=True, soft_time_limit=50, time_limit=55)
 def track_active_portfolios() -> int:
     return asyncio.run(_track_all_accounts())
 
@@ -128,11 +128,11 @@ async def _with_email_flush(coro) -> int:
     return result
 
 
-@worker.task(name="app.workers.portfolio_tasks.run_active_algos", soft_time_limit=20, time_limit=25)
+@worker.task(name="app.workers.portfolio_tasks.run_active_algos", ignore_result=True, soft_time_limit=20, time_limit=25)
 def run_active_algos() -> int:
     return asyncio.run(_with_email_flush(run_active_algos_tick()))
 
 
-@worker.task(name="app.workers.portfolio_tasks.send_scheduled_digests", soft_time_limit=120, time_limit=150)
+@worker.task(name="app.workers.portfolio_tasks.send_scheduled_digests", ignore_result=True, soft_time_limit=120, time_limit=150)
 def send_scheduled_digests() -> int:
     return asyncio.run(_with_email_flush(_run_scheduled_account_digests()))

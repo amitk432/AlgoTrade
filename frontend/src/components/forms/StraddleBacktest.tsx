@@ -24,7 +24,7 @@ import { getOptionsPreview } from "../../api/algoApi";
 import type { UserProfile } from "../../api/authApi";
 import type { ReplaySeed } from "../../navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, type FormEvent, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   backtestConfigTooltip,
   compactBacktestId,
@@ -43,7 +43,9 @@ import {
 import { displayDateTime } from "./backtestDate";
 import { DailyTrades, profitClass, signedPercent } from "./StraddleTradeLog";
 import { DEFAULT_LEVERAGE, MarginField } from "./MarginField";
-import { BTC_ASSET } from "./straddleAsset";
+import { BTC_ASSET, DEFAULT_BACKTEST_CAPITAL_USD, defaultLots, type StraddleAsset } from "./straddleAsset";
+import { goldSummary, goldTimeline } from "./goldStraddleAdapter";
+import { getGoldOptionsStraddleDates, getGoldTimeline, goldOptionsJob, submitGoldOptions, type GoldOptionsStraddleResponse } from "../../api/goldApi";
 import { OptionsFeedKpis } from "./OptionsFeedKpis";
 import { DEFAULT_STOPS, StraddleStopsPanel, stopsError, type StopSettings } from "./StraddleStopsPanel";
 
@@ -64,18 +66,29 @@ const presetFor = (fee: number, slip: number) =>
 
 
 export default function StraddleBacktest({
+  asset = BTC_ASSET,
   operator = true,
   user,
   completeness,
   seed,
+  previewExpiry, setPreviewExpiry,
   onAiContextChange,
 }: {
+  asset?: StraddleAsset;
   operator?: boolean;
   user?: UserProfile | null;
   completeness?: CompletenessReport;
   seed?: ReplaySeed | null;
+  previewExpiry: "daily" | "next_day" | "weekly";
+  setPreviewExpiry: (value: "daily" | "next_day" | "weekly") => void;
   onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
+  const gold = asset.code === "XAUT";
+  const symbol = gold ? "XAUT" : "BTCUSD";
+  const expiryLabel = `${asset.settlementIst} expiry`;
+  const [sidewaysEnabled, setSidewaysEnabled] = useState(false);
+  const [maxSpotMovePct, setMaxSpotMovePct] = useState("1.2");
+  const [savedInputs, setSavedInputs] = useState<FormData>();
   const queryClient = useQueryClient();
   const confirm = useConfirmDialog();
   const prefCur: Currency = user?.preferred_currency ?? "USD";
@@ -84,25 +97,25 @@ export default function StraddleBacktest({
   const form = useRef<HTMLFormElement>(null);
   const [view, setView] = useState<"configure" | "results" | "saved">("configure");
   const previousSeed = useRef<ReplaySeed | null>(null);
-  const [cachedRun, setCachedRun] = useState<{ backtest_id: string; cached: boolean; result: StraddleSummary } | null>(null);
+  const [cachedRun, setCachedRun] = useState<{ backtest_id: string; cached: boolean; result: StraddleSummary | GoldOptionsStraddleResponse } | null>(null);
   const [savedError, setSavedError] = useState("");
   const [activeBacktestId, setActiveBacktestId] = useState("");
   const savedList = useQuery({
-    queryKey: ["saved-backtests", "manual"],
-    queryFn: () => listSavedBacktests("manual", "BTCUSD"),
+    queryKey: ["saved-backtests", "manual", symbol],
+    queryFn: () => listSavedBacktests("manual", symbol),
     enabled: operator,
   });
   const { fromUsd, fromInr } = backtestCurrency(currency);
-  const dates = useQuery({ queryKey: ["straddle-dates"], queryFn: straddleDates, enabled: operator });
+  const dates = useQuery({ queryKey: ["straddle-dates", symbol], queryFn: async () => gold ? getGoldOptionsStraddleDates() : straddleDates(), enabled: operator });
 
-  const [entryTime, setEntryTime] = useState(() => seed?.entry_time ?? user?.default_entry_time_ist ?? "23:00");
-  const [exitTime, setExitTime] = useState(() => seed?.exit_time ?? user?.default_exit_time_ist ?? "09:00");
+  const [entryTime, setEntryTime] = useState(() => gold ? "22:00" : seed?.entry_time ?? user?.default_entry_time_ist ?? "23:00");
+  const [exitTime, setExitTime] = useState(() => gold ? "09:00" : seed?.exit_time ?? user?.default_exit_time_ist ?? "09:00");
   const [startDate, setStartDate] = useState(() => seed?.start_date ?? "");
   const [endDate, setEndDate] = useState(() => seed?.end_date ?? "");
-  const [stopLoss, setStopLoss] = useState(() => seed?.stop_loss ?? profileThresholds(user).stop_loss);
-  const [takeProfit, setTakeProfit] = useState(() => seed?.take_profit ?? profileThresholds(user).take_profit);
-  const [capitalVal, setCapitalVal] = useState(() => String(Number(seed?.initial_capital_usd ?? user?.default_capital_usd ?? 100) * prefMult));
-  const [lotSize, setLotSize] = useState(() => String(seed?.lot_size ?? 1000));
+  const [stopLoss, setStopLoss] = useState(() => seed?.stop_loss ?? profileThresholds(gold ? null : user).stop_loss);
+  const [takeProfit, setTakeProfit] = useState(() => seed?.take_profit ?? profileThresholds(gold ? null : user).take_profit);
+  const [capitalVal, setCapitalVal] = useState(() => String(Number(seed?.initial_capital_usd ?? DEFAULT_BACKTEST_CAPITAL_USD) * prefMult));
+  const [lotSize, setLotSize] = useState(() => String(seed?.lot_size ?? defaultLots(asset.code)));
   const [selectedDays, setSelectedDays] = useState<number[]>(() => seed?.weekdays?.length ? seed.weekdays : [0, 1, 2, 3, 4, 5, 6]);
   const [costPreset, setCostPreset] = useState(() => presetFor(Number(seed?.fee_bps ?? 1), Number(seed?.slippage_points ?? 0)));
 
@@ -112,9 +125,10 @@ export default function StraddleBacktest({
   const [stops, setStops] = useState<StopSettings>(DEFAULT_STOPS);
   const patchStops = (patch: Partial<StopSettings>) => setStops((cur) => ({ ...cur, ...patch }));
 
-  const btcFeedQuery = useQuery({
-    queryKey: ["btc-options", "feed", "daily"],
-    queryFn: () => getOptionsPreview("BTC", "daily"),
+  const feedQuery = useQuery({
+    queryKey: [gold ? "gold-options" : "btc-options", "feed", previewExpiry],
+    enabled: operator,
+    queryFn: () => getOptionsPreview(asset.code, previewExpiry),
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
     retry: 1,
@@ -128,7 +142,7 @@ export default function StraddleBacktest({
     weekdays: selectedDays,
   };
   const canPreview = Boolean(
-    operator && usesPercent && entrySelection.start_date && entrySelection.end_date &&
+    !gold && operator && usesPercent && entrySelection.start_date && entrySelection.end_date &&
     entrySelection.start_date <= entrySelection.end_date && entryTime && selectedDays.length,
   );
   const entryReference = useQuery({
@@ -143,7 +157,7 @@ export default function StraddleBacktest({
     return formatApproxThresholds({
       threshold,
       lotSize: Number(lotSize),
-      entryPremiumPoints: Number(entryReference.data?.premium_points),
+      entryPremiumPoints: gold ? feedQuery.data?.atm?.combined_mark_usd : Number(entryReference.data?.premium_points),
       isLoading: canPreview && entryReference.isPending,
       takeProfit,
       formatUsd: (amount) => fromUsd(amount),
@@ -177,12 +191,38 @@ export default function StraddleBacktest({
   }, [seed, currency]);
 
   const run = useMutation({
-    mutationFn: ({ data, forceRerun }: { data: FormData; forceRerun?: boolean }) => {
+    mutationFn: async ({ data, forceRerun }: { data: FormData; forceRerun?: boolean }) => {
       const value = (name: string) => String(data.get(name) ?? "");
       const threshold = (name: string) => ({
         value: value(name),
         unit: value(`${name}_unit`) as PremiumUnit,
       });
+      if (gold) {
+        const entry = value("entry_time");
+        const exit = value("exit_time");
+        return submitGoldOptions({
+          start_date: value("start_date"), end_date: value("end_date"),
+          entry_time_ist: entry, exit_time_ist: exit || null,
+          exit_next_day: Boolean(exit) && exit <= entry,
+          initial_capital_usd: Number(value("initial_capital_usd")),
+          weekdays: data.getAll("weekdays").map(Number),
+          lots_per_leg: Number(value("lot_size")),
+          sl_unit: threshold("stop_loss").unit, sl_value: Number(value("stop_loss")),
+          tp_unit: threshold("take_profit").unit, tp_value: Number(value("take_profit")),
+          sideways_filter_enabled: sidewaysEnabled, max_spot_move_pct: Number(maxSpotMovePct) || 1.2,
+          fee_bps: Number(value("fee_bps")), slippage_points: Number(value("slippage_points")),
+          breakeven_enabled: stops.breakevenEnabled,
+          breakeven_activation_usd: Number(stops.breakevenActivationUsd),
+          breakeven_activation_unit: stops.breakevenUnit,
+          breakeven_buffer_usd: Number(stops.breakevenBufferUsd),
+          trailing_sl_enabled: stops.trailingEnabled,
+          trailing_activation_usd: Number(stops.trailingActivationUsd),
+          trailing_activation_unit: stops.trailingActivationUnit,
+          trailing_offset_usd: Number(stops.trailingOffsetUsd),
+          trailing_offset_unit: stops.trailingOffsetUnit,
+          disable_tp_on_trailing: stops.disableTpOnTrailing,
+        });
+      }
       return submitStraddleSummary(
         {
           start_date: value("start_date"),
@@ -216,8 +256,9 @@ export default function StraddleBacktest({
       setSavedError("");
       const code = resp.backtest_id || resp.job_id;
       setActiveBacktestId(code);
-      if (resp.cached && resp.result) {
-        setCachedRun({ backtest_id: code, cached: true, result: resp.result });
+      setSavedInputs(undefined);
+      if (resp.result) {
+        setCachedRun({ backtest_id: code, cached: Boolean(resp.cached), result: resp.result });
         void queryClient.invalidateQueries({ queryKey: ["saved-backtests", "manual"] });
       } else {
         setCachedRun(null);
@@ -227,15 +268,25 @@ export default function StraddleBacktest({
 
   const jobId = cachedRun ? undefined : run.data?.job_id;
   const job = useQuery({
-    queryKey: ["straddle-backtest", jobId],
-    queryFn: () => straddleJob(jobId!),
+    queryKey: ["straddle-backtest", symbol, jobId],
+    queryFn: async () => gold ? goldOptionsJob(jobId!) : straddleJob(jobId!),
     enabled: Boolean(jobId),
     refetchInterval: ({ state }) => terminalStates.includes(state.data?.status ?? "") ? false : 2000,
   });
 
   const status = cachedRun ? "SUCCESS" : job.data?.status;
   const rawResult = cachedRun ? cachedRun.result : job.data?.result;
-  const result = rawResult && "gross_pnl_inr" in rawResult ? rawResult : undefined;
+  const inputs = savedInputs ?? run.variables?.data;
+  const goldResult = rawResult && "symbol" in rawResult && rawResult.symbol === "XAUT" ? rawResult : undefined;
+  const resultLots = Number(inputs?.get("lot_size") || defaultLots(asset.code));
+  const result = useMemo(() => {
+    if (goldResult) return goldSummary(goldResult, {
+      lots: resultLots,
+      feeBps: Number(inputs?.get("fee_bps") || 0),
+      slippagePoints: Number(inputs?.get("slippage_points") || 0),
+    }, INR_PER_USD);
+    return rawResult && "gross_pnl_inr" in rawResult && !("symbol" in rawResult) ? rawResult : undefined;
+  }, [rawResult, goldResult, resultLots, inputs]);
   const displayBacktestId = result?.backtest_id || cachedRun?.backtest_id || activeBacktestId;
   const coverageSkipped = result?.coverage_skipped_dates;
   const running = Boolean(jobId) && !terminalStates.includes(status ?? "");
@@ -254,10 +305,12 @@ export default function StraddleBacktest({
   useEffect(() => {
     onAiContextChange?.(() => ({
       settings: {
+        symbol: asset.code,
+        ...(gold ? { sideways_filter_enabled: sidewaysEnabled, max_spot_move_pct: Number(maxSpotMovePct) } : {}),
         start_date: startDate || dates.data?.start_date || "",
         end_date: endDate || dates.data?.end_date || "",
         entry_time: entryTime,
-        exit_time: exitTime || "17:30 expiry",
+        exit_time: exitTime || expiryLabel,
         stop_loss: stopLoss,
         take_profit: takeProfit,
         capital: `${capitalVal} ${currency}`,
@@ -320,6 +373,10 @@ export default function StraddleBacktest({
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!selectedDays.length) {
+      setSavedError("Select at least one entry day.");
+      return;
+    }
     const slVal = Number(stopLoss.value);
     const tpVal = Number(takeProfit.value);
     if (!Number.isFinite(slVal) || slVal <= 0 || !Number.isFinite(tpVal) || tpVal <= 0) {
@@ -343,17 +400,35 @@ export default function StraddleBacktest({
   async function loadSavedManualRun(backtestId: string) {
     try {
       setSavedError("");
-      const saved = await getSavedBacktest<StraddleSummary>(backtestId);
+      const saved = await getSavedBacktest<StraddleSummary | GoldOptionsStraddleResponse>(backtestId);
       setView("results");
       setCachedRun({ backtest_id: saved.backtest_id, cached: true, result: saved.result });
       setActiveBacktestId(saved.backtest_id);
-      const p = saved.params;
+      const p = { ...saved.params };
+      if (gold) {
+        p.entry_time = p.entry_time_ist;
+        p.exit_time = p.exit_time_ist;
+        p.lot_size = p.lots_per_leg;
+        p.stop_loss = { unit: p.sl_unit, value: p.sl_value };
+        p.take_profit = { unit: p.tp_unit, value: p.tp_value };
+        setSidewaysEnabled(Boolean(p.sideways_filter_enabled));
+        setMaxSpotMovePct(String(p.max_spot_move_pct ?? 1.2));
+      }
+      const snapshot = new FormData();
+      for (const [key, value] of Object.entries(p)) {
+        if (value != null && typeof value !== "object") snapshot.set(key, String(value));
+      }
+      setSavedInputs(snapshot);
+      setStops({ ...DEFAULT_STOPS, disableTpOnTrailing: Boolean(p.disable_tp_on_trailing) });
+      if (p.initial_capital_usd != null) {
+        setCapitalVal(String(convertBacktestAmount(Number(p.initial_capital_usd), "USD", currency)));
+      }
       if (typeof p.start_date === "string") setStartDate(p.start_date);
       if (typeof p.end_date === "string") setEndDate(p.end_date);
       if (typeof p.entry_time === "string") setEntryTime(p.entry_time);
       if (typeof p.exit_time === "string" || p.exit_time === null) setExitTime(p.exit_time ? String(p.exit_time) : "");
       if (p.lot_size != null) setLotSize(String(p.lot_size));
-      const lots = Number(p.lot_size ?? 100);
+      const lots = Number(p.lot_size ?? defaultLots(asset.code));
       const stop = readThreshold(p.stop_loss, lots) ?? readThreshold({ unit: "points", value: p.stop_loss_points }, lots);
       const target = readThreshold(p.take_profit, lots) ?? readThreshold({ unit: "points", value: p.take_profit_points }, lots);
       if (stop) setStopLoss(stop);
@@ -366,7 +441,7 @@ export default function StraddleBacktest({
         setSlippagePts(sStr);
         const fNum = Number(fStr);
         const sNum = Number(sStr);
-        setCostPreset(presetFor(fNum, sNum));
+        setCostPreset(gold && !fNum ? "custom" : presetFor(fNum, sNum));
       }
       if (p.breakeven_enabled != null) patchStops({ breakevenEnabled: Boolean(p.breakeven_enabled) });
       if (p.breakeven_activation_usd != null) patchStops({ breakevenActivationUsd: String(p.breakeven_activation_usd) });
@@ -406,22 +481,22 @@ export default function StraddleBacktest({
         .map(([key, value]) => [key.replace(/_inr$/, "_usd"), (Number(value) / INR_PER_USD).toFixed(2)]),
     );
     downloadCsv([{
-      ...(Object.fromEntries(run.variables?.data.entries() ?? [])),
+      ...(Object.fromEntries(inputs?.entries() ?? [])),
       ...summaryFields,
       ...entry_price_totals,
       ...currencyFields,
-    }], "straddle-summary.csv");
+    }], `${asset.csvPrefix}-summary.csv`);
   }
 
   const exitBadge = !exitTime
-    ? "17:30 exp"
+    ? `${asset.settlementIst} exp`
     : exitTime <= entryTime
       ? "Next day"
-      : entryTime >= "17:30"
+      : entryTime >= asset.settlementIst
         ? "Next day"
         : "Same day";
 
-  function applyBtcPresetDays(days: number | "all") {
+  function applyPresetDays(days: number | "all") {
     const minD = completeness?.start_date ?? dates.data?.start_date ?? "2020-02-04";
     const maxD = completeness?.end_date ?? dates.data?.end_date ?? new Date().toISOString().slice(0, 10);
     setEndDate(maxD);
@@ -460,7 +535,7 @@ export default function StraddleBacktest({
       icon: "trash",
       badge: "SAVED RUN",
       title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
-      description: item.title || "Remove this saved BTC straddle backtest from PostgreSQL?",
+      description: item.title || `Remove this saved ${asset.label} straddle backtest from PostgreSQL?`,
       details: [
         { label: "Sessions", value: item.trades_count.toLocaleString() },
         {
@@ -485,7 +560,7 @@ export default function StraddleBacktest({
   return (
     <div className="g-page bt-straddle">
       <div className="g-panel bt-viewbar">
-        <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
+        <WorkspaceViews label={`${asset.label} backtest workspace`} value={view} onChange={setView}
           options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
         {result && <span className="bt-viewbar-meta">Last run <b className={profitClass(String(netPnl))}>{fromInr(netPnl, true)}</b></span>}
       </div>
@@ -502,7 +577,7 @@ export default function StraddleBacktest({
                 </label>
                 <label>
                   Exit
-                  <CustomTimePicker name="exit_time" ariaLabel="Exit time IST" value={exitTime} onChange={setExitTime} allowClear placeholder="17:30 expiry" contextBadge={exitBadge} />
+                  <CustomTimePicker name="exit_time" ariaLabel="Exit time IST" value={exitTime} onChange={setExitTime} allowClear placeholder={expiryLabel} contextBadge={exitBadge} />
                 </label>
               </div>
             </fieldset>
@@ -538,11 +613,11 @@ export default function StraddleBacktest({
                 </label>
                 <label>
                   Lots per leg
-                  <input name="lot_size" type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" step="1" required />
+                  <input name="lot_size" type="number" max={gold ? 100000 : undefined} value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" step="1" required />
                 </label>
               </div>
-              <MarginField value={leverage} onChange={setLeverage} spotUsd={btcFeedQuery.data?.spot_usd} lots={Number(lotSize)}
-                capitalUsd={currency === "INR" ? Number(capitalVal) / INR_PER_USD : Number(capitalVal)} asset={BTC_ASSET} formatUsd={(v) => fromUsd(v)} />
+              <MarginField value={leverage} onChange={setLeverage} spotUsd={feedQuery.data?.spot_usd} lots={Number(lotSize)}
+                capitalUsd={currency === "INR" ? Number(capitalVal) / INR_PER_USD : Number(capitalVal)} asset={asset} formatUsd={(v) => fromUsd(v)} />
             </fieldset>
             <fieldset className="replay-thresholds">
               <legend>Risk limits</legend>
@@ -555,6 +630,22 @@ export default function StraddleBacktest({
             </fieldset>
           </Panel>
           <StraddleStopsPanel value={stops} onChange={patchStops} />
+          {gold && (
+            <details className="g-panel spatial-disclosure">
+              <summary>Sideways filter{sidewaysEnabled ? " · On" : ""}</summary>
+              <div className="fields">
+                <label>
+                  <input type="checkbox" checked={sidewaysEnabled} onChange={(e) => setSidewaysEnabled(e.target.checked)} />
+                  Skip trending sessions
+                </label>
+                <label>
+                  Max 2h spot move (%)
+                  <input type="number" min="0.1" max="25" step="0.1" disabled={!sidewaysEnabled} required={sidewaysEnabled}
+                    value={maxSpotMovePct} onChange={(e) => setMaxSpotMovePct(e.target.value)} />
+                </label>
+              </div>
+            </details>
+          )}
         </div>
 
         <div className="bt-config-side">
@@ -562,17 +653,17 @@ export default function StraddleBacktest({
             <header className="g-panel-head">
               <div>
                 <h2 id="bt-run-heading">Run configuration</h2>
-                <p>{selectedDays.length} entry days · {entryTime} to {exitTime || "17:30 expiry"} IST</p>
+                <p>{selectedDays.length} entry days · {entryTime} to {exitTime || expiryLabel} IST</p>
               </div>
               <span className="g-chip-icon" aria-hidden="true"><Icon name="play" width="15" height="15" /></span>
             </header>
             <fieldset className="replay-period">
               <legend>Period (IST)</legend>
               <div className="g-seg bt-presets" role="group" aria-label="Quick period">
-                <button type="button" onClick={() => applyBtcPresetDays(7)}>7 Days</button>
-                <button type="button" onClick={() => applyBtcPresetDays(14)}>14 Days</button>
-                <button type="button" onClick={() => applyBtcPresetDays(30)}>30 Days</button>
-                <button type="button" onClick={() => applyBtcPresetDays("all")}>Complete Data</button>
+                <button type="button" onClick={() => applyPresetDays(7)}>7 Days</button>
+                <button type="button" onClick={() => applyPresetDays(14)}>14 Days</button>
+                <button type="button" onClick={() => applyPresetDays(30)}>30 Days</button>
+                <button type="button" onClick={() => applyPresetDays("all")}>Complete Data</button>
               </div>
               <ReplayCalendar
                 initialStart={dates.data?.start_date ?? ""}
@@ -595,7 +686,7 @@ export default function StraddleBacktest({
                   align="right"
                   ariaLabel="Fee and slippage preset"
                   value={costPreset}
-                  options={COST_PRESETS}
+                  options={gold ? COST_PRESETS.filter((p) => p.value !== "0|0") : COST_PRESETS}
                   onChange={applyCostPreset}
                 />
               </div>
@@ -619,11 +710,11 @@ export default function StraddleBacktest({
             {costPreset === "custom" && (
               <div className="inline-form">
                 <label>
-                  Trading fee (bps per leg notional)
+                  Trading fee (bps per leg notional){gold && " · 0 uses the default fee"}
                   <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
                 </label>
                 <label>
-                  Slippage (BTCUSD pts per straddle)
+                  Slippage ({gold ? "Gold pts per leg" : "BTCUSD pts per straddle"})
                   <input type="number" min="0" max="10000" step="0.5" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
                 </label>
               </div>
@@ -702,7 +793,7 @@ export default function StraddleBacktest({
                           icon: "refresh",
                           badge: "RECOMPUTE",
                           title: "Force Rerun Backtest?",
-                          description: "Bypass the cached PostgreSQL result and recompute this backtest from tick/1m archive bars.",
+                          description: "Bypass the cached PostgreSQL result and recompute this backtest from the market history.",
                           details: [
                             { label: "Date Range", value: `${displayDate(startDate)} -> ${displayDate(endDate)}` },
                             { label: "Size", value: `${lotSize} lots/leg` },
@@ -723,7 +814,15 @@ export default function StraddleBacktest({
                   </>
                 }
               >
-                {coverageSkipped && coverageSkipped.length > 0 && (
+                {goldResult && Boolean(goldResult.simulated_sessions) && (
+                  <Notice kind="info">{goldResult.simulated_sessions} sessions used simulated option prices based on historical Gold spot data.</Notice>
+                )}
+                {goldResult && goldResult.skipped_dates.length > 0 && (
+                  <Notice kind="info">Skipped {goldResult.skipped_dates.length} sessions{" "}
+                    <InfoTip text={goldResult.skipped_dates.map((d) => `${displayDate(d.date)} · ${d.reason.replaceAll("_", " ")}`).join(", ")} />
+                  </Notice>
+                )}
+                {!gold && coverageSkipped && coverageSkipped.length > 0 && (
                   <Notice kind="info">
                     Skipped {coverageSkipped.length} of {result.requested_sessions} sessions with no listed Delta contract coverage{" "}
                     <InfoTip
@@ -733,9 +832,9 @@ export default function StraddleBacktest({
                 )}
                 <p className="hint bt-cost-note">
                   {hasCosts
-                    ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
+                    ? `Net metrics include ${gold && !Number(result.fee_bps) ? "default" : result.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST) and ${result.slippage_points} pts/${gold ? "leg" : "straddle"} slippage.`
                     : "Zero-cost gross simulation. Select a Delta fee preset above to model execution costs."}
-                  {" "}1 BTC lot = 0.001 BTC.
+                  {" "}1 {asset.label} lot = {asset.unitsPerLot} {asset.unit}.
                 </p>
               </Panel>
 
@@ -803,7 +902,7 @@ export default function StraddleBacktest({
 
               <Panel id="bt-analysis-heading" className="bt-analysis" title="Performance analysis" subtitle="Equity curve, trade outcomes and monthly breakdown">
                 <Suspense fallback={<DataState kind="loading" title="Loading performance analysis…" />}>
-                  <RunAnalytics result={result} inputs={run.variables?.data} />
+                  <RunAnalytics result={result} inputs={inputs} asset={asset} />
                 </Suspense>
               </Panel>
             </>
@@ -818,6 +917,14 @@ export default function StraddleBacktest({
               totalPercent={result.return_pct}
               totalCommissionInr={result.total_commission_inr}
               hasCosts={hasCosts}
+              asset={asset}
+              loadTimeline={goldResult ? async (row, signal) => {
+                const t = goldResult.trades.find((trade) => trade.date === row.date && trade.ce.entry_ist === row.ce.entry_ist);
+                if (!t) throw new Error("Trade unavailable.");
+                const timeline = goldResult.timeline_storage === "daily"
+                  ? await getGoldTimeline(displayBacktestId, t.date, signal) : t.timeline;
+                return goldTimeline({ ...t, timeline }, resultLots, goldResult.resolution === "1m" ? 1 : 5, INR_PER_USD);
+              } : undefined}
               timelineContext={{
                 backtest_id: displayBacktestId || undefined,
                 entry_time: entryTime || "23:00",
@@ -825,7 +932,7 @@ export default function StraddleBacktest({
                 initial_capital_usd: currency === "INR" ? String(Number((Number(capitalVal) / INR_PER_USD).toFixed(4))) : capitalVal,
                 stop_loss: stopLoss,
                 take_profit: takeProfit,
-                lot_size: Number(lotSize) || 100,
+                lot_size: resultLots,
                 rebalance_on_imbalance: false,
                 fee_bps: feeBps || "0",
                 slippage_points: slippagePts || "0",
@@ -844,7 +951,7 @@ export default function StraddleBacktest({
 
           {view === "saved" && (savedList.isPending ? <Panel><DataState kind="loading" title="Loading saved runs…" /></Panel> :
             savedList.isError ? <Panel><DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /></Panel> :
-            !savedRuns.length ? <Panel><Empty icon="history" title="No saved BTC runs" detail="Completed simulations appear here." /></Panel> : (
+            !savedRuns.length ? <Panel><Empty icon="history" title={`No saved ${asset.label} runs`} detail="Completed simulations appear here." /></Panel> : (
             <Panel
               id="bt-saved-heading"
               title={`Saved strategy backtests (${savedRuns.length})`}
@@ -901,15 +1008,17 @@ export default function StraddleBacktest({
         </BacktestDisplayCurrency.Provider>
       </div>
 
-      {btcFeedQuery.data && (
-        <Panel id="bt-feed-heading" className="bt-feed-panel" title="Live BTC options feed"
-          subtitle="Delta Exchange India · live mark, bid/ask, IV and 17:30 IST daily settlement contracts"
-          action={<Pill tone="gain">Live</Pill>}>
-          <OptionsFeedKpis feed={btcFeedQuery.data} spotLabel="BTC Spot (.DEXBTUSD)" />
-          {btcFeedQuery.data.chain.length > 0 && (
+      {feedQuery.data && (
+        <Panel id="bt-feed-heading" className="bt-feed-panel" title={`Live ${asset.label} options feed`}
+          subtitle={`Delta Exchange India · live mark, bid/ask, IV and ${asset.settlementIst} IST settlement`}
+          action={<CustomSelect compact align="right" ariaLabel="Preview expiry cycle" value={previewExpiry}
+            onChange={(v) => setPreviewExpiry(v as typeof previewExpiry)}
+            options={[{ value: "daily", label: "Daily" }, { value: "next_day", label: "Next day" }, { value: "weekly", label: "Weekly" }]} />}>
+          <OptionsFeedKpis feed={feedQuery.data} lots={Number(lotSize) || defaultLots(asset.code)} spotLabel={gold ? "Gold spot (.DEXAUTUSD)" : "BTC Spot (.DEXBTUSD)"} />
+          {feedQuery.data.chain.length > 0 && (
             <details className="spatial-disclosure">
-              <summary>Explore BTC option marks</summary>
-              <OptionChainScene key={btcFeedQuery.data.active_expiry} asset="BTC" feed={btcFeedQuery.data} />
+              <summary>Explore {asset.label} option marks</summary>
+              <OptionChainScene key={feedQuery.data.active_expiry} asset={asset.label} feed={feedQuery.data} />
             </details>
           )}
         </Panel>

@@ -8,6 +8,7 @@ nothing is forward-filled. Sub-minute timeframes are refused: the only history i
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 SUPPORTED_TF_MIN = (1, 3, 5, 10, 15, 30, 60, 120, 240, 360, 720, 1440, 10080)
@@ -25,7 +26,7 @@ class Bar:
     minutes: int  # 1m candles that formed it (provenance: < tf means some minutes had no trades)
 
 
-def aggregate(candles: list[tuple], tf_min: int, anchor_min: int = 0) -> list[Bar]:
+def aggregate(candles: Iterable[tuple], tf_min: int, anchor_min: int = 0) -> list[Bar]:
     """candles: time-ordered (time_s, open, high, low, close, volume) 1m rows."""
     if tf_min not in SUPPORTED_TF_MIN and tf_min < 1:
         raise ValueError(f"unsupported timeframe {tf_min}m (minimum 1m: no sub-minute history exists)")

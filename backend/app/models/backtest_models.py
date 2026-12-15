@@ -1,6 +1,7 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -41,3 +42,11 @@ class Backtest(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+
+class BacktestTimeline(Base):
+    __tablename__ = "backtest_timelines"
+
+    backtest_id: Mapped[int] = mapped_column(ForeignKey("backtests.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    bars_gz: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

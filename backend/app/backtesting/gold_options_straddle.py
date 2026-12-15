@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from bisect import bisect_left, bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from math import erf, log, sqrt
@@ -11,6 +12,7 @@ from typing import Any
 
 import duckdb
 
+from app.core.analytics import duckdb_config
 from app.core.config import settings
 from app.integrations.delta_exchange.client import (
     public_history_candles,
@@ -44,8 +46,8 @@ class GoldOptionsStraddleConfig:
     exit_time_ist: str | None = "09:00"
     exit_next_day: bool = True
     weekdays: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 6)
-    lots_per_leg: int = 100
-    initial_capital_usd: float = 100.0
+    lots_per_leg: int = 1000
+    initial_capital_usd: float = 1000.0
     sideways_filter_enabled: bool = False
     max_spot_move_pct: float = 1.2
     sl_value: float = 50.0
@@ -89,56 +91,49 @@ def _session_schedule(day: date, cfg: GoldOptionsStraddleConfig) -> tuple[date, 
     return expiry_day, entry_dt, exit_dt, expiry_dt
 
 
-def _load_local_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> dict[int, float]:
-    """Load spot close prices from local ZSTD Parquet archives (Delta XAUTUSD, Bitfinex XAUT, Dukascopy XAUUSD)."""
-    root = settings.gold_data_dir
-    bucket_secs = 60 if resolution == "1m" else 300
-    # Priority order: lowest -> highest so Delta XAUT overrides Bitfinex XAUT overrides Dukascopy XAUUSD
-    sources = [
-        root / "candles" / "trade" / "XAUUSD",
-        root / "candles" / "index" / "XAUT_BITFINEX",
-        root / "candles" / "trade" / "XAUTUSD",
-        root / "candles" / "index" / ".DEXAUTUSD",
+def _spot_sources():
+    root = settings.gold_data_dir / "candles"
+    # Later sources override earlier quotes at the same timestamp.
+    return [
+        sorted(str(p) for p in (root / kind / symbol).glob("*.parquet"))
+        for kind, symbol in (("trade", "XAUUSD"), ("index", "XAUT_BITFINEX"),
+                             ("trade", "XAUTUSD"), ("index", ".DEXAUTUSD"))
     ]
+
+
+def _latest_local_spot(start_ts: int, end_ts: int) -> int:
+    files = [path for source in _spot_sources() for path in source]
+    if not files:
+        return start_ts - 1
+    with duckdb.connect(config=duckdb_config()) as con:
+        row = con.execute(
+            "SELECT max(time_s) FROM read_parquet(?) WHERE time_s BETWEEN ? AND ? AND close > 0",
+            [files, start_ts, end_ts],
+        ).fetchone()
+    return int(row[0]) if row and row[0] is not None else start_ts - 1
+
+
+def _load_local_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> dict[int, float]:
+    # Preserve each input timestamp for the IV estimator and exact entry quotes.
     by_ts: dict[int, float] = {}
-    con = duckdb.connect()
-    try:
-        for folder in sources:
-            files = sorted(str(p) for p in folder.glob("*.parquet")) if folder.is_dir() else []
+    with duckdb.connect(config=duckdb_config()) as con:
+        for files in _spot_sources():
             if not files:
                 continue
-            rows = con.execute(
-                f"""
-                SELECT (time_s / {bucket_secs}) * {bucket_secs} AS bucket_ts, arg_max(close, time_s) AS c
-                FROM read_parquet(?)
-                WHERE time_s >= ? AND time_s <= ? AND close > 0
-                GROUP BY 1
-                ORDER BY 1 ASC
-                """,
+            cursor = con.execute(
+                "SELECT time_s, close FROM read_parquet(?) WHERE time_s BETWEEN ? AND ? AND close > 0",
                 [files, start_ts, end_ts],
-            ).fetchall()
-            for ts_val, close_val in rows:
-                if ts_val is not None and close_val is not None:
-                    by_ts[int(ts_val)] = float(close_val)
-    except duckdb.Error:
-        return by_ts
-    finally:
-        con.close()
+            )
+            while rows := cursor.fetchmany(4096):
+                by_ts.update((int(t), float(price)) for t, price in rows)
     return by_ts
 
 
 def _local_spot_min_date() -> str | None:
-    root = settings.gold_data_dir
-    folders = [
-        root / "candles" / "trade" / "XAUUSD",
-        root / "candles" / "index" / "XAUT_BITFINEX",
-        root / "candles" / "trade" / "XAUTUSD",
-        root / "candles" / "index" / ".DEXAUTUSD",
-    ]
-    files = [str(p) for f in folders if f.is_dir() for p in f.glob("*.parquet")]
+    files = [path for source in _spot_sources() for path in source]
     if not files:
         return None
-    con = duckdb.connect()
+    con = duckdb.connect(config=duckdb_config())
     try:
         row = con.execute("SELECT min(time_s) FROM read_parquet(?)", [files]).fetchone()
         if row and row[0]:
@@ -150,25 +145,27 @@ def _local_spot_min_date() -> str | None:
     return None
 
 
-async def _fetch_spot_series(start_ts: int, end_ts: int, resolution: str = "5m") -> tuple[list[int], list[float]]:
-    """Load local multi-year Gold spot candles and overlay recent/API `.DEXAUTUSD` candles."""
-    by_ts = _load_local_spot_series(start_ts, end_ts, resolution)
-    local_max = max(by_ts) if by_ts else start_ts - 1
-    # Query Delta Exchange API for short/recent windows (<= 30 days) or any uncovered tail
-    if (end_ts - start_ts) <= 30 * 86400 or local_max < end_ts - 900:
-        fetch_start = start_ts if (end_ts - start_ts) <= 30 * 86400 else max(start_ts, local_max + 1)
-        step_secs = 60 if resolution == "1m" else 300
-        max_window = step_secs * 3500
+async def _fetch_spot_series(start_ts: int, end_ts: int, resolution: str = "5m", *, overlay_from=None):
+    by_ts = await asyncio.to_thread(_load_local_spot_series, start_ts, end_ts, resolution)
+    if overlay_from is None:
+        local_max = max(by_ts, default=start_ts - 1)
+        if end_ts - start_ts <= 30 * 86400:
+            overlay_from = start_ts
+        else:
+            overlay_from = local_max + 1 if local_max < end_ts - 900 else end_ts
+    cur = max(start_ts, overlay_from)
+    max_window = (60 if resolution == "1m" else 300) * 3500
+    while cur < end_ts:
         chunks = []
-        cur = fetch_start
-        while cur < end_ts:
+        for _ in range(3):
+            if cur >= end_ts:
+                break
             nxt = min(end_ts, cur + max_window)
             chunks.append((cur, nxt))
             cur = nxt + 1
-        results = await asyncio.gather(
+        for rows in await asyncio.gather(
             *(public_history_candles(".DEXAUTUSD", resolution, a, b) for a, b in chunks)
-        )
-        for rows in results:
+        ):
             for bar in rows:
                 ts = int(bar.get("time") or 0)
                 px = bar.get("close")
@@ -555,7 +552,9 @@ async def _simulate_one_session(
     }
 
 
-async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> dict[str, Any]:
+async def run_gold_options_straddle_backtest(
+    cfg: GoldOptionsStraddleConfig, *, timeline_sink: Callable[[str, list], None] | None = None,
+) -> dict[str, Any]:
     """Replay XAUT ATM short straddles across real Delta Exchange historical option + spot candles."""
     span_days = max(1, (cfg.end_date - cfg.start_date).days + 1)
     resolution = "1m" if span_days <= 5 else "5m"
@@ -563,20 +562,31 @@ async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> 
 
     spot_start = int((datetime.combine(cfg.start_date, time.min, IST) - timedelta(days=15)).timestamp())
     spot_end = int(min(now_ist, datetime.combine(cfg.end_date + timedelta(days=2), time.min, IST)).timestamp())
-    spot_times, spot_prices = await _fetch_spot_series(spot_start, spot_end, resolution=resolution)
-
-    sem = asyncio.Semaphore(10)
-    candidate_days = [
-        cfg.start_date + timedelta(days=offset)
-        for offset in range(span_days)
-        if (cfg.start_date + timedelta(days=offset)).weekday() in cfg.weekdays
-    ]
-
-    async def _run_day(d: date):
-        async with sem:
-            return await _simulate_one_session(d, cfg, spot_times, spot_prices, resolution, now_ist)
-
-    day_results = await asyncio.gather(*(_run_day(d) for d in candidate_days))
+    # Bound memory even for a decade of minute candles. Keep the original 15-day
+    # warmup for every block, and overlay only the tail missing from the whole archive.
+    block_days = 60
+    overlay_from = None
+    if span_days > block_days:
+        last = await asyncio.to_thread(_latest_local_spot, spot_start, spot_end)
+        overlay_from = last + 1 if last < spot_end - 900 else spot_end
+    day_results = []
+    for offset in range(0, span_days, block_days):
+        start = spot_start + offset * 86400
+        end = min(spot_end, start + (block_days + 16) * 86400)
+        times, prices = await _fetch_spot_series(start, end, resolution, overlay_from=overlay_from)
+        days = [cfg.start_date + timedelta(days=i) for i in range(offset, min(span_days, offset + block_days))]
+        days = [day for day in days if day.weekday() in cfg.weekdays]
+        for i in range(0, len(days), 4):
+            batch = await asyncio.gather(*(
+                _simulate_one_session(day, cfg, times, prices, resolution, now_ist)
+                for day in days[i:i + 4]
+            ))
+            for item in batch:
+                if timeline_sink is not None and item["status"] == "traded":
+                    trade = item["trade"]
+                    timeline_sink(trade["date"], trade.pop("timeline"))
+                day_results.append(item)
+        del times, prices
 
     trades: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
@@ -588,7 +598,7 @@ async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> 
     wins = losses = 0
     exit_counts: dict[str, int] = {}
 
-    for item in sorted(day_results, key=lambda x: x["trade"]["date"] if x["status"] == "traded" else x["date"]):
+    for item in day_results:
         if item["status"] != "traded":
             skipped.append({"date": item["date"], "reason": item["reason"]})
             continue
@@ -636,7 +646,7 @@ async def run_gold_options_straddle_backtest(cfg: GoldOptionsStraddleConfig) -> 
         "symbol": "XAUT",
         "resolution": resolution,
         "settlement_ist": "21:30 IST",
-        "requested_sessions": len(candidate_days),
+        "requested_sessions": len(day_results),
         "traded_sessions": len(trades),
         "real_sessions": real_sessions,
         "simulated_sessions": simulated_sessions,
@@ -664,7 +674,7 @@ async def get_gold_options_straddle_dates() -> dict[str, Any]:
     """Return live Delta XAUT option status + recommended straddle test range."""
     today = datetime.now(IST).date()
     tickers, spot = await asyncio.gather(public_option_tickers("XAUT"), public_xaut_spot())
-    min_date = _local_spot_min_date()
+    min_date = await asyncio.to_thread(_local_spot_min_date)
     return {
         "symbol": "XAUT",
         "start_date": min_date or XAUT_OPTIONS_FIRST_EXPIRY_DATE.isoformat(),

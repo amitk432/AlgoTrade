@@ -593,6 +593,8 @@ async def _attach_position_entry_meta(db, account, positions: list[dict], client
         }
         p.update(meta)
         ckey = (ok, sym, float(p.get("size") or 0), float(p.get("entry_price") or 0))
+        if ckey not in _POS_ENTRY_META_CACHE and len(_POS_ENTRY_META_CACHE) >= 512:
+            _POS_ENTRY_META_CACHE.pop(next(iter(_POS_ENTRY_META_CACHE)))
         _POS_ENTRY_META_CACHE[ckey] = meta
 
 
@@ -952,7 +954,16 @@ async def intraday_tracking(db, account, *, target_date: date | None = None, sym
         "trade_series": chosen_pts,
         "trade_stats": _stats_for(chosen_pts, "unrealized_pnl_usd"),
     }
-    _INTRADAY_CACHE[cache_key] = (time_mod.monotonic(), result)
+    # Each response can hold 1,440 samples plus position details. A TTL alone
+    # doesn't release old dates when nobody ever requests them again.
+    now = time_mod.monotonic()
+    for key, (stamp, _) in list(_INTRADAY_CACHE.items()):
+        if now - stamp >= _INTRADAY_HIST_TTL_SEC:
+            del _INTRADAY_CACHE[key]
+    _INTRADAY_CACHE.pop(cache_key, None)
+    while len(_INTRADAY_CACHE) >= 4:
+        _INTRADAY_CACHE.pop(next(iter(_INTRADAY_CACHE)))
+    _INTRADAY_CACHE[cache_key] = (now, result)
     return result
 
 
