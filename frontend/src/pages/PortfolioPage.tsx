@@ -42,9 +42,15 @@ import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import type { AiModule } from "../api/aiApi";
-import { DataError, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import { DataError, DataState, Notice, requestError, useDialogA11y } from "../components/ui/Workspace";
 import type { PortfolioTab } from "../navigation";
 import { downloadCsv } from "../utils/csv";
+import {
+  Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, PageHero, Panel, Pill, Row, Rows,
+  SegBar, Segmented, toneOf, todayLine, type StripItem,
+} from "../design/Glass";
+import { orderReason } from "../design/statusReasons";
+import "../design/pages/portfolio.css";
 
 type DisplayCurrency = "INR" | "USD";
 
@@ -78,6 +84,19 @@ function expiryCountdown(mins: number | null) {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`;
 }
 
+/** Headline figure with dimmed decimals; works for USD and INR strings and the masked placeholder. */
+function Amount({ text }: { text: string }) {
+  const dot = text.lastIndexOf(".");
+  return dot < 0 ? <>{text}</> : <>{text.slice(0, dot)}<span className="g-cents">{text.slice(dot)}</span></>;
+}
+
+/** Recharts tooltip in the dark floating glass style. */
+const tipProps = {
+  contentStyle: { background: "var(--tip-bg)", border: 0, borderRadius: 16, boxShadow: "0 18px 40px -14px rgb(0 0 0 / .6)", padding: "8px 12px" },
+  labelStyle: { color: "var(--tip-text)", opacity: 0.75, fontSize: 12 },
+  itemStyle: { color: "var(--tip-text)", fontWeight: 650 },
+};
+
 function zeroSplitOffset(values: number[]): number {
   if (!values.length) return 0.5;
   const max = Math.max(...values);
@@ -88,24 +107,24 @@ function zeroSplitOffset(values: number[]): number {
 }
 
 function MissingDeltaKeyCard({ onOpenKeys }: { onOpenKeys?: () => void }) {
+  const action = onOpenKeys ? (
+    <button type="button" className="button" onClick={onOpenKeys}>
+      <Icon name="key" width="16" height="16" /> Configure API Keys
+    </button>
+  ) : (
+    <Link to="/profile" className="button">
+      <Icon name="key" width="16" height="16" /> Configure API Keys
+    </Link>
+  );
   return (
-    <section className="panel">
-      <DataState
+    <Panel>
+      <Empty
+        icon="key"
         title="Connect your Delta Exchange India API key"
-        detail="Add your Delta Exchange India API key & secret in your account settings to stream live wallet balances, margin, daily ledger, 1-minute active trade tracking, and order controls."
-        action={
-          onOpenKeys ? (
-            <button type="button" className="button" onClick={onOpenKeys}>
-              <Icon name="key" width="16" height="16" /> Configure API Keys
-            </button>
-          ) : (
-            <Link to="/profile" className="button">
-              <Icon name="key" width="16" height="16" /> Configure API Keys
-            </Link>
-          )
-        }
+        detail="Add your Delta Exchange India API key and secret in your account settings to stream live wallet balances, margin, daily ledger, 1-minute active trade tracking, and order controls."
+        action={action}
       />
-    </section>
+    </Panel>
   );
 }
 
@@ -583,79 +602,1040 @@ export default function PortfolioPage({
     ];
   }, [intraday.data?.tracked_symbols, active.data?.positions]);
 
+  const sum = overview.data?.summary;
+  const liveData = !hasSyncError && (tab === "overview" ? Boolean(overview.data) : tab === "active" ? Boolean(active.data) : Boolean(history.data));
+  const spotStrip: StripItem[] = [
+    ...(spotDisplay != null ? [{ icon: "activity" as const, value: formatMoney(spotDisplay, "USD"), label: "BTC spot" }] : []),
+    ...(xautSpotDisplay != null ? [{ icon: "layers" as const, value: formatMoney(xautSpotDisplay, "USD"), label: "Gold spot" }] : []),
+  ];
+  const strip: StripItem[] =
+    tab === "overview" && sum ? [
+      { icon: "portfolio", value: fmtAcct(sum.available_balance_usd), label: "Available" },
+      { ring: (sum.margin_utilization_pct ?? 0) / 100, value: fmtAcct(sum.blocked_margin_usd), label: "Margin in use" },
+      { icon: "activity", value: sum.open_positions_count, label: "Open positions" },
+    ]
+    : tab === "active" && active.data ? [
+      { icon: "activity", value: active.data.positions.length, label: "Open positions" },
+      { icon: "clock", value: active.data.open_orders?.length ?? 0, label: "Working orders" },
+      ...spotStrip,
+    ]
+    : tab === "history" && history.data ? [
+      { icon: "history", value: history.data.summary.fills_count, label: "Executed fills" },
+      { icon: "database", value: history.data.summary.orders_count, label: "Orders synced" },
+      { ring: history.data.summary.wins + history.data.summary.losses ? history.data.summary.wins / (history.data.summary.wins + history.data.summary.losses) : 0,
+        value: <>{history.data.summary.wins}<small>W / {history.data.summary.losses}L</small></>, label: "Win / loss" },
+    ]
+    : spotStrip;
+
+  const heroCard =
+    tab === "overview" && sum ? (
+      <HeroCard live={liveData} label="Delta wallet" tag={currency}
+        value={<Amount text={fmtAcct(sum.total_balance_usd)} />}
+        delta={<Delta value={hideBalances ? null : sum.unrealized_pnl_usd} suffix="unrealized">{fmtAcct(sum.unrealized_pnl_usd, true)}</Delta>}
+        foot={<>Avail {fmtAcct(sum.available_balance_usd)} · Deposits {fmtAcct(sum.total_deposits_usd)}
+          {sum.total_withdrawals_usd > 0 ? ` · Withdrawn ${fmtAcct(sum.total_withdrawals_usd)}` : " · No withdrawals"}</>}
+      />
+    ) : tab === "active" && active.data ? (
+      <HeroCard live={liveData} label="Open P&L" tag={currency}
+        value={<Amount text={portfolioUnrealizedPnl == null ? fmtAcct(0, true) : fmtAcct(portfolioUnrealizedPnl, true)} />}
+        delta={<Delta value={hideBalances ? null : dayNetRealizedUsd} suffix="realized today">{fmtAcct(dayNetRealizedUsd, true)}</Delta>}
+        foot={`${active.data.positions.length} position${active.data.positions.length === 1 ? "" : "s"} · refreshes every 2s`}
+      />
+    ) : tab === "history" && history.data ? (
+      <HeroCard live={liveData} label="Net P&L" tag={currency}
+        value={<Amount text={fmtAcct(history.data.summary.net_pnl_usd, true)} />}
+        delta={<Delta value={history.data.summary.wins - history.data.summary.losses} suffix="wins / losses">{history.data.summary.wins}W / {history.data.summary.losses}L</Delta>}
+        foot="In the current filter range"
+      />
+    ) : undefined;
+
+  const dailyPnl = overview.data?.charts.daily_pnl ?? [];
+  const last7 = dailyPnl.slice(-7);
+
   return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>{tab === "overview" ? "Account overview" : tab === "active" ? "Open positions" : "Trade history"}</h1>
-          <p className="hint">
-            {tab === "overview" ? "Balances, exposure, and daily account performance." : tab === "active" ? "Monitor open Delta positions and intraday P&L." : "Review executed fills and their realized P&L."}
-          </p>
-        </div>
-        <div className="portfolio-controls-row">
-          <nav className="mode-tabs" aria-label="Portfolio sub-modules">
-            <Link to="/portfolio" aria-current={tab === "overview" ? "page" : undefined} className={tab === "overview" ? "tab-pill is-active" : "tab-pill"}>
-              <Icon name="portfolio" width="14" height="14" /> Overview
-            </Link>
-            <Link to="/portfolio/active" aria-current={tab === "active" ? "page" : undefined} className={tab === "active" ? "tab-pill is-active" : "tab-pill"}>
-              <Icon name="activity" width="14" height="14" /> Open Positions
-            </Link>
-            <Link to="/portfolio/history" aria-current={tab === "history" ? "page" : undefined} className={tab === "history" ? "tab-pill is-active" : "tab-pill"}>
-              <Icon name="history" width="14" height="14" /> Trade History
-            </Link>
-          </nav>
-          <div className="portfolio-toolbar">
-            {spotDisplay != null && (
-              <span className="pill spot-pill">BTC {formatMoney(spotDisplay, "USD")}</span>
-            )}
-            {xautSpotDisplay != null && (
-              <span className="pill spot-pill">XAUT {formatMoney(xautSpotDisplay, "USD")}</span>
-            )}
-            <CustomSelect
-              compact
-              ariaLabel="Portfolio currency"
-              value={currency}
-              onChange={(v) => setCurrency(v as DisplayCurrency)}
-              options={[
-                { value: "USD", label: "USD ($)" },
-                { value: "INR", label: "INR (₹)" },
-              ]}
-            />
-            <button
-              type="button"
-              className="secondary pill-btn"
-              onClick={toggleHideBalances}
-              aria-label={hideBalances ? "Show balances and P&L" : "Hide balances and P&L"}
-              title={hideBalances ? "Show balances & P&L" : "Hide balances & P&L"}
-            >
-              <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
-            </button>
-            <button
-              type="button"
-              className="secondary pill-btn"
-              onClick={refreshActiveTab}
-              title={hasSyncError ? "Sync error — click to retry" : isRefreshing ? "Syncing live data…" : "Live data synced — click to refresh"}
-            >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: "8px",
-                  height: "8px",
-                  borderRadius: "999px",
-                  background: hasSyncError ? "var(--loss)" : "var(--gain)",
-                  boxShadow: isRefreshing && !hasSyncError ? "0 0 0 3px var(--gain-soft)" : "none",
-                  display: "inline-block",
-                  flexShrink: 0,
-                }}
+    <div className="g-page pf-page">
+      <PageHero
+        kicker={<>{todayLine()} · Delta Exchange India portfolio</>}
+        title={tab === "overview" ? "Account overview" : tab === "active" ? "Open positions" : "Trade history"}
+        subtitle={tab === "overview" ? "Balances, exposure, and daily account performance." : tab === "active" ? "Monitor open Delta positions and intraday P&L." : "Review executed fills and their realized P&L."}
+        actions={
+          <>
+            <nav className="mode-tabs" aria-label="Portfolio sub-modules">
+              <Link to="/portfolio" aria-current={tab === "overview" ? "page" : undefined} className={tab === "overview" ? "tab-pill is-active" : "tab-pill"}>
+                <Icon name="portfolio" width="14" height="14" /> Overview
+              </Link>
+              <Link to="/portfolio/active" aria-current={tab === "active" ? "page" : undefined} className={tab === "active" ? "tab-pill is-active" : "tab-pill"}>
+                <Icon name="activity" width="14" height="14" /> Open positions
+              </Link>
+              <Link to="/portfolio/history" aria-current={tab === "history" ? "page" : undefined} className={tab === "history" ? "tab-pill is-active" : "tab-pill"}>
+                <Icon name="history" width="14" height="14" /> Trade history
+              </Link>
+            </nav>
+            <div className="pf-tools">
+              <CustomSelect
+                compact
+                ariaLabel="Portfolio currency"
+                value={currency}
+                onChange={(v) => setCurrency(v as DisplayCurrency)}
+                options={[
+                  { value: "USD", label: "USD ($)" },
+                  { value: "INR", label: "INR (₹)" },
+                ]}
               />
-              <Icon name="refresh" width="14" height="14" /> Refresh
-            </button>
-            <AiAdvisorControl module={aiModule} getContext={getAiContext} />
-          </div>
-        </div>
-      </div>
+              <button
+                type="button"
+                className="g-round"
+                onClick={toggleHideBalances}
+                aria-label={hideBalances ? "Show balances and P&L" : "Hide balances and P&L"}
+                title={hideBalances ? "Show balances & P&L" : "Hide balances & P&L"}
+              >
+                <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
+              </button>
+              <button
+                type="button"
+                className="button g-btn-glass pf-refresh"
+                onClick={refreshActiveTab}
+                title={hasSyncError ? "Sync error, click to retry" : isRefreshing ? "Syncing live data…" : "Live data synced, click to refresh"}
+              >
+                <span aria-hidden="true" className={`pf-sync ${hasSyncError ? "is-error" : isRefreshing ? "is-busy" : ""}`} />
+                <Icon name="refresh" width="14" height="14" /> Refresh
+              </button>
+              <AiAdvisorControl module={aiModule} getContext={getAiContext} />
+            </div>
+          </>
+        }
+        strip={strip}
+        aside={heroCard}
+      />
 
       {actionNotice && <Notice kind={actionNotice.kind}>{actionNotice.text}</Notice>}
+
+      {/* SUB-MODULE 1: OVERVIEW & PORTFOLIO GRAPHS */}
+      {tab === "overview" && (
+        !hasDelta ? (
+          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
+        ) : overview.isPending ? (
+          <Panel><DataState kind="loading" title="Loading Delta Exchange portfolio & ledger reconciliation…" /></Panel>
+        ) : overview.isError ? (
+          <Panel><DataError error={overview.error} retry={() => void overview.refetch()} title="Could not load Delta portfolio" /></Panel>
+        ) : overview.data && sum && (
+          <>
+            <Bento cols="repeat(3, minmax(0, 1fr))">
+              <KpiCard
+                title="Blocked margin"
+                icon="lock"
+                viz={<SegBar value={(sum.margin_utilization_pct ?? 0) / 100} label="Margin utilization" />}
+                value={<Amount text={fmtAcct(sum.blocked_margin_usd)} />}
+                foot={`${sum.margin_utilization_pct}% utilization`}
+              />
+              <KpiCard
+                title="Unrealized P&L"
+                icon="trendUp"
+                tone={hideBalances ? undefined : toneOf(sum.unrealized_pnl_usd)}
+                value={<Amount text={fmtAcct(sum.unrealized_pnl_usd, true)} />}
+                foot={`${sum.open_positions_count} open · ${sum.open_orders_count} working`}
+              />
+              <KpiCard
+                title="Net trading P&L"
+                icon="dollar"
+                viz={!hideBalances && last7.length > 0 ? <MiniBars data={last7.map((d) => d.net_pnl_usd)} labels={last7.map((d) => d.date.slice(8))} /> : undefined}
+                tone={hideBalances ? undefined : toneOf(sum.net_realized_pnl_usd)}
+                value={<Amount text={fmtAcct(sum.net_realized_pnl_usd, true)} />}
+                foot={`Gross ${fmtAcct(sum.realized_pnl_usd, true)} − fees ${fmtAcct(sum.total_fees_usd)}`}
+              />
+              <KpiCard
+                title="Orders accuracy"
+                icon="target"
+                viz={<Gauge value={sum.win_rate_pct == null ? null : sum.win_rate_pct / 100} label={`Win rate ${sum.win_rate_pct ?? "unknown"}%`} />}
+                value={sum.win_rate_pct != null ? `${sum.win_rate_pct}%` : "—"}
+                foot={`Orders gross ${fmtAcct(sum.orders_realized_gross_usd, true)} · PF ${sum.profit_factor ?? "—"}`}
+              />
+              <KpiCard
+                title="Net portfolio greeks"
+                icon="pie"
+                value={overview.data.net_greeks ? `Δ ${(overview.data.net_greeks.delta ?? 0).toFixed(4)}` : "—"}
+                foot={overview.data.net_greeks
+                  ? `Θ ${(overview.data.net_greeks.theta ?? 0).toFixed(2)} · ν ${(overview.data.net_greeks.vega ?? 0).toFixed(2)}`
+                  : "No active options"}
+              />
+              <KpiCard
+                title="Reconciled ledger"
+                icon="listCheck"
+                value={<>{sum.orders_sampled}<span className="g-cents"> orders</span></>}
+                foot={`Wallet ledger + ${sum.fills_sampled} recent fills`}
+              />
+            </Bento>
+
+            <Panel className="pf-viewbar" title="Portfolio analysis" subtitle="Performance curves, the day-wise ledger, or wallets by asset."
+              action={<WorkspaceViews label="Portfolio analysis" value={overviewView} onChange={selectView}
+                options={[{ value: "performance", label: "Performance" }, { value: "ledger", label: "Daily ledger" }, { value: "wallets", label: "Wallets & contracts" }]} />} />
+
+            {overviewView === "performance" && (overview.data.charts.equity_curve.length > 0 ? (
+              <Bento cols="minmax(0, 1fr) minmax(0, 1fr)">
+                <Panel id="pf-balance-curve" title={`Closing balance (${currency})`} subtitle="End-of-day IST wallet balance">
+                  <div className="chart-frame" aria-label="Closing balance curve">
+                    <ResponsiveContainer width="100%" height={250}>
+                      <AreaChart data={overview.data.charts.balance_curve}>
+                        <defs>
+                          <linearGradient id="portBalGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.32} />
+                            <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} />
+                        <YAxis domain={["auto", "auto"]} width={78} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} tickFormatter={(v) => fmtAcct(Number(v))} />
+                        <Tooltip {...tipProps}
+                          labelFormatter={(l) => displayDate(String(l))}
+                          formatter={(v: number) => [fmtAcct(v), "Closing balance"]}
+                        />
+                        <Area type="monotone" dataKey="closing_balance_usd" stroke="var(--accent)" strokeWidth={2} fill="url(#portBalGrad)" isAnimationActive={false} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Panel>
+
+                <Panel id="pf-daily-pnl" title={`Daily realized net P&L (${currency})`} subtitle="Click a bar to inspect that day's trades">
+                  <div className="chart-frame" aria-label="Daily realized P&L bar chart">
+                    <ResponsiveContainer width="100%" height={250}>
+                      <BarChart
+                        data={overview.data.charts.daily_pnl}
+                        onClick={(state) => {
+                          const d = (state as { activeLabel?: string })?.activeLabel;
+                          if (d) setSelectedDay(d);
+                        }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} />
+                        <YAxis width={78} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} tickFormatter={(v) => fmtAcct(Number(v))} />
+                        <ReferenceLine y={0} stroke="var(--border-control)" />
+                        <Tooltip {...tipProps}
+                          cursor={{ fill: "var(--accent-soft)" }}
+                          labelFormatter={(l) => displayDate(String(l))}
+                          formatter={(v: number) => [fmtAcct(v, true), "Daily net P&L"]}
+                        />
+                        <Bar dataKey="net_pnl_usd" radius={[6, 6, 6, 6]} maxBarSize={14} cursor="pointer" isAnimationActive={false}>
+                          {overview.data.charts.daily_pnl.map((entry) => (
+                            <Cell key={entry.date} fill={entry.net_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </Panel>
+              </Bento>
+            ) : (
+              <Panel>
+                <Empty icon="activity" title="No ledger activity synced yet" detail="Once deposits or trades occur on Delta Exchange, your daily balance and P&L curves appear automatically." />
+              </Panel>
+            ))}
+
+            {overviewView === "ledger" && (
+              <Panel
+                id="pf-ledger"
+                title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
+                subtitle="Daily opening and closing wallet balances reconciled with deposits, settlements, order P&L, and fees. Click any date to inspect that day's trades and 1-minute equity timeline."
+              >
+                {overview.data.daily_ledger.length === 0 ? (
+                  <Empty icon="calendar" title="No daily records yet" />
+                ) : (
+                  <>
+                  <div className="scroll compact">
+                    <table>
+                      <thead>
+                        <tr>
+                          <SortTh label="Date (IST)" sortKey="date" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} />
+                          <SortTh label="Opening bal" sortKey="opening" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Deposits" sortKey="deposits" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Withdrawals" sortKey="withdrawals" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Gross trade P&L" sortKey="gross" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Fees" sortKey="fees" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Net P&L" sortKey="net" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Closing bal" sortKey="closing" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <SortTh label="Trades (W/L)" sortKey="trades" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ledgerTable.pagedRows.map((d) => (
+                          <tr
+                            key={d.date}
+                            className="clickable-row"
+                            onClick={() => setSelectedDay(d.date)}
+                            tabIndex={0}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setSelectedDay(d.date);
+                              }
+                            }}
+                          >
+                            <td><strong>{displayDate(d.date)}</strong></td>
+                            <td className="num">{fmtAcct(d.opening_balance_usd)}</td>
+                            <td className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
+                            <td className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
+                            <td className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
+                            <td className="num">{fmtAcct(d.fees_usd)}</td>
+                            <td className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
+                              <strong>{fmtAcct(d.net_pnl_usd, true)}</strong>
+                            </td>
+                            <td className="num"><strong>{fmtAcct(d.closing_balance_usd)}</strong></td>
+                            <td className="num">{d.trade_count} ({d.wins}W/{d.losses}L)</td>
+                            <td className="num">
+                              <button
+                                type="button"
+                                className="secondary row-action"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedDay(d.date);
+                                }}
+                              >
+                                Day trades →
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={ledgerTable.page}
+                    totalPages={ledgerTable.totalPages}
+                    totalRows={ledgerTable.totalRows}
+                    pageSize={ledgerTable.pageSize}
+                    onPageChange={ledgerTable.setPage}
+                    onPageSizeChange={ledgerTable.setPageSize}
+                  />
+                  </>
+                )}
+              </Panel>
+            )}
+
+            {overviewView === "wallets" && (
+              <Bento cols="minmax(0, 1fr) minmax(0, 1fr)">
+                <Panel id="pf-wallets" title="Wallet Balances" subtitle="Current Delta wallet assets: balance, available, and blocked margin.">
+                  {overview.data.balances.length ? (
+                    <Rows label="Wallet balances">
+                      {overview.data.balances.map((b) => (
+                        <Row
+                          key={b.asset_symbol}
+                          lead={<Avatar name={b.asset_symbol} />}
+                          title={`${b.asset_symbol} wallet`}
+                          meta={`Available ${fmtAcct(b.available_balance)} · Blocked ${fmtAcct(b.order_margin + b.position_margin)}`}
+                        >
+                          <b>{fmtAcct(b.balance)}</b>
+                        </Row>
+                      ))}
+                    </Rows>
+                  ) : (
+                    <Empty icon="portfolio" title="No wallet assets reported" />
+                  )}
+                </Panel>
+                <Panel id="pf-contracts" title="Contract breakdown" subtitle="Cumulative performance by contract type: trades, gross, and net P&L.">
+                  {overview.data.charts.by_contract_type.length ? (
+                    <Rows label="Contract breakdown">
+                      {overview.data.charts.by_contract_type.map((c) => (
+                        <Row
+                          key={c.contract_type}
+                          lead={<Avatar name={c.contract_type.startsWith("call") ? "C" : c.contract_type.startsWith("put") ? "P" : c.contract_type} />}
+                          title={c.contract_type.replaceAll("_", " ").replace(/^./, (ch) => ch.toUpperCase())}
+                          meta={`${c.trades ?? c.fills ?? 0} trades · Gross ${fmtAcct(c.gross_pnl_usd, true)}`}
+                        >
+                          <b className={hideBalances ? undefined : toneClass(c.net_pnl_usd) ? `is-${toneClass(c.net_pnl_usd)}` : undefined}>{fmtAcct(c.net_pnl_usd, true)}</b>
+                        </Row>
+                      ))}
+                    </Rows>
+                  ) : (
+                    <Empty icon="layers" title="No contract activity yet" />
+                  )}
+                </Panel>
+              </Bento>
+            )}
+          </>
+        )
+      )}
+
+      {/* SUB-MODULE 2: ACTIVE TRADES, 1M TRACKER & QUICK EXECUTION */}
+      {tab === "active" && (
+        !hasDelta ? (
+          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
+        ) : active.isPending ? (
+          <Panel><DataState kind="loading" title="Fetching live Delta Exchange positions & 1m intraday tracker…" /></Panel>
+        ) : active.isError ? (
+          <Panel><DataError error={active.error} retry={() => void active.refetch()} title="Could not load active trades" /></Panel>
+        ) : active.data && (
+          <>
+            <Panel className="pf-viewbar" title="Live trading workspace" subtitle="Positions, today's P&L timeline, or the manual order ticket."
+              action={<WorkspaceViews label="Live trading workspace" value={activeView} onChange={selectView}
+                options={[{ value: "positions", label: "Positions" }, { value: "timeline", label: "Intraday P&L" }, { value: "ticket", label: "Order ticket" }]} />} />
+            {activeView === "positions" && (
+              <Panel
+                id="pf-positions"
+                title={`Active Positions (${active.data.positions.length})`}
+                subtitle="Click any open trade row (or 1m graph) to inspect its minute-by-minute profit and loss curve."
+                action={
+                  <>
+                    {active.data.positions.length > 0 && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={sendAiEmailMut.isPending}
+                        onClick={() => {
+                          const posCount = active.data?.positions.length ?? 0;
+                          confirm.ask({
+                            tone: "primary",
+                            icon: "sparkles",
+                            badge: "AI BRIEF EMAIL",
+                            title: "Send Active Position AI Brief",
+                            description: "Run NVIDIA NIM analysis on your open Delta Exchange position(s) and email the HTML report now?",
+                            details: [
+                              { label: "Open Positions", value: `${posCount} position${posCount === 1 ? "" : "s"}` },
+                              {
+                                label: "Current P&L",
+                                value: fmtAcct(portfolioUnrealizedPnl, true),
+                                tone: (portfolioUnrealizedPnl ?? 0) >= 0 ? "gain" : "loss",
+                              },
+                            ],
+                            confirmLabel: "Send AI Email",
+                            onConfirm: () => sendAiEmailMut.mutate(),
+                          });
+                        }}
+                        title="Send latest AI trade prediction, P&L behavior & TP/SL email"
+                      >
+                        <Icon name="sparkles" width="14" height="14" />{" "}
+                        {sendAiEmailMut.isPending ? "Sending AI email…" : "Send AI email"}
+                      </button>
+                    )}
+                    {portfolioUnrealizedPnl != null && (
+                      <Pill tone={hideBalances ? "neutral" : toneOf(portfolioUnrealizedPnl)}>
+                        Current P&amp;L {fmtAcct(portfolioUnrealizedPnl, true)}
+                      </Pill>
+                    )}
+                  </>
+                }
+              >
+                {active.data.positions.length === 0 ? (
+                  <Empty icon="activity" title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
+                ) : (
+                  <>
+                  <div className="scroll">
+                    <table className="mobile-cards pf-positions">
+                      <thead>
+                        <tr>
+                          <SortTh label="Contract" sortKey="symbol" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <SortTh label="Side" sortKey="side" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <SortTh label="Size" sortKey="size" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Entry" sortKey="entry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Mark" sortKey="mark" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Unrealized P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Margin" sortKey="margin" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <SortTh label="Entry spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Expiry left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <th>Greeks (Δ / Θ / ν)</th>
+                          <th />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {positionsTable.pagedRows.map((pos) => (
+                          <tr
+                            key={pos.symbol}
+                            className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
+                            onClick={() => openIntradayGraph(pos.symbol)}
+                          >
+                            <td data-label="Contract" className="mobile-span-2">
+                              <span className="pf-sym">
+                                <Avatar name={pos.symbol.startsWith("P-") || /put/i.test(pos.contract_type) ? "P" : pos.symbol.startsWith("C-") || /call/i.test(pos.contract_type) ? "C" : pos.symbol} size={30} />
+                                <strong>{pos.symbol}</strong>
+                              </span>
+                            </td>
+                            <td data-label="Side"><Pill tone={pos.side === "short" ? "loss" : "gain"}>{pos.side === "short" ? "Short" : "Long"}</Pill></td>
+                            <td data-label="Size" className="num">{pos.abs_size}</td>
+                            <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
+                            <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
+                            <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
+                              {fmtAcct(pos.unrealized_pnl_usd, true)}
+                            </td>
+                            <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
+                            <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist || "—"}</td>
+                            <td data-label="Entry spot" className="num mono">
+                              {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                            </td>
+                            <td data-label="Expiry left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
+                            <td data-label="Greeks" className="mobile-span-2">
+                              {pos.greeks
+                                ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`
+                                : "—"}
+                            </td>
+                            <td className="actions-cell">
+                              <div className="actions">
+                                <button
+                                  type="button"
+                                  className="secondary row-action"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openIntradayGraph(pos.symbol);
+                                  }}
+                                >
+                                  1m graph
+                                </button>
+                                <button
+                                  type="button"
+                                  className="danger row-action"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCloseModal(pos);
+                                    setCloseSize(String(pos.abs_size));
+                                    setCloseType("market_order");
+                                    setCloseLimit(String(pos.mark_price));
+                                  }}
+                                >
+                                  Close
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={positionsTable.page}
+                    totalPages={positionsTable.totalPages}
+                    totalRows={positionsTable.totalRows}
+                    pageSize={positionsTable.pageSize}
+                    onPageChange={positionsTable.setPage}
+                    onPageSizeChange={positionsTable.setPageSize}
+                  />
+                  </>
+                )}
+              </Panel>
+            )}
+
+            {activeView === "timeline" && (
+              <Panel
+                id="pf-timeline"
+                title={intradaySymbol ? `Intraday P&L timeline · ${intradaySymbol}` : "Current day portfolio balance"}
+                subtitle={
+                  intradaySymbol
+                    ? `Minute-by-minute open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
+                    : `Current day portfolio balance with active-trade dots (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
+                }
+                action={
+                  <>
+                    <div className="intraday-select-wrap">
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Select tracked trade symbol"
+                        value={intradaySymbol}
+                        options={intradaySymbolOptions}
+                        onChange={setIntradaySymbol}
+                      />
+                    </div>
+                    {intradayDate && (
+                      <button type="button" className="ghost row-action" onClick={() => setIntradayDate("")}>
+                        Today
+                      </button>
+                    )}
+                  </>
+                }
+              >
+                <dl className="kpis">
+                  <div>
+                    <dt>{intradaySymbol ? "Unrealized P&L" : "Day net P&L (incl. fees)"}</dt>
+                    <dd className={toneClass(totalLiveUnrealizedPnl)}>
+                      {totalLiveUnrealizedPnl != null ? fmtAcct(totalLiveUnrealizedPnl, true) : "—"}
+                      <small>
+                        {intradaySymbol
+                          ? intradaySymbol
+                          : `Realized ${fmtAcct(dayNetRealizedUsd, true)} (Gross ${fmtAcct(dayGrossRealizedUsd, true)} · Fees ${fmtAcct(dayFeesUsd)}) · Open ${fmtAcct(portfolioUnrealizedPnl ?? 0, true)}`}
+                      </small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{intradaySymbol ? "Highest unrealized P&L" : "Highest day P&L"}</dt>
+                    <dd className={toneClass(activeStats?.peak_usd)}>
+                      {activeStats?.peak_usd != null ? fmtAcct(activeStats.peak_usd, true) : "—"}
+                      <small>{activeStats?.peak_time_ist ? `at ${activeStats.peak_time_ist} IST` : "Awaiting samples"}</small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{intradaySymbol ? "Lowest unrealized P&L" : "Lowest day P&L"}</dt>
+                    <dd className={toneClass(activeStats?.trough_usd)}>
+                      {activeStats?.trough_usd != null ? fmtAcct(activeStats.trough_usd, true) : "—"}
+                      <small>{activeStats?.trough_time_ist ? `at ${activeStats.trough_time_ist} IST` : "Awaiting samples"}</small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{slTpSummary?.exactSlPrice != null ? "Stop loss (order)" : "Approx stop loss"}</dt>
+                    <dd className="loss">
+                      {slTpSummary?.exactSlPrice != null
+                        ? formatMoney(slTpSummary.exactSlPrice, currency)
+                        : slTpSummary?.slUsd != null
+                          ? `~${fmtAcct(-slTpSummary.slUsd, true)}`
+                          : "—"}
+                      <small>
+                        {slTpSummary?.exactSlPrice != null
+                          ? "Exact stop order on Delta"
+                          : slTpSummary?.slTriggerPts != null
+                            ? `${slTpSummary.slLabel} · Trigger ~${slTpSummary.slTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
+                            : "Awaiting open position"}
+                      </small>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>{slTpSummary?.exactTpPrice != null ? "Take profit (order)" : "Approx take profit"}</dt>
+                    <dd className="gain">
+                      {slTpSummary?.exactTpPrice != null
+                        ? formatMoney(slTpSummary.exactTpPrice, currency)
+                        : slTpSummary?.tpUsd != null
+                          ? `~${fmtAcct(slTpSummary.tpUsd, true)}`
+                          : "—"}
+                      <small>
+                        {slTpSummary?.exactTpPrice != null
+                          ? "Exact reduce-only limit order"
+                          : slTpSummary?.tpTriggerPts != null
+                            ? `${slTpSummary.tpLabel} · Target ~${slTpSummary.tpTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
+                            : "Awaiting open position"}
+                      </small>
+                    </dd>
+                  </div>
+                </dl>
+
+                {activeSeriesRaw.length > 0 ? (
+                  <div className="chart-frame" aria-label="1-minute unrealized profit and loss timeline">
+                    <ResponsiveContainer width="100%" height={260}>
+                      <AreaChart data={activeSeriesRaw}>
+                        <defs>
+                          <linearGradient id="intradaySplit" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset={activeIntradayOffset} stopColor="var(--gain)" stopOpacity={0.34} />
+                            <stop offset={activeIntradayOffset} stopColor="var(--loss)" stopOpacity={0.32} />
+                          </linearGradient>
+                          <linearGradient id="balanceFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.22} />
+                            <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" vertical={false} />
+                        {!intradaySymbol && activeTradeSpans.map((sp, i) => (
+                          <ReferenceArea
+                            key={i}
+                            x1={sp.start}
+                            x2={sp.end}
+                            fill="var(--gain)"
+                            fillOpacity={0.13}
+                            strokeOpacity={0}
+                          />
+                        ))}
+                        <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={activeSeriesRaw.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} axisLine={false} tickLine={false} />
+                        <YAxis
+                          width={78}
+                          domain={intradaySymbol ? ["auto", "auto"] : [(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
+                          tick={{ fontSize: 11, fill: "var(--muted)" }}
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={(v) => fmtAcct(Number(v), Boolean(intradaySymbol))}
+                        />
+                        <ReferenceLine y={!intradaySymbol && openingBalanceUsd != null ? openingBalanceUsd : 0} stroke="var(--border-control)" strokeDasharray="3 3" />
+                        <Tooltip
+                          content={({ active: tipActive, payload }) => {
+                            if (!tipActive || !payload?.length) return null;
+                            const pt = payload[0].payload as {
+                              time_ist?: string;
+                              equity_usd?: number;
+                              day_pnl_usd?: number;
+                              realized_today_usd?: number;
+                              fees_today_usd?: number;
+                              unrealized_pnl_usd: number;
+                              positions_count?: number;
+                              active_trades?: string[];
+                            };
+                            const ptRealized = pt.realized_today_usd ?? dayNetRealizedUsd;
+                            const ptFees = pt.fees_today_usd ?? dayFeesUsd;
+                            const ptDayPnl = pt.day_pnl_usd ?? (ptRealized + pt.unrealized_pnl_usd);
+                            return (
+                              <div className="pf-tip">
+                                <b>{pt.time_ist} IST</b>
+                                {!intradaySymbol && pt.equity_usd != null ? (
+                                  <>
+                                    <div>Portfolio balance: <strong>{fmtAcct(pt.equity_usd)}</strong></div>
+                                    <div>
+                                      Day net P&amp;L (incl. fees):{" "}
+                                      <strong className={toneClass(ptDayPnl)}>{fmtAcct(ptDayPnl, true)}</strong>
+                                    </div>
+                                    <small>Realized {fmtAcct(ptRealized, true)} · Fees {fmtAcct(ptFees)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}</small>
+                                  </>
+                                ) : (
+                                  <div>
+                                    {intradaySymbol ? `${intradaySymbol}: ` : "Day progress: "}
+                                    <strong className={toneClass(pt.unrealized_pnl_usd)}>{fmtAcct(pt.unrealized_pnl_usd, true)}</strong>
+                                  </div>
+                                )}
+                                {!intradaySymbol && (
+                                  <small className="pf-tip-sep">
+                                    {pt.active_trades?.length
+                                      ? <>Active: {pt.active_trades.join(", ")}</>
+                                      : "Active: flat (no open trades)"}
+                                  </small>
+                                )}
+                              </div>
+                            );
+                          }}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey={seriesMetricKey}
+                          stroke={!intradaySymbol ? "var(--accent)" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "var(--gain)" : "var(--loss)")}
+                          strokeWidth={2.2}
+                          fill={!intradaySymbol ? "url(#balanceFill)" : "url(#intradaySplit)"}
+                          dot={(props: { cx?: number; cy?: number; index?: number }) => {
+                            const { cx, cy, index } = props;
+                            if (cx == null || cy == null || index == null || intradaySymbol) return <g key={index} />;
+                            if (spanBoundarySet.entries.has(index)) {
+                              return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--gain)" stroke="var(--surface)" strokeWidth={1.75} />;
+                            }
+                            if (spanBoundarySet.exits.has(index)) {
+                              return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--warn)" stroke="var(--surface)" strokeWidth={1.75} />;
+                            }
+                            return <g key={index} />;
+                          }}
+                          isAnimationActive={false}
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <Empty
+                    icon="clock"
+                    title="No active position timeline yet"
+                    detail="When trades are open, intraday mark-to-market points accumulate automatically every minute."
+                  />
+                )}
+              </Panel>
+            )}
+
+            {activeView === "ticket" && (
+              <Panel id="pf-ticket" className="pf-ticket" title="Place live order ticket" subtitle="Submit an order directly to Delta Exchange India using your saved API key."
+                action={<Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>}>
+                <form
+                  className="form"
+                  onSubmit={(e: FormEvent) => {
+                    e.preventDefault();
+                    if (ticketBlocked || placeMut.isPending) return;
+                    const pid = Number(ticketProductId);
+                    if (!pid) {
+                      setActionNotice({ kind: "error", text: "Select an active BTC option or enter a numeric product ID." });
+                      return;
+                    }
+                    const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
+                    const priceText = ticketType === "limit_order" ? `Limit $${ticketLimit}` : "MARKET";
+                    confirm.ask({
+                      tone: "danger",
+                      icon: "zap",
+                      badge: "REAL MONEY ORDER",
+                      title: "Submit Live Order to Delta Exchange",
+                      description: `Confirm live ${ticketSide.toUpperCase()} execution for ${contract || `product #${pid}`}.`,
+                      details: [
+                        { label: "Contract", value: contract ? `${contract} (#${pid})` : `#${pid}`, tone: "mono" },
+                        {
+                          label: "Side & Size",
+                          value: `${ticketSide.toUpperCase()} ${ticketSize} lots`,
+                          tone: ticketSide === "buy" ? "gain" : "loss",
+                        },
+                        { label: "Order Type", value: priceText, tone: "mono" },
+                        {
+                          label: "Leverage / Mode",
+                          value: `${ticketLeverage}×${ticketReduce ? " · Reduce-only" : " · Exposure"}`,
+                        },
+                      ],
+                      note: ticketReduce
+                        ? "Reduce-only order will only decrease existing exposure and cannot open a reverse position."
+                        : "Warning: Live order executes with real account margin on api.india.delta.exchange.",
+                      confirmLabel: `Submit ${ticketSide.toUpperCase()} Order`,
+                      onConfirm: () => {
+                        placeMut.mutate({
+                          product_id: pid,
+                          side: ticketSide,
+                          size: Number(ticketSize),
+                          order_type: ticketType,
+                          limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
+                          reduce_only: ticketReduce,
+                          leverage: Number(ticketLeverage) || undefined,
+                        });
+                      },
+                    });
+                  }}
+                >
+                  <div className="pf-ticket-switches">
+                    <div className="pf-field">
+                      <span>Side</span>
+                      <Segmented label="Order side" value={ticketSide} onChange={setTicketSide}
+                        options={[{ value: "sell", label: "Sell (short)" }, { value: "buy", label: "Buy (long)" }]} />
+                    </div>
+                    <div className="pf-field">
+                      <span>Order type</span>
+                      <Segmented label="Order type" value={ticketType} onChange={setTicketType}
+                        options={[{ value: "limit_order", label: "Limit" }, { value: "market_order", label: "Market" }]} />
+                    </div>
+                  </div>
+                  <div className="fields">
+                    <label>
+                      Active position contract
+                      <CustomSelect
+                        ariaLabel="Select active position contract"
+                        value={ticketProductId}
+                        options={activeContractOptions}
+                        placeholder={activeContractOptions.length ? "Select open position…" : "No open positions, enter ID"}
+                        onChange={setTicketProductId}
+                      />
+                    </label>
+                    <label>
+                      Or Product ID
+                      <input type="number" min="1" value={ticketProductId} onChange={(e) => setTicketProductId(e.target.value)} placeholder="e.g. 162083" />
+                    </label>
+                    <label>
+                      Size (contracts)
+                      <input type="number" min="1" required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
+                    </label>
+                    <label>
+                      Leverage (1x–200x)
+                      <input type="number" min="1" max="200" value={ticketLeverage} onChange={(e) => setTicketLeverage(e.target.value)} />
+                    </label>
+                    {ticketType === "limit_order" && (
+                      <label>
+                        Limit Price (USD)
+                        <input type="number" min="0.01" step="0.01" required value={ticketLimit} onChange={(e) => setTicketLimit(e.target.value)} />
+                      </label>
+                    )}
+                  </div>
+                  <div className="actions spread pf-ticket-foot">
+                    <label className="check">
+                      <input type="checkbox" checked={ticketReduce} onChange={(e) => setTicketReduce(e.target.checked)} />
+                      Reduce-only
+                    </label>
+                    {(() => {
+                      const pid = Number(ticketProductId);
+                      const qty = Math.max(0, Number(ticketSize) || 0);
+                      const matched = Number.isFinite(pid)
+                        ? active.data?.positions?.find((p) => p.product_id === pid)
+                        : undefined;
+                      if (ticketReduce && matched && qty > 0) {
+                        const remaining = Math.max(0, matched.abs_size - qty);
+                        return (
+                          <span className="hint">
+                            Intended remaining position on {matched.symbol}:{" "}
+                            <strong>{remaining === 0 ? "0 (Flat)" : `${matched.side} ${remaining}`}</strong>
+                          </span>
+                        );
+                      }
+                      return null;
+                    })()}
+                    {ticketBlocked && <span className="hint">{ticketBlocked}</span>}
+                    {unconfirmedTicket && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() =>
+                          confirm.ask({
+                            tone: "warning",
+                            icon: "shield",
+                            badge: "RECONCILIATION",
+                            title: "Unlock Live Order Ticket",
+                            description: "Confirm that you checked open orders, fills, and positions directly on Delta Exchange.",
+                            note: "Unlocking clears the duplicate-order safeguard after a server timeout or HTTP 5xx error.",
+                            confirmLabel: "Unlock Ticket",
+                            onConfirm: () => setUnconfirmedTicket(false),
+                          })
+                        }
+                      >
+                        I checked the order outcome on Delta
+                      </button>
+                    )}
+                    <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending}>
+                      {placeMut.isPending ? "Submitting…" : "Submit Live Order"}
+                    </button>
+                  </div>
+                </form>
+              </Panel>
+            )}
+          </>
+        )
+      )}
+
+      {/* SUB-MODULE 3: TRADE HISTORY & FILLS LEDGER */}
+      {tab === "history" && (
+        !hasDelta ? (
+          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
+        ) : (
+          <>
+            {history.data && (
+              <Bento cols="repeat(3, minmax(0, 1fr))">
+                <KpiCard title="Executed fills" icon="listCheck" value={history.data.summary.fills_count.toLocaleString()} foot={`${history.data.summary.orders_count} orders synced`} />
+                <KpiCard title="Realized P&L" icon="trendUp" tone={hideBalances ? undefined : toneOf(history.data.summary.realized_pnl_usd)}
+                  value={<Amount text={fmtAcct(history.data.summary.realized_pnl_usd, true)} />} foot="Before fees" />
+                <KpiCard title="Total fees" icon="dollar" value={<Amount text={fmtAcct(history.data.summary.total_fees_usd)} />} foot="Exchange commissions" />
+              </Bento>
+            )}
+            <Panel
+              id="pf-history"
+              title="Trade & order history"
+              subtitle="Filter executed fills and closed orders synced from Delta Exchange India, and export to CSV."
+              action={
+                history.data && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() =>
+                      downloadCsv(
+                        (histTab === "fills" ? history.data.fills : history.data.orders) as unknown as Record<string, unknown>[],
+                        `delta-${histTab}-history.csv`,
+                      )
+                    }
+                  >
+                    <Icon name="download" width="15" height="15" /> Export CSV
+                  </button>
+                )
+              }
+            >
+              <div className="pf-filters">
+                <WorkspaceViews label="History records" value={histTab} onChange={setHistTab}
+                  options={[{ value: "orders", label: "Trades & orders" }, { value: "fills", label: "Execution fills" }]} />
+                <Segmented label="Filter history by side" value={histSide} onChange={setHistSide}
+                  options={[{ value: "", label: "All sides" }, { value: "sell", label: "Sell" }, { value: "buy", label: "Buy" }]} />
+                <Segmented label="Filter by contract type" value={histContractType} onChange={setHistContractType}
+                  options={[{ value: "", label: "All" }, { value: "call_options", label: "Calls" }, { value: "put_options", label: "Puts" }, { value: "perpetual_futures", label: "Perps" }]} />
+              </div>
+              <details className="filter-disclosure">
+                <summary>Date range &amp; symbol{[histStart || histEnd, histSymbol, histSide, histContractType].filter(Boolean).length > 0 ? " · filters applied" : ""}</summary>
+                <div className="filter-bar">
+                  <div className="filter-cal">
+                    <ReplayCalendar
+                      valueStart={histStart}
+                      valueEnd={histEnd}
+                      onRangeChange={(s, e) => { setHistStart(s); setHistEnd(e); }}
+                    />
+                  </div>
+                  <label>
+                    Symbol contains
+                    <input type="text" value={histSymbol} onChange={(e) => setHistSymbol(e.target.value)} placeholder="C-BTC-..." />
+                  </label>
+                  {(histStart || histEnd || histSymbol || histSide || histContractType) && (
+                    <button
+                      type="button"
+                      className="ghost"
+                      onClick={() => { setHistStart(""); setHistEnd(""); setHistSymbol(""); setHistSide(""); setHistContractType(""); }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </details>
+              {history.isPending ? (
+                <DataState kind="loading" title="Loading Delta Exchange trade history…" />
+              ) : history.isError ? (
+                <DataError error={history.error} retry={() => void history.refetch()} title="Could not load trade history" />
+              ) : history.data && (
+                histTab === "fills" ? (
+                  <>
+                  <div className="scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <SortTh label="Time (IST)" sortKey="time" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                          <SortTh label="Symbol" sortKey="symbol" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                          <SortTh label="Side" sortKey="side" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                          <SortTh label="Size" sortKey="size" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
+                          <SortTh label="Price" sortKey="price" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
+                          <SortTh label="Role" sortKey="role" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                          <SortTh label="Commission fee" sortKey="fee" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {fillsTable.pagedRows.map((f) => (
+                          <tr key={f.id}>
+                            <td>{displayDateTime(f.created_at)}</td>
+                            <td><strong>{f.symbol}</strong></td>
+                            <td><Pill tone={f.side === "sell" ? "loss" : "gain"}>{f.side === "sell" ? "Sell" : "Buy"}</Pill></td>
+                            <td className="num">{f.size}</td>
+                            <td className="num">{formatMoney(f.price, currency)}</td>
+                            <td>{f.role || f.fill_type || "—"}</td>
+                            <td className="num">{fmtAcct(f.fee_usd)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={fillsTable.page}
+                    totalPages={fillsTable.totalPages}
+                    totalRows={fillsTable.totalRows}
+                    pageSize={fillsTable.pageSize}
+                    onPageChange={fillsTable.setPage}
+                    onPageSizeChange={fillsTable.setPageSize}
+                  />
+                  </>
+                ) : (
+                  <>
+                  <div className="scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <SortTh label="Time (IST)" sortKey="time" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <SortTh label="Symbol" sortKey="symbol" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <SortTh label="Side" sortKey="side" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <SortTh label="Source" sortKey="source" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <SortTh label="State" sortKey="state" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <SortTh label="Size" sortKey="size" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                          <SortTh label="Fill / limit" sortKey="price" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                          <SortTh label="Cashflow" sortKey="cashflow" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                          <SortTh label="Gross P&L" sortKey="gross" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                          <SortTh label="Fees" sortKey="fees" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                          <SortTh label="Net P&L" sortKey="net" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ordersTable.pagedRows.map((o) => (
+                          <tr key={o.id}>
+                            <td>{displayDateTime(o.created_at)}</td>
+                            <td><strong>{o.symbol}</strong></td>
+                            <td>{o.side ? <Pill tone={o.side === "sell" ? "loss" : "gain"}>{o.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
+                            <td>{o.source || o.order_type}</td>
+                            <td><Pill dot={false} reason={orderReason(o)}>{o.state}</Pill></td>
+                            <td className="num">{o.size}</td>
+                            <td className="num">
+                              {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
+                            </td>
+                            <td className={["num", toneClass(o.cashflow_usd)].join(" ")}>
+                              {o.cashflow_usd != null ? fmtAcct(o.cashflow_usd, true) : "—"}
+                            </td>
+                            <td className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
+                              {o.gross_pnl_usd != null ? fmtAcct(o.gross_pnl_usd, true) : "—"}
+                            </td>
+                            <td className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
+                            <td className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
+                              <strong>{o.net_pnl_usd != null ? fmtAcct(o.net_pnl_usd, true) : "—"}</strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <TablePagination
+                    page={ordersTable.page}
+                    totalPages={ordersTable.totalPages}
+                    totalRows={ordersTable.totalRows}
+                    pageSize={ordersTable.pageSize}
+                    onPageChange={ordersTable.setPage}
+                    onPageSizeChange={ordersTable.setPageSize}
+                  />
+                  </>
+                )
+              )}
+            </Panel>
+          </>
+        )
+      )}
 
       {hasDelta && !hideBalances && tab === "overview" && overviewView === "performance" && overview.data && (
         <DataScene title="Daily portfolio P&L" description="Daily net results from the reconciled exchange ledger."
@@ -695,996 +1675,6 @@ export default function PortfolioPage({
             .map(({ timestamp, value, detail }) => ({ label: new Date(timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }), value: value!, detail }))}
           format={(value) => fmtAcct(value, true)}
         />
-      )}
-      {/* SUB-MODULE 1: OVERVIEW & PORTFOLIO GRAPHS */}
-      {tab === "overview" && (
-        !hasDelta ? (
-          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
-        ) : overview.isPending ? (
-          <DataState kind="loading" title="Loading Delta Exchange portfolio & ledger reconciliation…" />
-        ) : overview.isError ? (
-          <DataError error={overview.error} retry={() => void overview.refetch()} title="Could not load Delta portfolio" />
-        ) : overview.data && (
-          <div className="stack">
-            <section className="panel">
-              <SectionHeading
-                title="Account & Reconciled Ledger Summary"
-                description={`Wallet ledger + ${overview.data.summary.orders_sampled} synced orders (${overview.data.summary.fills_sampled} recent fills). Open the daily ledger to inspect a trading day.`}
-              />
-              <dl className="kpis">
-                <div>
-                  <dt>Total Balance</dt>
-                  <dd>
-                    {fmtAcct(overview.data.summary.total_balance_usd)}
-                    <small>
-                      Avail {fmtAcct(overview.data.summary.available_balance_usd)} · Deposits {fmtAcct(overview.data.summary.total_deposits_usd)}
-                      {overview.data.summary.total_withdrawals_usd > 0
-                        ? ` · Withdrawn ${fmtAcct(overview.data.summary.total_withdrawals_usd)}`
-                        : " · No withdrawals"}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Blocked Margin</dt>
-                  <dd>
-                    {fmtAcct(overview.data.summary.blocked_margin_usd)}
-                    <small>{overview.data.summary.margin_utilization_pct}% utilization</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Unrealized P&amp;L</dt>
-                  <dd className={toneClass(overview.data.summary.unrealized_pnl_usd)}>
-                    {fmtAcct(overview.data.summary.unrealized_pnl_usd, true)}
-                    <small>{overview.data.summary.open_positions_count} open · {overview.data.summary.open_orders_count} working</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Net Trading P&amp;L</dt>
-                  <dd className={toneClass(overview.data.summary.net_realized_pnl_usd)}>
-                    {fmtAcct(overview.data.summary.net_realized_pnl_usd, true)}
-                    <small>
-                      Gross {fmtAcct(overview.data.summary.realized_pnl_usd, true)} − Fees {fmtAcct(overview.data.summary.total_fees_usd)}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Orders Accuracy</dt>
-                  <dd>
-                    {overview.data.summary.win_rate_pct != null ? `${overview.data.summary.win_rate_pct}%` : "—"}
-                    <small>
-                      Orders Gross {fmtAcct(overview.data.summary.orders_realized_gross_usd, true)} · PF {overview.data.summary.profit_factor ?? "—"}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>Net Portfolio Greeks</dt>
-                  <dd>
-                    {overview.data.net_greeks ? `Δ ${(overview.data.net_greeks.delta ?? 0).toFixed(4)}` : "—"}
-                    <small>
-                      {overview.data.net_greeks
-                        ? `Θ ${(overview.data.net_greeks.theta ?? 0).toFixed(2)} · ν ${(overview.data.net_greeks.vega ?? 0).toFixed(2)}`
-                        : "No active options"}
-                    </small>
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            <WorkspaceViews label="Portfolio analysis" value={overviewView} onChange={selectView}
-        options={[{ value: "performance", label: "Performance" }, { value: "ledger", label: "Daily ledger" }, { value: "wallets", label: "Wallets & contracts" }]} />
-            {overviewView === "performance" && (overview.data.charts.equity_curve.length > 0 ? (
-              <>
-                <section className="panel">
-                  <div className="monthly-head">
-                    <h3>Day-Wise Closing Account Balance ({currency})</h3>
-                    <span className="hint">End-of-day IST wallet balance</span>
-                  </div>
-                  <div className="chart-frame" aria-label="Closing balance curve">
-                    <ResponsiveContainer width="100%" height={250}>
-                      <AreaChart data={overview.data.charts.balance_curve}>
-                        <defs>
-                          <linearGradient id="portBalGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.32} />
-                            <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v))} />
-                        <Tooltip
-                          contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                          labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [fmtAcct(v), "Closing Balance"]}
-                        />
-                        <Area type="monotone" dataKey="closing_balance_usd" stroke="var(--accent)" strokeWidth={2} fill="url(#portBalGrad)" isAnimationActive={false} />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
-                </section>
-
-                <section className="panel">
-                  <div className="monthly-head">
-                    <h3>Daily Realized Net P&amp;L ({currency})</h3>
-                    <span className="hint">Click a bar to inspect that day&apos;s trades</span>
-                  </div>
-                  <div className="chart-frame" aria-label="Daily realized P&L bar chart">
-                    <ResponsiveContainer width="100%" height={250}>
-                      <BarChart
-                        data={overview.data.charts.daily_pnl}
-                        onClick={(state) => {
-                          const d = (state as { activeLabel?: string })?.activeLabel;
-                          if (d) setSelectedDay(d);
-                        }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                        <XAxis dataKey="date" tickFormatter={displayDate} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                        <YAxis tick={{ fontSize: 11, fill: "var(--muted)" }} tickFormatter={(v) => fmtAcct(Number(v))} />
-                        <ReferenceLine y={0} stroke="var(--border-control)" />
-                        <Tooltip
-                          contentStyle={{ background: "var(--surface)", borderColor: "var(--border)", color: "var(--text)", borderRadius: "6px" }}
-                          labelFormatter={(l) => displayDate(String(l))}
-                          formatter={(v: number) => [fmtAcct(v, true), "Daily Net P&L"]}
-                        />
-                        <Bar dataKey="net_pnl_usd" radius={[4, 4, 0, 0]} cursor="pointer" isAnimationActive={false}>
-                          {overview.data.charts.daily_pnl.map((entry) => (
-                            <Cell key={entry.date} fill={entry.net_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"} />
-                          ))}
-                        </Bar>
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </section>
-              </>
-            ) : (
-              <section className="panel">
-                <DataState title="No ledger activity synced yet" detail="Once deposits or trades occur on Delta Exchange, your daily balance and P&L curves appear automatically." />
-              </section>
-            ))}
-
-            {overviewView === "ledger" && <section className="panel">
-              <SectionHeading title={`Day-Wise Account Balance & Trading Ledger (${overview.data.daily_ledger.length} days)`}
-              description="Daily opening/closing wallet balances reconciled with deposits, settlements, order P&L, and fees. Click any date to inspect that day's trades and 1-minute equity timeline."
-              />
-              {overview.data.daily_ledger.length === 0 ? (
-                <DataState title="No daily records yet" />
-              ) : (
-                <>
-                <div className="scroll compact">
-                  <table>
-                    <thead>
-                      <tr>
-                        <SortTh label="Date (IST)" sortKey="date" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} />
-                        <SortTh label="Opening Bal" sortKey="opening" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Deposits" sortKey="deposits" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Withdrawals" sortKey="withdrawals" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Gross Trade P&L" sortKey="gross" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Fees" sortKey="fees" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Net P&L" sortKey="net" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Closing Bal" sortKey="closing" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <SortTh label="Trades (W/L)" sortKey="trades" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {ledgerTable.pagedRows.map((d) => (
-                        <tr
-                          key={d.date}
-                          className="clickable-row"
-                          onClick={() => setSelectedDay(d.date)}
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              setSelectedDay(d.date);
-                            }
-                          }}
-                        >
-                          <td><strong>{displayDate(d.date)}</strong></td>
-                          <td className="num">{fmtAcct(d.opening_balance_usd)}</td>
-                          <td className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
-                          <td className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
-                          <td className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
-                          <td className="num">{fmtAcct(d.fees_usd)}</td>
-                          <td className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
-                            <strong>{fmtAcct(d.net_pnl_usd, true)}</strong>
-                          </td>
-                          <td className="num"><strong>{fmtAcct(d.closing_balance_usd)}</strong></td>
-                          <td className="num">{d.trade_count} ({d.wins}W/{d.losses}L)</td>
-                          <td className="num">
-                            <button
-                              type="button"
-                              className="secondary row-action"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedDay(d.date);
-                              }}
-                            >
-                              Day Trades →
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <TablePagination
-                  page={ledgerTable.page}
-                  totalPages={ledgerTable.totalPages}
-                  totalRows={ledgerTable.totalRows}
-                  pageSize={ledgerTable.pageSize}
-                  onPageChange={ledgerTable.setPage}
-                  onPageSizeChange={ledgerTable.setPageSize}
-                />
-                </>
-              )}
-            </section>}
-
-            {overviewView === "wallets" && <section className="panel">
-              <SectionHeading
-                title="Wallet Balances & Contract Breakdown"
-                description="Current Delta wallet assets and cumulative performance by contract type."
-              />
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Asset / Contract Type</th>
-                      <th className="num">Balance / Trades</th>
-                      <th className="num">Available / Gross</th>
-                      <th className="num">Blocked / Net</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {overview.data.balances.map((b) => (
-                      <tr key={b.asset_symbol}>
-                        <td><strong>{b.asset_symbol} Wallet</strong></td>
-                        <td className="num">{fmtAcct(b.balance)}</td>
-                        <td className="num">{fmtAcct(b.available_balance)}</td>
-                        <td className="num">{fmtAcct(b.order_margin + b.position_margin)}</td>
-                      </tr>
-                    ))}
-                    {overview.data.charts.by_contract_type.map((c) => (
-                      <tr key={c.contract_type}>
-                        <td>{c.contract_type.replaceAll("_", " ")}</td>
-                        <td className="num">{c.trades ?? c.fills ?? 0} trades</td>
-                        <td className={["num", toneClass(c.gross_pnl_usd)].join(" ")}>{fmtAcct(c.gross_pnl_usd, true)}</td>
-                        <td className={["num", toneClass(c.net_pnl_usd)].join(" ")}>{fmtAcct(c.net_pnl_usd, true)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>}
-          </div>
-        )
-      )}
-
-      {/* SUB-MODULE 2: ACTIVE TRADES, 1M TRACKER & QUICK EXECUTION */}
-      {tab === "active" && (
-        !hasDelta ? (
-          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
-        ) : active.isPending ? (
-          <DataState kind="loading" title="Fetching live Delta Exchange positions & 1m intraday tracker…" />
-        ) : active.isError ? (
-          <DataError error={active.error} retry={() => void active.refetch()} title="Could not load active trades" />
-        ) : active.data && (
-          <div className="stack">
-            <WorkspaceViews label="Live trading workspace" value={activeView} onChange={selectView}
-        options={[{ value: "positions", label: "Positions" }, { value: "timeline", label: "Intraday P&L" }, { value: "ticket", label: "Order ticket" }]} />
-            {activeView === "positions" && <section className="panel">
-              <SectionHeading
-                title={`Active Positions (${active.data.positions.length})`}
-                description="Click any open trade row (or 1m Graph) to inspect its dedicated minute-by-minute profit & loss curve."
-                action={
-                  <div className="actions" style={{ gap: "var(--s2)", alignItems: "center" }}>
-                    {active.data.positions.length > 0 && (
-                      <button
-                        type="button"
-                        className="secondary pill-btn"
-                        disabled={sendAiEmailMut.isPending}
-                        onClick={() => {
-                          const posCount = active.data?.positions.length ?? 0;
-                          confirm.ask({
-                            tone: "primary",
-                            icon: "sparkles",
-                            badge: "AI BRIEF EMAIL",
-                            title: "Send Active Position AI Brief",
-                            description: "Run NVIDIA NIM analysis on your open Delta Exchange position(s) and email the HTML report now?",
-                            details: [
-                              { label: "Open Positions", value: `${posCount} position${posCount === 1 ? "" : "s"}` },
-                              {
-                                label: "Current P&L",
-                                value: fmtAcct(portfolioUnrealizedPnl, true),
-                                tone: (portfolioUnrealizedPnl ?? 0) >= 0 ? "gain" : "loss",
-                              },
-                            ],
-                            confirmLabel: "Send AI Email",
-                            onConfirm: () => sendAiEmailMut.mutate(),
-                          });
-                        }}
-                        title="Send latest AI trade prediction, P&L behavior & TP/SL email"
-                      >
-                        <Icon name="info" width="14" height="14" />{" "}
-                        {sendAiEmailMut.isPending ? "Sending AI Email…" : "Send AI Email"}
-                      </button>
-                    )}
-                    {portfolioUnrealizedPnl != null && (
-                      <span className={`pill ${portfolioUnrealizedPnl > 0 ? "pill-gain" : portfolioUnrealizedPnl < 0 ? "pill-loss" : ""}`}>
-                        Current P&amp;L: {fmtAcct(portfolioUnrealizedPnl, true)}
-                      </span>
-                    )}
-                  </div>
-                }
-              />
-              {active.data.positions.length === 0 ? (
-                <DataState title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
-              ) : (
-                <>
-                <div className="scroll">
-                  <table className="mobile-cards">
-                    <thead>
-                      <tr>
-                        <SortTh label="Symbol" sortKey="symbol" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                        <SortTh label="Side" sortKey="side" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                        <SortTh label="Size" sortKey="size" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Entry" sortKey="entry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Mark" sortKey="mark" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Unrealized P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Margin" sortKey="margin" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                        <SortTh label="Entry Spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                        <SortTh label="Expiry Left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                        <th>Greeks (Δ / Θ / ν)</th>
-                        <th />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {positionsTable.pagedRows.map((pos) => (
-                        <tr
-                          key={pos.symbol}
-                          className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
-                          onClick={() => openIntradayGraph(pos.symbol)}
-                        >
-                          <td data-label="Symbol" className="mobile-span-2"><strong>{pos.symbol}</strong></td>
-                          <td data-label="Side"><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
-                          <td data-label="Size" className="num">{pos.abs_size}</td>
-                          <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
-                          <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
-                          <td data-label="Unrealized P&L" className={["num", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
-                            {fmtAcct(pos.unrealized_pnl_usd, true)}
-                          </td>
-                          <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
-                          <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist || "—"}</td>
-                          <td data-label="Entry Spot" className="num mono">
-                            {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
-                          </td>
-                          <td data-label="Expiry Left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
-                          <td data-label="Greeks" className="mobile-span-2">
-                            {pos.greeks
-                              ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`
-                              : "—"}
-                          </td>
-                          <td className="actions-cell">
-                            <div className="actions">
-                              <button
-                                type="button"
-                                className="secondary row-action"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openIntradayGraph(pos.symbol);
-                                }}
-                              >
-                                1m Graph
-                              </button>
-                              <button
-                                type="button"
-                                className="danger row-action"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setCloseModal(pos);
-                                  setCloseSize(String(pos.abs_size));
-                                  setCloseType("market_order");
-                                  setCloseLimit(String(pos.mark_price));
-                                }}
-                              >
-                                Close
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <TablePagination
-                  page={positionsTable.page}
-                  totalPages={positionsTable.totalPages}
-                  totalRows={positionsTable.totalRows}
-                  pageSize={positionsTable.pageSize}
-                  onPageChange={positionsTable.setPage}
-                  onPageSizeChange={positionsTable.setPageSize}
-                />
-                </>
-              )}
-            </section>}
-
-            {activeView === "timeline" && <section className="panel">
-              <SectionHeading
-                title={intradaySymbol ? `Intraday P&L Timeline · ${intradaySymbol}` : "Current Day Portfolio Balance"}
-                description={
-                  intradaySymbol
-                    ? `Minute-by-minute open MTM progress (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
-                    : `Current day portfolio balance with active-trade dots (${activeSeriesRaw.length} samples on ${intraday.data?.date ? displayDate(intraday.data.date) : "today"}).`
-                }
-                action={
-                  <div className="actions">
-                    <div className="intraday-select-wrap">
-                      <CustomSelect
-                        compact
-                        align="right"
-                        ariaLabel="Select tracked trade symbol"
-                        value={intradaySymbol}
-                        options={intradaySymbolOptions}
-                        onChange={setIntradaySymbol}
-                      />
-                    </div>
-                    {intradayDate && (
-                      <button type="button" className="ghost row-action" onClick={() => setIntradayDate("")}>
-                        Today
-                      </button>
-                    )}
-                  </div>
-                }
-              />
-
-              <dl className="kpis">
-                <div>
-                  <dt>{intradaySymbol ? "Unrealized P&L" : "Day Net P&L (incl. Fees)"}</dt>
-                  <dd className={toneClass(totalLiveUnrealizedPnl)}>
-                    {totalLiveUnrealizedPnl != null ? fmtAcct(totalLiveUnrealizedPnl, true) : "—"}
-                    <small>
-                      {intradaySymbol
-                        ? intradaySymbol
-                        : `Realized ${fmtAcct(dayNetRealizedUsd, true)} (Gross ${fmtAcct(dayGrossRealizedUsd, true)} · Fees ${fmtAcct(dayFeesUsd)}) · Open ${fmtAcct(portfolioUnrealizedPnl ?? 0, true)}`}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{intradaySymbol ? "Highest Unrealized P&L" : "Highest Day P&L"}</dt>
-                  <dd className={toneClass(activeStats?.peak_usd)}>
-                    {activeStats?.peak_usd != null ? fmtAcct(activeStats.peak_usd, true) : "—"}
-                    <small>{activeStats?.peak_time_ist ? `at ${activeStats.peak_time_ist} IST` : "Awaiting samples"}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{intradaySymbol ? "Lowest Unrealized P&L" : "Lowest Day P&L"}</dt>
-                  <dd className={toneClass(activeStats?.trough_usd)}>
-                    {activeStats?.trough_usd != null ? fmtAcct(activeStats.trough_usd, true) : "—"}
-                    <small>{activeStats?.trough_time_ist ? `at ${activeStats.trough_time_ist} IST` : "Awaiting samples"}</small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{slTpSummary?.exactSlPrice != null ? "Stop Loss (Order)" : "Approx Stop Loss"}</dt>
-                  <dd className="loss">
-                    {slTpSummary?.exactSlPrice != null
-                      ? formatMoney(slTpSummary.exactSlPrice, currency)
-                      : slTpSummary?.slUsd != null
-                        ? `~${fmtAcct(-slTpSummary.slUsd, true)}`
-                        : "—"}
-                    <small>
-                      {slTpSummary?.exactSlPrice != null
-                        ? "Exact stop order on Delta"
-                        : slTpSummary?.slTriggerPts != null
-                          ? `${slTpSummary.slLabel} · Trigger ~${slTpSummary.slTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
-                          : "Awaiting open position"}
-                    </small>
-                  </dd>
-                </div>
-                <div>
-                  <dt>{slTpSummary?.exactTpPrice != null ? "Take Profit (Order)" : "Approx Take Profit"}</dt>
-                  <dd className="gain">
-                    {slTpSummary?.exactTpPrice != null
-                      ? formatMoney(slTpSummary.exactTpPrice, currency)
-                      : slTpSummary?.tpUsd != null
-                        ? `~${fmtAcct(slTpSummary.tpUsd, true)}`
-                        : "—"}
-                    <small>
-                      {slTpSummary?.exactTpPrice != null
-                        ? "Exact reduce-only limit order"
-                        : slTpSummary?.tpTriggerPts != null
-                          ? `${slTpSummary.tpLabel} · Target ~${slTpSummary.tpTriggerPts.toFixed(0)} pts (Now ${slTpSummary.markCombinedPts.toFixed(0)})`
-                          : "Awaiting open position"}
-                    </small>
-                  </dd>
-                </div>
-              </dl>
-
-              {activeSeriesRaw.length > 0 ? (
-                <div className="chart-frame" aria-label="1-minute unrealized profit and loss timeline">
-                  <ResponsiveContainer width="100%" height={260}>
-                    <AreaChart data={activeSeriesRaw}>
-                      <defs>
-                        <linearGradient id="intradaySplit" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset={activeIntradayOffset} stopColor="var(--gain)" stopOpacity={0.34} />
-                          <stop offset={activeIntradayOffset} stopColor="var(--loss)" stopOpacity={0.32} />
-                        </linearGradient>
-                        <linearGradient id="balanceFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="var(--accent)" stopOpacity={0.22} />
-                          <stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                      {!intradaySymbol && activeTradeSpans.map((sp, i) => (
-                        <ReferenceArea
-                          key={i}
-                          x1={sp.start}
-                          x2={sp.end}
-                          fill="var(--gain)"
-                          fillOpacity={0.13}
-                          strokeOpacity={0}
-                        />
-                      ))}
-                      <XAxis dataKey={sampleTime} type="number" domain={["dataMin", "dataMax"]} ticks={activeSeriesRaw.map(sampleTime)} tickFormatter={(stamp) => intradayClock.format(stamp)} minTickGap={24} tick={{ fontSize: 11, fill: "var(--muted)" }} />
-                      <YAxis
-                        domain={intradaySymbol ? ["auto", "auto"] : [(min: number) => Math.floor(min - 1), (max: number) => Math.ceil(max + 1)]}
-                        tick={{ fontSize: 11, fill: "var(--muted)" }}
-                        tickFormatter={(v) => fmtAcct(Number(v), Boolean(intradaySymbol))}
-                      />
-                      <ReferenceLine y={!intradaySymbol && openingBalanceUsd != null ? openingBalanceUsd : 0} stroke="var(--border-control)" strokeDasharray="3 3" />
-                      <Tooltip
-                        content={({ active: tipActive, payload }) => {
-                          if (!tipActive || !payload?.length) return null;
-                          const pt = payload[0].payload as {
-                            time_ist?: string;
-                            equity_usd?: number;
-                            day_pnl_usd?: number;
-                            realized_today_usd?: number;
-                            fees_today_usd?: number;
-                            unrealized_pnl_usd: number;
-                            positions_count?: number;
-                            active_trades?: string[];
-                          };
-                          const ptRealized = pt.realized_today_usd ?? dayNetRealizedUsd;
-                          const ptFees = pt.fees_today_usd ?? dayFeesUsd;
-                          const ptDayPnl = pt.day_pnl_usd ?? (ptRealized + pt.unrealized_pnl_usd);
-                          return (
-                            <div style={{ background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)", borderRadius: "6px", padding: "8px 10px", fontSize: "12px", maxWidth: "280px" }}>
-                              <div style={{ fontWeight: 700, marginBottom: "4px" }}>{pt.time_ist} IST</div>
-                              {!intradaySymbol && pt.equity_usd != null ? (
-                                <>
-                                  <div>
-                                    Portfolio Balance: <strong>{fmtAcct(pt.equity_usd)}</strong>
-                                  </div>
-                                  <div style={{ marginTop: "2px" }}>
-                                    Day Net P&amp;L (incl. Fees):{" "}
-                                    <strong className={toneClass(ptDayPnl)}>
-                                      {fmtAcct(ptDayPnl, true)}
-                                    </strong>
-                                  </div>
-                                  <div style={{ color: "var(--muted)", marginTop: "2px" }}>
-                                    Realized {fmtAcct(ptRealized, true)} · Fees {fmtAcct(ptFees)} · Open {fmtAcct(pt.unrealized_pnl_usd, true)}
-                                  </div>
-                                </>
-                              ) : (
-                                <div>
-                                  {intradaySymbol ? `${intradaySymbol}: ` : "Day Progress: "}
-                                  <strong className={toneClass(pt.unrealized_pnl_usd)}>{fmtAcct(pt.unrealized_pnl_usd, true)}</strong>
-                                </div>
-                              )}
-                              {!intradaySymbol && (
-                                <div style={{ color: "var(--muted)", marginTop: "4px", borderTop: "1px solid var(--border)", paddingTop: "4px" }}>
-                                  {pt.active_trades?.length
-                                    ? <>Active: {pt.active_trades.join(", ")}</>
-                                    : "Active: Flat (no open trades)"}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey={seriesMetricKey}
-                        stroke={!intradaySymbol ? "var(--accent)" : (pointValue(activeSeriesRaw.at(-1)) >= 0 ? "var(--gain)" : "var(--loss)")}
-                        strokeWidth={2.2}
-                        fill={!intradaySymbol ? "url(#balanceFill)" : "url(#intradaySplit)"}
-                        dot={(props: { cx?: number; cy?: number; index?: number }) => {
-                          const { cx, cy, index } = props;
-                          if (cx == null || cy == null || index == null || intradaySymbol) return <g key={index} />;
-                          if (spanBoundarySet.entries.has(index)) {
-                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--gain)" stroke="var(--surface)" strokeWidth={1.75} />;
-                          }
-                          if (spanBoundarySet.exits.has(index)) {
-                            return <circle key={index} cx={cx} cy={cy} r={4.5} fill="var(--warn)" stroke="var(--surface)" strokeWidth={1.75} />;
-                          }
-                          return <g key={index} />;
-                        }}
-                        isAnimationActive={false}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <DataState
-                  title="No active position timeline yet"
-                  detail="When trades are open, intraday mark-to-market points accumulate automatically every minute."
-                />
-              )}
-            </section>}
-
-            {activeView === "ticket" && <section className="panel">
-              <SectionHeading
-                title="Place Live Order Ticket"
-                description="Submit an order directly to Delta Exchange India using your saved API key."
-              />
-              <form
-                className="form"
-                onSubmit={(e: FormEvent) => {
-                  e.preventDefault();
-                  if (ticketBlocked || placeMut.isPending) return;
-                  const pid = Number(ticketProductId);
-                  if (!pid) {
-                    setActionNotice({ kind: "error", text: "Select an active BTC option or enter a numeric product ID." });
-                    return;
-                  }
-                  const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
-                  const priceText = ticketType === "limit_order" ? `Limit $${ticketLimit}` : "MARKET";
-                  confirm.ask({
-                    tone: "danger",
-                    icon: "zap",
-                    badge: "REAL MONEY ORDER",
-                    title: "Submit Live Order to Delta Exchange",
-                    description: `Confirm live ${ticketSide.toUpperCase()} execution for ${contract || `product #${pid}`}.`,
-                    details: [
-                      { label: "Contract", value: contract ? `${contract} (#${pid})` : `#${pid}`, tone: "mono" },
-                      {
-                        label: "Side & Size",
-                        value: `${ticketSide.toUpperCase()} ${ticketSize} lots`,
-                        tone: ticketSide === "buy" ? "gain" : "loss",
-                      },
-                      { label: "Order Type", value: priceText, tone: "mono" },
-                      {
-                        label: "Leverage / Mode",
-                        value: `${ticketLeverage}×${ticketReduce ? " · Reduce-only" : " · Exposure"}`,
-                      },
-                    ],
-                    note: ticketReduce
-                      ? "Reduce-only order will only decrease existing exposure and cannot open a reverse position."
-                      : "Warning: Live order executes with real account margin on api.india.delta.exchange.",
-                    confirmLabel: `Submit ${ticketSide.toUpperCase()} Order`,
-                    onConfirm: () => {
-                      placeMut.mutate({
-                        product_id: pid,
-                        side: ticketSide,
-                        size: Number(ticketSize),
-                        order_type: ticketType,
-                        limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
-                        reduce_only: ticketReduce,
-                        leverage: Number(ticketLeverage) || undefined,
-                      });
-                    },
-                  });
-                }}
-              >
-                <div className="fields">
-                  <label>
-                    Active Position Contract
-                    <CustomSelect
-                      ariaLabel="Select active position contract"
-                      value={ticketProductId}
-                      options={activeContractOptions}
-                      placeholder={activeContractOptions.length ? "Select open position…" : "No open positions — enter ID"}
-                      onChange={setTicketProductId}
-                    />
-                  </label>
-                  <label>
-                    Or Product ID
-                    <input type="number" min="1" value={ticketProductId} onChange={(e) => setTicketProductId(e.target.value)} placeholder="e.g. 162083" />
-                  </label>
-                  <label>
-                    Side
-                    <CustomSelect
-                      ariaLabel="Order side"
-                      value={ticketSide}
-                      onChange={(v) => setTicketSide(v as "buy" | "sell")}
-                      options={[
-                        { value: "sell", label: "Sell (Short)" },
-                        { value: "buy", label: "Buy (Long)" },
-                      ]}
-                    />
-                  </label>
-                  <label>
-                    Order Type
-                    <CustomSelect
-                      ariaLabel="Order type"
-                      value={ticketType}
-                      onChange={(v) => setTicketType(v as "limit_order" | "market_order")}
-                      options={[
-                        { value: "limit_order", label: "Limit Order" },
-                        { value: "market_order", label: "Market Order" },
-                      ]}
-                    />
-                  </label>
-                  <label>
-                    Size (Contracts)
-                    <input type="number" min="1" required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
-                  </label>
-                  <label>
-                    Leverage (1x–200x)
-                    <input type="number" min="1" max="200" value={ticketLeverage} onChange={(e) => setTicketLeverage(e.target.value)} />
-                  </label>
-                  {ticketType === "limit_order" && (
-                    <label>
-                      Limit Price (USD)
-                      <input type="number" min="0.01" step="0.01" required value={ticketLimit} onChange={(e) => setTicketLimit(e.target.value)} />
-                    </label>
-                  )}
-                </div>
-                <div className="actions spread">
-                  <label className="check">
-                    <input type="checkbox" checked={ticketReduce} onChange={(e) => setTicketReduce(e.target.checked)} />
-                    Reduce-only
-                  </label>
-                  {(() => {
-                    const pid = Number(ticketProductId);
-                    const qty = Math.max(0, Number(ticketSize) || 0);
-                    const matched = Number.isFinite(pid)
-                      ? active.data?.positions?.find((p) => p.product_id === pid)
-                      : undefined;
-                    if (ticketReduce && matched && qty > 0) {
-                      const remaining = Math.max(0, matched.abs_size - qty);
-                      return (
-                        <span className="hint">
-                          Intended remaining position on {matched.symbol}:{" "}
-                          <strong>{remaining === 0 ? "0 (Flat)" : `${matched.side} ${remaining}`}</strong>
-                        </span>
-                      );
-                    }
-                    return null;
-                  })()}
-                  {ticketBlocked && <span className="hint">{ticketBlocked}</span>}
-                  {unconfirmedTicket && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        confirm.ask({
-                          tone: "warning",
-                          icon: "shield",
-                          badge: "RECONCILIATION",
-                          title: "Unlock Live Order Ticket",
-                          description: "Confirm that you checked open orders, fills, and positions directly on Delta Exchange.",
-                          note: "Unlocking clears the duplicate-order safeguard after a server timeout or HTTP 5xx error.",
-                          confirmLabel: "Unlock Ticket",
-                          onConfirm: () => setUnconfirmedTicket(false),
-                        })
-                      }
-                    >
-                      I checked the order outcome on Delta
-                    </button>
-                  )}
-                  <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending}>
-                    {placeMut.isPending ? "Submitting…" : "Submit Live Order"}
-                  </button>
-                </div>
-              </form>
-            </section>}
-          </div>
-        )
-      )}
-
-      {/* SUB-MODULE 3: TRADE HISTORY & FILLS LEDGER */}
-      {tab === "history" && (
-        !hasDelta ? (
-          <MissingDeltaKeyCard onOpenKeys={onOpenKeys} />
-        ) : (
-          <div className="stack">
-            <section className="panel">
-              <SectionHeading
-                title="Trade & Order History"
-                description="Filter executed fills & closed orders synced from Delta Exchange India and export to CSV."
-                action={
-                  history.data && (
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() =>
-                        downloadCsv(
-                          (histTab === "fills" ? history.data.fills : history.data.orders) as unknown as Record<string, unknown>[],
-                          `delta-${histTab}-history.csv`,
-                        )
-                      }
-                    >
-                      <Icon name="download" width="15" height="15" /> Export CSV
-                    </button>
-                  )
-                }
-              />
-              <WorkspaceViews label="History records" value={histTab} onChange={setHistTab}
-        options={[{ value: "orders", label: "Trades & orders" }, { value: "fills", label: "Execution fills" }]} />
-              <details className="filter-disclosure">
-                <summary>Filter history{[histStart || histEnd, histSymbol, histSide, histContractType].filter(Boolean).length > 0 ? " · filters applied" : ""}</summary>
-              <div className="filter-bar">
-                <div className="filter-cal">
-                  <ReplayCalendar
-                    valueStart={histStart}
-                    valueEnd={histEnd}
-                    onRangeChange={(s, e) => { setHistStart(s); setHistEnd(e); }}
-                  />
-                </div>
-                <label>
-                  Symbol contains
-                  <input type="text" value={histSymbol} onChange={(e) => setHistSymbol(e.target.value)} placeholder="C-BTC-..." />
-                </label>
-                <label>
-                  Side
-                  <CustomSelect
-                    ariaLabel="Filter history by side"
-                    value={histSide}
-                    onChange={setHistSide}
-                    options={[
-                      { value: "", label: "All sides" },
-                      { value: "sell", label: "Sell" },
-                      { value: "buy", label: "Buy" },
-                    ]}
-                  />
-                </label>
-                <label>
-                  Contract type
-                  <CustomSelect
-                    ariaLabel="Filter by contract type"
-                    value={histContractType}
-                    onChange={setHistContractType}
-                    options={[
-                      { value: "", label: "All contract types" },
-                      { value: "call_options", label: "Call Options" },
-                      { value: "put_options", label: "Put Options" },
-                      { value: "perpetual_futures", label: "Perpetual Futures" },
-                    ]}
-                  />
-                </label>
-                {(histStart || histEnd || histSymbol || histSide || histContractType) && (
-                  <button
-                    type="button"
-                    className="ghost"
-                    onClick={() => { setHistStart(""); setHistEnd(""); setHistSymbol(""); setHistSide(""); setHistContractType(""); }}
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-
-              </details>
-              {history.isPending ? (
-                <DataState kind="loading" title="Loading Delta Exchange trade history…" />
-              ) : history.isError ? (
-                <DataError error={history.error} retry={() => void history.refetch()} title="Could not load trade history" />
-              ) : history.data && (
-                <div className="stack">
-                  <dl className="kpis">
-                    <div>
-                      <dt>Executed Fills</dt>
-                      <dd>{history.data.summary.fills_count}<small>{history.data.summary.orders_count} orders synced</small></dd>
-                    </div>
-                    <div>
-                      <dt>Realized P&amp;L</dt>
-                      <dd className={toneClass(history.data.summary.realized_pnl_usd)}>
-                        {fmtAcct(history.data.summary.realized_pnl_usd, true)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Total Fees</dt>
-                      <dd>{fmtAcct(history.data.summary.total_fees_usd)}</dd>
-                    </div>
-                    <div>
-                      <dt>Net P&amp;L</dt>
-                      <dd className={toneClass(history.data.summary.net_pnl_usd)}>
-                        {fmtAcct(history.data.summary.net_pnl_usd, true)}
-                        <small>{history.data.summary.wins}W / {history.data.summary.losses}L</small>
-                      </dd>
-                    </div>
-                  </dl>
-
-                  {histTab === "fills" ? (
-                    <>
-                    <div className="scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <SortTh label="Time (IST)" sortKey="time" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
-                            <SortTh label="Symbol" sortKey="symbol" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
-                            <SortTh label="Side" sortKey="side" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
-                            <SortTh label="Size" sortKey="size" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
-                            <SortTh label="Price" sortKey="price" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
-                            <SortTh label="Role" sortKey="role" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
-                            <SortTh label="Commission Fee" sortKey="fee" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {fillsTable.pagedRows.map((f) => (
-                            <tr key={f.id}>
-                              <td>{displayDateTime(f.created_at)}</td>
-                              <td><strong>{f.symbol}</strong></td>
-                              <td><span className={f.side === "sell" ? "loss" : "gain"}>{f.side.toUpperCase()}</span></td>
-                              <td className="num">{f.size}</td>
-                              <td className="num">{formatMoney(f.price, currency)}</td>
-                              <td>{f.role || f.fill_type || "—"}</td>
-                              <td className="num">{fmtAcct(f.fee_usd)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <TablePagination
-                      page={fillsTable.page}
-                      totalPages={fillsTable.totalPages}
-                      totalRows={fillsTable.totalRows}
-                      pageSize={fillsTable.pageSize}
-                      onPageChange={fillsTable.setPage}
-                      onPageSizeChange={fillsTable.setPageSize}
-                    />
-                    </>
-                  ) : (
-                    <>
-                    <div className="scroll">
-                      <table>
-                        <thead>
-                          <tr>
-                            <SortTh label="Time (IST)" sortKey="time" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                            <SortTh label="Symbol" sortKey="symbol" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                            <SortTh label="Side" sortKey="side" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                            <SortTh label="Source" sortKey="source" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                            <SortTh label="State" sortKey="state" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                            <SortTh label="Size" sortKey="size" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                            <SortTh label="Fill / Limit" sortKey="price" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                            <SortTh label="Cashflow" sortKey="cashflow" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                            <SortTh label="Gross P&L" sortKey="gross" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                            <SortTh label="Fees" sortKey="fees" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                            <SortTh label="Net P&L" sortKey="net" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {ordersTable.pagedRows.map((o) => (
-                            <tr key={o.id}>
-                              <td>{displayDateTime(o.created_at)}</td>
-                              <td><strong>{o.symbol}</strong></td>
-                              <td><span className={o.side === "sell" ? "loss" : "gain"}>{o.side?.toUpperCase()}</span></td>
-                              <td>{o.source || o.order_type}</td>
-                              <td><span className="pill">{o.state}</span></td>
-                              <td className="num">{o.size}</td>
-                              <td className="num">
-                                {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
-                              </td>
-                              <td className={["num", toneClass(o.cashflow_usd)].join(" ")}>
-                                {o.cashflow_usd != null ? fmtAcct(o.cashflow_usd, true) : "—"}
-                              </td>
-                              <td className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
-                                {o.gross_pnl_usd != null ? fmtAcct(o.gross_pnl_usd, true) : "—"}
-                              </td>
-                              <td className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
-                              <td className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
-                                <strong>{o.net_pnl_usd != null ? fmtAcct(o.net_pnl_usd, true) : "—"}</strong>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                    <TablePagination
-                      page={ordersTable.page}
-                      totalPages={ordersTable.totalPages}
-                      totalRows={ordersTable.totalRows}
-                      pageSize={ordersTable.pageSize}
-                      onPageChange={ordersTable.setPage}
-                      onPageSizeChange={ordersTable.setPageSize}
-                    />
-                    </>
-                  )}
-                </div>
-              )}
-            </section>
-          </div>
-        )
       )}
 
       {/* Close Position Confirmation Modal */}

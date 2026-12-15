@@ -110,8 +110,20 @@ async def ensure_unique_code(session, base_code: str) -> str:
 
 
 def owner_clause(account):
-    """Saved backtests belong to their creator; the headless operator (account None) owns rows with no user."""
+    """Only the creator may delete a saved backtest; the headless operator (account None) owns rows with no user."""
     return Backtest.user_id == account.id if account is not None else Backtest.user_id.is_(None)
+
+
+def is_owner(row: Backtest, account) -> bool:
+    return row.user_id == (account.id if account is not None else None)
+
+
+async def shared_by_code(session, backtest_code: str, *, include_blobs: bool = True) -> Backtest | None:
+    """Saved runs are shared: any signed-in user can open any run by its code."""
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code)
+    if not include_blobs:
+        stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+    return await session.scalar(stmt)
 
 
 async def owned_by_code(
@@ -124,12 +136,12 @@ async def owned_by_code(
 
 
 async def list_saved(
-    session, account, *, mode: str | None = None, symbol: str | None = None, limit: int = 50
+    session, *, mode: str | None = None, symbol: str | None = None, limit: int = 50
 ) -> list[Backtest]:
     stmt = (
         select(Backtest)
         .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
-        .where(Backtest.backtest_code.is_not(None), Backtest.result_json.is_not(None), owner_clause(account))
+        .where(Backtest.backtest_code.is_not(None), Backtest.result_json.is_not(None))
         .order_by(Backtest.created_at.desc(), Backtest.id.desc())
         .limit(limit)
     )

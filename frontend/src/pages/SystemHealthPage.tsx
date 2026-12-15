@@ -1,13 +1,22 @@
 import { Link } from "react-router-dom";
-import { PipelineScene } from "../components/visuals/PipelineScene";
 import { useState } from "react";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { archiveCompleteness } from "../api/backtestApi";
 import type { UserProfile } from "../api/authApi";
-import { DataError, DataState, SectionHeading } from "../components/ui/Workspace";
+import { DataError, DataState } from "../components/ui/Workspace";
 import { Icon } from "../components/ui/Icon";
+import { Bento, HeroCard, KpiCard, PageHero, Panel, Pill, Row, Rows, SegBar, todayLine, type Tone } from "../design/Glass";
+import "../design/pages/health.css";
+
+const WORKERS = [
+  { name: "protection service", task: "app.workers.protection_loop", cadence: "250 ms", unit: "loop", purpose: "Portfolio hard loss (net exit P&L from the live order book), breakeven & trailing floors" },
+  { name: "run-active-algos-1s", task: "app.workers.portfolio_tasks.run_active_algos", cadence: "1 s", unit: "every second", purpose: "Algo entries in their window and SL / TP / trailing / scheduled exits for open cycles" },
+  { name: "send-scheduled-digests-1m", task: "app.workers.portfolio_tasks.send_scheduled_digests", cadence: "60 s", unit: "every minute", purpose: "AI account digest emails when each user's interval has elapsed" },
+  { name: "track-active-portfolio-1m", task: "app.workers.portfolio_tasks.track_active_portfolios", cadence: "60 s", unit: "every minute", purpose: "Captures 1-minute intraday MTM snapshots for active Delta portfolios" },
+  { name: "On-demand", task: "app.workers.backtest_tasks.*", cadence: "Queued", unit: "on demand", purpose: "Executes Strategy Backtest replays, Parameter Optimization sweeps & .csv.gz exports" },
+];
 
 export default function SystemHealthPage({
   user,
@@ -29,171 +38,126 @@ export default function SystemHealthPage({
     staleTime: 300_000,
   });
 
+  const apiOk = health.data?.status === "ok";
+  const apiTone: Tone = health.isPending ? "warn" : apiOk ? "gain" : "loss";
+  const apiLabel = health.isPending ? "Checking…" : apiOk ? "Healthy" : "Unreachable";
+  const ready = [apiOk, Boolean(user?.delta_configured), Boolean(user?.nvidia_nim_configured)].filter(Boolean).length;
+  const probed = health.dataUpdatedAt || health.errorUpdatedAt;
+  const lastProbe = probed ? new Date(probed).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+  const isLive = execution === "live";
+  const execLabel = (execution.charAt(0).toUpperCase() + execution.slice(1).toLowerCase()).replace(/_/g, " ");
+  const c = completeness.data;
+  const keyPill = (configured: boolean | undefined) => (
+    <Pill tone={configured ? "gain" : "neutral"}>{configured ? "Key saved" : "Not configured"}</Pill>
+  );
+
   return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>System Health Center</h1>
-          <p className="hint">
-            Check service availability, exchange credentials, archive coverage, and worker schedules.
-          </p>
-        </div>
-      </div>
+    <div className="g-page health-page">
+      <PageHero
+        kicker={<>{todayLine()} · Services, credentials, archives and workers</>}
+        title="System health"
+        subtitle="Check service availability, exchange credentials, archive coverage, and worker schedules."
+        actions={
+          <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
+            options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
+        }
+        strip={[
+          { ring: ready / 3, label: "Connections ready", value: <>{ready}<small>/3</small></> },
+          { icon: "zap", label: "Execution", value: execLabel },
+          { icon: "shield", label: "Protection", value: user?.balance_protection_enabled ? "Armed" : "Off" },
+        ]}
+        aside={
+          <HeroCard
+            live={apiOk}
+            label="Overall status"
+            tag="API"
+            value={health.isPending ? "Checking" : apiOk ? "Operational" : "Down"}
+            delta={<Pill tone={apiTone}>Backend {apiLabel.toLowerCase()}</Pill>}
+            foot={<>Last probe {lastProbe} IST · every 30 s</>}
+          />
+        }
+      />
 
-      <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
-        options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
+
       {view === "services" && (
-        <PipelineScene title="Service map" description="Each node is one connection the workspace depends on. Light flows up to the furthest connection that is working."
-          nodes={[
-            { label: "API backend", state: health.isPending ? "active" : health.data?.status === "ok" ? "done" : "error",
-              detail: health.isPending ? "checking" : health.data?.status === "ok" ? "healthy" : "unreachable" },
-            { label: "Delta Exchange", state: user?.delta_configured ? "done" : "idle", detail: user?.delta_configured ? "key saved" : "not configured" },
-            { label: `${execution.toUpperCase()} execution`, state: execution === "live" ? "active" : "done", detail: execution === "live" ? "live orders on" : "no live orders" },
-            { label: "NVIDIA NIM AI", state: user?.nvidia_nim_configured ? "done" : "idle", detail: user?.nvidia_nim_configured ? "key saved" : "not configured" },
-          ]} />
+        <Panel id="health-services" title="Core services & connectivity" subtitle="Live health probes and account integration status (credentials are never exposed)">
+          <Rows label="Core services">
+            <Row lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="server" width="15" height="15" /></span>}
+              title="FastAPI backend" meta={`/health probe · last seen ${lastProbe} IST`}>
+              <Pill tone={apiTone}>{apiLabel}</Pill>
+            </Row>
+            <Row lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="zap" width="15" height="15" /></span>}
+              title="Execution mode" meta="Global workspace context">
+              <Pill tone={isLive ? "warn" : "gain"}>{isLive ? "Live orders on" : execLabel}</Pill>
+            </Row>
+            <Row to="/profile?section=delta" lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="key" width="15" height="15" /></span>}
+              title="Delta Exchange API" meta={user?.delta_key_hint ?? "Configure exchange"}>
+              {keyPill(user?.delta_configured)}
+            </Row>
+            <Row to="/profile?section=ai" lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="sparkles" width="15" height="15" /></span>}
+              title="NVIDIA NIM AI" meta={user?.nvidia_nim_model ?? "Configure AI"}>
+              {keyPill(user?.nvidia_nim_configured)}
+            </Row>
+          </Rows>
+        </Panel>
       )}
-      {view === "services" && <section className="panel">
-        <SectionHeading
-          title="Core Services & Connectivity"
-          description="Live health probes and account integration status (credentials are never exposed)."
-        />
-        <dl className="kpis">
-          <div>
-            <dt>FastAPI Backend</dt>
-            <dd className={health.data?.status === "ok" ? "gain" : "loss"}>
-              {health.isPending ? "Checking…" : health.data?.status === "ok" ? "Healthy" : "Unreachable"}
-              <small>/health probe</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Execution Mode</dt>
-            <dd>
-              {execution.toUpperCase()}
-              <small>Global workspace context</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Delta Exchange API</dt>
-            <dd className={user?.delta_configured ? "gain" : ""}>
-              {user?.delta_configured ? "Key saved" : "Not Configured"}
-              <small><Link to="/profile?section=delta">{user?.delta_key_hint ?? "Configure exchange"}</Link></small>
-            </dd>
-          </div>
-          <div>
-            <dt>NVIDIA NIM AI</dt>
-            <dd className={user?.nvidia_nim_configured ? "gain" : ""}>
-              {user?.nvidia_nim_configured ? "Key saved" : "Not Configured"}
-              <small><Link to="/profile?section=ai">{user?.nvidia_nim_model ?? "Configure AI"}</Link></small>
-            </dd>
-          </div>
-        </dl>
-      </section>}
 
-      {view === "archive" && <section className="panel">
-        <SectionHeading
-          title="DuckDB Historical Archives"
-          description="Read-only historical tick and 1-minute candle coverage used by Strategy Backtest and Parameter Optimization."
-        />
-        {completeness.isPending ? (
+      {view === "archive" && (
+        completeness.isPending ? (
           <DataState kind="loading" title="Loading DuckDB archive metadata…" />
         ) : completeness.isError ? (
           <DataError error={completeness.error} retry={() => void completeness.refetch()} title="Could not load archive metadata" />
-        ) : completeness.data ? (
-          <dl className="kpis">
-            <div>
-              <dt>Option Records</dt>
-              <dd>
-                {(
-                  (completeness.data.total_option_records ??
-                    (completeness.data.delta_ticks ?? 0) +
-                      (completeness.data.deribit_daily_ticks ?? 0) +
-                      (completeness.data.delta_option_1m_bars ?? 0)) / 1e6
-                ).toFixed(2)}M
-                <small>{completeness.data.start_date} → {completeness.data.end_date}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Spot Index 1m Bars</dt>
-              <dd>
-                {(
-                  (completeness.data.total_index_bars ??
-                    (completeness.data.delta_index_1m_bars ?? 0) + (completeness.data.deribit_index_1m_bars ?? 0)) / 1e6
-                ).toFixed(2)}M
-                <small>Continuous 1-minute spot history</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Covered Trading Days</dt>
-              <dd>
-                {completeness.data.total_covered_days.toLocaleString()}
-                <small>Unified daily expiry coverage</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Portfolio Protection</dt>
-              <dd className={user?.balance_protection_enabled ? "gain" : ""}>
-                <Icon name="shield" width="16" height="16" /> {user?.balance_protection_enabled ? "Armed" : "Off"}
-                <small>
-                  {user?.balance_protection_enabled
-                    ? `Max ${user.balance_protection_max_loss_unit === "percent" ? `-${user.balance_protection_max_loss_usd || "10"}% Day` : `-$${user.balance_protection_max_loss_usd || "50"}`}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
-                    : "Enable in Settings"}
-                </small>
-              </dd>
-            </div>
-          </dl>
-        ) : null}
-      </section>}
+        ) : c ? (
+          <Bento cols="repeat(4, minmax(0, 1fr))">
+            <KpiCard
+              title="Option records"
+              icon="database"
+              value={`${((c.total_option_records ?? (c.delta_ticks ?? 0) + (c.deribit_daily_ticks ?? 0) + (c.delta_option_1m_bars ?? 0)) / 1e6).toFixed(2)}M`}
+              foot={`DuckDB archive · ${c.start_date} → ${c.end_date}`}
+            />
+            <KpiCard
+              title="Spot index 1m bars"
+              icon="trendUp"
+              value={`${((c.total_index_bars ?? (c.delta_index_1m_bars ?? 0) + (c.deribit_index_1m_bars ?? 0)) / 1e6).toFixed(2)}M`}
+              foot="Continuous 1-minute spot history"
+            />
+            <KpiCard
+              title="Covered trading days"
+              icon="calendar"
+              viz={c.days_full_ticks != null && c.total_covered_days ? (
+                <SegBar value={c.days_full_ticks / c.total_covered_days} label="Share of days with full tick data" />
+              ) : undefined}
+              value={c.total_covered_days.toLocaleString()}
+              foot={c.days_full_ticks != null ? `${c.days_full_ticks.toLocaleString()} with full ticks` : "Unified daily expiry coverage"}
+            />
+            <KpiCard
+              title="Portfolio protection"
+              icon="shield"
+              tone={user?.balance_protection_enabled ? "gain" : "neutral"}
+              value={user?.balance_protection_enabled ? "Armed" : "Off"}
+              foot={user?.balance_protection_enabled
+                ? `Max ${user.balance_protection_max_loss_unit === "percent" ? `-${user.balance_protection_max_loss_usd || "10"}% Day` : `-$${user.balance_protection_max_loss_usd || "50"}`}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
+                : <Link to="/profile?section=protection">Enable in Settings</Link>}
+            />
+          </Bento>
+        ) : null
+      )}
 
-      {view === "workers" && <section className="panel">
-        <SectionHeading
-          title="Configured worker schedules"
-          description="Configured intervals are shown below. Worker heartbeat telemetry is unavailable here."
-        />
-        <div className="scroll" tabIndex={0} role="region" aria-label="Worker schedule table">
-          <table>
-            <thead>
-              <tr>
-                <th>Schedule Name</th>
-                <th>Task</th>
-                <th>Cadence</th>
-                <th>Purpose</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><code>protection</code> service</td>
-                <td><code>app.workers.protection_loop</code></td>
-                <td>Every 250 ms</td>
-                <td>Portfolio hard loss (net exit P&amp;L from the live order book), breakeven &amp; trailing floors</td>
-              </tr>
-              <tr>
-                <td><code>run-active-algos-1s</code></td>
-                <td><code>app.workers.portfolio_tasks.run_active_algos</code></td>
-                <td>Every second</td>
-                <td>Algo entries in their window and SL / TP / trailing / scheduled exits for open cycles</td>
-              </tr>
-              <tr>
-                <td><code>send-scheduled-digests-1m</code></td>
-                <td><code>app.workers.portfolio_tasks.send_scheduled_digests</code></td>
-                <td>Every 60 seconds</td>
-                <td>AI account digest emails when each user's interval has elapsed</td>
-              </tr>
-              <tr>
-                <td><code>track-active-portfolio-1m</code></td>
-                <td><code>app.workers.portfolio_tasks.track_active_portfolios</code></td>
-                <td>Every 60 seconds</td>
-                <td>Captures 1-minute intraday MTM snapshots for active Delta portfolios</td>
-              </tr>
-              <tr>
-                <td>On-demand</td>
-                <td><code>app.workers.backtest_tasks.*</code></td>
-                <td>Queued</td>
-                <td>Executes Strategy Backtest replays, Parameter Optimization sweeps &amp; `.csv.gz` exports</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>}
+      {view === "workers" && (
+        <Panel id="health-workers" title="Configured worker schedules" subtitle="Configured intervals are shown below. Worker heartbeat telemetry is unavailable here.">
+          <Rows label="Worker schedules">
+            {WORKERS.map((w) => (
+              <Row key={w.name}
+                lead={<span className="g-time"><b>{w.cadence}</b><small>{w.unit}</small></span>}
+                title={w.name}
+                meta={<><code>{w.task}</code> · {w.purpose}</>}
+              >
+                <Pill tone="neutral">Configured</Pill>
+              </Row>
+            ))}
+          </Rows>
+        </Panel>
+      )}
     </div>
   );
 }

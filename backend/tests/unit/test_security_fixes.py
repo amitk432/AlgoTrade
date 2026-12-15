@@ -36,3 +36,26 @@ def test_saved_backtests_are_owner_scoped():
     op_sql = str(backtest_repository.owner_clause(None).compile())
     assert "user_id = 5" in user_sql
     assert "user_id IS NULL" in op_sql
+
+
+def test_saved_backtests_are_shared_but_delete_is_owner_only():
+    class Capture:
+        sql = ""
+
+        async def scalars(self, stmt):
+            Capture.sql = str(stmt)
+            return SimpleNamespace(all=list)
+
+        async def scalar(self, stmt):
+            Capture.sql = str(stmt)
+
+    asyncio.run(backtest_repository.list_saved(Capture()))
+    assert "user_id" not in Capture.sql.split("WHERE")[1]
+    asyncio.run(backtest_repository.shared_by_code(Capture(), "BT-X"))
+    assert "user_id" not in Capture.sql.split("WHERE")[1]
+    asyncio.run(backtest_repository.owned_by_code(Capture(), "BT-X", SimpleNamespace(id=5)))
+    assert "user_id" in Capture.sql.split("WHERE")[1]
+    row = SimpleNamespace(user_id=5)
+    assert backtest_repository.is_owner(row, SimpleNamespace(id=5))
+    assert not backtest_repository.is_owner(row, SimpleNamespace(id=6))
+    assert not backtest_repository.is_owner(row, None)

@@ -65,9 +65,9 @@ test("Unified Backtesting switches between BTC and Gold cleanly and removed rout
   await page.goto(preview + "/backtesting");
   await expect(page.getByRole("radiogroup", { name: "Theme mode" })).toHaveCount(1);
   await page.getByRole("tab", { name: "Gold Options" }).click();
-  await expect(page.getByRole("heading", { name: /Gold \(XAUT\) Options Straddle Backtest/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Gold Options Straddle Backtest/ })).toBeVisible();
   await page.getByRole("tab", { name: "Gold Futures" }).click();
-  await expect(page.getByRole("heading", { name: /Gold \(XAUTUSD\) Candle Backtest/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Gold Futures Candle Backtest/ })).toBeVisible();
   await page.goto(preview + "/journal");
   await page.waitForURL(`${preview}/`);
 });
@@ -196,7 +196,7 @@ test("Gold Options straddle backtest and unified Algo & Paper Trading support BT
   await page.goto(preview + "/backtesting?asset=gold-options");
   await expect(page.getByText(/\$3,728\.4/)).toBeVisible();
   await page.getByRole("button", { name: "Run Gold Options Straddle Test" }).click();
-  await expect(page.getByRole("heading", { name: "Gold (XAUT) Options Straddle Backtest Summary" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Gold Options Straddle Backtest Summary" })).toBeVisible();
   await expect(page.getByText("C-XAUT-3730-041226")).toHaveCount(0);
   await page.getByRole("button", { name: "Process" }).click();
   await expect(page.getByText("C-XAUT-3730-041226")).toBeVisible();
@@ -204,10 +204,10 @@ test("Gold Options straddle backtest and unified Algo & Paper Trading support BT
 
   await page.goto(preview + "/algo-trade?asset=gold");
   await expect(page.getByText(/No Gold \(XAUTUSD\) Paper Algos|Paper Only · no live Gold orders/)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: /Delta Exchange India · Live Gold \(XAUT\) Options Feed/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Delta Exchange India · Live Gold Options Feed/ })).toBeVisible();
   await page.getByRole("button", { name: /New Gold Options Algo/ }).click();
   await page.getByRole("button", { name: "Save Algo Strategy" }).click();
-  await expect(page.getByText("Sideways Gold (XAUT) ATM Straddle", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sideways Gold ATM Straddle", { exact: true })).toBeVisible();
 });
 
 test("Close Only gates manual exposure and a lost order response requires reconciliation", async ({page,context}) => {
@@ -286,13 +286,13 @@ test("Dashboard asset filter, modal focus return, and 360px header remain access
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(preview + "/dashboard");
   await expect(page.getByRole("radiogroup", { name: "Theme mode" })).toHaveCount(1);
-  await page.getByRole("button", { name: "Market monitor", exact: true }).click();
-  await expect(page.getByRole("heading", { name: /Gold \(XAUT\) Options Straddle · Live & Paper/ })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /BTC Sideways/ })).toBeVisible();
-  await page.getByRole("tab", { name: "Gold (XAUT)" }).click();
-  await expect(page.getByRole("heading", { name: /BTC Sideways/ })).toHaveCount(0);
-  await page.getByRole("tab", { name: "BTC Options" }).click();
-  await expect(page.getByRole("heading", { name: /BTC Sideways/ })).toBeVisible();
+  const monitor = page.getByRole("group", { name: "Market" });
+  await expect(page.getByRole("heading", { name: /BTC sideways/i })).toBeVisible();
+  await monitor.getByRole("button", { name: "Gold" }).click();
+  await expect(page.getByRole("heading", { name: /Gold monitor/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /BTC sideways/i })).toHaveCount(0);
+  await monitor.getByRole("button", { name: "BTC" }).click();
+  await expect(page.getByRole("heading", { name: /BTC sideways/i })).toBeVisible();
 
   const opener = page.getByRole("button", { name: "Inspect archive coverage" });
   await opener.click();

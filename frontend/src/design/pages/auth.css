@@ -1,0 +1,114 @@
+/* Signed-out experience (AuthPage + Google callback): white headline on the photo, frosted tiles, a glass sign-in card. */
+
+/* App.tsx wraps the auth page in a fixed-height legacy landing with its own top bar: let our page own the viewport. */
+.auth-landing:has(.au-page) { display: block; height: auto; min-height: 100dvh; overflow: visible; }
+.auth-landing:has(.au-page) > .auth-topbar { display: none; }
+.page:has(> .au-page) { display: block; max-width: none; padding: 0 !important; margin: 0 !important; }
+
+.au-page {
+  position: relative; display: grid; grid-template-rows: auto 1fr auto; min-height: 100dvh;
+  padding: clamp(.9rem, 2vw, 1.5rem) clamp(1rem, 4vw, 3.5rem);
+  isolation: isolate;
+}
+
+/* Top bar */
+.au-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.au-top .g-logo { color: var(--on-photo); }
+.au-top .theme-switch, .au-top .theme-toggle-btn {
+  color: var(--on-photo); background: var(--photo-glass); border: 1px solid var(--photo-edge); border-radius: 999px;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+}
+
+/* Layout: headline + tiles on the left, card on the right */
+.au-grid {
+  display: grid; align-content: center; align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(21rem, 26rem);
+  grid-template-areas: "hero card" "tiles card";
+  column-gap: clamp(2rem, 5vw, 5rem); row-gap: 2rem;
+  width: min(100%, 80rem); margin: 0 auto; padding-block: clamp(1.5rem, 5vh, 3.5rem);
+}
+.au-hero { grid-area: hero; display: grid; gap: 1rem; align-self: end; min-width: 0; color: var(--on-photo); }
+.au-tiles { grid-area: tiles; }
+.au-grid > .au-card { grid-area: card; align-self: center; }
+
+/* Headline on the photo */
+.au-kicker { margin: 0; color: var(--on-photo-muted); font-size: 1rem; }
+.au-hero h2 {
+  margin: 0; max-width: 13ch; color: var(--on-photo);
+  font: 700 clamp(2.5rem, 4.8vw, 4.5rem)/.98 var(--display); letter-spacing: -.05em; text-wrap: balance;
+  text-shadow: 0 2px 30px rgb(0 0 0 / .2);
+}
+.au-lead { margin: 0; max-width: 46ch; color: var(--on-photo-muted); font-size: 1rem; line-height: 1.55; }
+
+/* Feature tiles: same recipe as dashboard KPI cards */
+.au-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.au-tiles li {
+  display: grid; align-content: start; gap: .45rem; padding: 1.1rem 1.15rem 1.2rem; border-radius: 26px;
+  background: var(--glass); border: 1px solid var(--glass-edge); color: var(--text);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 24px 50px -30px rgb(0 0 0 / .55);
+  backdrop-filter: blur(24px) saturate(1.4); -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  transition: transform .2s var(--ease-out);
+}
+.au-tiles li:hover { transform: translateY(-2px); }
+.au-tiles .g-chip-icon { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; margin-bottom: .35rem; border-radius: 50%; transition: background-color .2s var(--ease-out), color .2s var(--ease-out), transform .2s var(--ease-out); }
+.au-tiles li:hover .g-chip-icon { background: var(--accent); color: #fff; transform: rotate(-8deg); }
+:root[data-color="dark"] .au-tiles li:hover .g-chip-icon { color: #062520; }
+.au-tiles h3 { margin: 0; font-size: 1rem; font-weight: 650; letter-spacing: -.01em; }
+.au-tiles p { margin: 0; color: var(--muted); font-size: .8125rem; line-height: 1.5; }
+
+/* Sign-in card */
+.au-card {
+  display: grid; gap: 1.1rem; min-width: 0; padding: clamp(1.4rem, 2.4vw, 2rem); border-radius: 32px; color: var(--text);
+  background: var(--glass-strong); border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-hi), 0 40px 90px -40px rgb(0 0 0 / .6);
+  backdrop-filter: blur(30px) saturate(1.5); -webkit-backdrop-filter: blur(30px) saturate(1.5);
+}
+.au-card-head { display: grid; gap: .35rem; }
+.au-card-head h1 { margin: 0; font-size: 2.25rem; line-height: 1.05; letter-spacing: -.045em; }
+.au-card-head p { margin: 0; color: var(--muted); font-size: .875rem; }
+.au-card .g-seg { display: grid; grid-template-columns: 1fr 1fr; }
+.au-card .form { display: grid; gap: .9rem; }
+.au-card .form label { display: grid; gap: .4rem; font-size: .875rem; font-weight: 500; }
+.au-card input:not([type="checkbox"]) { min-height: 3rem; padding-inline: 1.1rem; }
+.au-card .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.au-card .actions.spread { justify-content: space-between; }
+.au-card .actions.end { justify-content: flex-end; }
+.au-card button[type="submit"] { min-height: 3rem; padding-inline: 1.5rem; font-weight: 600; }
+.au-card .actions.end button[type="submit"] { width: 100%; }
+.au-card button.au-link { padding: 0; min-height: 0; border: 0; border-radius: 6px; background: none !important; box-shadow: none !important; color: var(--text); font-weight: 600; font-size: .875rem; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--text) 30%, transparent); text-underline-offset: 3px; }
+.au-card button.au-link:hover { text-decoration-color: currentColor; }
+.au-divider { display: flex; align-items: center; gap: .75rem; color: var(--muted); font-size: .8125rem; }
+.au-divider::before, .au-divider::after { content: ""; flex: 1; height: 1px; background: var(--glass-edge); }
+.au-google { width: 100%; min-height: 3rem; justify-content: center; gap: .55rem; font-weight: 600; }
+.au-foot { display: flex; justify-content: center; padding-top: 1rem; border-top: 1px solid var(--glass-edge); }
+.au-card .au-foot button.au-link { display: inline-flex; align-items: center; gap: .4rem; color: var(--text-secondary); text-decoration: none; }
+.au-card .au-foot button.au-link:hover { color: var(--text); }
+
+/* Google callback: single centred card */
+.au-callback { grid-template-rows: auto 1fr; }
+.au-callback .au-card { align-self: center; justify-self: center; width: min(100%, 28rem); }
+
+/* Arrival: blur-to-focus like the app's page transitions */
+@media (prefers-reduced-motion: no-preference) {
+  .au-hero > *, .au-tiles li, .au-grid > .au-card, .au-callback .au-card { animation: au-in .7s var(--ease-out) both; }
+  .au-hero h2 { animation-delay: .06s; }
+  .au-lead { animation-delay: .12s; }
+  .au-grid > .au-card { animation-delay: .1s; }
+  .au-tiles li:nth-child(1) { animation-delay: .2s; }
+  .au-tiles li:nth-child(2) { animation-delay: .27s; }
+  .au-tiles li:nth-child(3) { animation-delay: .34s; }
+}
+@keyframes au-in { from { opacity: 0; filter: blur(14px); transform: translateY(14px) scale(.985); } }
+
+@media (max-width: 1080px) {
+  .au-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "card" "tiles"; width: min(100%, 36rem); row-gap: 1.4rem; }
+  .au-hero { align-self: start; }
+  .au-hero h2 { font-size: clamp(2.3rem, 9vw, 3.4rem); }
+  .au-tiles { grid-template-columns: minmax(0, 1fr); }
+  .au-tiles li { grid-template-columns: auto 1fr; column-gap: .85rem; }
+  .au-tiles .g-chip-icon { grid-row: span 2; margin: 0; }
+}
+@media (max-width: 420px) {
+  .au-card { padding: 1.15rem; border-radius: 26px; }
+  .au-card-head h1 { font-size: 1.5rem; }
+}

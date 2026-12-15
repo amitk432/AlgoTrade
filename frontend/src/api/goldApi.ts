@@ -165,6 +165,8 @@ export interface SavedGoldBacktestSummary {
   spec: Record<string, unknown>;
   spec_hash: string;
   summary: GoldBacktestSummary;
+  /** false when another user saved it: viewable, not deletable. */
+  owned?: boolean;
 }
 
 export interface PaperState {

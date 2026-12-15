@@ -58,7 +58,7 @@ def test_entry_email_btc_and_xaut_full_width_and_payoff_chart():
         assert "Credit collected" in html_body
         assert "Open positions (2)" in html_body
         assert "viewport" in html_body
-        assert "@media only screen and (max-width: 620px)" in html_body
+        assert "@media only screen and (max-width: 700px)" in html_body
         assert f"Estimated P&amp;L if {asset} moves" in html_body
         assert len(charts) == 1
         cid, png_bytes, _ = charts[0]
@@ -535,7 +535,7 @@ def test_email_figures_are_labelled_truthfully():
         details={"Wallet Balance": "$134.47"},
         digest_stats={"today": {"net_pnl_usd": -1.78, "fees_usd": 0.78}, "yesterday": {"net_pnl_usd": 0.0}, "open_upnl": 0.0},
     )
-    assert 'Open P&amp;L</div><div style="font-size:17px;font-weight:700;color:#0b1220' in dig_html
+    assert 'Open P&amp;L</div><div style="font-size:22px;font-weight:700;letter-spacing:-0.02em;color:#1c1a17' in dig_html
 
     # Reconciled cycle: last mark-to-market, not a realized fill.
     subj, _, rec_html, _ = build_action_email_bundle(

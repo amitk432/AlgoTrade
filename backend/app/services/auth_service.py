@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from app.core.config import settings
 from app.repositories import user_repository
 from app.services.delta_credentials import decrypt_secret
+from app.services.email_theme import otp_email
 from app.services.trading_permissions import normalize_mode
 
 logger = logging.getLogger(__name__)
@@ -90,12 +91,14 @@ def verify_oauth_state(state: str) -> str:
     return mode
 
 
-def _send_smtp_sync(to_email: str, subject: str, body: str) -> None:
+def _send_smtp_sync(to_email: str, subject: str, body: str, html_body: str | None = None) -> None:
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = settings.smtp_from or settings.smtp_user
     msg["To"] = to_email
     msg.set_content(body)
+    if html_body:
+        msg.add_alternative(html_body, subtype="html")
     if settings.smtp_port == 465:
         with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10) as client:
             if settings.smtp_user and settings.smtp_password:
@@ -119,7 +122,7 @@ async def send_email_otp(email: str, code: str, purpose: str) -> dict:
     )
     if settings.smtp_host:
         try:
-            await asyncio.to_thread(_send_smtp_sync, email, subject, body)
+            await asyncio.to_thread(_send_smtp_sync, email, subject, body, otp_email(code, label))
             return {"delivery": "email"}
         except Exception as error:
             logger.exception("SMTP delivery failed for %s", email)

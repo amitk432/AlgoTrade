@@ -26,10 +26,10 @@ export function MarginField({
         Margin (leverage x)
         <input name="leverage" type="number" value={value} onChange={(e) => onChange(e.target.value)} min="1" max="200" step="1" required />
       </label>
-      <p className="hint" role="status">
+      <p className="hint bt-margin" role="status">
         {margin == null
           ? "Margin needs the live spot price…"
-          : <>Margin needed ≈ <strong>{formatUsd(margin)}</strong> (2 legs × {(lots * asset.unitsPerLot).toLocaleString()} {asset.code} × spot ÷ {value}x)
+          : <>Margin needed ≈ <strong>{formatUsd(margin)}</strong> (2 legs × {(lots * asset.unitsPerLot).toLocaleString()} {asset.unit} × spot ÷ {value}x)
             {capitalUsd < margin && <span className="loss"> · exceeds capital</span>}</>}
       </p>
     </div>

@@ -13,7 +13,8 @@ import {
 } from "recharts";
 import type { StraddleSummary } from "../../api/backtestApi";
 import { useBacktestCurrency } from "./BacktestCurrency";
-import { CustomSelect } from "../ui/CustomSelect";
+import { Segmented } from "../../design/Glass";
+import "../../design/pages/backtest.css";
 import { scheduledExitTotals } from "./scheduledExitTotals";
 import { BTC_ASSET, type StraddleAsset } from "./straddleAsset";
 
@@ -97,7 +98,7 @@ export function RunAnalytics({
     [
       "Lots per leg",
       String(inputs?.get("lot_size") ?? "—"),
-      inputs?.get("lot_size") ? `${(Number(inputs.get("lot_size")) * asset.unitsPerLot).toFixed(3)} ${asset.code} per leg` : "Position size",
+      inputs?.get("lot_size") ? `${(Number(inputs.get("lot_size")) * asset.unitsPerLot).toFixed(3)} ${asset.unit} per leg` : "Position size",
     ],
     [
       "Selected sessions",
@@ -145,12 +146,12 @@ export function RunAnalytics({
   if (result.average_strike != null && result.average_spot_at_entry_usd != null) {
     metrics.push(
       ["Average strike", fromUsd(Number(result.average_strike)), "ATM option strike"],
-      [`Average ${asset.code} spot`, fromUsd(Number(result.average_spot_at_entry_usd)), "Index & parity spot"],
+      [`Average ${asset.label} spot`, fromUsd(Number(result.average_spot_at_entry_usd)), "Index & parity spot"],
     );
   }
   metrics.push(
-    ["Avg combined entry premium", fromUsd(premiumTotals.entry / trades.length), `Per ${asset.code}`],
-    ["Avg combined exit premium", fromUsd(premiumTotals.exit / trades.length), `Per ${asset.code}`],
+    ["Avg combined entry premium", fromUsd(premiumTotals.entry / trades.length), `Per ${asset.unit}`],
+    ["Avg combined exit premium", fromUsd(premiumTotals.exit / trades.length), `Per ${asset.unit}`],
   );
 
   const outcomes: [string, string | number, string?, string?][] = [
@@ -169,25 +170,22 @@ export function RunAnalytics({
 
   return (
     <>
-      <div className="replay-analysis">
+      <div className="replay-analysis bt-analysis-grid">
         <figure>
           <figcaption>Cumulative {hasCosts ? "net & gross" : "gross"} P&amp;L ({currency})</figcaption>
-          <div className="actions">
-            <label style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-              Trading sessions
-              <CustomSelect
-                ariaLabel="Trading sessions"
-                value={String(windowSize)}
-                options={[
-                  { value: "0", label: "Full run" },
-                  { value: "30", label: "Last 30" },
-                  { value: "90", label: "Last 90" },
-                ]}
-                onChange={(v) => setWindowSize(Number(v))}
-              />
-            </label>
-          <button type="button" className="secondary" aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? "Show chart" : "Show table"}</button>
-          <button type="button" className="secondary" onClick={() => downloadCsv(visible.map(row => ({
+          <div className="actions bt-chart-tools">
+            <Segmented
+              label="Trading sessions"
+              value={String(windowSize) as "0" | "30" | "90"}
+              options={[
+                { value: "0", label: "Full run" },
+                { value: "30", label: "Last 30" },
+                { value: "90", label: "Last 90" },
+              ]}
+              onChange={(v) => setWindowSize(Number(v))}
+            />
+          <button type="button" className="secondary pill-btn" aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? "Show chart" : "Show table"}</button>
+          <button type="button" className="secondary pill-btn" onClick={() => downloadCsv(visible.map(row => ({
             session_date_ist: row.date, daily_pnl_inr: row.daily, cumulative_gross_inr: row.cumulative,
             ...(hasCosts ? { cumulative_net_inr: row.cumulativeNet } : {}),
           })), asset.code === "BTC" ? "btc-replay-pnl-inr.csv" : `${asset.csvPrefix}-pnl-inr.csv`)}>Export INR CSV</button></div>
@@ -197,12 +195,14 @@ export function RunAnalytics({
               <td className="num">{fromInr(row.cumulative,true)}</td>{hasCosts && <td className="num">{fromInr(row.cumulativeNet,true)}</td>}</tr>)}</tbody>
           </table></div> : <ResponsiveContainer width="100%" height={240}>
             <AreaChart data={visible} accessibilityLayer>
-              <CartesianGrid stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="date" minTickGap={32} tick={{ fill: "var(--muted)", fontSize: 11 }} />
-              <YAxis tickFormatter={compactInr} width={68} tick={{ fill: "var(--muted)", fontSize: 11 }} />
+              <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
+              <XAxis dataKey="date" minTickGap={32} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} tickLine={false} axisLine={false} />
+              <YAxis tickFormatter={compactInr} width={68} tick={{ fill: "var(--chart-axis)", fontSize: 11 }} tickLine={false} axisLine={false} />
               <Tooltip
                 formatter={(v, label) => [fromInr(Number(v), true), label]}
-                contentStyle={{ background: "var(--surface)", color: "var(--text)", borderColor: "var(--border)", borderRadius: "6px" }}
+                contentStyle={{ background: "var(--tip-bg)", color: "var(--tip-text)", border: 0, borderRadius: "14px", boxShadow: "0 18px 40px -18px rgb(0 0 0 / .6)" }}
+                labelStyle={{ color: "var(--tip-text)", opacity: 0.7 }}
+                itemStyle={{ color: "var(--tip-text)" }}
               />
               <ReferenceLine y={0} stroke="var(--muted)" strokeDasharray="3 3" />
               <Area name="Gross P&L" type="linear" dataKey="cumulative" stroke="var(--accent)"
@@ -250,7 +250,7 @@ export function RunAnalytics({
         </section>
       )}
 
-      <details className="disclosure">
+      <details className="disclosure bt-allstats">
         <summary>All statistics
           <span className="hint"> · {displayDate(String(inputs?.get("start_date") ?? trades[0].date))} – {displayDate(
             String(inputs?.get("end_date") ?? trades[trades.length - 1].date))}, {String(

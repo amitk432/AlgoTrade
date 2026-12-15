@@ -20,6 +20,9 @@ import { MarketTicker } from "./components/ui/MarketTicker";
 import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 import { MotionLayer } from "./motion/MotionLayer";
+import { Logo } from "./design/Logo";
+import { TopNav, type TopEntry } from "./design/TopNav";
+import { NotificationCenter } from "./design/Notifications";
 
 const Backtesting = lazy(() => import("./pages/Backtesting"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
@@ -115,11 +118,43 @@ function navActive(item: NavItem, path: string, search: URLSearchParams) {
   return item.match ? item.match(path, search) : path === item.to;
 }
 
+const NAV_ITEMS = NAV.flatMap((g) => g.items);
+const byTo = (to: string) => NAV_ITEMS.find((i) => i.to === to)!;
+const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] = [
+  { label: "Terminal", items: [{ item: byTo("/"), detail: "" }] },
+  { label: "Backtest", items: [
+    { item: byTo("/backtesting"), detail: "BTC options straddle replay" },
+    { item: byTo("/backtesting?asset=gold-options"), detail: "Gold options & futures" },
+  ] },
+  { label: "Algos", items: [
+    { item: byTo("/algo-trade?asset=btc"), detail: "Live & paper BTC straddles" },
+    { item: byTo("/algo-trade?asset=gold"), detail: "Live & paper Gold straddles" },
+  ] },
+  { label: "Portfolio", items: [
+    { item: byTo("/portfolio"), detail: "Balances & daily performance" },
+    { item: byTo("/portfolio/active"), detail: "Open positions & order ticket" },
+    { item: byTo("/portfolio/history"), detail: "Closed trades & ledger" },
+  ] },
+  { label: "Risk", items: [{ item: byTo("/risk"), detail: "" }] },
+  { label: "System", items: [
+    { item: byTo("/profile"), detail: "Account, exchange & alerts" },
+    { item: byTo("/system-health"), detail: "Workers, feeds & storage" },
+  ] },
+];
+
+function topNav(path: string, search: URLSearchParams): TopEntry[] {
+  return TOP_NAV.map(({ label, items }) => {
+    const links = items.map(({ item, detail }) => ({ to: item.to, label: item.label, detail, icon: item.icon, active: navActive(item, path, search) }));
+    const active = links.some((l) => l.active);
+    return links.length === 1 ? { label, to: links[0].to, active } : { label, active, items: links };
+  });
+}
+
 const PAGE_TITLES: Record<string, string> = {
   "/dashboard": "Dashboard",
   "/backtesting": "Options & Gold Backtest",
-  "/gold": "Gold (XAUT) Options Backtest",
-  "/gold/backtest": "Gold (XAUT) Options Backtest",
+  "/gold": "Gold Options Backtest",
+  "/gold/backtest": "Gold Options Backtest",
   "/algo-trade": "Algo & Paper Trading",
   "/portfolio": "Account Overview",
   "/portfolio/active": "Open Positions",
@@ -146,6 +181,14 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const drawer = useRef<HTMLElement>(null);
   const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 64rem)").matches);
+  // The top bar is transparent over the photo; once content scrolls under it, it becomes a frosted bar with normal ink.
+  const chromeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onScroll = () => chromeRef.current?.classList.toggle("is-scrolled", window.scrollY > 8);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
   useEffect(() => {
     const media = matchMedia("(max-width: 64rem)");
     const sync = () => {
@@ -156,7 +199,6 @@ export default function App() {
     return () => media.removeEventListener("change", sync);
   }, []);
 
-  const [notifOpen, setNotifOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
@@ -172,7 +214,6 @@ export default function App() {
   const [replaySeed, setReplaySeed] = useState<ReplaySeed | null>(null);
   const main = useRef<HTMLElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
-  const notifRef = useRef<HTMLDivElement>(null);
   const cache = useQueryClient();
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
@@ -260,25 +301,6 @@ export default function App() {
     };
   }, [profileMenuOpen]);
 
-  useEffect(() => {
-    if (!notifOpen) return;
-    function onDocClick(e: MouseEvent) {
-      const target = e.target as Element | null;
-      if (target?.closest?.(".cselect-portal")) return;
-      if (notifRef.current && !notifRef.current.contains(target)) {
-        setNotifOpen(false);
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setNotifOpen(false);
-    }
-    document.addEventListener("mousedown", onDocClick);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [notifOpen]);
 
   function refreshAuth() {
     setReplaySeed(null);
@@ -286,7 +308,6 @@ export default function App() {
     setProfileMenuOpen(false);
     setPaletteOpen(false);
     setMobileNavOpen(false);
-    setNotifOpen(false);
     setShowCoverage(false);
     cache.clear();
     setSessionVersion((v) => v + 1);
@@ -539,59 +560,39 @@ export default function App() {
       </aside>
 
       <div className="app-main terminal-main">
-        <div className="terminal-chrome">
-          <header className="topbar terminal-topbar">
-            <div className="terminal-brand-cluster">
-              <button
-                type="button"
-                className="icon-button mobile-menu-btn"
-                aria-label="Open navigation menu"
-                aria-controls="workspace-navigation"
-                aria-expanded={mobileNavOpen}
-                onClick={() => setMobileNavOpen((o) => !o)}
-              >
-                <Icon name="menu" width="18" height="18" />
-              </button>
-              <Link to="/" className="terminal-logo" aria-label="Delta Research Terminal">
-                <span className="terminal-logo-mark" aria-hidden="true">
-                  <Icon name="brand" width="18" height="18" />
-                </span>
-                <span className="terminal-logo-text">
-                  <strong>Delta Research</strong>
-                  <small>Options &amp; Gold Desk</small>
-                </span>
-              </Link>
-              <MarketTicker />
-            </div>
-
-            <div className="topbar-end">
+        <div className="terminal-chrome" ref={chromeRef}>
+          <header className="g-top">
+            <button
+              type="button"
+              className="g-round mobile-menu-btn"
+              aria-label="Open navigation menu"
+              aria-controls="workspace-navigation"
+              aria-expanded={mobileNavOpen}
+              onClick={() => setMobileNavOpen((o) => !o)}
+            >
+              <Icon name="menu" width="18" height="18" />
+            </button>
+            <Link to="/" className="g-logo-link" aria-label="Delta Research home">
+              <Logo />
+            </Link>
+            <TopNav entries={topNav(location.pathname, searchParams)} />
+            <div className="g-top-end">
               {!narrow && (
-                <>
-                  <button
-                    type="button"
-                    className="secondary pill-btn terminal-cmd-btn"
-                    onClick={() => setPaletteOpen(true)}
-                    aria-label="Quick jump or search features"
-                    title="Quick jump (⌘K)"
-                  >
-                    <Icon name="search" width="14" height="14" />
-                    <span>Quick Jump</span>
-                    <kbd>⌘K</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => setShowCoverage(true)}
-                    aria-label="Inspect archive coverage"
-                    title="Historical Archive Coverage"
-                  >
-                    <Icon name="database" width="16" height="16" />
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="g-search"
+                  onClick={() => setPaletteOpen(true)}
+                  aria-label="Search features and jump to a module"
+                  title="Quick jump (⌘K)"
+                >
+                  <Icon name="search" width="15" height="15" />
+                  <span>Search…</span>
+                  <kbd>⌘K</kbd>
+                </button>
               )}
               <button
                 type="button"
-                className="icon-button hide-mobile"
+                className="g-round hide-mobile"
                 aria-pressed={hideBalances}
                 aria-label="Mask account balances"
                 title="Mask account balances"
@@ -605,45 +606,20 @@ export default function App() {
                 onChanged={() => void session.refetch()}
               />
               <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
-
-            <div className="notif-wrap notification-center" ref={notifRef}>
-              <button
-                type="button"
-                className="icon-button"
-                onClick={() => setNotifOpen((o) => !o)}
-                aria-label="Notifications"
-                title="Notifications & Protection Alerts"
-              >
-                <Icon name="bell" width="18" height="18" />
-                {user?.balance_protection_last_triggered_at && <span className="notif-badge">1</span>}
-              </button>
-              {notifOpen && (
-                <div className="notif-popover" role="region" aria-label="Notifications">
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <strong style={{ fontSize: "var(--text-sm)" }}>Alerts &amp; Protection Status</strong>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label="Close notifications"
-                      onClick={() => setNotifOpen(false)}
-                    >
-                      <Icon name="close" width="14" height="14" />
-                    </button>
-                  </div>
-                  {notifications.map((n) => (
-                    <div key={n.id} className="notif-item">
-                      <div style={{ display: "flex", justifyContent: "space-between", gap: "8px" }}>
-                        <strong>{n.title}</strong>
-                        <span className="muted">{n.time}</span>
-                      </div>
-                      <span className="muted">
-                        {hideBalances && n.id.startsWith("prot-") ? "Protection details hidden" : n.detail}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <NotificationCenter
+              enabled={Boolean(session.data)}
+              hideDetails={hideBalances}
+              protectionEvent={user?.balance_protection_last_triggered_at
+                ? { at: user.balance_protection_last_triggered_at, reason: user.balance_protection_last_reason || "Protection triggered. Review positions and fills for the outcome." }
+                : null}
+              status={notifications
+                .filter((n) => n.id !== "prot-trigger")
+                .map(({ id, title, detail }) => ({
+                  id, title, detail,
+                  to: id === "delta-conn" ? "/profile?section=delta" : "/profile?section=protection",
+                  tone: /Not Connected|Off$/.test(title) ? "warn" as const : "gain" as const,
+                }))}
+            />
 
             {!narrow && <ThemeSwitch />}
 
@@ -701,26 +677,8 @@ export default function App() {
                 </div>
               )}
             </div>
-          </div>
-          </header>
-
-          {/* Primary Trading Desk Navigation Dock */}
-          <nav className="workspace-dock" aria-label="Trading workspace modules">
-            <div className="workspace-dock-inner">
-              {NAV.flatMap((group) => group.items).map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  className="dock-tab"
-                  data-asset={item.asset}
-                  aria-current={navActive(item, location.pathname, searchParams) ? "page" : undefined}
-                >
-                  <Icon name={item.icon} width="15" height="15" />
-                  <span>{item.label}</span>
-                </Link>
-              ))}
             </div>
-          </nav>
+          </header>
         </div>
 
         <main id="workspace" className="page terminal-page" tabIndex={-1} ref={main}>
@@ -755,6 +713,16 @@ export default function App() {
             </Routes>
           </Suspense>
         </main>
+
+        <footer className="g-foot">
+          <span>Delta Research · © {new Date().getFullYear()}</span>
+          <MarketTicker />
+          <span><i className={user?.delta_configured ? "g-dot is-live" : "g-dot"} />{user?.delta_configured ? "Exchange connected" : "Exchange not connected"}</span>
+          <span>{session.data?.execution === "live" ? "Live execution" : "Paper execution"}</span>
+          <button type="button" className="g-foot-btn" onClick={() => setShowCoverage(true)} aria-label="Inspect archive coverage" title="Historical archive coverage">
+            <Icon name="database" width="14" height="14" /> Archive coverage
+          </button>
+        </footer>
 
         <nav className="bottom-nav" aria-label="Primary destinations">
           {BOTTOM_NAV.map((item) => (

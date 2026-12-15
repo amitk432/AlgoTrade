@@ -360,7 +360,7 @@ def test_supabase_402_is_cached_and_backtest_list_defers_blobs(monkeypatch):
             return SimpleNamespace(all=list)
 
     cap = CaptureSession()
-    asyncio.run(backtest_repository.list_saved(cap, SimpleNamespace(id=1)))
+    asyncio.run(backtest_repository.list_saved(cap))
     assert "backtests.result_json" not in cap.sql.split("FROM")[0]
     assert "backtests.runs_gz" not in cap.sql.split("FROM")[0]
 

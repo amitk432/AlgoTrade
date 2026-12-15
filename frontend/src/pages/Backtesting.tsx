@@ -1,10 +1,14 @@
 import { Suspense, lazy, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import type { UserProfile } from "../api/authApi";
 import type { CompletenessReport } from "../api/backtestApi";
+import { getOptionsPreview } from "../api/algoApi";
 import type { ReplaySeed } from "../navigation";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { DataState, InfoTip, Notice } from "../components/ui/Workspace";
+import { PageHero, type StripItem } from "../design/Glass";
+import "../design/pages/backtest.css";
 
 const StraddleBacktest = lazy(() => import("../components/forms/StraddleBacktest"));
 const GoldOptionsBacktest = lazy(() =>
@@ -15,6 +19,33 @@ const GoldBacktest = lazy(() =>
 );
 
 type BacktestAssetMode = "btc" | "gold-options" | "gold";
+
+const MODES: { value: BacktestAssetMode; label: string; title: string; sub: string; tip: string }[] = [
+  {
+    value: "btc",
+    label: "BTC Options",
+    title: "BTC options straddle backtest",
+    sub: "BTC ATM short straddle · Tick + 1m causal candle replay in INR or USD.",
+    tip: "Replay daily BTC ATM short straddles across unified historical ticks and 1-minute bars.",
+  },
+  {
+    value: "gold-options",
+    label: "Gold Options",
+    title: "Gold Options Straddle Backtest",
+    sub: "Gold options straddle · Live option chain and 1m/5m historical replay.",
+    tip: "Test short ATM Gold option straddles across historical Delta Exchange option & spot candles with 21:30 IST settlement.",
+  },
+  {
+    value: "gold",
+    label: "Gold Futures",
+    title: "Gold Futures Candle Backtest",
+    sub: "Gold linear perpetual · Deterministic candle backtester.",
+    tip: "Backtest Gold perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding.",
+  },
+];
+
+const usd = (v: number | null | undefined, digits?: number) =>
+  v == null ? "—" : `$${digits == null ? v.toLocaleString() : v.toFixed(digits)}`;
 
 export default function Backtesting({
   operator,
@@ -38,7 +69,17 @@ export default function Backtesting({
   const mode: BacktestAssetMode =
     rawAsset === "gold-options" ? "gold-options" : rawAsset === "gold" ? "gold" : "btc";
   const isBtc = mode === "btc";
+  const meta = MODES.find((m) => m.value === mode)!;
   const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
+  // Same query StraddleBacktest polls (shared cache, no extra requests): read here for the hero strip.
+  const btcFeed = useQuery({
+    queryKey: ["btc-options", "feed", "daily"],
+    queryFn: () => getOptionsPreview("BTC", "daily"),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+    retry: 1,
+    enabled: isBtc,
+  });
 
   function switchAsset(next: BacktestAssetMode) {
     const nextParams = new URLSearchParams(searchParams);
@@ -47,73 +88,43 @@ export default function Backtesting({
     setSearchParams(nextParams, { replace: true });
   }
 
-  return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>
-            {mode === "gold-options"
-              ? "Gold (XAUT) Options Straddle Backtest"
-              : mode === "gold"
-                ? "Gold (XAUTUSD) Candle Backtest"
-                : "BTC Options Straddle Backtest"}{" "}
-            <InfoTip
-              text={
-                mode === "gold-options"
-                  ? "Test short ATM Gold (XAUT) option straddles across historical Delta Exchange option & spot candles with 21:30 IST settlement."
-                  : mode === "gold"
-                    ? "Backtest XAUTUSD perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding."
-                    : "Replay daily BTC ATM short straddles across unified historical ticks and 1-minute bars."
-              }
-            />
-          </h1>
-          <p className="hint">
-            {mode === "gold-options"
-              ? "XAUT options straddle · Live Delta Exchange option chain & historical 1m/5m replay."
-              : mode === "gold"
-                ? "XAUTUSD linear perpetual · Deterministic candle backtester."
-                : "BTC ATM short straddle · Tick + 1m causal candle replay in INR or USD."}
-          </p>
-        </div>
+  const feed = isBtc ? btcFeed.data : undefined;
+  const strip: StripItem[] | undefined = feed
+    ? [
+        { icon: "activity", label: "BTC spot", value: usd(feed.spot_usd) },
+        { icon: "target", label: "ATM strike", value: usd(feed.atm?.strike) },
+        { icon: "dollar", label: "ATM straddle", value: feed.atm ? usd(feed.atm.combined_mark_usd, 2) : "—" },
+      ]
+    : undefined;
 
-        <div className="mode-actions">
-          <div className="seg-group" role="tablist" aria-label="Backtest asset class">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "btc"}
-              className={mode === "btc" ? "btn-sm active" : "btn-sm secondary"}
-              onClick={() => switchAsset("btc")}
-            >
-              BTC Options
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "gold-options"}
-              className={mode === "gold-options" ? "btn-sm active" : "btn-sm secondary"}
-              onClick={() => switchAsset("gold-options")}
-            >
-              Gold Options
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "gold"}
-              className={mode === "gold" ? "btn-sm active" : "btn-sm secondary"}
-              onClick={() => switchAsset("gold")}
-            >
-              Gold Futures
-            </button>
-          </div>
-          {(isBtc || mode === "gold-options") && (
-            <AiAdvisorControl
-              module="manual_backtest"
-              getContext={() => aiContextRef.current()}
-            />
-          )}
-        </div>
-      </div>
+  return (
+    <div className="g-page bt-page">
+      <PageHero
+        kicker={isBtc && feed ? <>Live Delta Exchange feed · {feed.contract_count} contracts · settles {feed.settlement_ist}</> : undefined}
+        title={<>{meta.title} <InfoTip text={meta.tip} /></>}
+        subtitle={meta.sub}
+        actions={
+          <>
+            <div className="g-seg bt-asset-tabs" role="tablist" aria-label="Backtest asset class">
+              {MODES.map((m) => (
+                <button
+                  key={m.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === m.value}
+                  onClick={() => switchAsset(m.value)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {(isBtc || mode === "gold-options") && (
+              <AiAdvisorControl module="manual_backtest" getContext={() => aiContextRef.current()} />
+            )}
+          </>
+        }
+        strip={strip}
+      />
 
       {!operator && (
         <Notice kind="info">

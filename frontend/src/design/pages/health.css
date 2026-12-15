@@ -1,0 +1,5 @@
+/* System health (/system-health) */
+.health-page .g-row-main small { white-space: normal; }
+.health-page .g-row-main code { overflow-wrap: anywhere; font-size: .8125rem; }
+.health-page .g-time { width: 6.4rem; box-sizing: border-box; }
+.health-page .g-row-main { flex: 1 1 14rem; }

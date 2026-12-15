@@ -1,0 +1,10 @@
+/* Portfolio risk center (/risk) */
+.risk-page .g-legend.risk-greeks { width: 100%; }
+.risk-page .risk-pills { display: flex; flex-wrap: wrap; gap: .4rem; }
+.risk-page .g-kpi-viz .g-gauge { width: 7.5rem; margin-inline: auto; }
+.risk-page .g-panel .g-axis { justify-content: space-between; }
+/* Few bars (expiries, 7 shocks): keep them slim instead of slab-wide. */
+.risk-page .g-thinbar i { left: 0; right: 0; margin-inline: auto; width: min(60%, 2.2rem); }
+/* Narrow screens: let row text take a full line and wrap instead of truncating figures. */
+.risk-page .g-row-main { flex: 1 1 14rem; }
+.risk-page .g-row-main small { white-space: normal; }
