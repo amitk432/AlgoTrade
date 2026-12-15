@@ -1,3 +1,4 @@
+import asyncio
 from time import monotonic
 from urllib.parse import quote
 
@@ -15,6 +16,8 @@ from app.services.trading_permissions import (
 
 _TICKER_CACHE: dict[str, tuple[float, object]] = {}
 _TICKER_TTL_SECONDS = 1.0
+# One in-flight chain download per asset: algos ticking together share it instead of each downloading ~800 contracts.
+_TICKER_INFLIGHT: dict[str, asyncio.Task] = {}
 
 # Delta: 20,000 units per fixed 5-min window; authenticated calls counted per user, public calls per IP.
 DELTA_QUOTA_UNITS_PER_SEC = 20000 / 300
@@ -137,16 +140,22 @@ async def public_option_tickers(asset: str = "BTC", *, force: bool = False) -> l
     cached = _TICKER_CACHE.get(cache_key)
     if not force and cached and now - cached[0] < _TICKER_TTL_SECONDS:
         return cached[1]  # type: ignore[return-value]
-    data = await _request(
-        "GET",
-        "/v2/tickers",
-        params={
-            "contract_types": "call_options,put_options",
-            "underlying_asset_symbols": clean_asset,
-        },
-    )
+    task = _TICKER_INFLIGHT.get(cache_key)
+    if task is None:
+        task = asyncio.ensure_future(_request(
+            "GET",
+            "/v2/tickers",
+            params={
+                "contract_types": "call_options,put_options",
+                "underlying_asset_symbols": clean_asset,
+            },
+        ))
+        _TICKER_INFLIGHT[cache_key] = task
+        task.add_done_callback(lambda _t, k=cache_key: _TICKER_INFLIGHT.pop(k, None))
+    # shield: one caller timing out must not cancel the download the others are waiting on.
+    data = await asyncio.shield(task)
     rows = data.get("result") or []
-    _TICKER_CACHE[cache_key] = (now, rows)
+    _TICKER_CACHE[cache_key] = (monotonic(), rows)
     return rows
 
 
