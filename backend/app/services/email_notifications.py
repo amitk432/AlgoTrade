@@ -14,6 +14,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
 from app.integrations.delta_exchange.client import public_btc_spot, public_xaut_spot
+from app.services import email_theme as theme
 from app.services.delta_credentials import decrypt_secret
 from app.services.email_charts import payoff_chart_metadata, render_payoff_chart
 from app.services.nvidia_nim import (
@@ -26,24 +27,28 @@ from app.services.nvidia_nim import (
 logger = logging.getLogger(__name__)
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
+_TEAL, _GREEN, _VIOLET, _RED, _AMBER, _STONE = (
+    ("#187866", "#dcefe9", "#11604f"), ("#13805a", "#dcf1e6", "#0f6a4a"), ("#7458e8", "#ebe6fd", "#5a40c9"),
+    ("#cc3b2c", "#fbe3df", "#a82e22"), ("#d9853a", "#fbeedf", "#a8650a"), ("#645d56", "#efe8e0", "#4a443e"),
+)
 _EVENT_THEMES: dict[str, tuple[str, str, str]] = {
-    "TRADE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
-    "STRADDLE EXECUTED": ("#0284c7", "#e0f2fe", "#0369a1"),
-    "ACTIVE TRADE ENTERED": ("#0284c7", "#e0f2fe", "#0369a1"),
-    "ACTIVE POSITION BRIEF": ("#0284c7", "#e0f2fe", "#0369a1"),
-    "TAKE PROFIT HIT": ("#10b981", "#d1fae5", "#047857"),
-    "BREAKEVEN LOCKED": ("#0ea5e9", "#e0f2fe", "#0369a1"),
-    "TRAILING SL ACTIVE": ("#6366f1", "#e0e7ff", "#4338ca"),
-    "STOP LOSS HIT": ("#ef4444", "#fee2e2", "#b91c1c"),
-    "BREAKEVEN SL HIT": ("#f59e0b", "#fef3c7", "#b45309"),
-    "TRAILING SL HIT": ("#f59e0b", "#fef3c7", "#b45309"),
-    "BALANCE PROTECTION": ("#ef4444", "#fee2e2", "#b91c1c"),
-    "POSITION CLOSED": ("#475569", "#f1f5f9", "#334155"),
-    "SCHEDULED EXIT": ("#475569", "#f1f5f9", "#334155"),
-    "ALGO ERROR": ("#dc2626", "#fee2e2", "#b91c1c"),
-    "EMERGENCY STOP": ("#dc2626", "#fee2e2", "#b91c1c"),
-    "ACCOUNT DIGEST": ("#2563eb", "#dbeafe", "#1d4ed8"),
-    "TEST NOTIFICATION": ("#2563eb", "#dbeafe", "#1d4ed8"),
+    "TRADE EXECUTED": _TEAL,
+    "STRADDLE EXECUTED": _TEAL,
+    "ACTIVE TRADE ENTERED": _TEAL,
+    "ACTIVE POSITION BRIEF": _TEAL,
+    "TAKE PROFIT HIT": _GREEN,
+    "BREAKEVEN LOCKED": _VIOLET,
+    "TRAILING SL ACTIVE": _VIOLET,
+    "STOP LOSS HIT": _RED,
+    "BREAKEVEN SL HIT": _AMBER,
+    "TRAILING SL HIT": _AMBER,
+    "BALANCE PROTECTION": _RED,
+    "POSITION CLOSED": _STONE,
+    "SCHEDULED EXIT": _STONE,
+    "ALGO ERROR": _RED,
+    "EMERGENCY STOP": _RED,
+    "ACCOUNT DIGEST": _TEAL,
+    "TEST NOTIFICATION": _TEAL,
 }
 
 
@@ -962,10 +967,10 @@ async def _generate_email_ai_analysis(
 
 
 # Email design tokens (inline styles only: Gmail/Outlook ignore most <style> rules and all gradients).
-_INK, _MUTED, _LINE, _SOFT, _PAGE = "#0b1220", "#5b6576", "#e3e8ef", "#f6f8fb", "#eef1f5"
-_POS, _NEG = "#0a7a4f", "#c0262d"
-_FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
-_NUM = "font-variant-numeric:tabular-nums;"
+_INK, _MUTED, _LINE, _SOFT, _PAGE = theme.INK, theme.MUTED, theme.LINE, theme.SOFT, theme.PAGE
+_POS, _NEG = theme.POS, theme.NEG
+_FONT = theme.FONT
+_NUM = theme.NUM
 # Detail keys that the timing, price-journey and KPI blocks already show; hidden from the details table.
 _TIMING_KEYS = {"Entry Time (IST)", "Executed (IST)", "Exit Time (IST)", "Holding Duration", "Elapsed Duration", "Scheduled Window", "Window"}
 _SHOWN_KEYS = {
@@ -1134,21 +1139,18 @@ def _build_kpi_items(
 
 
 def _section(title: str, inner: str) -> str:
-    return (
-        f'<tr><td class="px" style="padding:24px 32px 0 32px;">'
-        f'<div style="font-size:15px;font-weight:700;color:{_INK};margin:0 0 12px 0;">{html.escape(title)}</div>'
-        f"{inner}</td></tr>"
-    )
+    return theme.row(theme.card(inner, title=title))
 
 
-def _tiles(items: list[tuple[str, str, str, str]], *, per_row: int = 3) -> str:
+def _tiles(items: list[tuple[str, str, str, str]], *, per_row: int = 3, on_page: bool = False) -> str:
     """Inline-block metric tiles (label, value, color, sub) that wrap cleanly on narrow screens."""
-    w = {2: "50%", 3: "33.33%"}.get(per_row, "33.33%")
+    w = {2: "50%", 3: "33.33%", 4: "25%"}.get(per_row, "33.33%")
+    surface = f"background:{theme.CARD};border:1px solid {_LINE};border-radius:22px;padding:16px 18px;" if on_page else f"background:{_SOFT};border-radius:16px;padding:12px 14px;"
     cells = "".join(
         f'<div class="tile" style="display:inline-block;vertical-align:top;width:{w};box-sizing:border-box;padding:0 6px 12px 6px;">'
-        f'<div style="background:#ffffff;border:1px solid {_LINE};border-radius:10px;padding:12px 14px;">'
+        f'<div style="{surface}">'
         f'<div style="font-size:13px;color:{_MUTED};line-height:1.3;">{html.escape(lbl)}</div>'
-        f'<div style="font-size:17px;font-weight:700;color:{col};margin-top:4px;line-height:1.3;word-break:break-word;{_NUM}">{html.escape(val)}</div>'
+        f'<div style="font-size:{22 if on_page else 17}px;font-weight:700;letter-spacing:-0.02em;color:{col};margin-top:4px;line-height:1.25;word-break:break-word;{_NUM}">{html.escape(val)}</div>'
         + (f'<div style="font-size:13px;color:{_MUTED};margin-top:3px;line-height:1.4;{_NUM}">{html.escape(sub)}</div>' if sub else "")
         + "</div></div>"
         for lbl, val, col, sub in items
@@ -1160,8 +1162,8 @@ def _render_html_bar_row(label: str, value_str: str, pct: float, bar_color: str,
     width_pct = max(3, min(100, round(pct)))
     return (
         f'<tr><td style="padding:6px 12px 6px 0;font-size:13px;color:{_INK};white-space:nowrap;width:130px;">{html.escape(label)}</td>'
-        f'<td style="padding:6px 0;"><div style="background:{_SOFT};border-radius:4px;height:10px;">'
-        f'<div style="width:{width_pct}%;background:{bar_color};height:10px;border-radius:4px;font-size:0;line-height:0;">&nbsp;</div></div></td>'
+        f'<td style="padding:7px 0;"><div style="background:{_SOFT};border-radius:999px;height:10px;">'
+        f'<div style="width:{width_pct}%;background:{bar_color};height:10px;border-radius:999px;font-size:0;line-height:0;">&nbsp;</div></div></td>'
         f'<td align="right" style="padding:6px 0 6px 12px;font-size:13px;font-weight:700;color:{_NEG if negative else _INK};white-space:nowrap;width:84px;{_NUM}">{html.escape(value_str)}</td></tr>'
     )
 
@@ -1249,12 +1251,15 @@ def _render_infographic_html(
         sp = spot_usd or 0.0
         axis = ""
         if meta and sp > 0:
+            # Tick columns line up with the plot: end columns are half width, inset by the chart's 20/760 side padding.
+            ticks = ((-4, sp * 0.96, "12.5%", "left"), (-2, sp * 0.98, "25%", "center"), (0, sp, "25%", "center"),
+                     (2, sp * 1.02, "25%", "center"), (4, sp * 1.04, "12.5%", "right"))
             cells = "".join(
-                f'<td align="center" style="font-size:12px;color:{_INK if p == 0 else _MUTED};font-weight:{700 if p == 0 else 400};padding-top:6px;{_NUM}">'
+                f'<td width="{w}" align="{al}" style="width:{w};font-size:12px;color:{_INK if p == 0 else _MUTED};font-weight:{700 if p == 0 else 400};padding-top:6px;{_NUM}">'
                 f'{p:+d}%<br/>${v:,.0f}</td>'
-                for p, v in ((-4, sp * 0.96), (-2, sp * 0.98), (0, sp), (2, sp * 1.02), (4, sp * 1.04))
+                for p, v, w, al in ticks
             )
-            axis = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>{cells}</tr></table>'
+            axis = f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="padding:0 2.6%;"><tr>{cells}</tr></table>'
         notes = []
         if meta and meta.get("max_pnl") is not None:
             notes.append(f"Best case within ±4%: {_fmt_money(meta['max_pnl'], signed=True)}")
@@ -1263,9 +1268,10 @@ def _render_infographic_html(
         note_html = f'<div style="font-size:13px;color:{_MUTED};margin-top:10px;{_NUM}">{html.escape(" · ".join(notes))}</div>' if notes else ""
         out.append(_section(
             f"{asset} payoff at expiry",
-            f'<div style="border:1px solid {_LINE};border-radius:10px;padding:14px;">'
-            f'<img src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" width="560" style="width:100%;max-width:560px;height:auto;display:block;border:0;" />'
-            f"{axis}{note_html}</div>",
+            f'<div style="background:#ffffff;border-radius:16px;padding:14px;">'
+            f'<div style="max-width:900px;margin:0 auto;">'
+            f'<img src="cid:{html.escape(cid)}" alt="{html.escape(alt)}" width="560" style="width:100%;height:auto;display:block;border:0;" />'
+            f"{axis}</div>{note_html}</div>",
         ))
 
     # P&L breakdown (exit / protection)
@@ -1280,10 +1286,10 @@ def _render_infographic_html(
                 else "Stop-loss level" if "STOP LOSS" in ev
                 else "Exit floor"
             )
-            items.append((fl_lbl, floor_pnl_usd, "#b7791f" if floor_pnl_usd >= 0 else _NEG, False, floor_pnl_usd < 0))
-        items.append(("Gross P&L" if category == "exit" else "Open P&L", pnl_usd, "#2b6cb0" if pnl_usd >= 0 else _NEG, False, pnl_usd < 0))
+            items.append((fl_lbl, floor_pnl_usd, theme.ACCENT_2 if floor_pnl_usd >= 0 else _NEG, False, floor_pnl_usd < 0))
+        items.append(("Gross P&L" if category == "exit" else "Open P&L", pnl_usd, theme.ACCENT if pnl_usd >= 0 else _NEG, False, pnl_usd < 0))
         if fees_usd:
-            items.append(("Est. fees", fees_usd, "#8a94a6", True, True))
+            items.append(("Est. fees", fees_usd, "#a39686", True, True))
         if net_after_fees is not None:
             items.append(("Net after fees", net_after_fees, _POS if net_after_fees >= 0 else _NEG, False, net_after_fees < 0))
         notes = []
@@ -1301,11 +1307,11 @@ def _render_infographic_html(
         open_u = float(digest_stats.get("open_upnl") or 0.0)
         tn, yn = float(t.get("net_pnl_usd") or 0), float(y.get("net_pnl_usd") or 0)
         out.append(_section("Today vs yesterday", _bars([
-            ("Today gross", float(t.get("gross_pnl_usd") or 0), "#2b6cb0", False, float(t.get("gross_pnl_usd") or 0) < 0),
-            ("Today fees", float(t.get("fees_usd") or 0), "#8a94a6", True, True),
+            ("Today gross", float(t.get("gross_pnl_usd") or 0), theme.ACCENT, False, float(t.get("gross_pnl_usd") or 0) < 0),
+            ("Today fees", float(t.get("fees_usd") or 0), "#a39686", True, True),
             ("Today net", tn, _POS if tn >= 0 else _NEG, False, tn < 0),
-            ("Yesterday net", yn, "#8a94a6" if yn >= 0 else _NEG, False, yn < 0),
-            ("Open P&L", open_u, "#5a67d8" if open_u >= 0 else _NEG, False, open_u < 0),
+            ("Yesterday net", yn, "#a39686" if yn >= 0 else _NEG, False, yn < 0),
+            ("Open P&L", open_u, theme.ACCENT_3 if open_u >= 0 else _NEG, False, open_u < 0),
         ])))
 
     return "".join(out)
@@ -1341,7 +1347,7 @@ def build_action_email_bundle(
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
     clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
-    accent, _pill_bg, pill_fg = _EVENT_THEMES.get(event_type.upper(), ("#2563eb", "#dbeafe", "#1d4ed8"))
+    accent, _pill_bg, _pill_fg = _EVENT_THEMES.get(event_type.upper(), _TEAL)
     net_after_fees = round(pnl_usd - fees_usd, 2) if (pnl_usd is not None and fees_usd is not None) else None
     pm = _compute_premium_and_spot_metrics(positions, clean_spot, asset=asset)
     mode_u = (mode or "LIVE").upper()
@@ -1483,7 +1489,7 @@ def build_action_email_bundle(
             )
             matrix_html = (
                 f'<div style="font-size:13px;font-weight:700;color:{_INK};margin:14px 0 6px 0;">Estimated P&amp;L if {asset} moves</div>'
-                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {_LINE};border-radius:8px;border-collapse:separate;background:#ffffff;">'
+                f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {_LINE};border-radius:16px;border-collapse:separate;background:#ffffff;">'
                 f'<tr><th align="left" style="{th}">{asset} spot</th><th align="right" style="{th}">Right now</th><th align="right" style="{th}">At expiry</th></tr>'
                 f"{body}</table>"
             )
@@ -1505,15 +1511,11 @@ def build_action_email_bundle(
         heading = {"exit": "Trade review", "protection_lock": "Floor check", "incident": "Diagnosis", "digest": "Account review"}.get(category, f"{asset} position analysis")
         src_parts = [str(ai.get("source") or "Analysis"), str(ai.get("model_short") or "")]
         src = html.escape(" · ".join(dict.fromkeys(x for x in src_parts if x)))
-        ai_html = (
-            f'<tr><td class="px" style="padding:24px 32px 0 32px;">'
-            f'<div style="background:{_SOFT};border-radius:12px;padding:18px 20px;">'
-            f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:10px;"><tr>'
-            f'<td style="font-size:15px;font-weight:700;color:{_INK};">{html.escape(heading)}</td><td align="right">{conf_html}</td></tr></table>'
+        ai_html = theme.row(theme.card(
             f'{"".join(paras)}{steps_html}'
-            f'<div style="font-size:12px;color:{_MUTED};margin-top:12px;">{src}. Estimates, not advice.</div>'
-            f"</div></td></tr>"
-        )
+            f'<div style="font-size:12px;color:{_MUTED};margin-top:12px;">{src}. Estimates, not advice.</div>',
+            title=heading, aside=conf_html,
+        ))
 
     # Plain text
     text = [f"{ev_label} · {mode_u}", title, summary, now_ist, ""]
@@ -1536,70 +1538,43 @@ def build_action_email_bundle(
 
     h_lbl, h_val, h_col = kpi_items[0] if kpi_items else ("", "", _INK)
     grid = [(lbl, val, col, "") for lbl, val, col in kpi_items[1:]]
-    grid_per_row = 2 if len(grid) in (2, 4) else 3
-    mode_bg, mode_fg = ("#5b1a1f", "#ffd7d9") if mode_u == "LIVE" else ("#243042", "#c9d3e3")
-    preheader = html.escape(f"{h_lbl} {h_val}. {summary}"[:180])
-    html_body = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="color-scheme" content="light" />
-<meta name="supported-color-schemes" content="light" />
-<title>{html.escape(title)}</title>
-<style>
-  @media only screen and (max-width: 620px) {{
-    .px {{ padding-left: 20px !important; padding-right: 20px !important; }}
-    .tile {{ width: 50% !important; }}
-    .hero-num {{ font-size: 30px !important; }}
-  }}
-  @media only screen and (max-width: 380px) {{
-    .tile {{ width: 100% !important; }}
-  }}
-</style>
-</head>
-<body style="margin:0;padding:0;background:{_PAGE};font-family:{_FONT};color:{_INK};-webkit-text-size-adjust:100%;">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{preheader}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="{_PAGE}" style="background:{_PAGE};">
-<tr><td align="center" style="padding:24px 12px;">
-<table role="presentation" width="640" cellpadding="0" cellspacing="0" style="width:100%;max-width:640px;">
-  <tr>
-    <td class="px" bgcolor="{_INK}" style="background:{_INK};padding:18px 32px;border-radius:14px 14px 0 0;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-        <td style="font-size:18px;font-weight:800;color:#ffffff;letter-spacing:-0.01em;">Delta Research</td>
-        <td align="right"><span style="display:inline-block;padding:4px 10px;border-radius:999px;background:{mode_bg};color:{mode_fg};font-size:12px;font-weight:700;">{"Live" if mode_u == "LIVE" else mode_u.capitalize()}</span></td>
-      </tr></table>
-    </td>
-  </tr>
-  <tr><td bgcolor="{accent}" style="background:{accent};height:4px;font-size:0;line-height:0;">&nbsp;</td></tr>
-  <tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:0 0 14px 14px;padding:0 0 28px 0;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-      <tr><td class="px" style="padding:28px 32px 0 32px;">
-        <div style="font-size:13px;font-weight:700;color:{pill_fg};"><span style="color:{accent};">&#9679;</span>&nbsp; {html.escape(ev_label)}</div>
-        <div style="font-size:22px;font-weight:800;color:{_INK};line-height:1.3;margin-top:8px;letter-spacing:-0.01em;">{html.escape(title)}</div>
-        <div style="font-size:14px;color:{_MUTED};line-height:1.55;margin-top:6px;">{html.escape(summary)}</div>
-        <div style="font-size:13px;color:{_MUTED};margin-top:8px;">{html.escape(now_ist)} · {html.escape(account_name)}</div>
-      </td></tr>
-      <tr><td class="px" style="padding:22px 32px 0 32px;">
-        <div style="font-size:13px;color:{_MUTED};">{html.escape(h_lbl)}</div>
-        <div class="hero-num" style="font-size:36px;font-weight:800;color:{h_col};letter-spacing:-0.02em;line-height:1.15;margin-top:2px;word-break:break-word;{_NUM}">{html.escape(h_val)}</div>
-      </td></tr>
-      {f'<tr><td class="px" style="padding:18px 32px 0 32px;">{_tiles(grid, per_row=grid_per_row)}</td></tr>' if grid else ""}
-      {sections_html}
-      {positions_html}
-      {details_html}
-      {ai_html}
-    </table>
-  </td></tr>
-  <tr><td class="px" style="padding:18px 32px;font-size:12px;color:{_MUTED};line-height:1.5;text-align:center;">
-    Sent by Delta Research because email alerts are on for this account. Change them under Profile, Email notifications.<br/>
-    Fees and P&amp;L are estimates from mark prices; Delta Exchange statements are final.
-  </td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>"""
+    grid_per_row = 4 if len(grid) == 4 else 2 if len(grid) == 2 else 3
+    live = mode_u == "LIVE"
+    mode_pill = theme.pill("Live" if live else mode_u.capitalize(), bg=theme.NEG if live else "#ffffff", fg="#ffffff" if live else _INK)
+    preheader = f"{h_lbl} {h_val}. {summary}"[:180]
+    band = f"""
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td style="vertical-align:middle;">{theme.logo_html()}</td>
+      <td align="right" style="vertical-align:middle;">{mode_pill}</td>
+    </tr></table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:26px;"><tr>
+      <td class="col" style="vertical-align:bottom;padding-right:24px;">
+        <div style="font-size:13px;font-weight:600;color:{theme.ON_BAND_MUTED};"><span style="color:{accent};">&#9679;</span>&nbsp; {html.escape(ev_label)}</div>
+        <div class="title" style="font-size:32px;font-weight:700;color:{theme.ON_BAND};line-height:1.12;margin-top:10px;letter-spacing:-0.035em;">{html.escape(title)}</div>
+        <div style="font-size:15px;color:{theme.ON_BAND_MUTED};line-height:1.55;margin-top:10px;max-width:640px;">{html.escape(summary)}</div>
+        <div style="font-size:13px;color:{theme.ON_BAND_MUTED};margin-top:12px;">{html.escape(now_ist)} · {html.escape(account_name)}</div>
+      </td>
+      {f"""<td class="col col-gap" width="300" style="vertical-align:bottom;width:300px;">
+        <div style="background:#6a4c39;background:rgba(255,255,255,0.14);border:1px solid rgba(255,255,255,0.28);border-radius:22px;padding:18px 20px;">
+          <div style="font-size:13px;color:{theme.ON_BAND_MUTED};">{html.escape(h_lbl)}</div>
+          <div class="hero-num" style="font-size:38px;font-weight:700;color:{theme.on_band_color(h_col)};letter-spacing:-0.035em;line-height:1.1;margin-top:4px;word-break:break-word;{_NUM}">{html.escape(h_val)}</div>
+        </div>
+      </td>""" if h_val else ""}
+    </tr></table>"""
+    body_rows = (
+        (theme.row(_tiles(grid, per_row=grid_per_row, on_page=True)) if grid else "")
+        + sections_html + positions_html + details_html + ai_html
+    )
+    html_body = theme.page(
+        title=title,
+        preheader=preheader,
+        band=band,
+        body_rows=body_rows,
+        footer=(
+            "Sent by Delta Research because email alerts are on for this account. Change them under Settings, Email alerts.<br/>"
+            "Fees and P&amp;L are estimates from mark prices; Delta Exchange statements are final."
+        ),
+    )
     return subject, plain, html_body, inline_charts
 
 

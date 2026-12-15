@@ -216,12 +216,12 @@ def render_payoff_chart(
     # Subtle background plot frame & horizontal gridlines
     for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
         gy = pad_t + plot_h * frac
-        c.draw_line(pad_l, gy, c.w - pad_r, gy, (241, 245, 249), width=2.0)
+        c.draw_line(pad_l, gy, c.w - pad_r, gy, (243, 237, 229), width=2.0)
 
     # Vertical spot gridlines at -4%, -2%, 0%, +2%, +4%
     for pct in (-4, -2, 0, 2, 4):
         gx = tx(spot * (1.0 + pct / 100.0))
-        c.draw_line(gx, pad_t, gx, c.h - pad_b, (241, 245, 249), width=2.0)
+        c.draw_line(gx, pad_t, gx, c.h - pad_b, (243, 237, 229), width=2.0)
 
     # Shaded profit/loss fill under payoff curve
     zero_y = ty(0.0)
@@ -230,32 +230,32 @@ def render_payoff_chart(
         ym = (ys[i] + ys[i + 1]) * 0.5
         py = round(ty(ym))
         if ym >= 0:
-            c.fill_rect(x0, py, max(x0 + 1, x1), round(zero_y), (16, 185, 129), alpha=0.16)
+            c.fill_rect(x0, py, max(x0 + 1, x1), round(zero_y), (19, 128, 90), alpha=0.16)
         else:
-            c.fill_rect(x0, round(zero_y), max(x0 + 1, x1), py, (239, 68, 68), alpha=0.14)
+            c.fill_rect(x0, round(zero_y), max(x0 + 1, x1), py, (204, 59, 44), alpha=0.14)
 
     # Zero axis
-    c.draw_line(pad_l, zero_y, c.w - pad_r, zero_y, (148, 163, 184), width=2.5)
+    c.draw_line(pad_l, zero_y, c.w - pad_r, zero_y, (163, 150, 134), width=2.5)
 
     # Hard SL / Floor & TP dashed reference lines
     if floor_usd is not None and y_min <= floor_usd <= y_max:
-        c.draw_line(pad_l, ty(floor_usd), c.w - pad_r, ty(floor_usd), (245, 158, 11), width=3.0, dashed=True)
+        c.draw_line(pad_l, ty(floor_usd), c.w - pad_r, ty(floor_usd), (217, 133, 58), width=3.0, dashed=True)
     if target_usd is not None and y_min <= target_usd <= y_max:
-        c.draw_line(pad_l, ty(target_usd), c.w - pad_r, ty(target_usd), (16, 185, 129), width=3.0, dashed=True)
+        c.draw_line(pad_l, ty(target_usd), c.w - pad_r, ty(target_usd), (19, 128, 90), width=3.0, dashed=True)
 
     # Payoff polyline
     for i in range(len(xs) - 1):
         x0, y0 = tx(xs[i]), ty(ys[i])
         x1, y1 = tx(xs[i + 1]), ty(ys[i + 1])
-        col = (5, 150, 105) if (ys[i] + ys[i + 1]) >= 0 else (220, 38, 38)
+        col = (19, 128, 90) if (ys[i] + ys[i + 1]) >= 0 else (204, 59, 44)
         c.draw_line(x0, y0, x1, y1, col, width=5.5)
 
     # Current Spot vertical indicator + crisp dot
     sx = tx(spot)
     mid_y = ty(ys[len(ys) // 2])
-    c.draw_line(sx, pad_t, sx, c.h - pad_b, (37, 99, 235), width=3.5, dashed=True)
+    c.draw_line(sx, pad_t, sx, c.h - pad_b, (28, 26, 23), width=3.5, dashed=True)
     c.draw_circle(round(sx), round(mid_y), 9, (255, 255, 255))
-    c.draw_circle(round(sx), round(mid_y), 6, (37, 99, 235))
+    c.draw_circle(round(sx), round(mid_y), 6, (28, 26, 23))
 
     return c.to_png()
 
@@ -274,7 +274,7 @@ def render_lifecycle_chart(
         return None
     w, h = 760, 120
     c = _Canvas2x(w, h, bg=(255, 255, 255))
-    c.draw_line(40, c.h // 2, c.w - 40, c.h // 2, (226, 232, 240), width=2.0)
+    c.draw_line(40, c.h // 2, c.w - 40, c.h // 2, (230, 221, 210), width=2.0)
     return c.to_png()
 
 
@@ -286,5 +286,5 @@ def render_digest_chart(
     """Kept for test/backwards compatibility; crisp HTML/CSS grouped bars replace PNG bar charts."""
     w, h = 760, 120
     c = _Canvas2x(w, h, bg=(255, 255, 255))
-    c.draw_line(40, c.h // 2, c.w - 40, c.h // 2, (226, 232, 240), width=2.0)
+    c.draw_line(40, c.h // 2, c.w - 40, c.h // 2, (230, 221, 210), width=2.0)
     return c.to_png()

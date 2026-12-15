@@ -1,4 +1,3 @@
-import { ArchiveChart } from "../components/ui/ArchiveChart";
 import { type FormEvent, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -18,6 +17,10 @@ import {
 import { saveAuthToken } from "../api/axios";
 import { linkGoogleAccount, linkSupabaseGoogle, linkSupabasePkceGoogle } from "../api/profileApi";
 import { Icon } from "../components/ui/Icon";
+import { ThemeSwitch } from "../components/ui/ThemeSwitch";
+import { Logo } from "../design/Logo";
+import { Segmented } from "../design/Glass";
+import "../design/pages/auth.css";
 import { Notice, requestError } from "../components/ui/Workspace";
 
 type AuthMode = "login" | "signup" | "verify" | "forgot" | "operator";
@@ -119,19 +122,19 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
   }, [location.hash, location.search, navigate, onAuthenticated]);
 
   return (
-    <div className="auth-shell">
-      <section className="panel auth-card">
-        <div className="panel-head">
-          <div>
-            <h1>{error ? "Google Sign-In Failed" : "Signing in with Google…"}</h1>
-            <p>{error ? "Return to sign in and try again." : "Verifying your Google account with Delta Research."}</p>
-          </div>
+    <div className="au-page au-callback">
+      <div className="fx-aurora" aria-hidden="true"><i /><i /><i /></div>
+      <header className="au-top"><Logo /></header>
+      <section className="au-card">
+        <div className="au-card-head">
+          <h1>{error ? "Google sign-in failed" : "Signing in with Google…"}</h1>
+          <p>{error ? "Return to sign in and try again." : "Verifying your Google account with Delta Research."}</p>
         </div>
         {error ? (
           <div className="stack">
             <Notice kind="error">{error}</Notice>
             <button type="button" onClick={() => navigate("/", { replace: true })}>
-              Back to Sign In
+              Back to sign in
             </button>
           </div>
         ) : (
@@ -289,17 +292,42 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
     onAuthenticated();
   }
 
+  const switchMode = (next: AuthMode) => { setMode(next); setError(""); setInfo(""); setDevOtp(""); };
+
   return (
-    <div className="auth-shell">
-      <div className="auth-layout">
-        <section className="auth-hero" aria-label="Platform overview">
-          <h2>BTC options and Gold trading</h2>
-          <p className="auth-lead">Replay market history, run trading algorithms, and monitor your exposure in one workspace.</p>
-          <ArchiveChart />
+    <div className="au-page">
+      <div className="fx-aurora" aria-hidden="true"><i /><i /><i /></div>
+      <header className="au-top">
+        <Logo />
+        <ThemeSwitch />
+      </header>
+      <div className="au-grid">
+        <section className="au-hero" aria-label="Platform overview">
+          <p className="au-kicker">BTC and Gold options on Delta Exchange India</p>
+          <h2>Backtest, automate and guard your options desk.</h2>
+          <p className="au-lead">Replay real exchange history, run straddle algos in paper or live mode, and keep a server-side floor under your balance.</p>
         </section>
 
-        <section className="panel auth-card">
-          <div className="auth-card-head">
+        <ul className="au-tiles" aria-label="What you can do">
+          <li>
+            <span className="g-chip-icon"><Icon name="history" width="17" height="17" /></span>
+            <h3>Backtest on real history</h3>
+            <p>Tick and 1-minute replays of BTC and Gold options. Saved runs are shared with everyone on the desk.</p>
+          </li>
+          <li>
+            <span className="g-chip-icon"><Icon name="zap" width="17" height="17" /></span>
+            <h3>Automate straddles</h3>
+            <p>Scheduled ATM straddles with stop loss, take profit, breakeven and trailing exits.</p>
+          </li>
+          <li>
+            <span className="g-chip-icon"><Icon name="shield" width="17" height="17" /></span>
+            <h3>Protect the account</h3>
+            <p>A daily loss floor and trailing lock, enforced on the server with encrypted exchange keys.</p>
+          </li>
+        </ul>
+
+        <section className="au-card">
+          <div className="au-card-head">
             <h1>
               {mode === "login"
                 ? "Sign in"
@@ -311,7 +339,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
                       ? "Reset password"
                       : "Operator access"}
             </h1>
-            <p className="hint">
+            <p>
               {mode === "login"
                 ? "Enter your credentials to open your workspace."
                 : mode === "signup"
@@ -323,36 +351,19 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
           </div>
 
           {(mode === "login" || mode === "signup") && (
-            <>
-              <div className="mode-tabs auth-tabs" role="tablist" aria-label="Authentication mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === "login"}
-                  className={mode === "login" ? "tab-pill is-active" : "tab-pill"}
-                  onClick={() => { setMode("login"); setError(""); setInfo(""); setDevOtp(""); }}
-                >
-                  Sign In
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === "signup"}
-                  className={mode === "signup" ? "tab-pill is-active" : "tab-pill"}
-                  onClick={() => { setMode("signup"); setError(""); setInfo(""); setDevOtp(""); }}
-                >
-                  Create Account
-                </button>
-              </div>
-
-            </>
+            <Segmented
+              label="Authentication mode"
+              value={mode}
+              options={[{ value: "login", label: "Sign in" }, { value: "signup", label: "Create account" }] as const}
+              onChange={switchMode}
+            />
           )}
 
         {error && <Notice kind="error">{error}</Notice>}
         {info && <Notice kind="info">{info}</Notice>}
         {devOtp && (
           <Notice kind="success">
-            SMTP not configured — local development OTP code: <strong>{devOtp}</strong>
+            SMTP not configured. Local development OTP code: <strong>{devOtp}</strong>
           </Notice>
         )}
 
@@ -367,10 +378,10 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" />
             </label>
             <div className="actions spread">
-              <button type="button" className="link" onClick={() => { setMode("forgot"); setResetStep("email"); setError(""); setInfo(""); setDevOtp(""); }}>
+              <button type="button" className="link au-link" onClick={() => { setMode("forgot"); setResetStep("email"); setError(""); setInfo(""); setDevOtp(""); }}>
                 Forgot password?
               </button>
-              <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign In"}</button>
+              <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in to workspace"}</button>
             </div>
           </form>
         )}
@@ -390,17 +401,17 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               <input type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Create a strong password" />
             </label>
             <div className="actions end">
-              <button type="submit" disabled={busy}>{busy ? "Creating account…" : "Sign Up & Send Email OTP"}</button>
+              <button type="submit" disabled={busy}>{busy ? "Creating account…" : "Sign up and send email OTP"}</button>
             </div>
           </form>
         )}
 
         {(mode === "login" || mode === "signup") && providers?.enabled && (
           <>
-            <div className="auth-divider"><span>or</span></div>
+            <div className="au-divider"><span>or</span></div>
               <button
                 type="button"
-                className="secondary google-btn"
+                className="secondary au-google"
                 disabled={busy}
                 onClick={() => void handleGoogle()}
               >
@@ -440,7 +451,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               </button>
               <div className="actions">
                 <button type="button" className="ghost" onClick={() => setMode("login")}>Back</button>
-                <button type="submit" disabled={busy}>{busy ? "Verifying…" : "Verify & Sign In"}</button>
+                <button type="submit" disabled={busy}>{busy ? "Verifying…" : "Verify and sign in"}</button>
               </div>
             </div>
           </form>
@@ -465,9 +476,9 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               </>
             )}
             <div className="actions spread">
-              <button type="button" className="ghost" onClick={() => setMode("login")}>Back to Sign In</button>
+              <button type="button" className="ghost" onClick={() => setMode("login")}>Back to sign in</button>
               <button type="submit" disabled={busy}>
-                {busy ? "Working…" : resetStep === "email" ? "Send Reset OTP" : "Reset Password"}
+                {busy ? "Working…" : resetStep === "email" ? "Send reset OTP" : "Reset password"}
               </button>
             </div>
           </form>
@@ -476,19 +487,19 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
         {mode === "operator" && (
           <form className="form" onSubmit={handleOperator}>
             <label>
-              Workspace Operator Token (CLI / API_TOKEN)
+              Workspace operator token (CLI / API_TOKEN)
               <input type="password" required value={opToken} onChange={(e) => setOpToken(e.target.value)} autoComplete="off" />
             </label>
             <div className="actions spread">
               <button type="button" className="ghost" onClick={() => setMode("login")}>Back</button>
-              <button type="submit">Activate Operator Session</button>
+              <button type="submit">Activate operator session</button>
             </div>
           </form>
         )}
 
         {mode !== "operator" && (
-          <div className="auth-footer">
-            <button type="button" className="link" onClick={() => { setMode("operator"); setError(""); setInfo(""); }}>
+          <div className="au-foot">
+            <button type="button" className="link au-link" onClick={() => { setMode("operator"); setError(""); setInfo(""); }}>
               <Icon name="lock" width="13" height="13" /> Use workspace operator token
             </button>
           </div>

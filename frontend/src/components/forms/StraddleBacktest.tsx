@@ -1,6 +1,5 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { PipelineScene } from "../visuals/PipelineScene";
-import { DataScene } from "../visuals/DataScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
@@ -12,7 +11,11 @@ import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, profileThresholds, readThreshold } from "./premiumThresholds";
 import { ReplayCalendar } from "./Calendar";
 import { scheduledExitTotals } from "./scheduledExitTotals";
-import { DataError, DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
+import { DataError, DataState, InfoTip, Notice, requestError } from "../ui/Workspace";
+import {
+  Avatar, Bento, Empty, Delta, Gauge, KpiCard, MiniBars, Panel, Pill, Row, Rows, SegBar, Sparkline, ThinBars, toneOf,
+} from "../../design/Glass";
+import "../../design/pages/backtest.css";
 import { Icon } from "../ui/Icon";
 import { CustomSelect } from "../ui/CustomSelect";
 import { useConfirmDialog } from "../ui/ConfirmDialog";
@@ -432,29 +435,64 @@ export default function StraddleBacktest({
     setStartDate(shifted < minD ? minD : shifted);
   }
 
+  // Presentation-only derivations for the results bento (all figures already in `result`).
+  const tradePnl = trades.map((t) => Number(t.net_pnl_inr ?? t.gross_pnl_inr));
+  let running_total = 0;
+  const cumulative = tradePnl.map((v) => (running_total += v));
+  const lastSeven = tradePnl.slice(-7);
+  const losses = tradePnl.filter((v) => v < 0).length;
+  const winRate = trades.length ? (100 * wins) / trades.length : null;
+  const netPnl = result ? Number(result.net_pnl_inr ?? result.gross_pnl_inr) : 0;
+  const drawdownInr = result ? Number(result.net_drawdown_inr ?? result.max_drawdown_inr) : 0;
+  const capitalInr = result?.initial_capital_usd == null ? 0 : Number(result.initial_capital_usd) * INR_PER_USD;
+  const drawdownShare = capitalInr > 0 ? Math.min(1, Math.abs(drawdownInr) / capitalInr) : 0;
+  const capitalChange = result?.capital_return_pct == null ? null : Number(result.capital_return_pct);
+  const bars = trades.map((trade, i) => ({
+    label: displayDate(trade.date),
+    value: tradePnl[i],
+    detail: trade.data_source ? trade.data_source.replaceAll("_", " ") : undefined,
+  }));
+  const savedRuns = savedList.data ?? [];
+
+  function askDelete(item: (typeof savedRuns)[number]) {
+    confirm.ask({
+      tone: "danger",
+      icon: "trash",
+      badge: "SAVED RUN",
+      title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
+      description: item.title || "Remove this saved BTC straddle backtest from PostgreSQL?",
+      details: [
+        { label: "Sessions", value: item.trades_count.toLocaleString() },
+        {
+          label: "Net P&L",
+          value: item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—",
+          tone: (item.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
+        },
+      ],
+      confirmLabel: "Delete Backtest",
+      busyLabel: "Deleting…",
+      errorFallback: "Could not delete saved backtest.",
+      onConfirm: async () => {
+        await deleteSavedBacktest(item.backtest_id);
+        if (displayBacktestId === item.backtest_id) {
+          setActiveBacktestId("");
+        }
+        void savedList.refetch();
+      },
+    });
+  }
+
   return (
-    <div className="stack">
-      {btcFeedQuery.data && (
-        <section className="panel">
-          <SectionHeading
-            title="Delta Exchange India · Live BTC Options Feed"
-            description="Live mark, bid/ask, IV, and 17:30 IST daily settlement contracts fetched from Delta Exchange API."
-          />
-          <OptionsFeedKpis feed={btcFeedQuery.data} spotLabel="BTC Spot (.DEXBTUSD)" />
-          {btcFeedQuery.data.chain.length > 0 && (
-            <details className="spatial-disclosure">
-              <summary>Explore BTC option marks</summary>
-              <OptionChainScene key={btcFeedQuery.data.active_expiry} asset="BTC" feed={btcFeedQuery.data} />
-            </details>
-          )}
-        </section>
-      )}
-      <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
-        options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
-      <form hidden={view !== "configure"} ref={form} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
-        <div className="stack">
-          <section className="panel replay-group">
-            <h2>Entry schedule</h2>
+    <div className="g-page bt-straddle">
+      <div className="g-panel bt-viewbar">
+        <WorkspaceViews label="BTC backtest workspace" value={view} onChange={setView}
+          options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
+        {result && <span className="bt-viewbar-meta">Last run <b className={profitClass(String(netPnl))}>{fromInr(netPnl, true)}</b></span>}
+      </div>
+
+      <form hidden={view !== "configure"} ref={form} className="bt-config btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
+        <div className="bt-config-main">
+          <Panel id="bt-schedule-heading" className="replay-group" title="Entry schedule" subtitle="When each daily straddle opens and closes">
             <fieldset className="replay-hours">
               <legend>Hours (IST)</legend>
               <div className="fields">
@@ -489,9 +527,8 @@ export default function StraddleBacktest({
                 ))}
               </div>
             </fieldset>
-          </section>
-          <section className="panel replay-group">
-            <h2>Capital &amp; risk limits</h2>
+          </Panel>
+          <Panel id="bt-capital-heading" className="replay-group" title="Capital & risk limits" subtitle="Position size, margin and premium exits">
             <fieldset className="replay-size">
               <legend>Position size</legend>
               <div className="replay-pair">
@@ -516,82 +553,110 @@ export default function StraddleBacktest({
                   detail={thresholdAmount(takeProfit, true)} />
               </div>
             </fieldset>
-          </section>
+          </Panel>
           <StraddleStopsPanel value={stops} onChange={patchStops} />
         </div>
-        <aside className="panel replay-group gold-run-card">
-          <h2>Run configuration</h2>
-          <fieldset className="replay-period">
-            <legend>Period (IST)</legend>
-            <div className="actions" style={{ marginBottom: "var(--s2)" }}>
-              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(7)}>7 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(14)}>14 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays(30)}>30 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyBtcPresetDays("all")}>Complete Data</button>
-            </div>
-            <ReplayCalendar
-              initialStart={dates.data?.start_date ?? ""}
-              initialEnd={dates.data?.end_date ?? ""}
-              minDate={completeness?.start_date ?? dates.data?.start_date ?? undefined}
-              maxDate={completeness?.end_date ?? dates.data?.end_date ?? undefined}
-              dateStatus={completeness?.date_status}
-              valueStart={startDate || undefined}
-              valueEnd={endDate || undefined}
-              onRangeChange={(s, e) => { setStartDate(s); setEndDate(e); }}
-            />
-            {dates.isPending && <p className="hint" role="status">Checking combined archive dates…</p>}
-            {dates.isError && <p className="hint">Authenticate or verify API to load saved dates.</p>}
-          </fieldset>
-          <div className="header-controls">
-            <div className="inline-label">
-              <span>Costs</span>
-              <CustomSelect
-                compact
-                align="right"
-                ariaLabel="Fee and slippage preset"
-                value={costPreset}
-                options={COST_PRESETS}
-                onChange={applyCostPreset}
-              />
-            </div>
-            <div className="inline-label replay-currency">
-              <span>Currency</span>
-              <CustomSelect
-                compact
-                align="right"
-                ariaLabel="Display currency"
-                value={currency}
-                options={[
-                  { value: "USD", label: "USD ($)" },
-                  { value: "INR", label: "INR (₹)" },
-                ]}
-                onChange={(v) => changeCurrency(v as Currency)}
-              />
-            </div>
-          </div>
-          <input type="hidden" name="fee_bps" value={feeBps} />
-          <input type="hidden" name="slippage_points" value={slippagePts} />
-          {costPreset === "custom" && (
-            <div className="inline-form">
-              <label>
-                Trading fee (bps per leg notional)
-                <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
-              </label>
-              <label>
-                Slippage (BTCUSD pts per straddle)
-                <input type="number" min="0" max="10000" step="0.5" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
-              </label>
-            </div>
-          )}
 
-          {savedError && view === "configure" && <Notice kind="error">{savedError}</Notice>}
-          <button type="submit" disabled={busy}>
-            {run.isPending ? "Queueing…" : running ? "Running…" : "Run Backtest"}
-          </button>
-        </aside>
+        <div className="bt-config-side">
+          <aside className="g-panel replay-group bt-run" aria-labelledby="bt-run-heading">
+            <header className="g-panel-head">
+              <div>
+                <h2 id="bt-run-heading">Run configuration</h2>
+                <p>{selectedDays.length} entry days · {entryTime} to {exitTime || "17:30 expiry"} IST</p>
+              </div>
+              <span className="g-chip-icon" aria-hidden="true"><Icon name="play" width="15" height="15" /></span>
+            </header>
+            <fieldset className="replay-period">
+              <legend>Period (IST)</legend>
+              <div className="g-seg bt-presets" role="group" aria-label="Quick period">
+                <button type="button" onClick={() => applyBtcPresetDays(7)}>7 Days</button>
+                <button type="button" onClick={() => applyBtcPresetDays(14)}>14 Days</button>
+                <button type="button" onClick={() => applyBtcPresetDays(30)}>30 Days</button>
+                <button type="button" onClick={() => applyBtcPresetDays("all")}>Complete Data</button>
+              </div>
+              <ReplayCalendar
+                initialStart={dates.data?.start_date ?? ""}
+                initialEnd={dates.data?.end_date ?? ""}
+                minDate={completeness?.start_date ?? dates.data?.start_date ?? undefined}
+                maxDate={completeness?.end_date ?? dates.data?.end_date ?? undefined}
+                dateStatus={completeness?.date_status}
+                valueStart={startDate || undefined}
+                valueEnd={endDate || undefined}
+                onRangeChange={(s, e) => { setStartDate(s); setEndDate(e); }}
+              />
+              {dates.isPending && <p className="hint" role="status">Checking combined archive dates…</p>}
+              {dates.isError && <p className="hint">Authenticate or verify API to load saved dates.</p>}
+            </fieldset>
+            <div className="header-controls">
+              <div className="inline-label">
+                <span>Costs</span>
+                <CustomSelect
+                  compact
+                  align="right"
+                  ariaLabel="Fee and slippage preset"
+                  value={costPreset}
+                  options={COST_PRESETS}
+                  onChange={applyCostPreset}
+                />
+              </div>
+              <div className="inline-label replay-currency">
+                <span>Currency</span>
+                <CustomSelect
+                  compact
+                  align="right"
+                  ariaLabel="Display currency"
+                  value={currency}
+                  options={[
+                    { value: "USD", label: "USD ($)" },
+                    { value: "INR", label: "INR (₹)" },
+                  ]}
+                  onChange={(v) => changeCurrency(v as Currency)}
+                />
+              </div>
+            </div>
+            <input type="hidden" name="fee_bps" value={feeBps} />
+            <input type="hidden" name="slippage_points" value={slippagePts} />
+            {costPreset === "custom" && (
+              <div className="inline-form">
+                <label>
+                  Trading fee (bps per leg notional)
+                  <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
+                </label>
+                <label>
+                  Slippage (BTCUSD pts per straddle)
+                  <input type="number" min="0" max="10000" step="0.5" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
+                </label>
+              </div>
+            )}
+
+            {savedError && view === "configure" && <Notice kind="error">{savedError}</Notice>}
+            <button type="submit" className="bt-run-btn" disabled={busy}>
+              <Icon name="play" width="15" height="15" /> {run.isPending ? "Queueing…" : running ? "Running…" : "Run backtest"}
+            </button>
+          </aside>
+
+          {savedRuns.length > 0 && (
+            <Panel id="bt-recent-heading" title="Recent runs" subtitle="Load a saved result instantly"
+              action={<button type="button" className="g-viewall bt-linkbtn" onClick={() => setView("saved")}>View all<Icon name="arrowRight" width="13" height="13" /></button>}>
+              <Rows label="Recent saved runs">
+                {savedRuns.slice(0, 3).map((item) => (
+                  <Row
+                    key={item.backtest_id}
+                    onClick={() => void loadSavedManualRun(item.backtest_id)}
+                    lead={<Avatar name={compactBacktestId(item.backtest_id)} size={30} />}
+                    title={<span className="mono">{compactBacktestId(item.backtest_id)}</span>}
+                    meta={`${item.trades_count.toLocaleString()} sessions · ${displayDateTime(item.created_at)}`}
+                  >
+                    <b className={profitClass(String(item.return_pct))}>{item.return_pct.toFixed(2)}%</b>
+                  </Row>
+                ))}
+              </Rows>
+            </Panel>
+          )}
+        </div>
       </form>
 
-      <div className="results">
+      <div className="results bt-results">
         {savedError && <Notice kind="error">{savedError}</Notice>}
         {run.isError && <Notice kind="error">{requestError(run.error, "Could not queue the backtest. Try again.")}</Notice>}
         {job.isError && <Notice kind="info">Could not check status. Retrying…</Notice>}
@@ -611,32 +676,22 @@ export default function StraddleBacktest({
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
         )}
-        {view === "results" && !busy && result && (
-          <DataScene key={displayBacktestId} title="BTC session P&L"
-            description="Each column shows a replayed trade and its data source."
-            points={(result.trades ?? []).map((trade) => ({
-              label: displayDate(trade.date),
-              value: Number(trade.net_pnl_inr ?? trade.gross_pnl_inr),
-              detail: trade.data_source ? trade.data_source.replaceAll("_", " ") : undefined,
-            }))}
-            format={(value) => fromInr(value, true)}
-          />
-        )}
         <BacktestDisplayCurrency.Provider value={currency}>
           {view === "results" && result && (
-            <section className="panel" aria-labelledby="straddle-result-heading">
-              <SectionHeading
+            <>
+              <Panel
                 id="straddle-result-heading"
-                title="Backtest Summary"
-                description={
+                className="bt-summary"
+                title="Backtest summary"
+                subtitle={
                   <span className="summary-meta">
-                    {displayBacktestId && <span className="pill mono">{displayBacktestId}</span>}
-                    {cachedRun?.cached && <span className="pill pill-gain">Loaded from PostgreSQL DB</span>}
+                    {displayBacktestId && <Pill tone="accent" dot={false}><span className="mono">{displayBacktestId}</span></Pill>}
+                    {cachedRun?.cached && <Pill tone="gain">Loaded from PostgreSQL DB</Pill>}
                     <span>{result.traded_sessions} of {result.requested_sessions} sessions traded</span>
                   </span>
                 }
                 action={
-                  <div className="actions">
+                  <>
                     <button
                       type="button"
                       className="secondary pill-btn"
@@ -660,63 +715,98 @@ export default function StraddleBacktest({
                         });
                       }}
                     >
-                      <Icon name="refresh" width="14" height="14" /> Force Rerun
+                      <Icon name="refresh" width="14" height="14" /> Force rerun
                     </button>
-                    <button type="button" className="secondary" onClick={exportSummary}>
-                      <Icon name="download" width="16" height="16" /> Summary CSV
+                    <button type="button" className="secondary pill-btn" onClick={exportSummary}>
+                      <Icon name="download" width="14" height="14" /> Summary CSV
                     </button>
-                  </div>
+                  </>
                 }
-              />
+              >
+                {coverageSkipped && coverageSkipped.length > 0 && (
+                  <Notice kind="info">
+                    Skipped {coverageSkipped.length} of {result.requested_sessions} sessions with no listed Delta contract coverage{" "}
+                    <InfoTip
+                      text={`Skipped ${coverageSkipped.length} of ${result.requested_sessions} sessions with no listed Delta contract coverage (${coverageSkipped.map(displayDate).join(", ")}).`}
+                    />
+                  </Notice>
+                )}
+                <p className="hint bt-cost-note">
+                  {hasCosts
+                    ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
+                    : "Zero-cost gross simulation. Select a Delta fee preset above to model execution costs."}
+                  {" "}1 BTC lot = 0.001 BTC.
+                </p>
+              </Panel>
 
-              {coverageSkipped && coverageSkipped.length > 0 && (
-                <Notice kind="info">
-                  Skipped {coverageSkipped.length} of {result.requested_sessions} sessions with no listed Delta contract coverage{" "}
-                  <InfoTip
-                    text={`Skipped ${coverageSkipped.length} of ${result.requested_sessions} sessions with no listed Delta contract coverage (${coverageSkipped.map(displayDate).join(", ")}).`}
-                  />
-                </Notice>
-              )}
+              <Bento key={displayBacktestId} cols="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)" className="bt-bento">
+                <Panel className="g-rows-2" id="bt-session-pnl" title="Session P&L" subtitle="Each bar is one replayed trade and its data source">
+                  <div className="g-figure-line">
+                    <span className="g-figure g-count">{result.ending_equity_usd == null ? "—" : <Cents text={fromUsd(Number(result.ending_equity_usd))} />}</span>
+                    <Delta value={capitalChange} suffix="capital change">
+                      {capitalChange == null ? "—" : signedPercent.format(capitalChange / 100)}
+                    </Delta>
+                  </div>
+                  <dl className="g-facts">
+                    <div><dt>Initial capital</dt><dd>{result.initial_capital_usd == null ? "—" : fromUsd(Number(result.initial_capital_usd))}</dd></div>
+                    <div><dt>Final capital</dt><dd>{result.ending_equity_usd == null ? "—" : fromUsd(Number(result.ending_equity_usd))}</dd></div>
+                  </dl>
+                  {bars.length ? (
+                    <ThinBars
+                      data={bars}
+                      format={(v) => fromInr(v, true)}
+                      height={210}
+                      axisLabels={[bars[0].label, bars[Math.floor(bars.length / 2)].label, bars[bars.length - 1].label]}
+                    />
+                  ) : (
+                    <p className="hint">No trades were taken in this period.</p>
+                  )}
+                </Panel>
+                <KpiCard
+                  title={hasCosts ? "Net P&L" : "Gross P&L"}
+                  icon="dollar"
+                  viz={<Sparkline data={cumulative.length > 1 ? cumulative : [0, 0]} label="Cumulative P&L" />}
+                  value={<Cents text={fromInr(netPnl, true)} />}
+                  tone={toneOf(netPnl)}
+                  foot={hasCosts ? `Gross ${fromInr(Number(result.gross_pnl_inr), true)}` : "Before fees"}
+                />
+                <KpiCard
+                  title="Win rate"
+                  icon="trophy"
+                  viz={
+                    <div className="g-kpi-split">
+                      <ul className="g-legend">
+                        <li><i className="is-gain" />Won <b>{wins}</b></li>
+                        <li><i />Lost <b>{losses}</b></li>
+                      </ul>
+                      <Gauge value={winRate == null ? null : winRate / 100} label={`Win rate ${winRate == null ? "unknown" : winRate.toFixed(1)}%`} />
+                    </div>
+                  }
+                  value={winRate == null ? "—" : <>{Math.floor(winRate)}<span className="g-cents">{(winRate % 1).toFixed(1).slice(1)}%</span></>}
+                  foot={trades.length ? `${((100 * wins) / trades.length).toFixed(1)}% win rate` : "No trades taken"}
+                />
+                <KpiCard
+                  title="Max drawdown"
+                  icon="trendDown"
+                  viz={<SegBar value={drawdownShare} label="Drawdown as a share of starting capital" />}
+                  value={<Cents text={fromInr(drawdownInr)} />}
+                  foot={capitalInr > 0 ? `${(drawdownShare * 100).toFixed(1)}% of starting capital` : "Peak to trough"}
+                />
+                <KpiCard
+                  title="Trades taken"
+                  icon="listCheck"
+                  viz={<MiniBars data={lastSeven.length ? lastSeven : [0]} labels={lastSeven.map((_, i) => `${i - lastSeven.length + 1 || "last"}`)} />}
+                  value={trades.length.toLocaleString()}
+                  foot={`${result.traded_sessions} of ${result.requested_sessions} sessions`}
+                />
+              </Bento>
 
-              <dl className="kpis replay-kpis">
-                <div><dt>Initial capital</dt><dd>{result.initial_capital_usd == null ? "—" : fromUsd(Number(result.initial_capital_usd))}</dd></div>
-                <div><dt>Final capital</dt><dd>{result.ending_equity_usd == null ? "—" : fromUsd(Number(result.ending_equity_usd))}</dd></div>
-                <div>
-                  <dt>Capital change</dt>
-                  <dd className={profitClass(result.capital_return_pct)}>
-                    {result.capital_return_pct == null ? "—" : signedPercent.format(Number(result.capital_return_pct) / 100)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{hasCosts ? "Net P&L" : "Gross P&L"}</dt>
-                  <dd className={profitClass(result.net_pnl_inr ?? result.gross_pnl_inr)}>
-                    {fromInr(Number(result.net_pnl_inr ?? result.gross_pnl_inr), true)}
-                    {hasCosts && <small>Gross {fromInr(Number(result.gross_pnl_inr), true)}</small>}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Max drawdown</dt>
-                  <dd>{fromInr(Number(result.net_drawdown_inr ?? result.max_drawdown_inr))}</dd>
-                </div>
-                <div>
-                  <dt>Trades taken</dt>
-                  <dd>
-                    {trades.length.toLocaleString()}
-                    {trades.length > 0 && <small>{((100 * wins) / trades.length).toFixed(1)}% win rate</small>}
-                  </dd>
-                </div>
-              </dl>
-
-              <Suspense fallback={<DataState kind="loading" title="Loading performance analysis…" />}>
-                <RunAnalytics result={result} inputs={run.variables?.data} />
-              </Suspense>
-              <p className="hint">
-                {hasCosts
-                  ? `Net metrics include ${result.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST) and ${result.slippage_points} pts/straddle slippage.`
-                  : "Zero-cost gross simulation. Select a Delta fee preset above to model execution costs."}
-                {" "}1 BTC lot = 0.001 BTC.
-              </p>
-            </section>
+              <Panel id="bt-analysis-heading" className="bt-analysis" title="Performance analysis" subtitle="Equity curve, trade outcomes and monthly breakdown">
+                <Suspense fallback={<DataState kind="loading" title="Loading performance analysis…" />}>
+                  <RunAnalytics result={result} inputs={run.variables?.data} />
+                </Suspense>
+              </Panel>
+            </>
           )}
 
           {view === "results" && result && trades.length > 0 && (
@@ -752,104 +842,85 @@ export default function StraddleBacktest({
             />
           )}
 
-          {view === "saved" && (savedList.isPending ? <DataState kind="loading" title="Loading saved runs…" /> :
-            savedList.isError ? <DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /> :
-            !savedList.data?.length ? <DataState title="No saved BTC runs" detail="Completed simulations appear here." /> : (
-            <section className="panel">
-              <SectionHeading
-                title={`Saved Strategy Backtests (${savedList.data.length})`}
-                description="Persisted in PostgreSQL DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
-              />
-              <div className="scroll compact">
-                <table className="mobile-cards">
-                  <thead>
-                    <tr>
-                      <th>Backtest ID</th>
-                      <th>Summary</th>
-                      <th className="num">Sessions</th>
-                      <th className="num">Net P&amp;L</th>
-                      <th className="num">Return %</th>
-                      <th className="num">Max DD %</th>
-                      <th>Saved (IST)</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {savedList.data.map((item) => (
-                      <tr
-                        key={item.backtest_id}
-                        className={displayBacktestId === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
-                        onClick={() => void loadSavedManualRun(item.backtest_id)}
-                      >
-                        <td data-label="Backtest ID" title={backtestConfigTooltip(item)}>
-                          <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
-                        </td>
-                        <td data-label="Summary" className="mobile-span-2">{item.title || "—"}</td>
-                        <td data-label="Sessions" className="num">{item.trades_count.toLocaleString()}</td>
-                        <td data-label="Net P&L" className={`num ${item.net_pnl_usd == null ? "" : item.net_pnl_usd > 0 ? "gain" : item.net_pnl_usd < 0 ? "loss" : ""}`}>
-                          {item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—"}
-                        </td>
-                        <td data-label="Return %" className={`num ${item.return_pct > 0 ? "gain" : item.return_pct < 0 ? "loss" : ""}`}>{item.return_pct.toFixed(2)}%</td>
-                        <td data-label="Max DD %" className="num">{item.drawdown_pct.toFixed(2)}%</td>
-                        <td data-label="Saved (IST)">{displayDateTime(item.created_at)}</td>
-                        <td className="num actions-cell">
-                          <div className="actions" style={{ justifyContent: "flex-end" }}>
-                            <button
-                              type="button"
-                              className="secondary row-action"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void loadSavedManualRun(item.backtest_id);
-                              }}
-                            >
-                              Load Run
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary row-action loss"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                confirm.ask({
-                                  tone: "danger",
-                                  icon: "trash",
-                                  badge: "SAVED RUN",
-                                  title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
-                                  description: item.title || "Remove this saved BTC straddle backtest from PostgreSQL?",
-                                  details: [
-                                    { label: "Sessions", value: item.trades_count.toLocaleString() },
-                                    {
-                                      label: "Net P&L",
-                                      value: item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—",
-                                      tone: (item.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
-                                    },
-                                  ],
-                                  confirmLabel: "Delete Backtest",
-                                  busyLabel: "Deleting…",
-                                  errorFallback: "Could not delete saved backtest.",
-                                  onConfirm: async () => {
-                                    await deleteSavedBacktest(item.backtest_id);
-                                    if (displayBacktestId === item.backtest_id) {
-                                      setActiveBacktestId("");
-                                    }
-                                    void savedList.refetch();
-                                  },
-                                });
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {view === "saved" && (savedList.isPending ? <Panel><DataState kind="loading" title="Loading saved runs…" /></Panel> :
+            savedList.isError ? <Panel><DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /></Panel> :
+            !savedRuns.length ? <Panel><Empty icon="history" title="No saved BTC runs" detail="Completed simulations appear here." /></Panel> : (
+            <Panel
+              id="bt-saved-heading"
+              title={`Saved strategy backtests (${savedRuns.length})`}
+              subtitle="Persisted in PostgreSQL DB with unique backtest IDs. Click any row to load results instantly without re-running."
+            >
+              <div className="g-rows bt-saved" role="list" aria-label="Saved backtests">
+                {savedRuns.map((item) => {
+                  const pnlTone = toneOf(item.net_pnl_usd);
+                  return (
+                    <div
+                      key={item.backtest_id}
+                      role="listitem"
+                      className={`g-row is-link bt-saved-row ${displayBacktestId === item.backtest_id ? "is-selected" : ""}`}
+                      onClick={() => void loadSavedManualRun(item.backtest_id)}
+                    >
+                      <Avatar name={compactBacktestId(item.backtest_id)} />
+                      <span className="g-row-main" title={backtestConfigTooltip(item)}>
+                        <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
+                        <small>{item.title || "—"}</small>
+                        <small>{item.trades_count.toLocaleString()} sessions · Max DD {item.drawdown_pct.toFixed(2)}% · Saved {displayDateTime(item.created_at)} IST</small>
+                      </span>
+                      <span className="g-row-end">
+                        <Pill tone={toneOf(item.return_pct)}>{item.return_pct.toFixed(2)}%</Pill>
+                        <b className={pnlTone === "neutral" ? undefined : `is-${pnlTone}`}>{item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—"}</b>
+                        <button
+                          type="button"
+                          className="secondary row-action"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void loadSavedManualRun(item.backtest_id);
+                          }}
+                        >
+                          Load run
+                        </button>
+                        {item.owned === false ? <Pill dot={false} reason="Saved by another user. Anyone can open it; only its creator can delete it.">Shared</Pill> : (
+                          <button
+                            type="button"
+                            className="secondary row-action loss"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              askDelete(item);
+                            }}
+                          >
+                            <Icon name="trash" width="14" height="14" /> Delete
+                          </button>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
-            </section>
+            </Panel>
           ))}
         </BacktestDisplayCurrency.Provider>
       </div>
+
+      {btcFeedQuery.data && (
+        <Panel id="bt-feed-heading" className="bt-feed-panel" title="Live BTC options feed"
+          subtitle="Delta Exchange India · live mark, bid/ask, IV and 17:30 IST daily settlement contracts"
+          action={<Pill tone="gain">Live</Pill>}>
+          <OptionsFeedKpis feed={btcFeedQuery.data} spotLabel="BTC Spot (.DEXBTUSD)" />
+          {btcFeedQuery.data.chain.length > 0 && (
+            <details className="spatial-disclosure">
+              <summary>Explore BTC option marks</summary>
+              <OptionChainScene key={btcFeedQuery.data.active_expiry} asset="BTC" feed={btcFeedQuery.data} />
+            </details>
+          )}
+        </Panel>
+      )}
       {confirm.dialog}
     </div>
   );
+}
+
+/** Formatted money string with dimmed cents (works for INR or USD display strings). */
+function Cents({ text }: { text: string }) {
+  const dot = text.lastIndexOf(".");
+  return dot < 0 ? <>{text}</> : <>{text.slice(0, dot)}<span className="g-cents">{text.slice(dot)}</span></>;
 }

@@ -147,9 +147,7 @@ async def straddle_day_timeline(
 ):
     spec: StraddleSummaryRequest | StraddleDayTimelineRequest = request
     if request.backtest_id:
-        saved = await backtest_repository.owned_by_code(
-            db, request.backtest_id, account, include_blobs=False
-        )
+        saved = await backtest_repository.shared_by_code(db, request.backtest_id, include_blobs=False)
         if saved and saved.params_json:
             try:
                 spec = StraddleSummaryRequest.model_validate(loads(saved.params_json))
@@ -212,7 +210,7 @@ async def list_saved_backtests(
     symbol: Annotated[str | None, Query(max_length=32)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ):
-    rows = await backtest_repository.list_saved(db, account, mode=mode, symbol=symbol, limit=limit)
+    rows = await backtest_repository.list_saved(db, mode=mode, symbol=symbol, limit=limit)
     return [
         {
             "backtest_id": r.backtest_code,
@@ -225,6 +223,7 @@ async def list_saved_backtests(
             "trades_count": r.trades_count,
             "created_at": r.created_at.isoformat(),
             "params": loads(r.params_json) if r.params_json else {},
+            "owned": backtest_repository.is_owner(r, account),
         }
         for r in rows
     ]
@@ -232,7 +231,7 @@ async def list_saved_backtests(
 
 @router.get("/saved/{backtest_id}")
 async def get_saved_backtest(backtest_id: str, db: Database, account: Account):
-    row = await backtest_repository.owned_by_code(db, backtest_id, account)
+    row = await backtest_repository.shared_by_code(db, backtest_id)
     if row is None or not row.result_json:
         raise HTTPException(404, f"Saved backtest '{backtest_id}' was not found.")
     result = loads(row.result_json)
@@ -244,6 +243,7 @@ async def get_saved_backtest(backtest_id: str, db: Database, account: Account):
         "created_at": row.created_at.isoformat(),
         "params": loads(row.params_json) if row.params_json else {},
         "result": result,
+        "owned": backtest_repository.is_owner(row, account),
     }
 
 
@@ -294,7 +294,7 @@ async def status(job_id: str, db: Database, account: Account):
         except (KombuOperationalError, RedisError, OSError, RuntimeError):
             state = "PENDING"
     if state == "PENDING":
-        saved = await backtest_repository.owned_by_code(db, job_id, account)
+        saved = await backtest_repository.shared_by_code(db, job_id)
         if saved and saved.result_json:
             res = loads(saved.result_json)
             res["backtest_id"] = saved.backtest_code

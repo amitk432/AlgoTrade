@@ -32,7 +32,7 @@ export function MarketTicker() {
   const stale = q.isError || (Number.isFinite(at) && Date.now() - at > STALE_MS);
   const rows = [
     { key: "btc" as const, sym: "BTC", name: "Bitcoin spot", to: "/backtesting", ...quote("btc", q.data?.btc_spot_usd) },
-    { key: "xaut" as const, sym: "XAUT", name: "Tether Gold perpetual", to: "/gold/backtest", ...quote("xaut", q.data?.xaut_spot_usd) },
+    { key: "xaut" as const, sym: "Gold", name: "Tether Gold perpetual", to: "/gold/backtest", ...quote("xaut", q.data?.xaut_spot_usd) },
   ];
 
   return (

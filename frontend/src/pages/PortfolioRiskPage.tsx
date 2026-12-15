@@ -1,4 +1,3 @@
-import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useMemo, useState } from "react";
@@ -6,8 +5,11 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { UserProfile } from "../api/authApi";
 import { getActiveTrades, getPortfolioOverview } from "../api/portfolioApi";
-import { DataError, DataState, Notice, SectionHeading } from "../components/ui/Workspace";
+import { DataError, DataState, Notice } from "../components/ui/Workspace";
 import { formatMoney } from "../utils/finance";
+import { Icon } from "../components/ui/Icon";
+import { Avatar, Bento, Empty, Gauge, HeroCard, KpiCard, Money, PageHero, Panel, Pill, Row, Rows, ThinBars, todayLine } from "../design/Glass";
+import "../design/pages/risk.css";
 
 export default function PortfolioRiskPage({ user }: { user: UserProfile | null }) {
   const [view, setView] = useState<"exposure" | "scenarios">("exposure");
@@ -92,39 +94,68 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
     });
   }, [spotUsd, riskSummary, positions]);
 
+  const protectionOn = Boolean(user?.balance_protection_enabled);
+  const hardSl = user?.balance_protection_max_loss_unit === "percent"
+    ? `-${user?.balance_protection_max_loss_usd || "10"}% Day Capital`
+    : `-${amount(Number(user?.balance_protection_max_loss_usd || 50), "USD")}`;
+  const trail = user?.balance_protection_trailing_enabled ? `Trail +$${user.balance_protection_trail_activation_usd || "15"}` : null;
+  const kicker = <>{todayLine()} · Live Greeks, margin and guardrails</>;
+  const configure = (
+    <Link className="button g-btn-glass" to="/profile?section=protection">
+      <Icon name="shield" width="15" height="15" /> Configure protection
+    </Link>
+  );
+
   if (!hasDelta) {
     return (
-      <div className="stack">
-        <div className="mode-bar">
-          <div>
-            <h1>Portfolio Risk Center</h1>
-            <p className="hint">Live Greeks, margin utilization, expiry concentration, and portfolio protection guardrails.</p>
-          </div>
-        </div>
-        <DataState
-          kind="empty"
-          title="Delta Exchange India API not connected"
-          detail="Connect your Delta Exchange India API key in Settings & Protection to monitor live portfolio risk."
-          action={<Link className="button secondary" to="/profile?section=delta">Open Settings &amp; Protection</Link>}
-        />
+      <div className="g-page">
+        <PageHero kicker={kicker} title="Portfolio risk center" subtitle="Live Greeks, margin utilization, expiry concentration, and portfolio protection guardrails." />
+        <Panel>
+          <Empty
+            icon="key"
+            title="Delta Exchange India API not connected"
+            detail="Connect your Delta Exchange India API key in Settings & Protection to monitor live portfolio risk."
+            action={<Link className="button secondary" to="/profile?section=delta">Open Settings &amp; Protection</Link>}
+          />
+        </Panel>
       </div>
     );
   }
 
   const summary = overview.data?.summary;
+  const loaded = !(active.isError || overview.isError || overview.isPending || active.isPending);
+  const util = summary?.margin_utilization_pct ?? null;
+  const allGreeks = positions.every(p => p.greeks);
 
   return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>Portfolio Risk Center</h1>
-          <p className="hint">Centralized live Greeks, margin utilization, expiry concentration, spot shock scenarios, and Balance Protection guardrails.</p>
-        </div>
-        <div className="actions">
-          {spotUsd != null && <span className="status-pill">BTC Spot {amount(spotUsd, "USD")}</span>}
-          <Link className="button secondary" to="/profile?section=protection">Configure Protection</Link>
-        </div>
-      </div>
+    <div className="g-page risk-page">
+      <PageHero
+        kicker={kicker}
+        title="Portfolio risk center"
+        subtitle="Centralized live Greeks, margin utilization, expiry concentration, spot shock scenarios, and Balance Protection guardrails."
+        actions={<>
+          {configure}
+          {loaded && (
+            <WorkspaceViews label="Risk analysis" value={view} onChange={setView}
+              options={[{ value: "exposure", label: "Position exposure" }, { value: "scenarios", label: "Stress scenarios" }]} />
+          )}
+        </>}
+        strip={[
+          { icon: "activity", label: "BTC spot", value: spotUsd != null ? amount(spotUsd, "USD") : "—" },
+          { ring: util != null ? util / 100 : 0, label: "Margin used", value: util != null ? `${util.toFixed(1)}%` : "—" },
+          { icon: "shield", label: "Protection", value: protectionOn ? "Armed" : "Off" },
+        ]}
+        aside={loaded ? (
+          <HeroCard
+            live
+            label="Combined unrealized P&L"
+            tag="USD"
+            value={<Money value={riskSummary.totalUpnl} signed masked={hidden} />}
+            delta={<Pill tone="accent">{positions.length} open positions</Pill>}
+            foot={<>Blocked {summary ? amount(summary.blocked_margin_usd, "USD") : "—"} · Avail {summary ? amount(summary.available_balance_usd, "USD") : "—"}</>}
+          />
+        ) : undefined}
+      />
 
       {(overview.isError || active.isError) && (
         <DataError
@@ -140,170 +171,153 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
       ) : (
       <>
       <Notice kind="info">
-        <strong>App-Managed Protection vs Exchange Orders:</strong> Portfolio Balance Protection evaluates net L2 exit P&amp;L every 250 ms server-side and submits market reduce-only orders when triggered; extreme price gaps, thin books, or network outages can cause fills beyond the configured floor. Use exchange-native stop-limit orders on Delta for broker-side triggers.
+        <strong>App-managed protection vs exchange orders:</strong> Portfolio Balance Protection evaluates net L2 exit P&amp;L every 250 ms server-side and submits market reduce-only orders when triggered; extreme price gaps, thin books, or network outages can cause fills beyond the configured floor. Use exchange-native stop-limit orders on Delta for broker-side triggers.
       </Notice>
 
-      <section className="panel">
-        <SectionHeading title="Portfolio Risk Snapshot" description="Aggregated across all open Delta Exchange India positions (10s live refresh)." />
-        <dl className="kpis">
-          <div>
-            <dt>Combined Unrealized P&amp;L</dt>
-            <dd className={riskSummary.totalUpnl >= 0 ? "pos" : "neg"}>
-              {amount(riskSummary.totalUpnl, "USD", undefined, true)}
-              <small>{positions.length} open positions</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Margin Utilization</dt>
-            <dd>
-              {summary?.margin_utilization_pct != null ? `${summary.margin_utilization_pct.toFixed(1)}%` : "—"}
-              <small>
-                Blocked {summary ? amount(summary.blocked_margin_usd, "USD") : "—"} · Avail {summary ? amount(summary.available_balance_usd, "USD") : "—"}
-              </small>
-            </dd>
-          </div>
-          <div>
-            <dt>Reported position Greeks</dt>
-            <dd>
-              {positions.every(p => p.greeks) ? `Δ ${riskSummary.netDelta.toFixed(3)}` : "Partial coverage"}
-              <small>Θ {riskSummary.netTheta.toFixed(2)} · ν {riskSummary.netVega.toFixed(2)} · Γ {riskSummary.netGamma.toFixed(5)}</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Balance Protection</dt>
-            <dd className={user?.balance_protection_enabled ? "pos" : ""}>
-              {user?.balance_protection_enabled ? "Rule enabled" : "Disabled"}
-              <small>
-                Hard SL{" "}
-                {user?.balance_protection_max_loss_unit === "percent"
-                  ? `-${user?.balance_protection_max_loss_usd || "10"}% Day Capital`
-                  : `-${amount(Number(user?.balance_protection_max_loss_usd || 50), "USD")}`}
-                {user?.balance_protection_trailing_enabled
-                  ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}`
-                  : ""}
-              </small>
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <WorkspaceViews label="Risk analysis" value={view} onChange={setView}
-        options={[{ value: "exposure", label: "Position exposure" }, { value: "scenarios", label: "Stress scenarios" }]} />
-      <div className="stack">
-        {view === "exposure" && !hidden && (
-          <DataScene title="Margin by expiry" playback={false} description="Explore the blocked margin grouped by contract expiry."
-            points={riskSummary.expiries.map((row) => ({ label: row.expiry, value: row.margin, detail: `${row.count} ${row.count === 1 ? "position" : "positions"}` }))}
-            format={(value) => amount(value, "USD")}
-          />
-        )}
-        {view === "exposure" && <section className="panel">
-          <SectionHeading title="Exposure by Expiry" description="Net Delta, Unrealized P&L, and Margin grouped by contract expiry." />
-          {riskSummary.expiries.length === 0 ? (
-            <DataState kind="empty" title="No open positions" detail="Open positions will appear here grouped by expiry." />
-          ) : (
-            <div className="scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Expiry</th>
-                    <th className="num">Legs</th>
-                    <th className="num">Net Δ</th>
-                    <th className="num">Margin</th>
-                    <th className="num">UPNL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {riskSummary.expiries.map((row) => (
-                    <tr key={row.expiry}>
-                      <td><strong>{row.expiry}</strong></td>
-                      <td className="num">{row.count}</td>
-                      <td className="num">{row.netDelta.toFixed(3)}</td>
-                      <td className="num">{amount(row.margin, "USD")}</td>
-                      <td className={`num ${row.upnl >= 0 ? "pos" : "neg"}`}>{amount(row.upnl, "USD")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      <Bento cols="minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)">
+        <KpiCard
+          title="Margin utilization"
+          icon="pie"
+          viz={<Gauge value={util != null ? util / 100 : null} label={`Margin utilization ${util != null ? util.toFixed(1) : "unknown"}%`} />}
+          value={util != null ? `${util.toFixed(1)}%` : "—"}
+          foot={<>Blocked {summary ? amount(summary.blocked_margin_usd, "USD") : "—"} · Avail {summary ? amount(summary.available_balance_usd, "USD") : "—"}</>}
+        />
+        <KpiCard
+          title="Reported position Greeks"
+          icon="target"
+          viz={
+            <ul className="g-legend risk-greeks">
+              <li><i className="is-gain" />Theta <b>{riskSummary.netTheta.toFixed(2)}</b></li>
+              <li><i />Vega <b>{riskSummary.netVega.toFixed(2)}</b></li>
+              <li><i />Gamma <b>{riskSummary.netGamma.toFixed(5)}</b></li>
+            </ul>
+          }
+          value={allGreeks ? `Δ ${riskSummary.netDelta.toFixed(3)}` : "Partial coverage"}
+          foot={`Net across ${positions.length} open positions`}
+        />
+        <KpiCard
+          title="Balance protection"
+          icon="shield"
+          tone={protectionOn ? "gain" : "neutral"}
+          viz={
+            <div className="risk-pills">
+              <Pill tone={protectionOn ? "gain" : "neutral"}>Hard SL {hardSl}</Pill>
+              {trail && <Pill tone="accent">{trail}</Pill>}
             </div>
-          )}
-        </section>}
+          }
+          value={protectionOn ? "Rule enabled" : "Disabled"}
+          foot={<Link to="/profile?section=protection">Configure protection</Link>}
+        />
+      </Bento>
 
-        {view === "scenarios" && !hidden && (
-          <DataScene title="Projected BTC scenario P&L" playback={false} description="Compare estimated P&L changes from spot shocks using the current portfolio Greeks."
-            points={spotShocks.map((shock) => ({ label: `${shock.pct > 0 ? "+" : ""}${shock.pct}% spot move`, value: shock.estPnlChange }))}
-            format={(value) => amount(value, "USD", undefined, true)}
-          />
-        )}
-        {view === "scenarios" && <section className="panel">
-          <SectionHeading title="BTC Spot Shock Scenarios" description="First/second-order Delta + Gamma approximation from current portfolio Greeks." />
-          {spotShocks.length === 0 ? (
-            <DataState kind="empty" title="BTC scenario unavailable" detail="Requires a BTC spot quote and a portfolio of BTC options with position Greeks." />
-          ) : (
-            <div className="scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Spot Move</th>
-                    <th className="num">Shocked BTC</th>
-                    <th className="num">Est. P&amp;L Δ</th>
-                    <th className="num">Projected UPNL</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {spotShocks.map((s) => (
-                    <tr key={s.pct}>
-                      <td><strong>{s.pct > 0 ? `+${s.pct}%` : `${s.pct}%`}</strong></td>
-                      <td className="num">{amount(s.shockedSpot, "USD")}</td>
-                      <td className={`num ${s.estPnlChange >= 0 ? "pos" : "neg"}`}>{amount(s.estPnlChange, "USD")}</td>
-                      <td className={`num ${s.estTotalUpnl >= 0 ? "pos" : "neg"}`}>{amount(s.estTotalUpnl, "USD")}</td>
+
+      {view === "exposure" && (
+        <Bento cols="minmax(0, 1.2fr) minmax(0, 1fr)">
+          <Panel id="risk-margin-expiry" title="Margin by expiry" subtitle="Blocked margin grouped by contract expiry">
+            {hidden ? (
+              <Empty icon="eyeOff" title="Balances are hidden" detail="Turn off masking in the top bar to see the margin chart." />
+            ) : riskSummary.expiries.length ? (
+              <ThinBars
+                data={riskSummary.expiries.map((row) => ({ label: row.expiry, value: row.margin, detail: `${row.count} ${row.count === 1 ? "position" : "positions"}` }))}
+                format={(value) => amount(value, "USD")}
+                height={200}
+              />
+            ) : (
+              <Empty icon="layers" title="No margin blocked" detail="Open positions will chart here by expiry." />
+            )}
+          </Panel>
+          <Panel id="risk-expiry" title="Exposure by expiry" subtitle="Net Delta, unrealized P&L, and margin by contract expiry">
+            {riskSummary.expiries.length === 0 ? (
+              <Empty icon="layers" title="No open positions" detail="Open positions will appear here grouped by expiry." />
+            ) : (
+              <Rows label="Exposure by expiry">
+                {riskSummary.expiries.map((row) => (
+                  <Row
+                    key={row.expiry}
+                    lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="calendar" width="15" height="15" /></span>}
+                    title={row.expiry}
+                    meta={`${row.count} ${row.count === 1 ? "leg" : "legs"} · Net Δ ${row.netDelta.toFixed(3)} · Margin ${amount(row.margin, "USD")}`}
+                  >
+                    <b className={row.upnl >= 0 ? "is-gain" : "is-loss"}>{amount(row.upnl, "USD")}</b>
+                  </Row>
+                ))}
+              </Rows>
+            )}
+          </Panel>
+        </Bento>
+      )}
+
+      {view === "scenarios" && (
+        <Bento cols="minmax(0, 1fr) minmax(0, 1.2fr)">
+          <Panel id="risk-scenario-chart" title="Projected BTC scenario P&L" subtitle="Estimated P&L change from spot shocks">
+            {hidden ? (
+              <Empty icon="eyeOff" title="Balances are hidden" detail="Turn off masking in the top bar to see the scenario chart." />
+            ) : spotShocks.length ? (
+              <ThinBars
+                data={spotShocks.map((shock) => ({ label: `${shock.pct > 0 ? "+" : ""}${shock.pct}% spot move`, value: shock.estPnlChange }))}
+                format={(value) => amount(value, "USD", undefined, true)}
+                height={200}
+                axisLabels={spotShocks.map((s) => `${s.pct > 0 ? "+" : ""}${s.pct}%`)}
+              />
+            ) : (
+              <Empty icon="activity" title="BTC scenario unavailable" detail="Requires a BTC spot quote and BTC options with position Greeks." />
+            )}
+          </Panel>
+          <Panel id="risk-shocks" title="BTC spot shock scenarios" subtitle="Delta + Gamma approximation from current portfolio Greeks">
+            {spotShocks.length === 0 ? (
+              <Empty icon="activity" title="BTC scenario unavailable" detail="Requires a BTC spot quote and a portfolio of BTC options with position Greeks." />
+            ) : (
+              <div className="scroll">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Spot move</th>
+                      <th className="num">Shocked BTC</th>
+                      <th className="num">Est. P&amp;L Δ</th>
+                      <th className="num">Projected UPNL</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>}
-      </div>
+                  </thead>
+                  <tbody>
+                    {spotShocks.map((s) => (
+                      <tr key={s.pct}>
+                        <td><Pill tone={s.pct === 0 ? "accent" : s.pct > 0 ? "gain" : "loss"} dot={false}>{s.pct > 0 ? `+${s.pct}%` : `${s.pct}%`}</Pill></td>
+                        <td className="num">{amount(s.shockedSpot, "USD")}</td>
+                        <td className={`num ${s.estPnlChange >= 0 ? "pos" : "neg"}`}>{amount(s.estPnlChange, "USD")}</td>
+                        <td className={`num ${s.estTotalUpnl >= 0 ? "pos" : "neg"}`}>{amount(s.estTotalUpnl, "USD")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        </Bento>
+      )}
 
       {view === "exposure" && positions.length > 0 && (
-        <section className="panel">
-          <SectionHeading
-            title={`Active Positions & Entry Context (${positions.length})`}
-            description="Execution timestamp (IST), BTC spot at entry, and remaining time to contract expiry."
-          />
-          <div className="scroll">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>Contract</th>
-                  <th>Side</th>
-                  <th className="num">Lots</th>
-                  <th>Executed (IST)</th>
-                  <th className="num">Entry BTC</th>
-                  <th>Expiry Left</th>
-                  <th className="num">Unrealized P&amp;L</th>
-                </tr>
-              </thead>
-              <tbody>
-                {positions.map((pos) => (
-                  <tr key={pos.symbol}>
-                    <td><strong>{pos.symbol}</strong></td>
-                    <td><span className={pos.side === "short" ? "pill pill-loss" : "pill pill-gain"}>{pos.side.toUpperCase()}</span></td>
-                    <td className="num">{pos.abs_size}</td>
-                    <td className="mono">{pos.entry_time_ist || "—"}</td>
-                    <td className="num mono">
-                      {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
-                    </td>
-                    <td>{pos.expiry_remaining || (pos.minutes_to_expiry != null ? `${pos.minutes_to_expiry}m` : "—")}</td>
-                    <td className={`num ${pos.unrealized_pnl_usd >= 0 ? "pos" : "neg"}`}>
-                      {amount(pos.unrealized_pnl_usd, "USD")}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+        <Panel
+          id="risk-positions"
+          title={`Active positions & entry context (${positions.length})`}
+          subtitle="Execution time (IST), BTC spot at entry, and time left to expiry"
+        >
+          <Rows label="Active positions">
+            {positions.map((pos) => (
+              <Row
+                key={pos.symbol}
+                lead={<Avatar name={pos.symbol.startsWith("P-") ? "P" : pos.symbol.startsWith("C-") ? "C" : pos.symbol} />}
+                title={pos.symbol}
+                meta={<>
+                  {pos.abs_size} lots · {pos.entry_time_ist || "—"} · Entry BTC{" "}
+                  {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                  {" "}· {pos.expiry_remaining || (pos.minutes_to_expiry != null ? `${pos.minutes_to_expiry}m` : "—")} left
+                </>}
+              >
+                <Pill tone={pos.side === "short" ? "loss" : "gain"}>{pos.side === "short" ? "Short" : "Long"}</Pill>
+                <b className={pos.unrealized_pnl_usd >= 0 ? "is-gain" : "is-loss"}>{amount(pos.unrealized_pnl_usd, "USD")}</b>
+              </Row>
+            ))}
+          </Rows>
+        </Panel>
       )}
       </>
       )}

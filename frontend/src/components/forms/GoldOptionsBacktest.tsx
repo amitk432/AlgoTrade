@@ -1,7 +1,6 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { PipelineScene } from "../visuals/PipelineScene";
-import { DataScene } from "../visuals/DataScene";
-// Gold (XAUT) options straddle backtest. Mirrors StraddleBacktest (BTC) — same layout, controls, analytics,
+// Gold options straddle backtest. Mirrors StraddleBacktest (BTC) — same layout, controls, analytics,
 // trade log, process view and saved runs — via shared components; Gold results go through goldStraddleAdapter.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, type FormEvent, useEffect, useMemo, useState } from "react";
@@ -28,7 +27,11 @@ import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
 import { CustomTimePicker } from "../ui/TimePicker";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
-import { DataError, DataState, InfoTip, Notice, SectionHeading, requestError } from "../ui/Workspace";
+import { DataError, DataState, InfoTip, Notice, requestError } from "../ui/Workspace";
+import {
+  Avatar, Bento, Delta, Empty, Gauge, KpiCard, MiniBars, Panel, Pill, Row, Rows, Sparkline, ThinBars, toneOf,
+} from "../../design/Glass";
+import "../../design/pages/gold-backtest.css";
 import { displayDate, displayDateTime } from "./backtestDate";
 import {
   BacktestDisplayCurrency, INR_PER_USD, backtestCurrency, convertBacktestAmount, type Currency,
@@ -36,7 +39,6 @@ import {
 import { ReplayCalendar } from "./Calendar";
 import { goldSummary, goldTimeline } from "./goldStraddleAdapter";
 import { MarginField } from "./MarginField";
-import { OptionsFeedKpis } from "./OptionsFeedKpis";
 import { PremiumField } from "./PremiumField";
 import { formatApproxThresholds, readThreshold } from "./premiumThresholds";
 import { XAUT_ASSET } from "./straddleAsset";
@@ -360,53 +362,90 @@ export function GoldOptionsBacktest({
         : "Same day";
   const req = result && snapshot ? buildRequest() : null;
 
+  const atm = chain.data?.atm;
+  const sessionPnl = (result?.trades ?? []).map((trade) => ({
+    label: displayDate(trade.date),
+    value: Number(trade.net_pnl_inr),
+    detail: trade.pricing_source === "bs_simulated" ? "Black-Scholes simulated" : trade.pricing_source === "delta_api" ? "Delta Exchange prices" : undefined,
+  }));
+  const tradePnls = trades.map((t) => Number(t.net_pnl_inr ?? t.gross_pnl_inr) || 0);
+  const cumulative = tradePnls.reduce<number[]>((acc, v) => [...acc, (acc[acc.length - 1] ?? 0) + v], [0]);
+  const winRate = trades.length ? (100 * wins) / trades.length : null;
+
   return (
-    <div className="stack">
-      <section className="panel">
-        <SectionHeading
-          title="Delta Exchange India · Live Gold (XAUT) Options Feed"
-          description={`Live mark, bid/ask, IV, and ${SETTLEMENT} IST daily settlement contracts fetched from Delta Exchange API.`}
-          action={
-            <div className="actions">
-              <CustomSelect
-                compact
-                ariaLabel="Preview expiry cycle"
-                value={expiryMode}
-                onChange={(v) => setExpiryMode(v as "daily" | "next_day" | "weekly")}
-                options={[
-                  { value: "daily", label: "Daily (0DTE)" },
-                  { value: "next_day", label: "Next Day" },
-                  { value: "weekly", label: "Weekly" },
-                ]}
-              />
-              <button type="button" className="secondary btn-sm" onClick={() => setChainOpen((o) => !o)}>
-                {chainOpen ? "Hide Option Chain" : `View Option Chain (${chain.data?.chain.length ?? 0})`}
-              </button>
-            </div>
-          }
-        />
+    <div className="stack gold-bt">
+      <Panel
+        id="gold-options-feed-heading"
+        className="gold-bt-feed"
+        title="Delta Exchange India · Live Gold Options Feed"
+        subtitle={`Live mark, bid/ask, IV, and ${SETTLEMENT} IST daily settlement contracts fetched from Delta Exchange API.`}
+        action={
+          <>
+            <CustomSelect
+              compact
+              ariaLabel="Preview expiry cycle"
+              value={expiryMode}
+              onChange={(v) => setExpiryMode(v as "daily" | "next_day" | "weekly")}
+              options={[
+                { value: "daily", label: "Daily (0DTE)" },
+                { value: "next_day", label: "Next day" },
+                { value: "weekly", label: "Weekly" },
+              ]}
+            />
+            <button type="button" className="secondary btn-sm" onClick={() => setChainOpen((o) => !o)}>
+              {chainOpen ? "Hide option chain" : `View option chain (${chain.data?.chain.length ?? 0})`}
+            </button>
+          </>
+        }
+      >
         {chain.isError ? (
-          <DataError error={chain.error} retry={() => void chain.refetch()} title="Could not fetch Delta Exchange XAUT options" />
+          <DataError error={chain.error} retry={() => void chain.refetch()} title="Could not fetch Delta Exchange Gold options" />
         ) : chain.isPending ? (
-          <DataState kind="loading" title="Fetching live XAUT option prices from Delta Exchange…" />
+          <DataState kind="loading" title="Fetching live Gold option prices from Delta Exchange…" />
         ) : (
           <>
-            <OptionsFeedKpis feed={chain.data} spotLabel="XAUT Spot (.DEXAUTUSD)" />
+            <Bento cols="repeat(4, minmax(0, 1fr))">
+              <KpiCard
+                title="Gold spot"
+                icon="radio"
+                value={chain.data.spot_usd != null ? `$${chain.data.spot_usd.toLocaleString()}` : "—"}
+                foot={`${chain.data.contract_count} listed contracts · ${chain.data.settlement_ist}`}
+              />
+              <KpiCard
+                title="ATM straddle strike"
+                icon="target"
+                value={atm?.strike != null ? `$${atm.strike.toLocaleString()}` : "—"}
+                foot={`Expiry ${atm?.expiry_date ?? chain.data.active_expiry ?? "—"}`}
+              />
+              <KpiCard
+                title="Combined ATM premium"
+                icon="dollar"
+                value={atm ? `$${atm.combined_mark_usd.toFixed(2)}` : "—"}
+                foot={atm ? `Bid $${atm.combined_bid_usd.toFixed(2)} · 100 lots = $${atm.credit_100_lots_usd.toFixed(2)}` : "No matching ATM pair"}
+              />
+              <KpiCard
+                title="ATM call / put legs"
+                icon="pie"
+                viz={atm?.call && atm?.put ? <MiniBars data={[atm.call.mark_price, atm.put.mark_price]} labels={["CE", "PE"]} /> : undefined}
+                value={atm?.call && atm?.put ? <span className="gold-bt-legs">CE ${atm.call.mark_price.toFixed(2)} · PE ${atm.put.mark_price.toFixed(2)}</span> : "—"}
+                foot={atm?.call?.mark_iv != null && atm?.put?.mark_iv != null ? `IV ${atm.call.mark_iv.toFixed(2)}% / ${atm.put.mark_iv.toFixed(2)}%` : "Live mark & IV"}
+              />
+            </Bento>
             {chainOpen && <OptionChainScene key={chain.data.active_expiry} asset="Gold" feed={chain.data} />}
             {chainOpen && chain.data.chain.length > 0 && (
               <div className="scroll">
-                <table aria-label="Live Delta Exchange XAUT Option Chain">
+                <table aria-label="Live Delta Exchange Gold Option Chain">
                   <thead>
                     <tr>
-                      <th className="num">CE Bid / Ask</th>
-                      <th className="num">CE Mark</th>
+                      <th className="num">CE bid / ask</th>
+                      <th className="num">CE mark</th>
                       <th className="num">CE IV%</th>
                       <th className="num">CE Δ</th>
                       <th className="num">Strike</th>
                       <th className="num">PE Δ</th>
                       <th className="num">PE IV%</th>
-                      <th className="num">PE Mark</th>
-                      <th className="num">PE Bid / Ask</th>
+                      <th className="num">PE mark</th>
+                      <th className="num">PE bid / ask</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -420,7 +459,7 @@ export function GoldOptionsBacktest({
                           <td className="num mono">{row.call?.delta != null ? row.call.delta.toFixed(2) : "—"}</td>
                           <td className="num mono">
                             <strong>${row.strike}</strong>
-                            {isAtm && <span className="pill pill-gold" style={{ marginLeft: 6 }}>ATM</span>}
+                            {isAtm && <> <Pill tone="accent" dot={false}>ATM</Pill></>}
                           </td>
                           <td className="num mono">{row.put?.delta != null ? row.put.delta.toFixed(2) : "—"}</td>
                           <td className="num mono">{row.put?.mark_iv != null ? `${row.put.mark_iv}%` : "—"}</td>
@@ -435,17 +474,18 @@ export function GoldOptionsBacktest({
             )}
           </>
         )}
-      </section>
+      </Panel>
 
-      <WorkspaceViews label="Gold backtest workspace" value={view} onChange={setView}
-        options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !result }, { value: "saved", label: "Saved runs" }]} />
-      <form hidden={view !== "configure"} className="gold-config-layout btc-config" onSubmit={onSubmit} aria-label="Gold straddle replay settings">
-        <div className="stack">
-          <section className="panel replay-group">
-            <h2>Entry schedule</h2>
+      <div className="g-panel bt-viewbar">
+        <WorkspaceViews label="Gold backtest workspace" value={view} onChange={setView}
+          options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !result }, { value: "saved", label: "Saved runs" }]} />
+      </div>
+      <form hidden={view !== "configure"} className="gold-bt-config" onSubmit={onSubmit} aria-label="Gold straddle replay settings">
+        <div className="gold-bt-main">
+          <Panel id="gold-opt-schedule" title="Entry schedule" subtitle="When each straddle opens and closes">
             <fieldset className="replay-hours">
               <legend>Hours (IST)</legend>
-              <div className="fields">
+              <div className="gold-bt-pair">
                 <label>
                   Entry
                   <CustomTimePicker name="entry_time" ariaLabel="Entry time IST" value={entryTime} onChange={setEntryTime} required />
@@ -475,18 +515,17 @@ export function GoldOptionsBacktest({
                 ))}
               </div>
             </fieldset>
-          </section>
-          <section className="panel replay-group">
-            <h2>Capital &amp; risk limits</h2>
+          </Panel>
+          <Panel id="gold-opt-risk" title="Capital & risk limits" subtitle="Position size, stop loss, take profit and sideways filter">
             <fieldset className="replay-size">
               <legend>Position size</legend>
-              <div className="replay-pair">
+              <div className="gold-bt-pair">
                 <label>
                   Capital ({currency})
                   <input name="initial_capital_usd" type="number" value={capitalVal} onChange={(e) => setCapitalVal(e.target.value)} min={currency === "INR" ? "0.85" : "0.01"} step="0.0001" required />
                 </label>
                 <label>
-                  Lots per leg (1,000 = 1 XAUT)
+                  Lots per leg (1,000 lots = 1 oz)
                   <input name="lot_size" type="number" value={lotSize} onChange={(e) => setLotSize(e.target.value)} min="1" max="100000" step="1" required />
                 </label>
               </div>
@@ -504,10 +543,10 @@ export function GoldOptionsBacktest({
             </fieldset>
             <fieldset>
               <legend>Sideways filter</legend>
-              <div className="replay-pair">
-                <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" }}>
-                  <input type="checkbox" checked={sidewaysEnabled} onChange={(e) => setSidewaysEnabled(e.target.checked)} style={{ width: "16px", height: "16px", margin: 0 }} />
-                  <span>Skip trending sessions <InfoTip text="Skips sessions where .DEXAUTUSD moved more than the threshold over the 2 hours before entry." /></span>
+              <div className="gold-bt-pair">
+                <label className="gold-bt-check">
+                  <input type="checkbox" checked={sidewaysEnabled} onChange={(e) => setSidewaysEnabled(e.target.checked)} />
+                  <span>Skip trending sessions <InfoTip text="Skips sessions where the Gold spot price moved more than the threshold over the 2 hours before entry." /></span>
                 </label>
                 <label>
                   Max 2h spot move (%)
@@ -515,95 +554,85 @@ export function GoldOptionsBacktest({
                 </label>
               </div>
             </fieldset>
-          </section>
+          </Panel>
           <StraddleStopsPanel value={stops} onChange={patchStops} />
         </div>
-        <aside className="panel replay-group gold-run-card">
-          <h2>Run configuration</h2>
-          <fieldset className="replay-period">
-            <legend>Period (IST)</legend>
-            <div className="actions" style={{ marginBottom: "var(--s2)" }}>
-              <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(7)}>7 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(14)}>14 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(30)}>30 Days</button>
-              <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays("all")}>Complete Data</button>
-            </div>
-            <ReplayCalendar
-              initialStart={minDate ?? ""}
-              initialEnd={maxDate ?? ""}
-              minDate={minDate}
-              maxDate={maxDate}
-              valueStart={startDate || undefined}
-              valueEnd={endDate || undefined}
-              onRangeChange={(s, e) => { setStartDate(s); setEndDate(e); }}
-            />
-            {meta.isPending && <p className="hint" role="status">Checking XAUT option history dates…</p>}
-            {meta.isError && <p className="hint">Could not load XAUT history dates.</p>}
-          </fieldset>
-          <div className="header-controls">
-            <div className="inline-label">
-              <span>Costs</span>
-              <CustomSelect compact align="right" ariaLabel="Fee and slippage preset" value={costPreset} options={COST_PRESETS} onChange={applyCostPreset} />
-            </div>
-            <div className="inline-label replay-currency">
-              <span>Currency</span>
-              <CustomSelect
-                compact
-                align="right"
-                ariaLabel="Display currency"
-                value={currency}
-                options={[{ value: "USD", label: "USD ($)" }, { value: "INR", label: "INR (₹)" }]}
-                onChange={(v) => changeCurrency(v as Currency)}
+        <aside className="gold-bt-side">
+          <Panel id="gold-opt-run" title="Run configuration" subtitle="Replay window, costs and display currency">
+            <fieldset className="replay-period">
+              <legend>Period (IST)</legend>
+              <div className="gold-bt-presets">
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(7)}>7 days</button>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(14)}>14 days</button>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays(30)}>30 days</button>
+                <button type="button" className="btn-sm secondary" onClick={() => applyPresetDays("all")}>Complete data</button>
+              </div>
+              <ReplayCalendar
+                initialStart={minDate ?? ""}
+                initialEnd={maxDate ?? ""}
+                minDate={minDate}
+                maxDate={maxDate}
+                valueStart={startDate || undefined}
+                valueEnd={endDate || undefined}
+                onRangeChange={(s, e) => { setStartDate(s); setEndDate(e); }}
               />
-            </div>
-          </div>
-          {costPreset === "custom" && (
-            <div className="inline-form">
+              {meta.isPending && <p className="hint" role="status">Checking Gold option history dates…</p>}
+              {meta.isError && <p className="hint">Could not load Gold history dates.</p>}
+            </fieldset>
+            <div className="gold-bt-pair">
               <label>
-                Trading fee (bps per leg notional)
-                <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
+                Costs
+                <CustomSelect compact align="right" ariaLabel="Fee and slippage preset" value={costPreset} options={COST_PRESETS} onChange={applyCostPreset} />
               </label>
               <label>
-                Slippage (XAUT pts per leg)
-                <input type="number" min="0" max="1000" step="0.05" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
+                Currency
+                <CustomSelect
+                  compact
+                  align="right"
+                  ariaLabel="Display currency"
+                  value={currency}
+                  options={[{ value: "USD", label: "USD ($)" }, { value: "INR", label: "INR (₹)" }]}
+                  onChange={(v) => changeCurrency(v as Currency)}
+                />
               </label>
             </div>
-          )}
+            {costPreset === "custom" && (
+              <div className="gold-bt-pair">
+                <label>
+                  Trading fee (bps per leg notional)
+                  <input type="number" min="0" max="100" step="0.1" value={feeBps} onChange={(e) => setFeeBps(e.target.value)} />
+                </label>
+                <label>
+                  Slippage (pts per leg)
+                  <input type="number" min="0" max="1000" step="0.05" value={slippagePts} onChange={(e) => setSlippagePts(e.target.value)} />
+                </label>
+              </div>
+            )}
 
-          {savedError && view === "configure" && <Notice kind="error">{savedError}</Notice>}
-          <button type="submit" disabled={busy}>{busy ? "Replaying XAUT options…" : "Run Backtest"}</button>
+            {savedError && view === "configure" && <Notice kind="error">{savedError}</Notice>}
+            <button type="submit" className="gold-bt-submit" disabled={busy}>{busy ? "Replaying Gold options…" : "Run Gold Options Straddle Test"}</button>
+          </Panel>
         </aside>
       </form>
 
-      <div className="results">
+      <div className="results stack">
         {savedError && view !== "configure" && <Notice kind="error">{savedError}</Notice>}
         {run.isError && <Notice kind="error">{requestError(run.error, "Gold options straddle backtest failed. Try again.")}</Notice>}
         {busy && (
-          <PipelineScene title="Replaying XAUT options" description="Delta Exchange option candles are replayed session by session; missing quotes use Black-Scholes."
+          <PipelineScene title="Replaying Gold options" description="Delta Exchange option candles are replayed session by session; missing quotes use Black-Scholes."
             nodes={[
               { label: "Request sent", state: "done" },
               { label: "Replaying sessions", state: "active" },
               { label: "Results saved", state: "idle" },
             ]} />
         )}
-        {view === "results" && !busy && result && (
-          <DataScene key={displayBacktestId} title="Gold options session P&L"
-            description="Inspect the net result for each replayed trade and see which prices came from the exchange or the simulation."
-            points={result.trades.map((trade) => ({
-              label: displayDate(trade.date),
-              value: Number(trade.net_pnl_inr),
-              detail: trade.pricing_source === "bs_simulated" ? "Black-Scholes simulated" : trade.pricing_source === "delta_api" ? "Delta Exchange prices" : undefined,
-            }))}
-            format={(value) => fromInr(value, true)}
-          />
-        )}
         <BacktestDisplayCurrency.Provider value={currency}>
           {view === "results" && result && summary && (
-            <section className="panel" aria-labelledby="gold-straddle-result-heading">
-              <SectionHeading
+            <>
+              <Panel
                 id="gold-straddle-result-heading"
-                title="Backtest Summary"
-                description={
+                title="Gold Options Straddle Backtest Summary"
+                subtitle={
                   <span className="summary-meta">
                     {displayBacktestId && <span className="pill mono">{displayBacktestId}</span>}
                     <span>
@@ -613,10 +642,10 @@ export function GoldOptionsBacktest({
                   </span>
                 }
                 action={
-                  <div className="actions">
+                  <>
                     <button
                       type="button"
-                      className="secondary pill-btn"
+                      className="secondary btn-sm"
                       disabled={busy || !req}
                       onClick={() => {
                         confirm.ask({
@@ -624,7 +653,7 @@ export function GoldOptionsBacktest({
                           icon: "refresh",
                           badge: "RECOMPUTE",
                           title: "Force Rerun Backtest?",
-                          description: "Recompute this backtest from Delta Exchange XAUT option candles with the current settings.",
+                          description: "Recompute this backtest from Delta Exchange Gold option candles with the current settings.",
                           details: [
                             { label: "Date Range", value: `${displayDate(startDate)} -> ${displayDate(endDate)}` },
                             { label: "Size", value: `${lotSize} lots/leg` },
@@ -634,59 +663,94 @@ export function GoldOptionsBacktest({
                         });
                       }}
                     >
-                      <Icon name="refresh" width="14" height="14" /> Force Rerun
+                      <Icon name="refresh" width="14" height="14" /> Force rerun
                     </button>
-                    <button type="button" className="secondary" onClick={exportSummary}>
-                      <Icon name="download" width="16" height="16" /> Summary CSV
+                    <button type="button" className="secondary btn-sm" onClick={exportSummary}>
+                      <Icon name="download" width="14" height="14" /> Summary CSV
                     </button>
-                    <Link className="button secondary" to="/algo-trade?asset=gold">Trade on Algo Page →</Link>
-                  </div>
+                    <Link className="button btn-sm" to="/algo-trade?asset=gold">Trade on algo page <Icon name="arrowRight" width="13" height="13" /></Link>
+                  </>
                 }
-              />
+              >
+                {skipped.length > 0 && (
+                  <Notice kind="info">
+                    Skipped {skipped.length} of {result.requested_sessions} sessions without tradable Delta option data{" "}
+                    <InfoTip
+                      text={`Skipped ${skipped.length} of ${result.requested_sessions} sessions (${skipped
+                        .map((s) => `${displayDate(s.date)}: ${SKIP_REASONS[s.reason] ?? s.reason}`)
+                        .join(", ")}).`}
+                    />
+                  </Notice>
+                )}
+              </Panel>
 
-              {skipped.length > 0 && (
-                <Notice kind="info">
-                  Skipped {skipped.length} of {result.requested_sessions} sessions without tradable Delta option data{" "}
-                  <InfoTip
-                    text={`Skipped ${skipped.length} of ${result.requested_sessions} sessions (${skipped
-                      .map((s) => `${displayDate(s.date)}: ${SKIP_REASONS[s.reason] ?? s.reason}`)
-                      .join(", ")}).`}
-                  />
-                </Notice>
-              )}
+              <Bento cols="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)">
+                <Panel id="gold-opt-session-pnl" className="g-rows-2" title="Session P&L"
+                  subtitle="Net result of each replayed session; hover a bar for its pricing source">
+                  <div className="g-figure-line">
+                    <span className={`g-figure g-count ${profitClass(summary.net_pnl_inr)}`}>{fromInr(Number(summary.net_pnl_inr), true)}</span>
+                    <span className="muted">Gross {fromInr(Number(summary.gross_pnl_inr), true)}</span>
+                  </div>
+                  {sessionPnl.length ? (
+                    <ThinBars
+                      data={sessionPnl}
+                      format={(value) => fromInr(value, true)}
+                      height={230}
+                      axisLabels={[sessionPnl[0].label, sessionPnl[Math.floor(sessionPnl.length / 2)].label, sessionPnl[sessionPnl.length - 1].label]}
+                    />
+                  ) : (
+                    <Empty icon="activity" title="No sessions traded" detail="Widen the date range or relax the sideways filter." />
+                  )}
+                </Panel>
+                <KpiCard
+                  title="Net P&L"
+                  icon={Number(summary.net_pnl_inr) < 0 ? "trendDown" : "trendUp"}
+                  viz={<Sparkline data={cumulative} label="Cumulative net P&L" />}
+                  value={fromInr(Number(summary.net_pnl_inr), true)}
+                  tone={toneOf(Number(summary.net_pnl_inr))}
+                  foot={`Gross ${fromInr(Number(summary.gross_pnl_inr), true)}`}
+                />
+                <KpiCard
+                  title="Final capital"
+                  icon="dollar"
+                  value={fromUsd(Number(result.ending_equity_usd))}
+                  delta={<Delta value={Number(result.capital_return_pct)} suffix="capital change">{signedPercent.format(Number(result.capital_return_pct) / 100)}</Delta>}
+                  foot={`Initial capital ${fromUsd(Number(result.initial_capital_usd))}`}
+                />
+                <KpiCard
+                  title="Max drawdown"
+                  icon="trendDown"
+                  viz={tradePnls.length ? <MiniBars data={tradePnls.slice(-10)} /> : undefined}
+                  value={fromInr(Number(summary.net_drawdown_inr))}
+                  foot="Peak-to-trough on net P&L"
+                />
+                <KpiCard
+                  title="Trades taken"
+                  icon="trophy"
+                  viz={
+                    <div className="g-kpi-split">
+                      <ul className="g-legend">
+                        <li><i className="is-gain" />Won <b>{wins}</b></li>
+                        <li><i />Lost <b>{trades.length - wins}</b></li>
+                      </ul>
+                      <Gauge value={winRate == null ? null : winRate / 100} label={`Win rate ${winRate == null ? "unknown" : winRate.toFixed(1)}%`} />
+                    </div>
+                  }
+                  value={trades.length.toLocaleString()}
+                  foot={winRate != null ? `${winRate.toFixed(1)}% win rate` : "No trades yet"}
+                />
+              </Bento>
 
-              <dl className="kpis replay-kpis">
-                <div><dt>Initial capital</dt><dd>{fromUsd(Number(result.initial_capital_usd))}</dd></div>
-                <div><dt>Final capital</dt><dd>{fromUsd(Number(result.ending_equity_usd))}</dd></div>
-                <div>
-                  <dt>Capital change</dt>
-                  <dd className={profitClass(result.capital_return_pct)}>{signedPercent.format(Number(result.capital_return_pct) / 100)}</dd>
-                </div>
-                <div>
-                  <dt>Net P&amp;L</dt>
-                  <dd className={profitClass(summary.net_pnl_inr)}>
-                    {fromInr(Number(summary.net_pnl_inr), true)}
-                    <small>Gross {fromInr(Number(summary.gross_pnl_inr), true)}</small>
-                  </dd>
-                </div>
-                <div><dt>Max drawdown</dt><dd>{fromInr(Number(summary.net_drawdown_inr))}</dd></div>
-                <div>
-                  <dt>Trades taken</dt>
-                  <dd>
-                    {trades.length.toLocaleString()}
-                    {trades.length > 0 && <small>{((100 * wins) / trades.length).toFixed(1)}% win rate</small>}
-                  </dd>
-                </div>
-              </dl>
-
-              <Suspense fallback={<DataState kind="loading" title="Loading performance analysis…" />}>
-                <RunAnalytics result={summary} inputs={snapshot?.inputs} asset={XAUT_ASSET} />
-              </Suspense>
-              <p className="hint">
-                Net metrics include {summary.fee_bps === "0" ? "1" : summary.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST)
-                and {summary.slippage_points} pts/leg slippage. 1 XAUT lot = 0.001 XAUT. Fills use Delta mark prices.
-              </p>
-            </section>
+              <Panel id="gold-opt-analysis" title="Performance analysis" subtitle="Cumulative P&L and monthly breakdown">
+                <Suspense fallback={<DataState kind="loading" title="Loading performance analysis…" />}>
+                  <RunAnalytics result={summary} inputs={snapshot?.inputs} asset={XAUT_ASSET} />
+                </Suspense>
+                <p className="hint">
+                  Net metrics include {summary.fee_bps === "0" ? "1" : summary.fee_bps} bps leg fees (capped at 3.5% of premium, +18% GST)
+                  and {summary.slippage_points} pts/leg slippage. 1 lot = 0.001 oz of gold. Fills use Delta mark prices.
+                </p>
+              </Panel>
+            </>
           )}
 
           {view === "results" && result && summary && trades.length > 0 && (
@@ -717,99 +781,70 @@ export function GoldOptionsBacktest({
             />
           )}
 
-          {view === "saved" && (savedList.isPending ? <DataState kind="loading" title="Loading saved runs…" /> :
-            savedList.isError ? <DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /> :
-            !savedList.data?.length ? <DataState title="No saved Gold runs" detail="Completed simulations appear here." /> : (
-            <section className="panel">
-              <SectionHeading
-                title={`Saved Strategy Backtests (${savedList.data.length})`}
-                description="Persisted in PostgreSQL DB with unique backtest IDs. Click any row to load results instantaneously without re-running."
-              />
-              <div className="scroll compact">
-                <table className="mobile-cards">
-                  <thead>
-                    <tr>
-                      <th>Backtest ID</th>
-                      <th>Summary</th>
-                      <th className="num">Sessions</th>
-                      <th className="num">Net P&amp;L</th>
-                      <th className="num">Return %</th>
-                      <th className="num">Max DD %</th>
-                      <th>Saved (IST)</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {savedList.data.map((item) => (
-                      <tr
-                        key={item.backtest_id}
-                        className={displayBacktestId === item.backtest_id ? "clickable-row is-selected-row" : "clickable-row"}
-                        onClick={() => void loadSavedRun(item.backtest_id)}
+          {view === "saved" && (
+            <Panel
+              id="gold-opt-saved"
+              title={`Saved strategy backtests${savedList.data?.length ? ` (${savedList.data.length})` : ""}`}
+              subtitle="Persisted with unique backtest IDs. Load any run to see its results instantly without re-running."
+            >
+              {savedList.isPending ? <DataState kind="loading" title="Loading saved runs…" /> :
+                savedList.isError ? <DataError title="Could not load saved runs" error={savedList.error} retry={() => void savedList.refetch()} /> :
+                !savedList.data?.length ? <Empty icon="history" title="No saved Gold runs" detail="Completed simulations appear here." /> : (
+                <Rows label="Saved Gold options backtests">
+                  {savedList.data.map((item) => (
+                    <div role="listitem" key={item.backtest_id} className={displayBacktestId === item.backtest_id ? "gold-bt-saved is-selected" : "gold-bt-saved"}>
+                      <Row
+                        lead={<Avatar name={item.title || "Gold"} />}
+                        title={<span title={backtestConfigTooltip(item)}>{item.title || compactBacktestId(item.backtest_id)}</span>}
+                        meta={<><span className="mono">{compactBacktestId(item.backtest_id)}</span> · {item.trades_count.toLocaleString()} sessions · Max DD {item.drawdown_pct.toFixed(2)}% · {displayDateTime(item.created_at)}</>}
                       >
-                        <td data-label="Backtest ID" title={backtestConfigTooltip(item)}>
-                          <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
-                        </td>
-                        <td data-label="Summary" className="mobile-span-2">{item.title || "—"}</td>
-                        <td data-label="Sessions" className="num">{item.trades_count.toLocaleString()}</td>
-                        <td data-label="Net P&L" className={`num ${item.net_pnl_usd == null ? "" : item.net_pnl_usd > 0 ? "gain" : item.net_pnl_usd < 0 ? "loss" : ""}`}>
+                        <Pill tone={toneOf(item.return_pct)}>{item.return_pct.toFixed(2)}%</Pill>
+                        <b className={item.net_pnl_usd == null ? undefined : item.net_pnl_usd > 0 ? "is-gain" : item.net_pnl_usd < 0 ? "is-loss" : undefined}>
                           {item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—"}
-                        </td>
-                        <td data-label="Return %" className={`num ${item.return_pct > 0 ? "gain" : item.return_pct < 0 ? "loss" : ""}`}>{item.return_pct.toFixed(2)}%</td>
-                        <td data-label="Max DD %" className="num">{item.drawdown_pct.toFixed(2)}%</td>
-                        <td data-label="Saved (IST)">{displayDateTime(item.created_at)}</td>
-                        <td className="num actions-cell">
-                          <div className="actions" style={{ justifyContent: "flex-end" }}>
-                            <button
-                              type="button"
-                              className="secondary row-action"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void loadSavedRun(item.backtest_id);
-                              }}
-                            >
-                              Load Run
-                            </button>
-                            <button
-                              type="button"
-                              className="secondary row-action loss"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                confirm.ask({
-                                  tone: "danger",
-                                  icon: "trash",
-                                  badge: "SAVED RUN",
-                                  title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
-                                  description: item.title || "Remove this saved Gold straddle backtest from PostgreSQL?",
-                                  details: [
-                                    { label: "Sessions", value: item.trades_count.toLocaleString() },
-                                    {
-                                      label: "Net P&L",
-                                      value: item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—",
-                                      tone: (item.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
-                                    },
-                                  ],
-                                  confirmLabel: "Delete Backtest",
-                                  busyLabel: "Deleting…",
-                                  errorFallback: "Could not delete saved backtest.",
-                                  onConfirm: async () => {
-                                    await deleteSavedBacktest(item.backtest_id);
-                                    if (displayBacktestId === item.backtest_id) setResult(null);
-                                    void savedList.refetch();
+                        </b>
+                        <button type="button" className="secondary btn-sm" onClick={() => void loadSavedRun(item.backtest_id)}>
+                          Load run
+                        </button>
+                        {item.owned === false ? <Pill dot={false} reason="Saved by another user. Anyone can open it; only its creator can delete it.">Shared</Pill> : (
+                          <button
+                            type="button"
+                            className="secondary btn-sm loss"
+                            onClick={() => {
+                              confirm.ask({
+                                tone: "danger",
+                                icon: "trash",
+                                badge: "SAVED RUN",
+                                title: `Delete Backtest ${compactBacktestId(item.backtest_id)}?`,
+                                description: item.title || "Remove this saved Gold straddle backtest from PostgreSQL?",
+                                details: [
+                                  { label: "Sessions", value: item.trades_count.toLocaleString() },
+                                  {
+                                    label: "Net P&L",
+                                    value: item.net_pnl_usd != null ? fromUsd(item.net_pnl_usd) : "—",
+                                    tone: (item.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
                                   },
-                                });
-                              }}
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          ))}
+                                ],
+                                confirmLabel: "Delete Backtest",
+                                busyLabel: "Deleting…",
+                                errorFallback: "Could not delete saved backtest.",
+                                onConfirm: async () => {
+                                  await deleteSavedBacktest(item.backtest_id);
+                                  if (displayBacktestId === item.backtest_id) setResult(null);
+                                  void savedList.refetch();
+                                },
+                              });
+                            }}
+                          >
+                            <Icon name="trash" width="14" height="14" /> Delete
+                          </button>
+                        )}
+                      </Row>
+                    </div>
+                  ))}
+                </Rows>
+              )}
+            </Panel>
+          )}
         </BacktestDisplayCurrency.Provider>
       </div>
       {confirm.dialog}

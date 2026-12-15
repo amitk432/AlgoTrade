@@ -29,7 +29,9 @@ import {
   buildUnlinkGoogleConfirm,
   buildUpdatePasswordConfirm,
 } from "../components/modals/profileConfirmPresets";
-import { DataError, DataState, Notice, SectionHeading, requestError } from "../components/ui/Workspace";
+import { DataError, DataState, Notice, requestError } from "../components/ui/Workspace";
+import { Avatar, PageHero, Panel, Pill, Row, Rows, todayLine, type Tone } from "../design/Glass";
+import "../design/pages/settings.css";
 
 const TIMEZONES = [
   { value: "Asia/Kolkata", label: "Asia/Kolkata (IST, UTC+5:30)" },
@@ -59,11 +61,12 @@ const settingsSections = [
   ["account", "Trading defaults", "user"],
   ["appearance", "Appearance", "screen"],
   ["delta", "Delta Exchange API", "key"],
-  ["protection", "Balance Protection", "shield"],
+  ["protection", "Balance protection", "shield"],
   ["ai", "AI configuration", "sparkles"],
   ["smtp", "Email delivery", "bell"],
-  ["security", "Security & Operator", "lock"],
+  ["security", "Security and operator", "lock"],
 ] as const;
+type SectionKey = (typeof settingsSections)[number][0];
 
 export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
   const qc = useQueryClient();
@@ -307,642 +310,706 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const p = profile.data;
   const isVirtualOperator = p?.id === 0;
 
+  const status: Partial<Record<SectionKey, { tone: Tone; text: string }>> = {
+    delta: p?.delta_configured ? { tone: "gain", text: "Connected" } : { tone: "warn", text: "Missing" },
+    protection: p?.balance_protection_enabled ? { tone: "gain", text: "Armed" } : { tone: "neutral", text: "Off" },
+    ai: p?.nvidia_nim_configured ? { tone: "gain", text: "Ready" } : { tone: "neutral", text: "Off" },
+    smtp: p?.smtp_configured ? { tone: p.smtp_enabled ? "gain" : "neutral", text: p.smtp_enabled ? "On" : "Paused" } : { tone: "neutral", text: "Off" },
+    security: p?.operator_valid ? { tone: "accent", text: "Operator" } : undefined,
+  };
+  const displayName = isVirtualOperator ? "Workspace operator" : p?.name || "Trader";
+
   return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>Workspace settings</h1>
-          <p className="hint">
-            Manage personal trading defaults, encrypted Delta Exchange India API credentials, Google linking, and optional operator access.
-          </p>
-        </div>
-        <div className="summary-meta">
-          <span className={p?.delta_configured ? "pill pill-gain" : "pill"}>
-            {p?.delta_configured ? `Delta key saved · ${p.delta_key_hint}` : "Delta Key Missing"}
-          </span>
-          <span className={p?.operator_valid ? "pill pill-gain" : "pill"}>
-            {p?.operator_valid ? "Operator Active" : "Standard User"}
-          </span>
-        </div>
-      </div>
+    <div className="g-page st-page">
+      <PageHero
+        kicker={<>{todayLine()} · Account, exchange and alerts</>}
+        title="Settings"
+        subtitle="Personal trading defaults, encrypted exchange keys, portfolio protection and alert delivery."
+        strip={[
+          { icon: "key", value: p?.delta_configured ? "Connected" : "Not connected", label: "Delta exchange" },
+          { icon: "shield", value: p?.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
+          { icon: "sparkles", value: p?.nvidia_nim_configured ? "Ready" : "Off", label: "AI advisor" },
+        ]}
+        aside={
+          <aside className="g-hero-card st-account" aria-label="Account">
+            <div className="g-hero-card-head">
+              <span><i className={p?.delta_configured ? "g-dot is-live" : "g-dot"} />Account</span>
+              <em aria-hidden="true">{p?.role === "operator" || isVirtualOperator ? "OPS" : "ID"}</em>
+            </div>
+            <Avatar name={displayName} size={64} />
+            <div className="st-account-id">
+              <strong>{displayName}</strong>
+              <small>{p?.email ?? "Headless operator session"}</small>
+            </div>
+            <div className="st-account-pills">
+              <Pill tone={p?.delta_configured ? "gain" : "warn"}>
+                {p?.delta_configured ? `Delta key saved · ${p.delta_key_hint}` : "Delta key missing"}
+              </Pill>
+              <Pill tone={p?.operator_valid ? "accent" : "neutral"}>{p?.operator_valid ? "Operator active" : "Standard user"}</Pill>
+            </div>
+          </aside>
+        }
+      />
 
       {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
 
-      <div className="settings-layout">
-      <nav className="settings-nav" aria-label="Profile settings sections">
-        {settingsSections.map(([key, label, icon]) => (
-          <Link key={key} to={key === "account" ? "/profile" : `/profile?section=${key}`}
-            aria-current={activeTab === key ? "page" : undefined}
-            className={activeTab === key ? "tab-pill is-active" : "tab-pill"}>
-            <Icon name={icon} width="14" height="14" /> {label}
-          </Link>
-        ))}
-      </nav>
+      <div className="st-layout">
+        <div className="st-side">
+          <nav className="st-nav" aria-label="Profile settings sections">
+            {settingsSections.map(([key, label, icon]) => (
+              <Link key={key} to={key === "account" ? "/profile" : `/profile?section=${key}`}
+                aria-current={activeTab === key ? "page" : undefined}
+                className={activeTab === key ? "st-nav-item is-active" : "st-nav-item"}>
+                <span className="st-nav-icon" aria-hidden="true"><Icon name={icon} width="15" height="15" /></span>
+                <span className="st-nav-label">{label}</span>
+                {status[key] && <i className={`st-nav-dot is-${status[key]!.tone}`} title={status[key]!.text} aria-hidden="true" />}
+              </Link>
+            ))}
+          </nav>
 
-      <div className="stack">
-        {activeTab === "appearance" && <section className="panel">
-          <h2>Appearance</h2>
-          <div className="appearance-settings"><div><h3>Color theme</h3><ThemeSwitch /></div>
-      <label className="density-setting">Table density
-        <CustomSelect
-          ariaLabel="Table density"
-          value={document.documentElement.dataset.density || "compact"}
-          options={[
-            { value: "compact", label: "Compact" },
-            { value: "comfortable", label: "Comfortable" },
-          ]}
-          onChange={(val) => {
-            document.documentElement.dataset.density = val;
-            try { localStorage.setItem("delta-density", val); } catch { /* Applies for this session. */ }
-          }}
-        />
-      </label>
-          </div></section>}
-        {activeTab === "account" && (
-        <section className="panel">
-          <SectionHeading
-            title="Account & Trading Defaults"
-            description={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Pre-fills backtesting currency, position size, and contact info."}
-          />
-
-          <form
-            className="form"
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              saveDetails.mutate();
-            }}
-          >
-            <div className="fields fields-2">
-              <label>
-                Full Name
-                <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
-              </label>
-              <label>
-                Email Address
-                <input type="email" value={p?.email ?? "Headless Operator"} disabled />
-              </label>
-              <label>
-                Contact Phone (Profile)
-                <input type="text" value={phone} disabled={isVirtualOperator} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98..." />
-              </label>
-              <label>
-                Avatar URL
-                <input type="url" value={avatarUrl} disabled={isVirtualOperator} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://..." />
-              </label>
-            </div>
-
-            <div className="fields fields-2">
-              <label>
-                Timezone
-                <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
-              </label>
-              <label>
-                Preferred Display Currency
-                <CustomSelect ariaLabel="Preferred Currency" value={currency} options={CURRENCY_OPTS} onChange={(v) => setCurrency(v as "INR" | "USD")} />
-              </label>
-              <label>
-                Default Lot Size
-                <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
-              </label>
-              <label>
-                Default Capital (USD)
-                <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
-              </label>
-              <label>
-                Default Leverage (x)
-                <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
-              </label>
-              <label>
-                Default Margin Mode
-                <CustomSelect ariaLabel="Default Margin Mode" value={marginMode} options={MARGIN_MODE_OPTS} onChange={(v) => setMarginMode(v as "portfolio" | "cross" | "isolated")} />
-              </label>
-              <label>
-                Default Expiry Mode
-                <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />
-              </label>
-              <label>
-                Default Fee (bps)
-                <input type="number" min="0" max="100" step="0.1" value={feeBps} disabled={isVirtualOperator} onChange={(e) => setFeeBps(e.target.value)} />
-              </label>
-              <label>
-                Default Entry Time (IST)
-                <input type="time" value={entryTimeIst} disabled={isVirtualOperator} onChange={(e) => setEntryTimeIst(e.target.value)} />
-              </label>
-              <label>
-                Default Exit Time (IST)
-                <input type="time" value={exitTimeIst} disabled={isVirtualOperator} onChange={(e) => setExitTimeIst(e.target.value)} />
-              </label>
-            </div>
-            <div className="premium-fields">
-              <PremiumField label="Default Stop Loss" threshold={stopLoss} onChange={setStopLoss} disabled={isVirtualOperator} />
-              <PremiumField label="Default Take Profit" threshold={takeProfit} onChange={setTakeProfit} disabled={isVirtualOperator} takeProfit />
-            </div>
-
-            {!isVirtualOperator && (
-              <div className="actions end">
-                <button type="submit" disabled={saveDetails.isPending}>
-                  {saveDetails.isPending ? "Saving…" : "Save Profile & Defaults"}
-                </button>
-              </div>
-            )}
-          </form>
-        </section>
-        )}
-
-        {activeTab === "delta" && (
-        <section className="panel">
-          <SectionHeading
-            title="Delta Exchange India API Key"
-            description="Encrypted per user in PostgreSQL. Powers Portfolio Overview, Active Trades, History & Live Orders (api.india.delta.exchange)."
-          />
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (p?.delta_configured) {
-                confirm.ask(buildReplaceDeltaKeyConfirm(p.delta_key_hint, () => saveDelta.mutate()));
-                return;
-              }
-              saveDelta.mutate();
-            }}
-          >
-            <label>
-              API Key
-              <input
-                type="password"
-                required
-                autoComplete="off"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={p?.delta_key_hint ? `Current: ${p.delta_key_hint} (paste new key to replace)` : "Paste Delta India API key"}
-              />
-            </label>
-            <label>
-              API Secret
-              <input
-                type="password"
-                required
-                autoComplete="off"
-                value={apiSecret}
-                onChange={(e) => setApiSecret(e.target.value)}
-                placeholder="Paste Delta India API secret"
-              />
-            </label>
-            <div className="actions">
-              <button type="submit" disabled={saveDelta.isPending}>
-                <Icon name="key" width="15" height="15" /> {saveDelta.isPending ? "Verifying with Delta…" : p?.delta_configured ? "Verify & Replace Key" : "Verify & Save Key"}
-              </button>
-              {p?.delta_configured && (
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={removeDelta.isPending}
-                  onClick={() => confirm.ask(buildRemoveDeltaKeyConfirm(p.delta_key_hint, () => removeDelta.mutate()))}
-                >
-                  Remove Key
-                </button>
+          <Panel title="Connections" subtitle="Live status of every integration" id="st-connections" className="st-connections">
+            <Rows label="Integrations">
+              <Row to="/profile?section=delta" lead={<span className="g-chip-icon"><Icon name="key" width="15" height="15" /></span>}
+                title="Delta exchange" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
+                <Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>
+              </Row>
+              <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
+                title="NVIDIA NIM" meta={p?.nvidia_nim_model || "AI advisor"}>
+                <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
+              </Row>
+              <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
+                title="Email alerts" meta={p?.smtp_host || "SMTP alerts"}>
+                <Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>
+              </Row>
+              {!isVirtualOperator && (
+                <Row to="/profile?section=security" lead={<span className="g-chip-icon"><Icon name="user" width="15" height="15" /></span>}
+                  title="Google sign-in" meta={p?.google_linked ? "One-click sign-in" : "Not linked"}>
+                  <Pill tone={p?.google_linked ? "gain" : "neutral"}>{p?.google_linked ? "Linked" : "Off"}</Pill>
+                </Row>
               )}
-            </div>
-          </form>
-        </section>
-        )}
+            </Rows>
+          </Panel>
+        </div>
 
-        {activeTab === "protection" && (
-        <section className="panel">
-          <SectionHeading
-            title="Portfolio Balance Protection"
-            description="Automatically closes all active Delta trades when combined unrealized loss hits your limit (checked every 250 ms by the protection service, using the realizable exit price from the live order book plus fees; works with the browser closed)."
-          />
-          {!p?.delta_configured && !isVirtualOperator && (
-            <Notice kind="info">
-              Add and verify your Delta Exchange India API key above to enable Portfolio Balance Protection.
-            </Notice>
-          )}
-          {isVirtualOperator && (
-            <Notice kind="info">
-              Sign in with an email or Google account to configure per-user Portfolio Balance Protection.
-            </Notice>
-          )}
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const maxLossVal = Number(protectionMaxLossUsd);
-              if (!Number.isFinite(maxLossVal) || maxLossVal <= 0) {
-                setMsg({ kind: "error", text: "Max combined loss limit must be greater than 0." });
-                return;
-              }
-              if (protectionMaxLossUnit === "percent" && maxLossVal > 100) {
-                setMsg({ kind: "error", text: "Day capital loss limit cannot exceed 100%." });
-                return;
-              }
-              if (breakevenEnabled) {
-                const beAct = Number(breakevenActivationUsd);
-                const beBuf = Number(breakevenProfitUsd);
-                if (!Number.isFinite(beAct) || beAct < 0 || !Number.isFinite(beBuf) || beBuf < 0) {
-                  setMsg({ kind: "error", text: "Breakeven activation and profit buffer must be 0 or greater." });
-                  return;
-                }
-                if (breakevenUnit === "percent" && beAct > 100) {
-                  setMsg({ kind: "error", text: "Breakeven activation percentage cannot exceed 100% of TP." });
-                  return;
-                }
-              }
-              if (trailingEnabled) {
-                const trAct = Number(trailActivationUsd);
-                const trOff = Number(trailOffsetUsd);
-                if (!Number.isFinite(trAct) || trAct < 0 || (trailActivateUnit === "percent" && trAct > 100)) {
-                  setMsg({ kind: "error", text: "Trailing activation percentage must be between 0% and 100%." });
-                  return;
-                }
-                if (!Number.isFinite(trOff) || trOff <= 0 || (trailOffsetUnit === "percent" && trOff > 100)) {
-                  setMsg({ kind: "error", text: "Trailing offset must be greater than 0 (and at most 100% of peak)." });
-                  return;
-                }
-              }
-              setMsg(null);
-              confirm.ask(
-                buildBalanceProtectionConfirm(
-                  {
-                    wasEnabled: Boolean(p?.balance_protection_enabled),
-                    protectionEnabled,
-                    maxLossValue: protectionMaxLossUsd,
-                    maxLossUnit: protectionMaxLossUnit,
-                    breakevenEnabled,
-                    breakevenActivation: breakevenActivationUsd,
-                    breakevenUnit,
-                    breakevenProfit: breakevenProfitUsd,
-                    trailingEnabled,
-                    trailActivation: trailActivationUsd,
-                    trailActivateUnit,
-                    trailOffset: trailOffsetUsd,
-                    trailOffsetUnit,
-                  },
-                  () => saveProtection.mutate(),
-                ),
-              );
-            }}
-          >
-            <div className="form-grid-2">
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
-                <input
-                  type="checkbox"
-                  checked={protectionEnabled}
-                  disabled={!p?.delta_configured || isVirtualOperator}
-                  onChange={(e) => setProtectionEnabled(e.target.checked)}
-                  style={{ width: "18px", height: "18px", margin: 0 }}
-                />
-                <span>
-                  <strong>Enable Balance Protection</strong>
-                  <div className="muted" style={{ fontSize: "0.8rem" }}>
-                    {protectionEnabled && p?.delta_configured
-                      ? protectionMaxLossUnit === "percent"
-                        ? `Active — auto-closes when day loss hits -${protectionMaxLossUsd || "10"}% of day capital`
-                        : `Active — auto-closes all positions at -$${protectionMaxLossUsd || "50"}`
-                      : "Disabled"}
-                  </div>
-                </span>
-              </label>
-
-              <label>
-                Max Combined Loss Limit ({protectionMaxLossUnit === "percent" ? "% Day Capital" : "USD"})
-                <div className="input-unit-row">
-                  <input
-                    type="number"
-                    min="0.5"
-                    max={protectionMaxLossUnit === "percent" ? 100 : undefined}
-                    step="0.5"
-                    required
-                    value={protectionMaxLossUsd}
-                    disabled={isVirtualOperator}
-                    onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
-                    placeholder={protectionMaxLossUnit === "percent" ? "10" : "50"}
-                  />
+        <div className="st-content">
+          {activeTab === "appearance" && (
+            <Panel title="Appearance" subtitle="How the workspace looks on this device." id="st-appearance">
+              <div className="st-prefs">
+                <div className="st-pref">
+                  <div><strong>Color theme</strong><small>Follow the system, or pin dark or light.</small></div>
+                  <ThemeSwitch />
+                </div>
+                <label className="st-pref density-setting">
+                  <div><strong>Table density</strong><small>Row height for dense data tables.</small></div>
                   <CustomSelect
-                    compact
-                    align="right"
-                    ariaLabel="Balance protection max loss unit"
-                    disabled={isVirtualOperator}
-                    value={protectionMaxLossUnit}
-                    onChange={(v) => setProtectionMaxLossUnit(v as "usd" | "percent")}
+                    ariaLabel="Table density"
+                    value={document.documentElement.dataset.density || "compact"}
                     options={[
-                      { value: "usd", label: "USD ($)" },
-                      { value: "percent", label: "% Day Cap" },
+                      { value: "compact", label: "Compact" },
+                      { value: "comfortable", label: "Comfortable" },
                     ]}
-                  />
-                </div>
-                <small className="hint" style={{ margin: 0 }}>
-                  {protectionMaxLossUnit === "percent"
-                    ? "Tracks today's realized P&L + open exit P&L against today's opening capital."
-                    : "Triggers when open net exit P&L drops below this USD threshold."}
-                </small>
-              </label>
-            </div>
-
-            <div className="fields">
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
-                <input
-                  type="checkbox"
-                  checked={breakevenEnabled}
-                  disabled={!p?.delta_configured || isVirtualOperator}
-                  onChange={(e) => setBreakevenEnabled(e.target.checked)}
-                  style={{ width: "18px", height: "18px", margin: 0 }}
-                />
-                <span>
-                  <strong>Enable Portfolio Breakeven</strong>
-                  <div className="muted" style={{ fontSize: "0.8rem" }}>
-                    Monitors complete portfolio balance. Once combined profit hits activation, locks SL at your configured Profit Buffer (e.g. +$1).
-                  </div>
-                </span>
-              </label>
-            </div>
-
-            {breakevenEnabled && (
-              <div className="fields fields-2">
-                <label>
-                  Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
-                  <div className="input-unit-row">
-                    <input
-                      type="number"
-                      min="0"
-                      max={breakevenUnit === "percent" ? 100 : undefined}
-                      step="0.5"
-                      required
-                      value={breakevenActivationUsd}
-                      disabled={isVirtualOperator}
-                      onChange={(e) => setBreakevenActivationUsd(e.target.value)}
-                      placeholder="10"
-                    />
-                    <CustomSelect
-                      compact
-                      align="right"
-                      ariaLabel="Profile breakeven unit"
-                      disabled={isVirtualOperator}
-                      value={breakevenUnit}
-                      onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
-                      options={[
-                        { value: "usd", label: "USD ($)" },
-                        { value: "percent", label: "% of TP" },
-                      ]}
-                    />
-                  </div>
-                </label>
-                <label>
-                  Locked Profit Buffer (USD)
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.5"
-                    required
-                    value={breakevenProfitUsd}
-                    disabled={isVirtualOperator}
-                    onChange={(e) => setBreakevenProfitUsd(e.target.value)}
-                    placeholder="1"
+                    onChange={(val) => {
+                      document.documentElement.dataset.density = val;
+                      try { localStorage.setItem("delta-density", val); } catch { /* Applies for this session. */ }
+                    }}
                   />
                 </label>
               </div>
-            )}
-
-            <div className="fields">
-              <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
-                <input
-                  type="checkbox"
-                  checked={trailingEnabled}
-                  disabled={!p?.delta_configured || isVirtualOperator}
-                  onChange={(e) => setTrailingEnabled(e.target.checked)}
-                  style={{ width: "18px", height: "18px", margin: 0 }}
-                />
-                <span>
-                  <strong>Enable Portfolio Trailing Stop Loss</strong>
-                  <div className="muted" style={{ fontSize: "0.8rem" }}>
-                    Activates once combined portfolio P&amp;L reaches your activation target, then trails peak P&amp;L by the configured offset.
-                  </div>
-                </span>
-              </label>
-            </div>
-
-            {trailingEnabled && (
-              <div className="fields fields-2">
-                <label>
-                  Trailing Activation Profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
-                  <div className="input-unit-row">
-                    <input
-                      type="number"
-                      min="0"
-                      max={trailActivateUnit === "percent" ? 100 : undefined}
-                      step="0.5"
-                      required
-                      value={trailActivationUsd}
-                      disabled={isVirtualOperator}
-                      onChange={(e) => setTrailActivationUsd(e.target.value)}
-                      placeholder="20"
-                    />
-                    <CustomSelect
-                      compact
-                      align="right"
-                      ariaLabel="Profile trailing activation unit"
-                      disabled={isVirtualOperator}
-                      value={trailActivateUnit}
-                      onChange={(v) => setTrailActivateUnit(v as "usd" | "percent")}
-                      options={[
-                        { value: "usd", label: "USD ($)" },
-                        { value: "percent", label: "% of TP" },
-                      ]}
-                    />
-                  </div>
-                </label>
-                <label>
-                  Trailing Offset from Peak ({trailOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                  <div className="input-unit-row">
-                    <input
-                      type="number"
-                      min="0.5"
-                      max={trailOffsetUnit === "percent" ? 100 : undefined}
-                      step="0.5"
-                      required
-                      value={trailOffsetUsd}
-                      disabled={isVirtualOperator}
-                      onChange={(e) => setTrailOffsetUsd(e.target.value)}
-                      placeholder="10"
-                    />
-                    <CustomSelect
-                      compact
-                      align="right"
-                      ariaLabel="Profile trailing offset unit"
-                      disabled={isVirtualOperator}
-                      value={trailOffsetUnit}
-                      onChange={(v) => setTrailOffsetUnit(v as "usd" | "percent")}
-                      options={[
-                        { value: "usd", label: "USD ($)" },
-                        { value: "percent", label: "% of Peak" },
-                      ]}
-                    />
-                  </div>
-                </label>
-              </div>
-            )}
-
-            {(((breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null) ||
-              p?.balance_protection_last_triggered_at) && (
-              <details className="stack">
-                <summary className="hint" style={{ cursor: "pointer", fontWeight: 600 }}>
-                  Protection Status &amp; Trigger History
-                </summary>
-                {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
-                  <Notice kind="info">
-                    Profit Lock Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
-                  </Notice>
-                )}
-
-                {p?.balance_protection_last_triggered_at && (
-                  <Notice kind="info">
-                    Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
-                    {p.balance_protection_last_reason}
-                  </Notice>
-                )}
-              </details>
-            )}
-
-            {!isVirtualOperator && (
-              <div className="actions end">
-                <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled))}>
-                  {saveProtection.isPending ? "Saving…" : "Save Protection Settings"}
-                </button>
-              </div>
-            )}
-          </form>
-        </section>
-        )}
-
-        {activeTab === "ai" && (
-        <section className="panel">
-          <SectionHeading
-            title="NVIDIA NIM AI Key & Model"
-            description="Powers the AI Advisor across Manual Backtest, Automation, and Portfolio & Trading (build.nvidia.com/models)."
-          />
-          <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
-        </section>
-        )}
-
-        {activeTab === "smtp" && (
-        <section className="panel">
-          <SectionHeading
-            title="Email Notifications & SMTP Configuration"
-            description="Send rich HTML trade alerts for every live/algo execution, breakeven lock, trailing SL, stop loss, and emergency stop."
-          />
-          <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
-        </section>
-        )}
-
-        {activeTab === "security" && (
-        <>
-        <section className="panel">
-          <SectionHeading
-            title="Workspace Operator Token"
-            description="Optional admin token (API_TOKEN in .env) stored encrypted in your profile for elevated operator access."
-          />
-          {isVirtualOperator ? (
-            <Notice kind="info">You are currently authenticated directly via the headless Workspace Operator Token.</Notice>
-          ) : (
-            <form
-              className="form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                confirm.ask(buildSaveOperatorTokenConfirm(Boolean(p?.operator_configured), () => saveOp.mutate()));
-              }}
-            >
-              <label>
-                Operator Token
-                <input
-                  type="password"
-                  required
-                  autoComplete="off"
-                  value={opToken}
-                  onChange={(e) => setOpToken(e.target.value)}
-                  placeholder={p?.operator_valid ? "Operator token attached (enter to update)" : "Paste API_TOKEN"}
-                />
-              </label>
-              <div className="actions">
-                <button type="submit" disabled={saveOp.isPending}>
-                  {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Add Operator Token"}
-                </button>
-                {p?.operator_configured && (
-                  <button
-                    type="button"
-                    className="danger"
-                    disabled={removeOp.isPending}
-                    onClick={() => confirm.ask(buildRemoveOperatorTokenConfirm(() => removeOp.mutate()))}
-                  >
-                    Remove Operator Token
-                  </button>
-                )}
-              </div>
-            </form>
+            </Panel>
           )}
-        </section>
 
-        {!isVirtualOperator && (
-          <section className="panel">
-            <SectionHeading
-              title="Sign-In Methods & Password"
-              description="Manage your email password and Google OAuth account connection."
-            />
-            <div className="stack">
-              <div className="actions spread">
-                <div>
-                  <strong>Google Account</strong>
-                  <p className="hint">
-                    {p?.google_linked
-                      ? "Linked for one-click sign-in."
-                      : providers.data?.enabled
-                        ? "Not linked yet."
-                        : "Ready once GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET are added in .env."}
-                  </p>
-                </div>
-                {p?.google_linked ? (
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => confirm.ask(buildUnlinkGoogleConfirm(handleUnlinkGoogle))}
-                  >
-                    Unlink Google
-                  </button>
-                ) : (
-                  <button type="button" className="secondary" onClick={() => void handleLinkGoogle()}>
-                    Link Google
-                  </button>
-                )}
-              </div>
-
+          {activeTab === "account" && (
+            <Panel
+              title="Account and trading defaults"
+              subtitle={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Pre-fills backtesting currency, position size, and contact info."}
+              id="st-account"
+            >
               <form
-                className="form modal-sep"
-                onSubmit={(e) => {
+                className="form st-form"
+                onSubmit={(e: FormEvent) => {
                   e.preventDefault();
-                  confirm.ask(buildUpdatePasswordConfirm(() => savePw.mutate()));
+                  saveDetails.mutate();
                 }}
               >
-                <div className="fields">
+                <fieldset className="st-group">
+                  <legend>Profile</legend>
+                  <div className="fields fields-2">
+                    <label>
+                      Full name
+                      <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
+                    </label>
+                    <label>
+                      Email address
+                      <input type="email" value={p?.email ?? "Headless Operator"} disabled />
+                    </label>
+                    <label>
+                      Contact phone
+                      <input type="text" value={phone} disabled={isVirtualOperator} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98..." />
+                    </label>
+                    <label>
+                      Avatar URL
+                      <input type="url" value={avatarUrl} disabled={isVirtualOperator} onChange={(e) => setAvatarUrl(e.target.value)} placeholder="https://..." />
+                    </label>
+                  </div>
+                </fieldset>
+
+                <fieldset className="st-group">
+                  <legend>Trading defaults</legend>
+                  <div className="fields fields-2">
+                    <label>
+                      Timezone
+                      <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
+                    </label>
+                    <label>
+                      Preferred display currency
+                      <CustomSelect ariaLabel="Preferred Currency" value={currency} options={CURRENCY_OPTS} onChange={(v) => setCurrency(v as "INR" | "USD")} />
+                    </label>
+                    <label>
+                      Default lot size
+                      <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
+                    </label>
+                    <label>
+                      Default capital (USD)
+                      <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
+                    </label>
+                    <label>
+                      Default leverage (x)
+                      <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
+                    </label>
+                    <label>
+                      Default margin mode
+                      <CustomSelect ariaLabel="Default Margin Mode" value={marginMode} options={MARGIN_MODE_OPTS} onChange={(v) => setMarginMode(v as "portfolio" | "cross" | "isolated")} />
+                    </label>
+                    <label>
+                      Default expiry mode
+                      <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />
+                    </label>
+                    <label>
+                      Default fee (bps)
+                      <input type="number" min="0" max="100" step="0.1" value={feeBps} disabled={isVirtualOperator} onChange={(e) => setFeeBps(e.target.value)} />
+                    </label>
+                    <label>
+                      Default entry time (IST)
+                      <input type="time" value={entryTimeIst} disabled={isVirtualOperator} onChange={(e) => setEntryTimeIst(e.target.value)} />
+                    </label>
+                    <label>
+                      Default exit time (IST)
+                      <input type="time" value={exitTimeIst} disabled={isVirtualOperator} onChange={(e) => setExitTimeIst(e.target.value)} />
+                    </label>
+                  </div>
+                </fieldset>
+
+                <fieldset className="st-group">
+                  <legend>Default exits</legend>
+                  <div className="premium-fields">
+                    <PremiumField label="Default Stop Loss" threshold={stopLoss} onChange={setStopLoss} disabled={isVirtualOperator} />
+                    <PremiumField label="Default Take Profit" threshold={takeProfit} onChange={setTakeProfit} disabled={isVirtualOperator} takeProfit />
+                  </div>
+                </fieldset>
+
+                {!isVirtualOperator && (
+                  <div className="actions end">
+                    <button type="submit" disabled={saveDetails.isPending}>
+                      {saveDetails.isPending ? "Saving…" : "Save profile and defaults"}
+                    </button>
+                  </div>
+                )}
+              </form>
+            </Panel>
+          )}
+
+          {activeTab === "delta" && (
+            <Panel
+              title="Delta Exchange India API key"
+              subtitle="Encrypted per user. Powers Portfolio overview, Active trades, History and Live orders (api.india.delta.exchange)."
+              id="st-delta"
+              action={<Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>}
+            >
+              <Rows label="Exchange connection">
+                <Row lead={<span className="g-chip-icon st-chip-accent"><Icon name="key" width="15" height="15" /></span>}
+                  title="Delta Exchange India"
+                  meta={p?.delta_configured ? `Saved key ${p.delta_key_hint} · verified on save` : "No key saved yet. Paste a key and secret below."}>
+                  <Pill tone={p?.delta_configured ? "gain" : "warn"}>{p?.delta_configured ? "Key saved" : "Key missing"}</Pill>
+                </Row>
+              </Rows>
+              <form
+                className="form st-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (p?.delta_configured) {
+                    confirm.ask(buildReplaceDeltaKeyConfirm(p.delta_key_hint, () => saveDelta.mutate()));
+                    return;
+                  }
+                  saveDelta.mutate();
+                }}
+              >
+                <div className="fields fields-2">
                   <label>
-                    Current Password (if set)
-                    <input type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} placeholder="Leave blank if Google-only" />
+                    API Key
+                    <input
+                      type="password"
+                      required
+                      autoComplete="off"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      placeholder={p?.delta_key_hint ? `Current: ${p.delta_key_hint} (paste new key to replace)` : "Paste Delta India API key"}
+                    />
                   </label>
                   <label>
-                    New Password (min 8 chars)
-                    <input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+                    API Secret
+                    <input
+                      type="password"
+                      required
+                      autoComplete="off"
+                      value={apiSecret}
+                      onChange={(e) => setApiSecret(e.target.value)}
+                      placeholder="Paste Delta India API secret"
+                    />
                   </label>
                 </div>
                 <div className="actions end">
-                  <button type="submit" className="secondary" disabled={savePw.isPending}>
-                    {savePw.isPending ? "Updating…" : "Update Password"}
+                  {p?.delta_configured && (
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={removeDelta.isPending}
+                      onClick={() => confirm.ask(buildRemoveDeltaKeyConfirm(p.delta_key_hint, () => removeDelta.mutate()))}
+                    >
+                      Remove key
+                    </button>
+                  )}
+                  <button type="submit" disabled={saveDelta.isPending}>
+                    <Icon name="key" width="15" height="15" /> {saveDelta.isPending ? "Verifying with Delta…" : p?.delta_configured ? "Verify & replace key" : "Verify & save key"}
                   </button>
                 </div>
               </form>
-            </div>
-          </section>
-        )}
-        </>
-        )}
-      </div>
+            </Panel>
+          )}
+
+          {activeTab === "protection" && (
+            <Panel
+              title="Portfolio balance protection"
+              subtitle="Closes all active Delta trades when combined unrealized loss hits your limit. Checked every 250 ms server-side with the realizable exit price plus fees, even with the browser closed."
+              id="st-protection"
+              action={<Pill tone={status.protection!.tone}>{status.protection!.text}</Pill>}
+            >
+              {!p?.delta_configured && !isVirtualOperator && (
+                <Notice kind="info">
+                  Add and verify your Delta Exchange India API key above to enable Portfolio Balance Protection.
+                </Notice>
+              )}
+              {isVirtualOperator && (
+                <Notice kind="info">
+                  Sign in with an email or Google account to configure per-user Portfolio Balance Protection.
+                </Notice>
+              )}
+              <form
+                className="form st-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const maxLossVal = Number(protectionMaxLossUsd);
+                  if (!Number.isFinite(maxLossVal) || maxLossVal <= 0) {
+                    setMsg({ kind: "error", text: "Max combined loss limit must be greater than 0." });
+                    return;
+                  }
+                  if (protectionMaxLossUnit === "percent" && maxLossVal > 100) {
+                    setMsg({ kind: "error", text: "Day capital loss limit cannot exceed 100%." });
+                    return;
+                  }
+                  if (breakevenEnabled) {
+                    const beAct = Number(breakevenActivationUsd);
+                    const beBuf = Number(breakevenProfitUsd);
+                    if (!Number.isFinite(beAct) || beAct < 0 || !Number.isFinite(beBuf) || beBuf < 0) {
+                      setMsg({ kind: "error", text: "Breakeven activation and profit buffer must be 0 or greater." });
+                      return;
+                    }
+                    if (breakevenUnit === "percent" && beAct > 100) {
+                      setMsg({ kind: "error", text: "Breakeven activation percentage cannot exceed 100% of TP." });
+                      return;
+                    }
+                  }
+                  if (trailingEnabled) {
+                    const trAct = Number(trailActivationUsd);
+                    const trOff = Number(trailOffsetUsd);
+                    if (!Number.isFinite(trAct) || trAct < 0 || (trailActivateUnit === "percent" && trAct > 100)) {
+                      setMsg({ kind: "error", text: "Trailing activation percentage must be between 0% and 100%." });
+                      return;
+                    }
+                    if (!Number.isFinite(trOff) || trOff <= 0 || (trailOffsetUnit === "percent" && trOff > 100)) {
+                      setMsg({ kind: "error", text: "Trailing offset must be greater than 0 (and at most 100% of peak)." });
+                      return;
+                    }
+                  }
+                  setMsg(null);
+                  confirm.ask(
+                    buildBalanceProtectionConfirm(
+                      {
+                        wasEnabled: Boolean(p?.balance_protection_enabled),
+                        protectionEnabled,
+                        maxLossValue: protectionMaxLossUsd,
+                        maxLossUnit: protectionMaxLossUnit,
+                        breakevenEnabled,
+                        breakevenActivation: breakevenActivationUsd,
+                        breakevenUnit,
+                        breakevenProfit: breakevenProfitUsd,
+                        trailingEnabled,
+                        trailActivation: trailActivationUsd,
+                        trailActivateUnit,
+                        trailOffset: trailOffsetUsd,
+                        trailOffsetUnit,
+                      },
+                      () => saveProtection.mutate(),
+                    ),
+                  );
+                }}
+              >
+                <div className={protectionEnabled ? "st-rule is-on" : "st-rule"}>
+                  <label className="st-toggle">
+                    <input
+                      type="checkbox"
+                      checked={protectionEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator}
+                      onChange={(e) => setProtectionEnabled(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Enable Balance Protection</strong>
+                      <small>
+                        {protectionEnabled && p?.delta_configured
+                          ? protectionMaxLossUnit === "percent"
+                            ? `Active: auto-closes when day loss hits -${protectionMaxLossUsd || "10"}% of day capital`
+                            : `Active: auto-closes all positions at -$${protectionMaxLossUsd || "50"}`
+                          : "Disabled"}
+                      </small>
+                    </span>
+                  </label>
+                  <label>
+                    Max combined loss limit ({protectionMaxLossUnit === "percent" ? "% day capital" : "USD"})
+                    <div className="input-unit-row">
+                      <input
+                        type="number"
+                        min="0.5"
+                        max={protectionMaxLossUnit === "percent" ? 100 : undefined}
+                        step="0.5"
+                        required
+                        value={protectionMaxLossUsd}
+                        disabled={isVirtualOperator}
+                        onChange={(e) => setProtectionMaxLossUsd(e.target.value)}
+                        placeholder={protectionMaxLossUnit === "percent" ? "10" : "50"}
+                      />
+                      <CustomSelect
+                        compact
+                        align="right"
+                        ariaLabel="Balance protection max loss unit"
+                        disabled={isVirtualOperator}
+                        value={protectionMaxLossUnit}
+                        onChange={(v) => setProtectionMaxLossUnit(v as "usd" | "percent")}
+                        options={[
+                          { value: "usd", label: "USD ($)" },
+                          { value: "percent", label: "% Day Cap" },
+                        ]}
+                      />
+                    </div>
+                    <small className="hint">
+                      {protectionMaxLossUnit === "percent"
+                        ? "Tracks today's realized P&L + open exit P&L against today's opening capital."
+                        : "Triggers when open net exit P&L drops below this USD threshold."}
+                    </small>
+                  </label>
+                </div>
+
+                <div className={breakevenEnabled ? "st-rule is-on" : "st-rule"}>
+                  <label className="st-toggle">
+                    <input
+                      type="checkbox"
+                      checked={breakevenEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator}
+                      onChange={(e) => setBreakevenEnabled(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Enable Portfolio Breakeven</strong>
+                      <small>Once combined profit hits activation, locks SL at your configured profit buffer (e.g. +$1).</small>
+                    </span>
+                  </label>
+                  {breakevenEnabled && (
+                    <div className="fields fields-2">
+                      <label>
+                        Breakeven activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
+                        <div className="input-unit-row">
+                          <input
+                            type="number"
+                            min="0"
+                            max={breakevenUnit === "percent" ? 100 : undefined}
+                            step="0.5"
+                            required
+                            value={breakevenActivationUsd}
+                            disabled={isVirtualOperator}
+                            onChange={(e) => setBreakevenActivationUsd(e.target.value)}
+                            placeholder="10"
+                          />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Profile breakeven unit"
+                            disabled={isVirtualOperator}
+                            value={breakevenUnit}
+                            onChange={(v) => setBreakevenUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of TP" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        Locked profit buffer (USD)
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.5"
+                          required
+                          value={breakevenProfitUsd}
+                          disabled={isVirtualOperator}
+                          onChange={(e) => setBreakevenProfitUsd(e.target.value)}
+                          placeholder="1"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className={trailingEnabled ? "st-rule is-on" : "st-rule"}>
+                  <label className="st-toggle">
+                    <input
+                      type="checkbox"
+                      checked={trailingEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator}
+                      onChange={(e) => setTrailingEnabled(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Enable Portfolio Trailing Stop Loss</strong>
+                      <small>Activates once combined portfolio P&amp;L reaches your activation target, then trails peak P&amp;L by the configured offset.</small>
+                    </span>
+                  </label>
+                  {trailingEnabled && (
+                    <div className="fields fields-2">
+                      <label>
+                        Trailing activation profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
+                        <div className="input-unit-row">
+                          <input
+                            type="number"
+                            min="0"
+                            max={trailActivateUnit === "percent" ? 100 : undefined}
+                            step="0.5"
+                            required
+                            value={trailActivationUsd}
+                            disabled={isVirtualOperator}
+                            onChange={(e) => setTrailActivationUsd(e.target.value)}
+                            placeholder="20"
+                          />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Profile trailing activation unit"
+                            disabled={isVirtualOperator}
+                            value={trailActivateUnit}
+                            onChange={(v) => setTrailActivateUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of TP" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                      <label>
+                        Trailing offset from peak ({trailOffsetUnit === "percent" ? "% of peak" : "USD"})
+                        <div className="input-unit-row">
+                          <input
+                            type="number"
+                            min="0.5"
+                            max={trailOffsetUnit === "percent" ? 100 : undefined}
+                            step="0.5"
+                            required
+                            value={trailOffsetUsd}
+                            disabled={isVirtualOperator}
+                            onChange={(e) => setTrailOffsetUsd(e.target.value)}
+                            placeholder="10"
+                          />
+                          <CustomSelect
+                            compact
+                            align="right"
+                            ariaLabel="Profile trailing offset unit"
+                            disabled={isVirtualOperator}
+                            value={trailOffsetUnit}
+                            onChange={(v) => setTrailOffsetUnit(v as "usd" | "percent")}
+                            options={[
+                              { value: "usd", label: "USD ($)" },
+                              { value: "percent", label: "% of Peak" },
+                            ]}
+                          />
+                        </div>
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {(((breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null) ||
+                  p?.balance_protection_last_triggered_at) && (
+                  <details className="st-details">
+                    <summary>Protection status and trigger history</summary>
+                    {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
+                      <Notice kind="info">
+                        Profit lock active · Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
+                      </Notice>
+                    )}
+
+                    {p?.balance_protection_last_triggered_at && (
+                      <Notice kind="info">
+                        Last triggered at {new Date(p.balance_protection_last_triggered_at).toLocaleString()}:{" "}
+                        {p.balance_protection_last_reason}
+                      </Notice>
+                    )}
+                  </details>
+                )}
+
+                {!isVirtualOperator && (
+                  <div className="actions end">
+                    <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled))}>
+                      {saveProtection.isPending ? "Saving…" : "Save protection settings"}
+                    </button>
+                  </div>
+                )}
+              </form>
+            </Panel>
+          )}
+
+          {activeTab === "ai" && (
+            <Panel
+              title="NVIDIA NIM AI key and model"
+              subtitle="Powers the AI advisor across Manual backtest, Automation, and Portfolio (build.nvidia.com/models)."
+              id="st-ai"
+              action={<Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>}
+            >
+              <NvidiaNimConfig profile={p} onUpdated={refreshAll} onMessage={setMsg} />
+            </Panel>
+          )}
+
+          {activeTab === "smtp" && (
+            <Panel
+              title="Email notifications and SMTP"
+              subtitle="Rich HTML alerts for every live or algo execution, breakeven lock, trailing SL, stop loss, and emergency stop."
+              id="st-smtp"
+              action={<Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>}
+            >
+              <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
+            </Panel>
+          )}
+
+          {activeTab === "security" && (
+            <>
+              <Panel
+                title="Workspace operator token"
+                subtitle="Optional admin token (API_TOKEN in .env) stored encrypted in your profile for elevated operator access."
+                id="st-operator"
+                action={<Pill tone={p?.operator_valid ? "accent" : "neutral"}>{p?.operator_valid ? "Operator active" : "Standard user"}</Pill>}
+              >
+                {isVirtualOperator ? (
+                  <Notice kind="info">You are currently authenticated directly via the headless Workspace Operator Token.</Notice>
+                ) : (
+                  <form
+                    className="form st-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      confirm.ask(buildSaveOperatorTokenConfirm(Boolean(p?.operator_configured), () => saveOp.mutate()));
+                    }}
+                  >
+                    <label>
+                      Operator token
+                      <input
+                        type="password"
+                        required
+                        autoComplete="off"
+                        value={opToken}
+                        onChange={(e) => setOpToken(e.target.value)}
+                        placeholder={p?.operator_valid ? "Operator token attached (enter to update)" : "Paste API_TOKEN"}
+                      />
+                    </label>
+                    <div className="actions end">
+                      {p?.operator_configured && (
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={removeOp.isPending}
+                          onClick={() => confirm.ask(buildRemoveOperatorTokenConfirm(() => removeOp.mutate()))}
+                        >
+                          Remove operator token
+                        </button>
+                      )}
+                      <button type="submit" disabled={saveOp.isPending}>
+                        {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update operator token" : "Add operator token"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </Panel>
+
+              {!isVirtualOperator && (
+                <Panel title="Sign-in methods and password" subtitle="Manage your email password and Google account connection." id="st-signin">
+                  <Rows label="Sign-in methods">
+                    <Row lead={<span className="g-chip-icon"><Icon name="user" width="15" height="15" /></span>}
+                      title="Google account"
+                      meta={p?.google_linked
+                        ? "Linked for one-click sign-in."
+                        : providers.data?.enabled
+                          ? "Not linked yet."
+                          : "Ready once GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET are added in .env."}>
+                      <Pill tone={p?.google_linked ? "gain" : "neutral"}>{p?.google_linked ? "Linked" : "Off"}</Pill>
+                      {p?.google_linked ? (
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() => confirm.ask(buildUnlinkGoogleConfirm(handleUnlinkGoogle))}
+                        >
+                          Unlink Google
+                        </button>
+                      ) : (
+                        <button type="button" className="secondary" onClick={() => void handleLinkGoogle()}>
+                          Link Google
+                        </button>
+                      )}
+                    </Row>
+                  </Rows>
+
+                  <form
+                    className="form st-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      confirm.ask(buildUpdatePasswordConfirm(() => savePw.mutate()));
+                    }}
+                  >
+                    <fieldset className="st-group">
+                      <legend>Password</legend>
+                      <div className="fields fields-2">
+                        <label>
+                          Current password (if set)
+                          <input type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} placeholder="Leave blank if Google-only" />
+                        </label>
+                        <label>
+                          New password (min 8 chars)
+                          <input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+                        </label>
+                      </div>
+                    </fieldset>
+                    <div className="actions end">
+                      <button type="submit" className="secondary" disabled={savePw.isPending}>
+                        {savePw.isPending ? "Updating…" : "Update password"}
+                      </button>
+                    </div>
+                  </form>
+                </Panel>
+              )}
+            </>
+          )}
+        </div>
       </div>
       {confirm.dialog}
     </div>

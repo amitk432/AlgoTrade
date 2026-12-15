@@ -1,7 +1,8 @@
-import { type ReactNode, type RefObject, useEffect, useId, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { Icon, type IconName } from "./Icon";
+import { useReasonTip } from "../../design/Glass";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -70,15 +71,13 @@ export function Tabs({ label, items, current }: {
 }
 
 export function InfoTip({ text, label = "More information" }: { text: string; label?: string }) {
-  const id = useId();
+  const tip = useReasonTip(text);
   return (
     <span className="info-tip-wrap">
-      <button type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}>
+      <button type="button" className="info-tip-btn" aria-label={label} {...tip.props}>
         <Icon name="info" width="13" height="13" />
       </button>
-      <span className="info-tip-bubble" role="tooltip" id={id}>
-        {text}
-      </span>
+      {tip.node}
     </span>
   );
 }

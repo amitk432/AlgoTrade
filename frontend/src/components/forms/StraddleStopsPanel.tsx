@@ -1,4 +1,6 @@
 import { CustomSelect } from "../ui/CustomSelect";
+import { Panel, Pill } from "../../design/Glass";
+import "../../design/pages/backtest.css";
 
 /** Breakeven & trailing-stop settings shared by the BTC and Gold straddle backtests. */
 export interface StopSettings {
@@ -48,78 +50,79 @@ export function stopsError(s: StopSettings): string {
   return "";
 }
 
-const checkRow = { display: "flex", flexDirection: "row", alignItems: "center", gap: "8px", cursor: "pointer" } as const;
-const checkBox = { width: "16px", height: "16px", margin: 0 } as const;
-
 export function StraddleStopsPanel({ value: s, onChange }: { value: StopSettings; onChange: (patch: Partial<StopSettings>) => void }) {
+  const armed = Number(s.breakevenEnabled) + Number(s.trailingEnabled);
   return (
-    <section className="panel">
-      <h2>Breakeven &amp; trailing stops</h2>
-      <div className="fields" style={{ marginTop: "var(--s2)" }}>
-        <div className="fields fields-2">
-          <div style={{ display: "grid", gap: "var(--s2)" }}>
-            <label style={checkRow}>
-              <input type="checkbox" checked={s.breakevenEnabled} onChange={(e) => onChange({ breakevenEnabled: e.target.checked })} style={checkBox} />
-              <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
-            </label>
-            {s.breakevenEnabled && (
-              <div className="replay-pair">
-                <label>
-                  Breakeven Activation ({s.breakevenUnit === "percent" ? "% of TP" : "USD"})
-                  <div className="input-unit-row">
-                    <input type="number" min="0" max={s.breakevenUnit === "percent" ? 100 : undefined} step="0.5"
-                      value={s.breakevenActivationUsd} onChange={(e) => onChange({ breakevenActivationUsd: e.target.value })} />
-                    <CustomSelect compact align="right" ariaLabel="Breakeven activation unit" value={s.breakevenUnit}
-                      onChange={(v) => onChange({ breakevenUnit: v as "usd" | "percent" })}
-                      options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of TP" }]} />
-                  </div>
-                </label>
-                <label>
-                  Profit Buffer (+Fees) (USD)
-                  <input type="number" min="0" step="0.5" value={s.breakevenBufferUsd} onChange={(e) => onChange({ breakevenBufferUsd: e.target.value })} />
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div style={{ display: "grid", gap: "var(--s2)" }}>
-            <label style={checkRow}>
-              <input type="checkbox" checked={s.trailingEnabled} onChange={(e) => onChange({ trailingEnabled: e.target.checked })} style={checkBox} />
-              <span><strong>Enable Trailing Stop Loss</strong></span>
-            </label>
-            {s.trailingEnabled && (
-              <div className="replay-pair">
-                <label>
-                  Trailing Activation ({s.trailingActivationUnit === "percent" ? "% of TP" : "USD"})
-                  <div className="input-unit-row">
-                    <input type="number" min="0" max={s.trailingActivationUnit === "percent" ? 100 : undefined} step="0.5"
-                      value={s.trailingActivationUsd} onChange={(e) => onChange({ trailingActivationUsd: e.target.value })} />
-                    <CustomSelect compact align="right" ariaLabel="Trailing activation unit" value={s.trailingActivationUnit}
-                      onChange={(v) => onChange({ trailingActivationUnit: v as "usd" | "percent" })}
-                      options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of TP" }]} />
-                  </div>
-                </label>
-                <label>
-                  Trailing Offset from Peak ({s.trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
-                  <div className="input-unit-row">
-                    <input type="number" min="0.5" max={s.trailingOffsetUnit === "percent" ? 100 : undefined} step="0.5"
-                      value={s.trailingOffsetUsd} onChange={(e) => onChange({ trailingOffsetUsd: e.target.value })} />
-                    <CustomSelect compact align="right" ariaLabel="Trailing offset unit" value={s.trailingOffsetUnit}
-                      onChange={(v) => onChange({ trailingOffsetUnit: v as "usd" | "percent" })}
-                      options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of Peak" }]} />
-                  </div>
-                </label>
-              </div>
-            )}
-            {s.trailingEnabled && (
-              <label style={{ ...checkRow, marginTop: "4px" }}>
-                <input type="checkbox" checked={s.disableTpOnTrailing} onChange={(e) => onChange({ disableTpOnTrailing: e.target.checked })} style={checkBox} />
-                <span>Disable Take Profit when Trailing SL triggers</span>
+    <Panel
+      id="straddle-stops-heading"
+      className="bt-stops"
+      title="Breakeven & trailing stops"
+      subtitle="Optional stops that lock in profit once the straddle moves your way"
+      action={<Pill tone={armed ? "accent" : "neutral"}>{armed ? `${armed} armed` : "Off"}</Pill>}
+    >
+      <div className="bt-stops-grid">
+        <div className={s.breakevenEnabled ? "bt-stop is-on" : "bt-stop"}>
+          <label className="bt-check">
+            <input type="checkbox" checked={s.breakevenEnabled} onChange={(e) => onChange({ breakevenEnabled: e.target.checked })} />
+            <span><strong>Enable Breakeven SL</strong> (Fees + Profit Buffer)</span>
+          </label>
+          {s.breakevenEnabled && (
+            <div className="replay-pair">
+              <label>
+                Breakeven Activation ({s.breakevenUnit === "percent" ? "% of TP" : "USD"})
+                <div className="input-unit-row">
+                  <input type="number" min="0" max={s.breakevenUnit === "percent" ? 100 : undefined} step="0.5"
+                    value={s.breakevenActivationUsd} onChange={(e) => onChange({ breakevenActivationUsd: e.target.value })} />
+                  <CustomSelect compact align="right" ariaLabel="Breakeven activation unit" value={s.breakevenUnit}
+                    onChange={(v) => onChange({ breakevenUnit: v as "usd" | "percent" })}
+                    options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of TP" }]} />
+                </div>
               </label>
-            )}
-          </div>
+              <label>
+                Profit Buffer (+Fees) (USD)
+                <input type="number" min="0" step="0.5" value={s.breakevenBufferUsd} onChange={(e) => onChange({ breakevenBufferUsd: e.target.value })} />
+              </label>
+            </div>
+          )}
+        </div>
+
+        <div className={s.trailingEnabled ? "bt-stop is-on" : "bt-stop"}>
+          <label className="bt-check">
+            <input type="checkbox" checked={s.trailingEnabled} onChange={(e) => onChange({ trailingEnabled: e.target.checked })} />
+            <span><strong>Enable Trailing Stop Loss</strong></span>
+          </label>
+          {s.trailingEnabled && (
+            <div className="replay-pair">
+              <label>
+                Trailing Activation ({s.trailingActivationUnit === "percent" ? "% of TP" : "USD"})
+                <div className="input-unit-row">
+                  <input type="number" min="0" max={s.trailingActivationUnit === "percent" ? 100 : undefined} step="0.5"
+                    value={s.trailingActivationUsd} onChange={(e) => onChange({ trailingActivationUsd: e.target.value })} />
+                  <CustomSelect compact align="right" ariaLabel="Trailing activation unit" value={s.trailingActivationUnit}
+                    onChange={(v) => onChange({ trailingActivationUnit: v as "usd" | "percent" })}
+                    options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of TP" }]} />
+                </div>
+              </label>
+              <label>
+                Trailing Offset from Peak ({s.trailingOffsetUnit === "percent" ? "% of Peak" : "USD"})
+                <div className="input-unit-row">
+                  <input type="number" min="0.5" max={s.trailingOffsetUnit === "percent" ? 100 : undefined} step="0.5"
+                    value={s.trailingOffsetUsd} onChange={(e) => onChange({ trailingOffsetUsd: e.target.value })} />
+                  <CustomSelect compact align="right" ariaLabel="Trailing offset unit" value={s.trailingOffsetUnit}
+                    onChange={(v) => onChange({ trailingOffsetUnit: v as "usd" | "percent" })}
+                    options={[{ value: "usd", label: "USD ($)" }, { value: "percent", label: "% of Peak" }]} />
+                </div>
+              </label>
+            </div>
+          )}
+          {s.trailingEnabled && (
+            <label className="bt-check">
+              <input type="checkbox" checked={s.disableTpOnTrailing} onChange={(e) => onChange({ disableTpOnTrailing: e.target.checked })} />
+              <span>Disable Take Profit when Trailing SL triggers</span>
+            </label>
+          )}
         </div>
       </div>
-    </section>
+    </Panel>
   );
 }

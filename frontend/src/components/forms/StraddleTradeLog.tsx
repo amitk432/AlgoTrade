@@ -3,7 +3,9 @@ import type { StraddleDayTimelineResponse, StraddleEntryTotals, StraddleTradeRow
 import { downloadCsv } from "../../utils/csv";
 import { CustomSelect } from "../ui/CustomSelect";
 import { Icon } from "../ui/Icon";
-import { SectionHeading } from "../ui/Workspace";
+import { Panel, Pill, type Tone } from "../../design/Glass";
+import { exitReason } from "../../design/statusReasons";
+import "../../design/pages/backtest.css";
 import { displayDate } from "./backtestDate";
 import { INR_PER_USD, useBacktestCurrency } from "./BacktestCurrency";
 import { BTC_ASSET, type StraddleAsset } from "./straddleAsset";
@@ -195,15 +197,15 @@ export function DailyTrades({
   }, [limit, hasMore]);
 
   return (
-    <section className="panel" aria-labelledby="straddle-trades-heading">
-      <SectionHeading
-        id="straddle-trades-heading"
-        title={`Trade log (${rows.length})`}
-        description={`One consolidated row per trade (IST). Includes CE & PE premiums, Entry & SL ${asset.code} Spot, and Delta Exchange commission. Click Process on any row for the full replay graphs.`}
-        action={
+    <Panel
+      id="straddle-trades-heading"
+      className="bt-tradelog"
+      title={`Trade log (${rows.length})`}
+      subtitle={`One consolidated row per trade (IST) with CE & PE premiums, entry & SL ${asset.label} spot and Delta Exchange commission. Open Process on any row for the full replay graphs.`}
+      action={
           <>
             <button
-              className="secondary"
+              className="secondary pill-btn"
               type="button"
               aria-expanded={filtersOpen}
               aria-controls="trade-filters"
@@ -213,7 +215,7 @@ export function DailyTrades({
             </button>
             <button
               type="button"
-              className="secondary"
+              className="secondary pill-btn"
               disabled={!rows.length}
               title="Exports the filtered rows in the current sort order"
               onClick={() =>
@@ -223,8 +225,8 @@ export function DailyTrades({
                     entry_ist: row.ce.entry_ist,
                     exit_ist: row.ce.exit_ist,
                     strike: row.strike ?? "",
-                    [`entry_${asset.code.toLowerCase()}_spot`]: row.spot_at_entry ?? "",
-                    [`sl_exit_${asset.code.toLowerCase()}_spot`]: row.spot_at_exit ?? "",
+                    [`entry_${asset.label.toLowerCase()}_spot`]: row.spot_at_entry ?? "",
+                    [`sl_exit_${asset.label.toLowerCase()}_spot`]: row.spot_at_exit ?? "",
                     sl_lower_spot: row.sl_lower_spot ?? "",
                     sl_upper_spot: row.sl_upper_spot ?? "",
                     holding_minutes: row.holding_minutes ?? "",
@@ -240,7 +242,7 @@ export function DailyTrades({
                     net_pnl_inr: row.net_pnl_inr ?? row.gross_pnl_inr,
                     return_pct: row.return_pct ?? "",
                   })),
-                  asset.code === "BTC" ? "straddle-trades.csv" : `${asset.csvPrefix}-trades.csv`,
+                  asset.label === "BTC" ? "straddle-trades.csv" : `${asset.csvPrefix}-trades.csv`,
                 )
               }
             >
@@ -248,7 +250,7 @@ export function DailyTrades({
             </button>
           </>
         }
-      />
+    >
       <div id="trade-filters" className="inline-form" hidden={!filtersOpen}>
         <label>
           Exit reason
@@ -357,9 +359,9 @@ export function DailyTrades({
                     )}
                   </td>
                   <td>
-                    <span className={`timeline-state-pill ${row.exit_reason === "stop_loss" ? "st-stop_loss" : row.exit_reason === "take_profit" ? "st-take_profit" : isSlExit ? "st-breakeven" : ""}`}>
+                    <Pill tone={exitTone(row.exit_reason, isSlExit)} reason={exitReason(row.exit_reason, row.spot_at_exit != null ? `Spot at exit ${fromUsd(Number(row.spot_at_exit))}.` : undefined)}>
                       {row.exit_reason ? exitReasons[row.exit_reason] : "—"}
-                    </span>
+                    </Pill>
                     <small className="sub">
                       {row.holding_minutes == null
                         ? "—"
@@ -444,6 +446,13 @@ export function DailyTrades({
           onClose={() => setModalTrade(null)}
         />
       )}
-    </section>
+    </Panel>
   );
+}
+
+function exitTone(reason: string | null | undefined, isSlExit: boolean): Tone {
+  if (reason === "stop_loss") return "loss";
+  if (reason === "take_profit") return "gain";
+  if (isSlExit) return "warn";
+  return reason ? "info" : "neutral";
 }

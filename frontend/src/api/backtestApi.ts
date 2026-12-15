@@ -144,6 +144,8 @@ export interface SavedBacktestItem {
   trades_count: number;
   created_at: string;
   params: Record<string, unknown>;
+  /** false when another user saved it: viewable, not deletable. */
+  owned?: boolean;
 }
 
 export interface SavedBacktestDetail<T = unknown> {

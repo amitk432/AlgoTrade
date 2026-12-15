@@ -1,4 +1,3 @@
-import { DataScene } from "../visuals/DataScene";
 import { PipelineScene } from "../visuals/PipelineScene";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
@@ -35,6 +34,7 @@ import { formatMoney } from "../../utils/finance";
 import { useBalanceVisibility } from "../ui/BalanceVisibility";
 import { CustomSelect } from "../ui/CustomSelect";
 import { useConfirmDialog } from "../ui/ConfirmDialog";
+import { Icon } from "../ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../ui/TableControls";
 import {
   CollapsiblePanel,
@@ -44,6 +44,11 @@ import {
   Notice,
   requestError,
 } from "../ui/Workspace";
+import {
+  Avatar, Bento, Delta, Empty, Gauge, KpiCard, Panel, Pill, Row, Rows, SegBar, Sparkline, ThinBars, toneOf,
+} from "../../design/Glass";
+import { exitReason } from "../../design/statusReasons";
+import "../../design/pages/gold-backtest.css";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -394,8 +399,16 @@ export function GoldBacktest() {
     description: t.description,
   }));
 
+  const tradeBars = (activeRun?.trades ?? []).map((trade) => ({
+    label: formatUtcEpoch(trade.exit_time),
+    value: trade.net_usd,
+    detail: EXIT_REASON_LABELS[trade.reason] ?? trade.reason,
+  }));
+  const equitySeries = chartPoints.map((p) => p.equity_usd);
+
   return (
-    <div className="stack gold-workbench">
+    <div className="stack gold-workbench gold-bt">
+      <div className="g-panel bt-viewbar">
       <nav className="gold-views" aria-label="Gold backtest workspace">
         {(["configure", "results", "saved"] as const).map(item => (
           <button key={item} type="button" aria-pressed={view === item}
@@ -405,30 +418,19 @@ export function GoldBacktest() {
           </button>
         ))}
       </nav>
+      </div>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
       {runMutation.isPending && (
-        <PipelineScene title="Running Gold futures backtest" description="Replaying the pinned XAUTUSD archive snapshot with your rules."
+        <PipelineScene title="Running Gold futures backtest" description="Replaying the pinned Gold futures archive snapshot with your rules."
           nodes={[
             { label: "Request sent", state: "done" },
             { label: "Simulating trades", state: "active" },
             { label: "Results saved", state: "idle" },
           ]} />
       )}
-      {view === "results" && activeRun && !hiddenBalances && (
-        <DataScene key={activeRun.backtest_id ?? activeRun.created_at} title="Gold futures trade P&L"
-          description="Replay net results across the closed trades for this strategy."
-          points={activeRun.trades.map((trade) => ({
-            label: formatUtcEpoch(trade.exit_time),
-            value: trade.net_usd,
-            detail: EXIT_REASON_LABELS[trade.reason] ?? trade.reason,
-          }))}
-          format={(value) => maskMoney(value, true)}
-        />
-      )}
-      {view === "configure" && <form className="gold-config-layout" onSubmit={handleSubmit} aria-label="Gold XAUTUSD backtest configuration">
-        <div className="stack">
-          <section className="panel">
-            <h2>Strategy setup</h2>
+      {view === "configure" && <form className="gold-bt-config gold-config-layout" onSubmit={handleSubmit} aria-label="Gold futures backtest configuration">
+        <div className="gold-bt-main">
+          <Panel id="gold-fut-strategy" title="Strategy setup" subtitle="Template, signal timeframe and direction">
 <div className="gold-field-grid gold-signal-grid">
           <div className="field">
             <div className="gold-field-label">
@@ -497,9 +499,8 @@ export function GoldBacktest() {
           </div>
         )}
 
-          </section>
-          <section className="panel">
-            <h2>Capital &amp; position sizing</h2>
+          </Panel>
+          <Panel id="gold-fut-capital" title="Capital & position sizing" subtitle="Starting equity, leverage and how each trade is sized">
 <div className="gold-field-grid">
           <div className="field">
             <label htmlFor="gold-bt-capital">Initial capital (USD)</label>
@@ -556,9 +557,8 @@ export function GoldBacktest() {
             />
           </div>
           </div>
-          </section>
-          <section className="panel">
-            <h2>Exit rules</h2>
+          </Panel>
+          <Panel id="gold-fut-exits" title="Exit rules" subtitle="Stop loss and take profit models">
 <div className="gold-field-grid">
           <div className="field">
             <label htmlFor="gold-bt-stop-kind">Stop loss model</label>
@@ -615,7 +615,7 @@ export function GoldBacktest() {
             />
           </div>
           </div>
-          </section>
+          </Panel>
           <CollapsiblePanel title="Advanced execution, trailing stop & session filters" defaultOpen={false}>
             <div className="gold-field-grid">
               <div className="field">
@@ -812,15 +812,15 @@ export function GoldBacktest() {
             </div>
           </CollapsiblePanel>
         </div>
-        <section className="panel gold-run-card">
-          <h2>Run configuration</h2>
-          <div className="gold-archive">
-            <strong>Archive coverage</strong>
-            {metaQuery.data?.snapshot_id ? <>
-              <span>{metaQuery.data.verified_days} / {metaQuery.data.total_days} verified days</span>
-              <small>{metaQuery.data.start_date} → {metaQuery.data.end_date} UTC</small>
-            </> : <span>{metaQuery.isPending ? "Checking archive…" : "Snapshot unavailable"}</span>}
-          </div>
+        <aside className="gold-bt-side">
+        <Panel id="gold-fut-run" title="Run configuration" subtitle="Archive window and run label"
+          action={<Pill tone={metaQuery.data?.snapshot_id ? "gain" : metaQuery.isPending ? "neutral" : "warn"}>{metaQuery.data?.snapshot_id ? "Archive ready" : metaQuery.isPending ? "Checking archive…" : "Snapshot unavailable"}</Pill>}>
+          {metaQuery.data?.snapshot_id && (
+            <dl className="g-facts">
+              <div><dt>Verified days</dt><dd>{metaQuery.data.verified_days} / {metaQuery.data.total_days}</dd></div>
+              <div><dt>Window (UTC)</dt><dd>{metaQuery.data.start_date} → {metaQuery.data.end_date}</dd></div>
+            </dl>
+          )}
           {metaQuery.isError && <DataError error={metaQuery.error} retry={() => metaQuery.refetch()} title="Could not load Gold archive dates" />}
 <div className="gold-field-grid">
           <div className="field">
@@ -855,7 +855,7 @@ export function GoldBacktest() {
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. XAUT 15m EMA Cross"
+              placeholder="e.g. Gold 15m EMA Cross"
               maxLength={120}
             />
           </div>
@@ -885,22 +885,22 @@ export function GoldBacktest() {
           </button>
 
           </div>
-        </section>
+        </Panel>
+        </aside>
       </form>}
       {view === "results" && activeRun && summary && (
         <>
-          <section className="panel" aria-labelledby="gold-bt-summary-heading">
-            <div className="panel-head">
-              <div>
-                <h2 id="gold-bt-summary-heading">{activeRun.title}</h2>
-                <p>
-                  {activeRun.symbol} · {activeRun.start_date} → {activeRun.end_date} ·{" "}
-                  {activeRun.backtest_id ? `Saved ID ${activeRun.backtest_id}` : "Unsaved preview"} ·{" "}
-                  {summary.fidelity ?? "1m bar simulation"}
-                </p>
-              </div>
-            </div>
-
+          <Panel
+            id="gold-bt-summary-heading"
+            title={activeRun.title}
+            subtitle={
+              <>
+                {activeRun.symbol} · {activeRun.start_date} → {activeRun.end_date} ·{" "}
+                {activeRun.backtest_id ? `Saved ID ${activeRun.backtest_id}` : "Unsaved preview"} ·{" "}
+                {summary.fidelity ?? "1m bar simulation"}
+              </>
+            }
+          >
             {summary.warnings.length > 0 && (
               <Notice kind="info">{summary.warnings.join(" · ")}</Notice>
             )}
@@ -909,179 +909,190 @@ export function GoldBacktest() {
                 Small sample ({summary.trades} trades): Sharpe and win rate are statistically noisy under 10 trades.
               </Notice>
             )}
+          </Panel>
 
-            <dl className="kpis" style={{ marginTop: "var(--s3)" }}>
-              <div>
-                <dt>Net P&amp;L</dt>
-                <dd className={summary.net_pnl_usd != null && summary.net_pnl_usd < 0 ? "loss" : "gain"}>
-                  {maskMoney(summary.net_pnl_usd, true)}
-                </dd>
-                <small>{summary.total_return_pct != null ? `${summary.total_return_pct >= 0 ? "+" : ""}${summary.total_return_pct.toFixed(2)}% return` : "—"}</small>
-              </div>
-              <div>
-                <dt>Max Drawdown</dt>
-                <dd className="loss">{summary.max_drawdown_pct != null ? `-${Math.abs(summary.max_drawdown_pct).toFixed(2)}%` : "—"}</dd>
-                <small>{summary.longest_underwater_hours != null ? `${summary.longest_underwater_hours.toFixed(1)}h underwater` : "—"}</small>
-              </div>
-              <div>
-                <dt>Sharpe / Sortino</dt>
-                <dd>{summary.sharpe != null ? summary.sharpe.toFixed(2) : "—"}</dd>
-                <small>Sortino {summary.sortino != null ? summary.sortino.toFixed(2) : "—"}</small>
-              </div>
-              <div>
-                <dt>Profit Factor</dt>
-                <dd>{summary.profit_factor != null ? summary.profit_factor.toFixed(2) : "N/A"}</dd>
-                <small>
-                  {summary.profit_factor == null
-                    ? "Undefined (zero gross loss)"
-                    : `Expectancy ${maskMoney(summary.expectancy_usd, true)}`}
-                </small>
-              </div>
-              <div>
-                <dt>Trades &amp; Win Rate</dt>
-                <dd>{summary.trades}</dd>
-                <small>{summary.win_rate_pct != null ? `${summary.win_rate_pct.toFixed(1)}% win rate` : "No closed trades"}</small>
-              </div>
-              <div>
-                <dt>Costs &amp; Safety</dt>
-                <dd>{maskMoney(-((summary.fees_usd ?? 0) + (summary.funding_usd ?? 0)))}</dd>
-                <small>
-                  Fees {maskMoney(summary.fees_usd)} · Ambiguous {summary.ambiguous_exits} · Liq {summary.liquidations}
-                </small>
-              </div>
-            </dl>
-          </section>
+          <Bento cols="repeat(3, minmax(0, 1fr))">
+            <KpiCard
+              title="Net P&L"
+              icon={(summary.net_pnl_usd ?? 0) < 0 ? "trendDown" : "trendUp"}
+              viz={!hiddenBalances && equitySeries.length > 1 ? <Sparkline data={equitySeries} label="Equity curve" /> : undefined}
+              value={maskMoney(summary.net_pnl_usd, true)}
+              tone={hiddenBalances ? "neutral" : toneOf(summary.net_pnl_usd)}
+              delta={summary.total_return_pct != null ? <Delta value={summary.total_return_pct} suffix="return">{`${summary.total_return_pct >= 0 ? "+" : ""}${summary.total_return_pct.toFixed(2)}%`}</Delta> : undefined}
+              foot={summary.total_return_pct == null ? "—" : undefined}
+            />
+            <KpiCard
+              title="Max drawdown"
+              icon="trendDown"
+              viz={<SegBar value={Math.min(1, Math.abs(summary.max_drawdown_pct ?? 0) / 100)} label="Max drawdown as share of equity" />}
+              value={summary.max_drawdown_pct != null ? `-${Math.abs(summary.max_drawdown_pct).toFixed(2)}%` : "—"}
+              tone={summary.max_drawdown_pct ? "loss" : "neutral"}
+              foot={summary.longest_underwater_hours != null ? `${summary.longest_underwater_hours.toFixed(1)}h underwater` : "—"}
+            />
+            <KpiCard
+              title="Trades & win rate"
+              icon="trophy"
+              viz={
+                <div className="g-kpi-split">
+                  <Gauge value={summary.win_rate_pct == null ? null : summary.win_rate_pct / 100} label={`Win rate ${summary.win_rate_pct ?? "unknown"}%`} />
+                </div>
+              }
+              value={summary.trades}
+              foot={summary.win_rate_pct != null ? `${summary.win_rate_pct.toFixed(1)}% win rate` : "No closed trades"}
+            />
+            <KpiCard
+              title="Sharpe / Sortino"
+              icon="target"
+              value={summary.sharpe != null ? summary.sharpe.toFixed(2) : "—"}
+              foot={`Sortino ${summary.sortino != null ? summary.sortino.toFixed(2) : "—"}`}
+            />
+            <KpiCard
+              title="Profit factor"
+              icon="pie"
+              value={summary.profit_factor != null ? summary.profit_factor.toFixed(2) : "N/A"}
+              foot={summary.profit_factor == null ? "Undefined (zero gross loss)" : `Expectancy ${maskMoney(summary.expectancy_usd, true)}`}
+            />
+            <KpiCard
+              title="Costs & safety"
+              icon="dollar"
+              value={maskMoney(-((summary.fees_usd ?? 0) + (summary.funding_usd ?? 0)))}
+              foot={`Fees ${maskMoney(summary.fees_usd)} · Ambiguous ${summary.ambiguous_exits} · Liq ${summary.liquidations}`}
+            />
+          </Bento>
 
-          <section className="panel" aria-labelledby="gold-bt-chart-heading">
-            <div className="panel-head">
-              <div>
-                <h2 id="gold-bt-chart-heading">Equity Curve (USD)</h2>
-                <p>{chartPoints.length} sampled points across {summary.days} days</p>
-              </div>
-              <div className="actions">
-                <button type="button" className="secondary" onClick={() => setShowEquityTable((v) => !v)}>
-                  {showEquityTable ? "Hide table" : "Show data table"}
-                </button>
-                <button type="button" className="secondary" onClick={exportEquityCsv} disabled={!activeRun.equity_curve.length}>
-                  Export Equity CSV
-                </button>
-              </div>
-            </div>
+          <Bento cols="minmax(0, 1.6fr) minmax(0, 1fr)">
+            <Panel
+              id="gold-bt-chart-heading"
+              title="Equity curve (USD)"
+              subtitle={`${chartPoints.length} sampled points across ${summary.days} days`}
+              action={
+                <>
+                  <button type="button" className="secondary btn-sm" onClick={() => setShowEquityTable((v) => !v)}>
+                    {showEquityTable ? "Hide table" : "Show data table"}
+                  </button>
+                  <button type="button" className="secondary btn-sm" onClick={exportEquityCsv} disabled={!activeRun.equity_curve.length}>
+                    <Icon name="download" width="14" height="14" /> Equity CSV
+                  </button>
+                </>
+              }
+            >
+              {chartPoints.length === 0 ? (
+                <Empty icon="activity" title="No equity points" detail="No bars matched the selected date range." />
+              ) : (
+                <div className="chart-frame gold-bt-chart" style={{ height: 300 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartPoints} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
+                      <defs>
+                        <linearGradient id="goldEquityFill" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="var(--accent)" stopOpacity={0.32} />
+                          <stop offset="95%" stopColor="var(--accent)" stopOpacity={0.02} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--glass-edge)" vertical={false} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={32} axisLine={false} tickLine={false} />
+                      <YAxis
+                        tick={{ fontSize: 11, fill: "var(--muted)" }}
+                        tickFormatter={(v: number) => (hiddenBalances ? "•••" : `$${v.toFixed(0)}`)}
+                        domain={["auto", "auto"]}
+                        width={68}
+                        axisLine={false}
+                        tickLine={false}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          background: "var(--glass-strong)",
+                          border: "1px solid var(--glass-edge)",
+                          borderRadius: 14,
+                          color: "var(--text)",
+                          fontSize: "12px",
+                        }}
+                        labelStyle={{ color: "rgba(255,255,255,.7)" }}
+                        itemStyle={{ color: "#fff" }}
+                        formatter={(val: unknown) => [maskMoney(Number(val)), "Equity"]}
+                      />
+                      <ReferenceLine y={Number((activeRun.spec?.capital_usd as number | undefined) ?? capitalUsd)} stroke="var(--muted)" strokeDasharray="4 4" />
+                      <Area
+                        type="monotone"
+                        dataKey="equity_usd"
+                        stroke="var(--accent)"
+                        strokeWidth={2}
+                        fillOpacity={1}
+                        fill="url(#goldEquityFill)"
+                        isAnimationActive={false}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
 
-            {chartPoints.length === 0 ? (
-              <DataState title="No equity points" detail="No bars matched the selected date range." />
-            ) : (
-              <div className="chart-frame" style={{ height: 300 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartPoints} margin={{ top: 10, right: 16, left: 4, bottom: 4 }}>
-                    <defs>
-                      <linearGradient id="goldEquityFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="var(--gold, #D4AF37)" stopOpacity={0.32} />
-                        <stop offset="95%" stopColor="var(--gold, #D4AF37)" stopOpacity={0.02} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--muted)" }} minTickGap={32} />
-                    <YAxis
-                      tick={{ fontSize: 11, fill: "var(--muted)" }}
-                      tickFormatter={(v: number) => (hiddenBalances ? "•••" : `$${v.toFixed(0)}`)}
-                      domain={["auto", "auto"]}
-                      width={68}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: "var(--surface-raised, var(--surface))",
-                        border: "1px solid var(--border)",
-                        borderRadius: "var(--radius)",
-                        color: "var(--ink)",
-                        fontSize: "12px",
-                      }}
-                      formatter={(val: unknown) => [maskMoney(Number(val)), "Equity"]}
-                    />
-                    <ReferenceLine y={Number((activeRun.spec?.capital_usd as number | undefined) ?? capitalUsd)} stroke="var(--muted)" strokeDasharray="4 4" />
-                    <Area
-                      type="monotone"
-                      dataKey="equity_usd"
-                      stroke="var(--gold, #D4AF37)"
-                      strokeWidth={2}
-                      fillOpacity={1}
-                      fill="url(#goldEquityFill)"
-                      isAnimationActive={false}
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-
-            {showEquityTable && activeRun.daily_equity.length > 0 && (
-              <div className="scroll" style={{ marginTop: "var(--s3)" }}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Date (UTC)</th>
-                      <th scope="col" className="num">End Equity</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeRun.daily_equity.map((row) => (
-                      <tr key={row.date}>
-                        <td>{row.date}</td>
-                        <td className="num">{maskMoney(row.equity_usd)}</td>
+              {showEquityTable && activeRun.daily_equity.length > 0 && (
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Date (UTC)</th>
+                        <th scope="col" className="num">End equity</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+                    </thead>
+                    <tbody>
+                      {activeRun.daily_equity.map((row) => (
+                        <tr key={row.date}>
+                          <td>{row.date}</td>
+                          <td className="num">{maskMoney(row.equity_usd)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Panel>
+
+            <Panel id="gold-bt-trade-pnl" title="Trade P&L" subtitle="Net result of each closed trade">
+              {hiddenBalances ? (
+                <Empty icon="eyeOff" title="Balances are hidden" detail="Turn off masking in the top bar to see per-trade P&L." />
+              ) : tradeBars.length ? (
+                <ThinBars
+                  data={tradeBars}
+                  format={(value) => maskMoney(value, true)}
+                  height={300}
+                  axisLabels={[tradeBars[0].label, tradeBars[tradeBars.length - 1].label]}
+                />
+              ) : (
+                <Empty icon="activity" title="No closed trades" detail="Adjust template parameters, dates, or filters." />
+              )}
+            </Panel>
+          </Bento>
 
           {activeRun.regimes && activeRun.regimes.length > 0 && (
-            <section className="panel" aria-labelledby="gold-bt-regime-heading">
-              <div className="panel-head">
-                <div>
-                  <h2 id="gold-bt-regime-heading">Performance by Market Regime</h2>
-                  <p>
-                    Each trade is labelled from the last completed daily bar before entry: trending when ADX(14) ≥ 25,
-                    high vol when ATR(14)/price is above this window&apos;s median. Descriptive only, not a signal.
-                  </p>
-                </div>
-              </div>
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th scope="col">Regime</th>
-                      <th scope="col" className="num">Trades</th>
-                      <th scope="col" className="num">Win rate</th>
-                      <th scope="col" className="num">Net P&amp;L</th>
-                      <th scope="col" className="num">Avg / trade</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeRun.regimes.map((r) => (
-                      <tr key={r.regime}>
-                        <td>{r.regime}</td>
-                        <td className="num">{r.trades}</td>
-                        <td className="num">{r.win_rate_pct == null ? "—" : `${r.win_rate_pct.toFixed(1)}%`}</td>
-                        <td className={`num ${(r.net_pnl_usd ?? 0) > 0 ? "gain" : (r.net_pnl_usd ?? 0) < 0 ? "loss" : ""}`}>
-                          {maskMoney(r.net_pnl_usd, true)}
-                        </td>
-                        <td className="num">{maskMoney(r.avg_net_usd, true)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+            <Panel
+              id="gold-bt-regime-heading"
+              title="Performance by market regime"
+              subtitle={<>Each trade is labelled from the last completed daily bar before entry: trending when ADX(14) ≥ 25,
+                high vol when ATR(14)/price is above this window&apos;s median. Descriptive only, not a signal.</>}
+            >
+              <Rows label="Performance by market regime">
+                {activeRun.regimes.map((r) => (
+                  <Row
+                    key={r.regime}
+                    lead={<Avatar name={r.regime} />}
+                    title={r.regime}
+                    meta={`${r.trades} trades · ${r.win_rate_pct == null ? "—" : `${r.win_rate_pct.toFixed(1)}%`} win rate · Avg ${maskMoney(r.avg_net_usd, true)} / trade`}
+                  >
+                    <b className={hiddenBalances ? undefined : (r.net_pnl_usd ?? 0) > 0 ? "is-gain" : (r.net_pnl_usd ?? 0) < 0 ? "is-loss" : undefined}>
+                      {maskMoney(r.net_pnl_usd, true)}
+                    </b>
+                  </Row>
+                ))}
+              </Rows>
+            </Panel>
           )}
 
-          <section className="panel" aria-labelledby="gold-bt-trades-heading">
-            <div className="panel-head">
-              <div>
-                <h2 id="gold-bt-trades-heading">Simulated Trade Log ({filteredTrades.length})</h2>
-                <p>Bar-accurate fills with configured spread, slippage, taker fee &amp; funding</p>
-              </div>
-              <div className="actions">
+          <Panel
+            id="gold-bt-trades-heading"
+            title={`Simulated trade log (${filteredTrades.length})`}
+            subtitle="Bar-accurate fills with configured spread, slippage, taker fee & funding"
+            action={
+              <>
                 <CustomSelect
                   compact
                   value={outcomeFilter}
@@ -1093,14 +1104,14 @@ export function GoldBacktest() {
                   ]}
                   ariaLabel="Filter trades by outcome"
                 />
-                <button type="button" className="secondary" onClick={exportTradesCsv} disabled={!activeRun.trades.length}>
-                  Export CSV
+                <button type="button" className="secondary btn-sm" onClick={exportTradesCsv} disabled={!activeRun.trades.length}>
+                  <Icon name="download" width="14" height="14" /> Export CSV
                 </button>
-              </div>
-            </div>
-
+              </>
+            }
+          >
             {filteredTrades.length === 0 ? (
-              <DataState title="No simulated trades" detail="Adjust template parameters, dates, or filters." />
+              <Empty icon="listCheck" title="No simulated trades" detail="Adjust template parameters, dates, or filters." />
             ) : (
               <>
                 <div className="scroll">
@@ -1123,9 +1134,7 @@ export function GoldBacktest() {
                       {tradeTable.pagedRows.map((t, idx) => (
                         <tr key={`${t.entry_time}-${t.exit_time}-${idx}`}>
                           <td>
-                            <span className={t.direction === 1 ? "pill pill-gain" : "pill pill-loss"}>
-                              {t.direction === 1 ? "LONG" : "SHORT"}
-                            </span>
+                            <Pill tone={t.direction === 1 ? "gain" : "loss"}>{t.direction === 1 ? "Long" : "Short"}</Pill>
                           </td>
                           <td>{formatUtcEpoch(t.entry_time)}</td>
                           <td>{formatUtcEpoch(t.exit_time)}</td>
@@ -1138,8 +1147,8 @@ export function GoldBacktest() {
                           </td>
                           <td className="num">{t.bars_held}</td>
                           <td>
-                            {EXIT_REASON_LABELS[t.reason] ?? t.reason}
-                            {t.ambiguous ? <span className="pill pill-warn" style={{ marginLeft: 6 }}>Ambiguous</span> : null}
+                            <Pill tone="neutral" dot={false} reason={exitReason(t.reason)}>{EXIT_REASON_LABELS[t.reason] ?? t.reason}</Pill>
+                            {t.ambiguous ? <> <Pill tone="warn" reason="Stop and target were both inside the same candle; the backtest assumes the stop filled first.">Ambiguous</Pill></> : null}
                           </td>
                         </tr>
                       ))}
@@ -1156,108 +1165,83 @@ export function GoldBacktest() {
                 />
               </>
             )}
-          </section>
+          </Panel>
         </>
       )}
 
-      {view === "saved" && <section className="panel" aria-labelledby="gold-bt-saved-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="gold-bt-saved-heading">Saved Gold Backtests</h2>
-            <p>Account-isolated XAUTUSD simulations stored on this workspace</p>
-          </div>
-          <div className="actions">
-            <button type="button" className="secondary" onClick={() => savedQuery.refetch()} disabled={savedQuery.isFetching}>
-              Refresh
+      {view === "saved" && (
+        <Panel
+          id="gold-bt-saved-heading"
+          title="Saved Gold backtests"
+          subtitle="Gold futures runs saved on this workspace, shared with every user"
+          action={
+            <button type="button" className="secondary btn-sm" onClick={() => savedQuery.refetch()} disabled={savedQuery.isFetching}>
+              <Icon name="refresh" width="14" height="14" /> Refresh
             </button>
-          </div>
-        </div>
-
-        {savedQuery.isError ? (
-          <DataError error={savedQuery.error} retry={() => savedQuery.refetch()} title="Could not load saved Gold backtests" accountAccess />
-        ) : savedQuery.isPending ? (
-          <DataState kind="loading" title="Loading saved runs…" />
-        ) : !savedQuery.data?.length ? (
-          <DataState title="No saved Gold backtests yet" detail="Completed simulations appear here." />
-        ) : (
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">ID / Label</th>
-                  <th scope="col">Period</th>
-                  <th scope="col" className="num">Trades</th>
-                  <th scope="col" className="num">Net P&amp;L</th>
-                  <th scope="col" className="num">Max DD</th>
-                  <th scope="col" className="num">Sharpe</th>
-                  <th scope="col" className="num">Win %</th>
-                  <th scope="col">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {savedQuery.data.map((run: SavedGoldBacktestSummary) => (
-                  <tr key={run.backtest_id}>
-                    <td>
-                      <strong>{run.title}</strong>
-                      <div className="muted" style={{ fontSize: "var(--text-xs)" }}>
-                        {run.backtest_id}
-                      </div>
-                    </td>
-                    <td>{run.start_date} → {run.end_date}</td>
-                    <td className="num">{run.summary.trades}</td>
-                    <td className={`num ${(run.summary.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss"}`}>
+          }
+        >
+          {savedQuery.isError ? (
+            <DataError error={savedQuery.error} retry={() => savedQuery.refetch()} title="Could not load saved Gold backtests" accountAccess />
+          ) : savedQuery.isPending ? (
+            <DataState kind="loading" title="Loading saved runs…" />
+          ) : !savedQuery.data?.length ? (
+            <Empty icon="history" title="No saved Gold backtests yet" detail="Completed simulations appear here." />
+          ) : (
+            <Rows label="Saved Gold futures backtests">
+              {savedQuery.data.map((run: SavedGoldBacktestSummary) => (
+                <div key={run.backtest_id} className={activeRun?.backtest_id === run.backtest_id ? "gold-bt-saved is-selected" : "gold-bt-saved"}>
+                  <Row
+                    lead={<Avatar name={run.title} />}
+                    title={run.title}
+                    meta={<><span className="mono">{run.backtest_id}</span> · {run.start_date} → {run.end_date} · {run.summary.trades} trades · Max DD {run.summary.max_drawdown_pct != null ? `-${Math.abs(run.summary.max_drawdown_pct).toFixed(2)}%` : "—"} · Sharpe {run.summary.sharpe != null ? run.summary.sharpe.toFixed(2) : "—"}</>}
+                  >
+                    <Pill tone="info" dot={false}>{run.summary.win_rate_pct != null ? `${run.summary.win_rate_pct.toFixed(1)}% win` : "—"}</Pill>
+                    <b className={hiddenBalances ? undefined : (run.summary.net_pnl_usd ?? 0) >= 0 ? "is-gain" : "is-loss"}>
                       {maskMoney(run.summary.net_pnl_usd, true)}
-                    </td>
-                    <td className="num loss">
-                      {run.summary.max_drawdown_pct != null ? `-${Math.abs(run.summary.max_drawdown_pct).toFixed(2)}%` : "—"}
-                    </td>
-                    <td className="num">{run.summary.sharpe != null ? run.summary.sharpe.toFixed(2) : "—"}</td>
-                    <td className="num">{run.summary.win_rate_pct != null ? `${run.summary.win_rate_pct.toFixed(1)}%` : "—"}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: "var(--s1)", flexWrap: "wrap" }}>
-                        <button
-                          type="button"
-                          className="btn-sm secondary"
-                          disabled={loadMutation.isPending}
-                          onClick={() => loadMutation.mutate(run.backtest_id)}
-                        >
-                          Load
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-sm danger"
-                          disabled={deleteMutation.isPending}
-                          onClick={() =>
-                            confirm.ask({
-                              tone: "danger",
-                              icon: "trash",
-                              badge: "SAVED RUN",
-                              title: "Delete Saved Gold Backtest?",
-                              description: `Permanently delete "${run.title}" from saved Gold futures runs?`,
-                              details: [
-                                { label: "Date Range", value: `${run.start_date} -> ${run.end_date}` },
-                                {
-                                  label: "Net P&L",
-                                  value: maskMoney(run.summary.net_pnl_usd, true),
-                                  tone: (run.summary.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
-                                },
-                              ],
-                              confirmLabel: "Delete Run",
-                              onConfirm: () => deleteMutation.mutate(run.backtest_id),
-                            })
-                          }
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>}
+                    </b>
+                    <button
+                      type="button"
+                      className="btn-sm secondary"
+                      disabled={loadMutation.isPending}
+                      onClick={() => loadMutation.mutate(run.backtest_id)}
+                    >
+                      Load
+                    </button>
+                    {run.owned === false ? <Pill dot={false} reason="Saved by another user. Anyone can open it; only its creator can delete it.">Shared</Pill> : (
+                      <button
+                        type="button"
+                        className="btn-sm danger"
+                        disabled={deleteMutation.isPending}
+                        onClick={() =>
+                          confirm.ask({
+                            tone: "danger",
+                            icon: "trash",
+                            badge: "SAVED RUN",
+                            title: "Delete Saved Gold Backtest?",
+                            description: `Permanently delete "${run.title}" from saved Gold futures runs?`,
+                            details: [
+                              { label: "Date Range", value: `${run.start_date} -> ${run.end_date}` },
+                              {
+                                label: "Net P&L",
+                                value: maskMoney(run.summary.net_pnl_usd, true),
+                                tone: (run.summary.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss",
+                              },
+                            ],
+                            confirmLabel: "Delete Run",
+                            onConfirm: () => deleteMutation.mutate(run.backtest_id),
+                          })
+                        }
+                      >
+                        Delete
+                      </button>
+                    )}
+                  </Row>
+                </div>
+              ))}
+            </Rows>
+          )}
+        </Panel>
+      )}
       {confirm.dialog}
     </div>
   );

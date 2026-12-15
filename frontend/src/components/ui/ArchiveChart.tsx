@@ -31,7 +31,7 @@ const hourlyBars = [
 
 export function ArchiveChart() {
   return (
-    <DataScene title="Gold price replay" description="XAUT/USD hourly archive for 1 December 2026."
+    <DataScene title="Gold price replay" description="Gold hourly archive for 1 December 2026."
       points={hourlyBars.map(([open, high, low, close], hour) => ({
         label: `${String(hour).padStart(2, "0")}:00 UTC`,
         value: close,

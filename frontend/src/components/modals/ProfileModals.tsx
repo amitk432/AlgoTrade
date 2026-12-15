@@ -19,6 +19,8 @@ import { CustomSelect } from "../ui/CustomSelect";
 import { useConfirmDialog } from "../ui/ConfirmDialog";
 import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
+import { Pill } from "../../design/Glass";
+import "../../design/pages/settings.css";
 import {
   buildBalanceProtectionConfirm,
   buildRemoveDeltaKeyConfirm,
@@ -33,11 +35,11 @@ export type ProfileModalSection = "profile" | "protection" | "delta" | "ai" | "s
 
 const MODAL_META: Record<ProfileModalSection, { title: string; subtitle: string }> = {
   profile: {
-    title: "Profile & Trading Defaults",
+    title: "Profile and trading defaults",
     subtitle: "Configure your account identity, USD/INR display preference, and default replay parameters.",
   },
   protection: {
-    title: "Portfolio Balance Protection",
+    title: "Portfolio balance protection",
     subtitle: "Automatically close active Delta trades on hard loss limit, breakeven lock, or trailing stop-loss.",
   },
   delta: {
@@ -45,15 +47,15 @@ const MODAL_META: Record<ProfileModalSection, { title: string; subtitle: string 
     subtitle: "Encrypted credential vault powering Portfolio Overview, Active Trades, History & Live Execution.",
   },
   ai: {
-    title: "AI API Configs (NVIDIA NIM)",
+    title: "AI configuration (NVIDIA NIM)",
     subtitle: "Connect your NVIDIA NIM API key and select any model from build.nvidia.com/models.",
   },
   smtp: {
-    title: "SMTP & Email Alerts",
+    title: "SMTP and email alerts",
     subtitle: "Configure per-user SMTP to receive rich HTML trade & risk reports with AI BTC analysis.",
   },
   security: {
-    title: "Security & Workspace Operator",
+    title: "Security and workspace operator",
     subtitle: "Manage Google OAuth linking, account password, and optional Workspace Operator Token.",
   },
 };
@@ -330,7 +332,7 @@ export function ProfileSettingsModal({
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section ref={dialogRef} className="panel modal-dialog modal-wide" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+      <section ref={dialogRef} className="panel modal-dialog modal-wide st-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
         <header className="modal-head">
           <div>
             <h2 id="profile-modal-title">{MODAL_META[section].title}</h2>
@@ -341,59 +343,61 @@ export function ProfileSettingsModal({
           </button>
         </header>
 
-        <div className="actions spread">
-          <div className="mode-tabs" role="tablist" aria-label="Settings sections">
+        <div className="st-modal-bar">
+          <div className="st-seg" role="tablist" aria-label="Settings sections">
             <button
               type="button"
-              className={section === "profile" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "profile"}
               onClick={() => { onChangeSection("profile"); setMsg(null); }}
             >
               <Icon name="user" width="14" height="14" /> Profile
             </button>
             <button
               type="button"
-              className={section === "protection" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "protection"}
               onClick={() => { onChangeSection("protection"); setMsg(null); }}
             >
-              <Icon name="shield" width="14" height="14" /> Balance Protection
+              <Icon name="shield" width="14" height="14" /> Balance protection
             </button>
             <button
               type="button"
-              className={section === "delta" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "delta"}
               onClick={() => { onChangeSection("delta"); setMsg(null); }}
             >
               <Icon name="key" width="14" height="14" /> Delta API
             </button>
             <button
               type="button"
-              className={section === "ai" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "ai"}
               onClick={() => { onChangeSection("ai"); setMsg(null); }}
             >
               <Icon name="sparkles" width="14" height="14" /> AI APIs
             </button>
             <button
               type="button"
-              className={section === "smtp" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "smtp"}
               onClick={() => { onChangeSection("smtp"); setMsg(null); }}
             >
-              <Icon name="bell" width="14" height="14" /> SMTP Alerts
+              <Icon name="bell" width="14" height="14" /> SMTP alerts
             </button>
             <button
               type="button"
-              className={section === "security" ? "tab-pill is-active" : "tab-pill"}
+              role="tab"
+              aria-selected={section === "security"}
               onClick={() => { onChangeSection("security"); setMsg(null); }}
             >
               <Icon name="lock" width="14" height="14" /> Security
             </button>
           </div>
           {p && (
-            <div className="summary-meta">
-              <span className={p.delta_configured ? "pill pill-gain" : "pill"}>
-                {p.delta_configured ? `Delta · ${p.delta_key_hint}` : "No Delta Key"}
-              </span>
-              <span className={p.operator_valid ? "pill pill-gain" : "pill"}>
-                {p.operator_valid ? "Operator Active" : "Standard User"}
-              </span>
+            <div className="st-modal-pills">
+              <Pill tone={p.delta_configured ? "gain" : "warn"}>{p.delta_configured ? `Delta · ${p.delta_key_hint}` : "No Delta key"}</Pill>
+              <Pill tone={p.operator_valid ? "accent" : "neutral"}>{p.operator_valid ? "Operator active" : "Standard user"}</Pill>
             </div>
           )}
         </div>
@@ -413,15 +417,15 @@ export function ProfileSettingsModal({
             >
               <div className="fields fields-2">
                 <label>
-                  Full Name
+                  Full name
                   <input type="text" value={name} disabled={isVirtualOperator} onChange={(e) => setName(e.target.value)} required />
                 </label>
                 <label>
-                  Email Address
+                  Email address
                   <input type="email" value={p?.email ?? "Headless Operator"} disabled />
                 </label>
                 <label>
-                  Phone (Profile)
+                  Phone
                   <input type="text" value={phone} disabled={isVirtualOperator} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98..." />
                 </label>
                 <label>
@@ -433,23 +437,23 @@ export function ProfileSettingsModal({
                   <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
                 </label>
                 <label>
-                  Default Currency
+                  Default currency
                   <CustomSelect ariaLabel="Default Currency" value={currency} options={CURRENCY_OPTS} onChange={(v) => setCurrency(v as "INR" | "USD")} />
                 </label>
                 <label>
-                  Default Lots
+                  Default lots
                   <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
                 </label>
                 <label>
-                  Default Capital (USD)
+                  Default capital (USD)
                   <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
                 </label>
                 <label>
-                  Default Leverage (x)
+                  Default leverage (x)
                   <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
                 </label>
                 <label>
-                  Default Margin Mode
+                  Default margin mode
                   <CustomSelect
                     ariaLabel="Default Margin Mode"
                     value={marginMode}
@@ -462,7 +466,7 @@ export function ProfileSettingsModal({
                   />
                 </label>
                 <label>
-                  Default Expiry Mode
+                  Default expiry mode
                   <CustomSelect
                     ariaLabel="Default Expiry Mode"
                     value={expiryMode}
@@ -474,15 +478,15 @@ export function ProfileSettingsModal({
                   />
                 </label>
                 <label>
-                  Default Fee (bps)
+                  Default fee (bps)
                   <input type="number" min="0" max="100" step="0.1" value={feeBps} disabled={isVirtualOperator} onChange={(e) => setFeeBps(e.target.value)} />
                 </label>
                 <label>
-                  Default Entry Time (IST)
+                  Default entry time (IST)
                   <input type="time" value={entryTimeIst} disabled={isVirtualOperator} onChange={(e) => setEntryTimeIst(e.target.value)} />
                 </label>
                 <label>
-                  Default Exit Time (IST)
+                  Default exit time (IST)
                   <input type="time" value={exitTimeIst} disabled={isVirtualOperator} onChange={(e) => setExitTimeIst(e.target.value)} />
                 </label>
               </div>
@@ -495,7 +499,7 @@ export function ProfileSettingsModal({
               ) : (
                 <div className="actions end">
                   <button type="submit" disabled={saveDetails.isPending}>
-                    {saveDetails.isPending ? "Saving…" : "Save Profile & Defaults"}
+                    {saveDetails.isPending ? "Saving…" : "Save profile and defaults"}
                   </button>
                 </div>
               )}
@@ -550,27 +554,26 @@ export function ProfileSettingsModal({
                 }}
               >
                 <div className="fields fields-2">
-                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                  <label className="st-toggle">
                     <input
                       type="checkbox"
                       checked={protectionEnabled}
                       disabled={!p?.delta_configured || isVirtualOperator}
                       onChange={(e) => setProtectionEnabled(e.target.checked)}
-                      style={{ width: "18px", height: "18px", margin: 0 }}
                     />
                     <span>
                       <strong>Enable Balance Protection</strong>
-                      <div className="hint" style={{ margin: 0 }}>
+                      <small>
                         {protectionEnabled && p?.delta_configured
                           ? protectionMaxLossUnit === "percent"
-                            ? `Active — auto-closes at -${protectionMaxLossUsd || "10"}% day capital`
-                            : `Active — auto-closes at -$${protectionMaxLossUsd || "50"}`
+                            ? `Active: auto-closes at -${protectionMaxLossUsd || "10"}% day capital`
+                            : `Active: auto-closes at -$${protectionMaxLossUsd || "50"}`
                           : "Disabled"}
-                      </div>
+                      </small>
                     </span>
                   </label>
                   <label>
-                    Max Combined Loss Limit ({protectionMaxLossUnit === "percent" ? "% Day Capital" : "USD"})
+                    Max combined loss limit ({protectionMaxLossUnit === "percent" ? "% day capital" : "USD"})
                     <div className="input-unit-row">
                       <input
                         type="number"
@@ -599,26 +602,25 @@ export function ProfileSettingsModal({
                   </label>
                 </div>
                 <div className="fields">
-                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                  <label className="st-toggle">
                     <input
                       type="checkbox"
                       checked={breakevenEnabled}
                       disabled={!p?.delta_configured || isVirtualOperator}
                       onChange={(e) => setBreakevenEnabled(e.target.checked)}
-                      style={{ width: "18px", height: "18px", margin: 0 }}
                     />
                     <span>
                       <strong>Enable Portfolio Breakeven</strong>
-                      <div className="hint" style={{ margin: 0 }}>
+                      <small>
                         Monitors complete portfolio balance. Once combined profit hits activation, locks SL at your configured Profit Buffer (e.g. +$1).
-                      </div>
+                      </small>
                     </span>
                   </label>
                 </div>
                 {breakevenEnabled && (
                   <div className="fields fields-2">
                     <label>
-                      Breakeven Activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
+                      Breakeven activation ({breakevenUnit === "percent" ? "% of TP" : "USD"})
                       <div className="input-unit-row">
                         <input
                           type="number"
@@ -646,7 +648,7 @@ export function ProfileSettingsModal({
                       </div>
                     </label>
                     <label>
-                      Locked Profit Buffer (USD)
+                      Locked profit buffer (USD)
                       <input
                         type="number"
                         min="0"
@@ -661,26 +663,25 @@ export function ProfileSettingsModal({
                   </div>
                 )}
                 <div className="fields">
-                  <label style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", cursor: p?.delta_configured && !isVirtualOperator ? "pointer" : "not-allowed" }}>
+                  <label className="st-toggle">
                     <input
                       type="checkbox"
                       checked={trailingEnabled}
                       disabled={!p?.delta_configured || isVirtualOperator}
                       onChange={(e) => setTrailingEnabled(e.target.checked)}
-                      style={{ width: "18px", height: "18px", margin: 0 }}
                     />
                     <span>
                       <strong>Enable Portfolio Trailing Stop Loss</strong>
-                      <div className="hint" style={{ margin: 0 }}>
+                      <small>
                         Activates once combined portfolio P&amp;L reaches your activation target, then trails peak P&amp;L by the configured offset.
-                      </div>
+                      </small>
                     </span>
                   </label>
                 </div>
                 {trailingEnabled && (
                   <div className="fields fields-2">
                     <label>
-                      Trailing Activation Profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
+                      Trailing activation profit ({trailActivateUnit === "percent" ? "% of TP" : "USD"})
                       <div className="input-unit-row">
                         <input
                           type="number"
@@ -708,7 +709,7 @@ export function ProfileSettingsModal({
                       </div>
                     </label>
                     <label>
-                      Trailing Offset from Peak ({trailOffsetUnit === "percent" ? "% of Peak" : "USD"})
+                      Trailing offset from peak ({trailOffsetUnit === "percent" ? "% of Peak" : "USD"})
                       <div className="input-unit-row">
                         <input
                           type="number"
@@ -739,13 +740,11 @@ export function ProfileSettingsModal({
                 )}
                 {(((breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null) ||
                   p?.balance_protection_last_triggered_at) && (
-                  <details className="stack">
-                    <summary className="hint" style={{ cursor: "pointer", fontWeight: 600 }}>
-                      Protection Status &amp; Trigger History
-                    </summary>
+                  <details className="st-details">
+                    <summary>Protection status and trigger history</summary>
                     {(breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null && (
                       <Notice kind="info">
-                        Profit Lock Active — Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked Floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
+                        Profit lock active · Peak P&amp;L: +${(p.balance_protection_peak_pnl_usd ?? 0).toFixed(2)} · Locked floor: +${p.balance_protection_locked_floor_usd.toFixed(2)}
                       </Notice>
                     )}
                     {p?.balance_protection_last_triggered_at && (
@@ -759,7 +758,7 @@ export function ProfileSettingsModal({
                 {!isVirtualOperator && (
                   <div className="actions end">
                     <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled))}>
-                      {saveProtection.isPending ? "Saving…" : "Save Protection Settings"}
+                      {saveProtection.isPending ? "Saving…" : "Save protection settings"}
                     </button>
                   </div>
                 )}
@@ -772,7 +771,7 @@ export function ProfileSettingsModal({
               <div className="stack">
                 <div className="actions spread">
                   <div>
-                    <strong>Google OAuth Linking</strong>
+                    <strong>Google sign-in</strong>
                     <p className="hint">
                       {p?.google_linked
                         ? "Linked to Google for one-click sign-in."
@@ -803,20 +802,20 @@ export function ProfileSettingsModal({
                     confirm.ask(buildUpdatePasswordConfirm(() => savePw.mutate()));
                   }}
                 >
-                  <h3>Change Password</h3>
+                  <h3>Change password</h3>
                   <div className="fields">
                     <label>
-                      Current Password
+                      Current password
                       <input type="password" value={curPw} onChange={(e) => setCurPw(e.target.value)} placeholder="Blank if Google-only" />
                     </label>
                     <label>
-                      New Password (min 8 chars)
+                      New password (min 8 chars)
                       <input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} />
                     </label>
                   </div>
                   <div className="actions end">
                     <button type="submit" className="secondary" disabled={savePw.isPending}>
-                      {savePw.isPending ? "Updating…" : "Update Password"}
+                      {savePw.isPending ? "Updating…" : "Update password"}
                     </button>
                   </div>
                 </form>
@@ -824,7 +823,7 @@ export function ProfileSettingsModal({
             )}
 
             <div className={isVirtualOperator ? "stack" : "modal-sep stack"}>
-              <h3>Workspace Operator Token</h3>
+              <h3>Workspace operator token</h3>
               <p className="hint">Optional workspace admin token (`API_TOKEN`) for archive synchronization and multi-range sweep access.</p>
               {isVirtualOperator ? (
                 <Notice kind="info">Active via headless Workspace Operator session (`.env` fallback credentials active).</Notice>
@@ -837,7 +836,7 @@ export function ProfileSettingsModal({
                   }}
                 >
                   <label>
-                    Operator Token
+                    Operator token
                     <input
                       type="password"
                       required
@@ -855,11 +854,11 @@ export function ProfileSettingsModal({
                         disabled={removeOp.isPending}
                         onClick={() => confirm.ask(buildRemoveOperatorTokenConfirm(() => removeOp.mutate()))}
                       >
-                        Detach Token
+                        Detach token
                       </button>
                     )}
                     <button type="submit" className="secondary" disabled={saveOp.isPending}>
-                      {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update Operator Token" : "Attach Operator Token"}
+                      {saveOp.isPending ? "Verifying…" : p?.operator_configured ? "Update operator token" : "Attach operator token"}
                     </button>
                   </div>
                 </form>
@@ -879,7 +878,7 @@ export function ProfileSettingsModal({
                 saveDelta.mutate();
               }}
             >
-              <h3>Delta Exchange India Credentials</h3>
+              <h3>Delta Exchange India credentials</h3>
               <p className="hint">
                 Stored encrypted in Supabase. Powers Portfolio Overview, Active Trades, 1-Minute P&amp;L Tracking, Trade History &amp; Execution.
               </p>
@@ -915,12 +914,12 @@ export function ProfileSettingsModal({
                     disabled={removeDelta.isPending}
                     onClick={() => confirm.ask(buildRemoveDeltaKeyConfirm(p.delta_key_hint, () => removeDelta.mutate()))}
                   >
-                    Remove Delta Key
+                    Remove Delta key
                   </button>
                 )}
                 <button type="submit" disabled={saveDelta.isPending}>
                   <Icon name="key" width="15" height="15" />{" "}
-                  {saveDelta.isPending ? "Verifying…" : p?.delta_configured ? "Verify & Replace Key" : "Verify & Save Key"}
+                  {saveDelta.isPending ? "Verifying…" : p?.delta_configured ? "Verify & replace key" : "Verify & save key"}
                 </button>
               </div>
             </form>

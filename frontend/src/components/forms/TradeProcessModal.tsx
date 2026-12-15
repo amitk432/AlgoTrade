@@ -24,6 +24,8 @@ import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace"
 import { convertBacktestAmount, INR_PER_USD, useBacktestCurrency } from "./BacktestCurrency";
 import { displayDate, displayDateTime } from "./backtestDate";
 import { BTC_ASSET, type StraddleAsset } from "./straddleAsset";
+import { Pill } from "../../design/Glass";
+import { exitReason } from "../../design/statusReasons";
 
 export type TimelineContext = Omit<StraddleDayTimelineRequest, "date" | "entry_ist">;
 
@@ -200,9 +202,9 @@ export function TradeProcessModal({
                     {displayDateTime(data.entry_ist)} → {displayDateTime(data.exit_ist)}
                   </span>
                   <span className="pill mono">{rows.length} snapshots · {data.interval_minutes}m step</span>
-                  <span className={`timeline-state-pill ${stateToneClass(data.exit_reason)}`}>
+                  <Pill className={`timeline-state-pill ${stateToneClass(data.exit_reason)}`} dot={false} reason={exitReason(data.exit_reason)}>
                     {EXIT_REASON_LABELS[data.exit_reason] ?? data.exit_reason}
-                  </span>
+                  </Pill>
                 </>
               )}
             </div>
@@ -217,7 +219,7 @@ export function TradeProcessModal({
                   rows.map((r) => ({
                     date,
                     time_ist: r.time_ist,
-                    [`${asset.code.toLowerCase()}_spot_usd`]: r.btc_spot ?? "",
+                    [`${asset.label.toLowerCase()}_spot_usd`]: r.btc_spot ?? "",
                     sl_spot_usd: r.sl_spot ?? "",
                     sl_lower_spot_usd: r.sl_lower_spot ?? "",
                     sl_upper_spot_usd: r.sl_upper_spot ?? "",
@@ -233,7 +235,7 @@ export function TradeProcessModal({
                     return_pct: r.return_pct ?? "",
                     status: r.status,
                   })),
-                  `${asset.code === "BTC" ? "straddle" : asset.csvPrefix}-process-${date}-${data?.interval_minutes ?? 3}m.csv`,
+                  `${asset.label === "BTC" ? "straddle" : asset.csvPrefix}-process-${date}-${data?.interval_minutes ?? 3}m.csv`,
                 )
               }
             >
@@ -246,7 +248,7 @@ export function TradeProcessModal({
         </header>
 
         {!preloaded && timeline.isPending && (
-          <DataState kind="loading" title={`Loading trade replay process, trailing SL steps & ${asset.code} spot path…`} />
+          <DataState kind="loading" title={`Loading trade replay process, trailing SL steps & ${asset.label} spot path…`} />
         )}
         {!preloaded && timeline.isError && (
           <Notice kind="error">
@@ -370,10 +372,10 @@ export function TradeProcessModal({
               <div className="process-charts">
                 <div className="process-chart-box">
                   <div className="process-chart-title">
-                    <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; {asset.code} Spot</strong>
+                    <strong>Trailing SL &amp; Combined Premium vs Entry Credit &amp; {asset.label} Spot</strong>
                     <span className="hint">
                       Stepped orange line shows how Trailing / Active SL tightens toward Entry vs Combined Option Price
-                      and {asset.code} Spot.
+                      and {asset.label} Spot.
                     </span>
                   </div>
                   <ResponsiveContainer width="100%" height={viewMode === "charts" ? 280 : 195}>
@@ -405,8 +407,8 @@ export function TradeProcessModal({
                           return row ? `${row.fullTime} (${row.stateLabel})` : "";
                         }}
                         formatter={(val: number, name: string) => {
-                          if (name === `${asset.code} Spot`) return [fromUsd(val), name];
-                          return [`$${Number(val).toFixed(2)} / ${asset.code}`, name];
+                          if (name === `${asset.label} Spot`) return [fromUsd(val), name];
+                          return [`$${Number(val).toFixed(2)} / ${asset.label}`, name];
                         }}
                       />
                       <ReferenceLine
@@ -449,7 +451,7 @@ export function TradeProcessModal({
                         yAxisId="spot"
                         type="monotone"
                         dataKey="btcSpot"
-                        name={`${asset.code} Spot`}
+                        name={`${asset.label} Spot`}
                         stroke="var(--chart-trail)"
                         strokeWidth={1.6}
                         strokeDasharray="4 2"
@@ -539,7 +541,7 @@ export function TradeProcessModal({
                   <thead>
                     <tr>
                       <th>Time (IST)</th>
-                      <th className="num">{asset.code} Spot</th>
+                      <th className="num">{asset.label} Spot</th>
                       <th className="num">SL Spot</th>
                       <th className="num">CE</th>
                       <th className="num">PE</th>
@@ -596,9 +598,9 @@ export function TradeProcessModal({
                             {retPct == null ? "—" : `${Number(retPct) >= 0 ? "+" : ""}${Number(retPct).toFixed(2)}%`}
                           </td>
                           <td>
-                            <span className={`timeline-state-pill ${stateToneClass(item.status)}`}>
+                            <Pill className={`timeline-state-pill ${stateToneClass(item.status)}`} dot={false} reason={exitReason(item.status)}>
                               {stateBadgeLabel(item)}
-                            </span>
+                            </Pill>
                           </td>
                         </tr>
                       );

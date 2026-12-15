@@ -240,14 +240,20 @@ def run_gold_backtest_endpoint(account: Account, body: GoldBacktestRequest):
     return payload
 
 
+def _shared_run_path(backtest_id: str) -> Path | None:
+    """Saved runs are shared across users: find the file in whichever owner folder holds it."""
+    return next((settings.gold_data_dir / "backtests").glob(f"*/{backtest_id}.json"), None)
+
+
 @router.get("/backtests")
 def list_gold_backtests(account: Account):
     _enabled()
-    d = _bt_dir(_owner(account))
-    if not d.is_dir():
+    root = settings.gold_data_dir / "backtests"
+    if not root.is_dir():
         return []
+    mine = _owner(account)
     out = []
-    for p in d.glob("*.json"):
+    for p in root.glob("*/*.json"):
         run = json.loads(p.read_text())
         out.append({
             "backtest_id": run["backtest_id"],
@@ -259,6 +265,7 @@ def list_gold_backtests(account: Account):
             "spec": run["spec"],
             "spec_hash": run["spec_hash"],
             "summary": run["summary"],
+            "owned": p.parent.name == mine,
         })
     return sorted(out, key=lambda r: r["created_at"], reverse=True)
 
@@ -268,10 +275,10 @@ def get_gold_backtest(account: Account, backtest_id: str):
     _enabled()
     if not re.fullmatch(r"GOLD-[A-F0-9]{10}", backtest_id):
         raise HTTPException(404, "Gold backtest not found.")
-    path = _bt_dir(_owner(account)) / f"{backtest_id}.json"
-    if not path.exists():
+    path = _shared_run_path(backtest_id)
+    if path is None:
         raise HTTPException(404, "Gold backtest not found.")
-    return json.loads(path.read_text())
+    return {**json.loads(path.read_text()), "owned": path.parent.name == _owner(account)}
 
 
 @router.delete("/backtests/{backtest_id}")

@@ -1,8 +1,6 @@
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
-import { DataScene } from "../components/visuals/DataScene";
-import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
@@ -10,35 +8,56 @@ import {
   getDashboardSummary,
   type DashboardAiInsights,
 } from "../api/dashboardApi";
-import { getGoldOptionsChain, listGoldBacktests } from "../api/goldApi";
+import { getGoldOptionsChain } from "../api/goldApi";
 import { listAlgos } from "../api/algoApi";
 import { Icon } from "../components/ui/Icon";
-import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
-import { CollapsiblePanel, DataState, Notice, SectionHeading, requestError, useDialogA11y } from "../components/ui/Workspace";
+import { DataState, Notice, requestError, useDialogA11y } from "../components/ui/Workspace";
 import { formatMoney } from "../utils/finance";
-
-type AssetScope = "all" | "btc" | "gold";
+import {
+  Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, Money, PageHero, Panel, Pill, Row, Rows,
+  SegBar, Segmented, Sparkline, ThinBars, ViewAll, todayLine,
+  Donut, StackedBars, Progress, ago, toneOf, type Tone,
+} from "../design/Glass";
 
 function fmtUsd(val: number | null | undefined, signed = false, masked = false): string {
   if (masked) return "••••••";
   return formatMoney(val, "USD", undefined, signed);
 }
 
-function toneClass(val: number | null | undefined): string {
-  if (val == null || val === 0) return "";
-  return val > 0 ? "gain" : "loss";
+type Market = "btc" | "gold";
+
+const DAY = 86_400_000;
+const istDate = (t: number) => new Date(t).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
+const istWeekday = (t: number) => (new Date(new Date(t).toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).getDay() + 6) % 7; // Mon = 0, like the engine
+const human = (v: string) => (v ? v.replace(/[_-]+/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Other");
+
+function contractKind(symbol: string): string {
+  const asset = symbol.includes("XAUT") ? "Gold" : symbol.includes("BTC") ? "BTC" : "Other";
+  if (asset === "Other") return "Other";
+  return `${asset} ${symbol.startsWith("P-") ? "puts" : symbol.startsWith("C-") ? "calls" : "futures"}`;
 }
 
+function logIcon(event: string) {
+  const e = event.toLowerCase();
+  if (/error|fail|reject/.test(e)) return "warning" as const;
+  if (/exit|close|stop|tp|sl/.test(e)) return "flag" as const;
+  if (/entry|enter|open|fill/.test(e)) return "zap" as const;
+  if (/skip|wait|filter/.test(e)) return "clock" as const;
+  return "activity" as const;
+}
+type Basis = "net" | "gross";
+
 export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?: () => void }) {
-  const [view, setView] = useState<"overview" | "markets" | "review">("overview");
-  const [assetScope, setAssetScope] = useState<AssetScope>("all");
+  const [market, setMarket] = useState<Market>("btc");
+  const [basis, setBasis] = useState<Basis>("net");
+  const [pickedDay, setPickedDay] = useState<number | null>(null);
   const [question, setQuestion] = useState("");
   const [insights, setInsights] = useState<DashboardAiInsights | null>(null);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const aiDialogRef = useRef<HTMLElement>(null);
   const closeAiModal = useCallback(() => setAiModalOpen(false), []);
   useDialogA11y(aiModalOpen && Boolean(insights), closeAiModal, aiDialogRef);
-  const [hideBalances, toggleHideBalances] = useBalanceVisibility();
+  const [hideBalances] = useBalanceVisibility();
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
     queryFn: getDashboardSummary,
@@ -49,21 +68,14 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
   const goldChain = useQuery({
     queryKey: ["gold-options", "chain", "daily"],
     queryFn: () => getGoldOptionsChain("daily"),
-    enabled: assetScope !== "btc",
+    enabled: market === "gold",
     staleTime: 15_000,
     retry: false,
   });
-  const algosAll = useQuery({
+
+  const algoData = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
-    enabled: assetScope !== "btc",
-    staleTime: 30_000,
-    retry: false,
-  });
-  const goldRuns = useQuery({
-    queryKey: ["gold", "backtests"],
-    queryFn: listGoldBacktests,
-    enabled: assetScope !== "btc",
     staleTime: 30_000,
     retry: false,
   });
@@ -76,28 +88,27 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
     },
   });
 
-  const recentTradesTable = useTableData(summary.data?.trade_stats.recent_trades ?? [], {
-    defaultSort: { key: "date", dir: "desc" },
-    accessors: {
-      date: (t) => t.trade_date_ist ?? "",
-      symbol: (t) => t.symbol,
-      side: (t) => t.side,
-      size: (t) => t.size,
-      gross: (t) => t.gross_pnl_usd,
-      fees: (t) => t.fees_usd,
-      net: (t) => t.net_pnl_usd,
-    },
-  });
+  // Oldest -> newest closed trades that carry a P&L figure.
+  const series = useMemo(() => {
+    const trades = (summary.data?.trade_stats.recent_trades ?? []).filter((t) => t.net_pnl_usd != null).slice().reverse();
+    return trades.map((t) => ({
+      label: t.trade_date_ist ?? t.symbol,
+      value: (basis === "net" ? t.net_pnl_usd : t.gross_pnl_usd) ?? 0,
+      detail: t.symbol,
+    }));
+  }, [summary.data, basis]);
 
   if (summary.isPending) {
-    return <DataState kind="loading" title="Loading your personal trading dashboard…" />;
+    return <DataState kind="loading" title="Loading your trading desk…" />;
   }
 
   if (summary.isError || !summary.data) {
     return (
-      <div className="stack"><h1>Trading overview</h1><Notice kind="error">
-        {requestError(summary.error, "Could not load dashboard summary.")}
-      </Notice><div className="actions"><button onClick={() => void summary.refetch()}>Retry dashboard</button></div></div>
+      <div className="g-page">
+        <PageHero title="Trading desk" />
+        <Notice kind="error">{requestError(summary.error, "Could not load dashboard summary.")}</Notice>
+        <div className="actions"><button onClick={() => void summary.refetch()}>Retry dashboard</button></div>
+      </div>
     );
   }
 
@@ -106,384 +117,464 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
   const snap = d.account_snapshot;
   const sideways = d.sideways_market;
   const stats = d.trade_stats;
+  const algos = d.algo_summary;
+  const closed = stats.wins + stats.losses;
+  const winRate = stats.win_rate_pct;
+  const last7 = series.slice(-7);
+  let run = 0;
+  const cumulative = series.map((s) => (run += s.value));
+  const feeShare = stats.gross_pnl_usd ? Math.min(1, Math.abs(stats.fees_usd / stats.gross_pnl_usd)) : 0;
+  const synced = new Date(summary.dataUpdatedAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const mask = hideBalances;
+
+  // Algo cycles, grouped like the reference's pipeline stages.
+  const strategies = algoData.data?.algos ?? [];
+  const cycles = algoData.data?.cycles ?? [];
+  const logs = algoData.data?.logs ?? [];
+  const algoName = new Map(strategies.map((a) => [a.id, a.name]));
+  const stageMap = new Map<string, { net: number; count: number }>();
+  for (const c of cycles) {
+    const key = c.status === "open" || !c.exit_time_utc ? "Open" : human(c.close_reason ?? "Closed");
+    const g = stageMap.get(key) ?? { net: 0, count: 0 };
+    g.net += c.net_pnl_usd ?? 0;
+    g.count += 1;
+    stageMap.set(key, g);
+  }
+  const stages = [...stageMap.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 5);
+  const stageMax = Math.max(1, ...stages.map(([, g]) => g.count));
+
+  // Trading activity: wins / losses per IST day for the last 14 days.
+  const now = Date.now();
+  const days = Array.from({ length: 14 }, (_, i) => istDate(now - (13 - i) * DAY));
+  const perDay = new Map(days.map((k) => [k, { wins: 0, losses: 0 }]));
+  for (const t of stats.recent_trades) {
+    const k = (t.trade_date_ist ?? "").slice(0, 10);
+    const b = perDay.get(k);
+    if (!b || t.net_pnl_usd == null) continue;
+    if (t.net_pnl_usd >= 0) b.wins += 1; else b.losses += 1;
+  }
+  const activity = days.map((k) => ({ key: k, ...perDay.get(k)! }));
+  const actWins = activity.reduce((a, d) => a + d.wins, 0);
+  const actLosses = activity.reduce((a, d) => a + d.losses, 0);
+
+  // Week schedule (Mon..Sun, IST).
+  const today = istWeekday(now);
+  const day = pickedDay ?? today;
+  const weekStart = now - today * DAY;
+  const week = Array.from({ length: 7 }, (_, i) => {
+    const t = weekStart + i * DAY;
+    const running = strategies.filter((a) => a.is_active && (a.active_days ?? [0, 1, 2, 3, 4, 5, 6]).includes(i));
+    return { i, t, running };
+  });
+  const daySlots = week[day].running.slice().sort((a, b) => a.entry_time_ist.localeCompare(b.entry_time_ist));
+
+  // Where P&L comes from (by contract kind) and the strongest strategies.
+  const kindCount = new Map<string, number>();
+  for (const t of stats.recent_trades) kindCount.set(contractKind(t.symbol), (kindCount.get(contractKind(t.symbol)) ?? 0) + 1);
+  const palette = ["var(--accent)", "var(--accent-2)", "var(--accent-3)", "var(--gain)", "color-mix(in srgb, var(--text) 30%, transparent)"];
+  const slices = [...kindCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([label, value], i) => ({ label, value, color: palette[i] }));
+  const byAlgo = new Map<string, { net: number; count: number; wins: number }>();
+  for (const c of cycles) {
+    if (c.status === "open") continue;
+    const g = byAlgo.get(c.algo_name) ?? { net: 0, count: 0, wins: 0 };
+    g.net += c.net_pnl_usd ?? 0;
+    g.count += 1;
+    if ((c.net_pnl_usd ?? 0) > 0) g.wins += 1;
+    byAlgo.set(c.algo_name, g);
+  }
+  const top = [...byAlgo.entries()].sort((a, b) => b[1].net - a[1].net).slice(0, 4);
+  const topMax = Math.max(1, ...top.map(([, g]) => Math.abs(g.net)));
+
+  const checklist = [
+    { done: d.delta_active, label: "Connect Delta Exchange", meta: d.delta_active ? `Key ${p.delta_key_hint ?? "active"}` : "Wallet, positions and fills", to: "/profile?section=delta" },
+    { done: p.balance_protection_enabled, label: "Arm portfolio protection", meta: "Daily loss floor & trailing lock", to: "/risk" },
+    { done: algos.active_algos > 0, label: "Run a strategy", meta: `${algos.active_algos} of ${algos.total_algos} algos running`, to: "/algo-trade?asset=btc" },
+    { done: d.backtests_count > 0, label: "Save a backtest", meta: `${d.backtests_count} saved runs`, to: "/backtesting" },
+    { done: Boolean(p.nvidia_nim_configured), label: "Set up the AI advisor", meta: "NVIDIA NIM key", to: "/profile" },
+  ];
+  const doneCount = checklist.filter((c) => c.done).length;
 
   return (
-    <div className="stack">
-      <div className="mode-bar">
-        <div>
-          <h1>Trading overview</h1>
-          <p className="hint">
-            Latest dashboard refresh · {new Date(summary.dataUpdatedAt).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata" })} IST
-          </p>
-        </div>
-        <div className="portfolio-toolbar">
-          {d.delta_active ? (
-            <span className="pill pill-gain">Delta connected · {p.delta_key_hint ?? "Active"}</span>
-          ) : (
-            <Link className="button secondary pill-btn" to="/profile?section=delta">
-              <Icon name="key" width="14" height="14" /> {p.delta_configured ? "Review connection" : "Connect exchange"}
+    <div className="g-page">
+      <PageHero
+        kicker={<>{todayLine()} · Here’s what’s happening across your desk today</>}
+        title={<>Welcome back, {p.name || "trader"}!</>}
+        actions={
+          <>
+            {!d.delta_active && (
+              <Link className="button g-btn-glass" to="/profile?section=delta">
+                <Icon name="key" width="15" height="15" /> {p.delta_configured ? "Review connection" : "Connect exchange"}
+              </Link>
+            )}
+            <Link className="button g-btn-glass" to="/algo-trade?asset=btc">
+              <Icon name="plus" width="15" height="15" /> New algo
             </Link>
+            <Link className="button g-btn-glass" to="/backtesting">
+              <Icon name="sliders" width="15" height="15" /> Run backtest
+            </Link>
+            <button type="button" className="g-round" disabled={summary.isFetching} onClick={() => void summary.refetch()}
+              aria-label={summary.isFetching ? "Syncing" : "Sync dashboard"} title="Sync dashboard">
+              <Icon name="refresh" width="16" height="16" />
+            </button>
+          </>
+        }
+        strip={[
+          { ring: algos.total_algos ? algos.active_algos / algos.total_algos : 0, value: <>{algos.active_algos}<small>/{algos.total_algos}</small></>, label: "Algos running" },
+          { icon: "activity", value: d.delta_active ? snap.open_positions_count : "—", label: "Open positions" },
+          { icon: "shield", value: p.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
+        ]}
+        aside={
+          <HeroCard
+            live={d.delta_active}
+            label={<>Delta wallet</>}
+            tag="USD"
+            value={<Money value={snap.total_balance_usd} masked={mask} />}
+            delta={
+              <Delta value={d.delta_active ? snap.unrealized_pnl_usd : null} suffix="unrealized">
+                {fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, mask)}
+              </Delta>
+            }
+            foot={<>Avail {fmtUsd(snap.available_balance_usd, false, mask)} · Margin {fmtUsd(snap.blocked_margin_usd, false, mask)} · Synced {synced}</>}
+          />
+        }
+      />
+
+      {p.delta_configured && d.delta_error && <Notice kind="error">Delta Exchange sync warning: {d.delta_error}</Notice>}
+
+      <Bento cols="minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr)" className="g-dash-top">
+        <Panel
+          className="g-rows-2"
+          id="pnl-overview"
+          title="P&L overview"
+          subtitle={`Last ${series.length} closed trades · ${basis === "net" ? "after fees" : "before fees"}`}
+          action={<Segmented label="P&L basis" value={basis} onChange={setBasis} options={[{ value: "net", label: "Net" }, { value: "gross", label: "Gross" }]} />}
+        >
+          <div className="g-figure-line">
+            <span className="g-figure g-count"><Money value={basis === "net" ? stats.net_pnl_usd : stats.gross_pnl_usd} signed masked={mask} /></span>
+            <Delta value={winRate == null ? null : winRate - 50} suffix="win rate">{winRate == null ? "—" : `${winRate}%`}</Delta>
+          </div>
+          {mask ? (
+            <Empty icon="eyeOff" title="Balances are hidden" detail="Turn off masking in the top bar to see the P&L chart." />
+          ) : series.length ? (
+            <ThinBars
+              data={series}
+              format={(v) => fmtUsd(v, true)}
+              height={230}
+              axisLabels={[series[0].label, series[Math.floor(series.length / 2)].label, series[series.length - 1].label]}
+            />
+          ) : (
+            <Empty icon="activity" title="No closed trades yet" detail="Once trades sync from Delta Exchange, each one appears here as a bar." />
           )}
-          <button
-            type="button"
-            className="secondary pill-btn"
-            onClick={toggleHideBalances}
-            aria-label={hideBalances ? "Show balances" : "Hide balances"}
-            title={hideBalances ? "Show balances" : "Hide balances"}
-          >
-            <Icon name={hideBalances ? "eyeOff" : "eye"} width="14" height="14" />
-          </button>
-          <button
-            type="button"
-            className="secondary pill-btn"
-            disabled={summary.isFetching}
-            onClick={() => void summary.refetch()}
-          >
-            <Icon name="refresh" width="14" height="14" /> {summary.isFetching ? "Syncing…" : "Sync"}
-          </button>
-        </div>
-      </div>
+        </Panel>
 
-      {p.delta_configured && d.delta_error && (
-        <Notice kind="error">
-          Delta Exchange sync warning: {d.delta_error}
-        </Notice>
-      )}
-
-      {view === "review" && !hideBalances && (
-        <DataScene title="Recent trade P&L" description="Review the realized net result of the most recent trades."
-          points={stats.recent_trades.filter((trade) => trade.net_pnl_usd != null).slice().reverse().map((trade) => ({
-            label: trade.trade_date_ist ?? trade.symbol,
-            value: trade.net_pnl_usd!,
-            detail: trade.symbol,
-          }))}
-          format={(value) => fmtUsd(value, true)}
+        <KpiCard
+          title="Closed trades"
+          icon="history"
+          viz={<Sparkline data={cumulative.length > 1 ? cumulative : [0, 0]} label="Cumulative P&L" />}
+          value={stats.sampled_trades.toLocaleString()}
+          foot={`${stats.total_saved_trades} saved · ${d.backtests_count} backtests`}
         />
-      )}
-      <section className="desk-launchpad" aria-label="Quick desk workflows">
-        <Link to="/backtesting" className="launch-tile" data-asset="btc">
-          <span className="launch-icon"><Icon name="sliders" width="16" height="16" /></span>
-          <span>
-            <strong>BTC Options Backtest</strong>
-            <small>1m/5m straddle replay</small>
-          </span>
-        </Link>
-        <Link to="/backtesting?asset=gold-options" className="launch-tile" data-asset="gold">
-          <span className="launch-icon"><Icon name="sliders" width="16" height="16" /></span>
-          <span>
-            <strong>Gold (XAUT) Backtest</strong>
-            <small>2015–2026 options &amp; futures</small>
-          </span>
-        </Link>
-        <Link to="/algo-trade?asset=btc" className="launch-tile">
-          <span className="launch-icon"><Icon name="zap" width="16" height="16" /></span>
-          <span>
-            <strong>Algo Execution Desk</strong>
-            <small>{d.algo_summary.active_algos} active strategies</small>
-          </span>
-        </Link>
-        <Link to="/portfolio/active?view=ticket" className="launch-tile">
-          <span className="launch-icon"><Icon name="activity" width="16" height="16" /></span>
-          <span>
-            <strong>Live Order Ticket</strong>
-            <small>{d.delta_active ? `${snap.open_positions_count} open positions` : "Manual & straddle fills"}</small>
-          </span>
-        </Link>
-        <Link to="/risk" className="launch-tile">
-          <span className="launch-icon"><Icon name="shield" width="16" height="16" /></span>
-          <span>
-            <strong>Risk &amp; Protection</strong>
-            <small>{d.algo_summary.trailing_sl_active ? "Trailing SL armed" : "SL, breakeven & alerts"}</small>
-          </span>
-        </Link>
-      </section>
-
-      <WorkspaceViews label="Trading dashboard" value={view} onChange={setView}
-        options={[{ value: "overview", label: "Account overview" }, { value: "markets", label: "Market monitor" }, { value: "review", label: "Trade review" }]} />
-      {view === "overview" && <section className="panel">
-        <SectionHeading
-          title="Account snapshot"
-          description={`Timezone ${p.timezone} · ${d.backtests_count} saved backtests · ${stats.total_saved_trades} synced trades.`}
+        <KpiCard
+          title="Last 7 trades"
+          icon="activity"
+          viz={<MiniBars data={last7.length ? last7.map((s) => s.value) : [0]} labels={last7.map((_, i) => `${i - last7.length + 1 || "now"}`)} />}
+          value={mask ? "••••" : fmtUsd(last7.reduce((a, s) => a + s.value, 0), true)}
+          tone={last7.reduce((a, s) => a + s.value, 0) > 0 ? "gain" : last7.reduce((a, s) => a + s.value, 0) < 0 ? "loss" : "neutral"}
+          foot={`${last7.filter((s) => s.value > 0).length} green · ${last7.filter((s) => s.value < 0).length} red`}
         />
-        <dl className="kpis">
-          <div>
-            <dt>Wallet Balance</dt>
-            <dd>
-              {fmtUsd(snap.total_balance_usd, false, hideBalances)}
-              <small>
-                Avail {fmtUsd(snap.available_balance_usd, false, hideBalances)} · Margin {fmtUsd(snap.blocked_margin_usd, false, hideBalances)}
-              </small>
-            </dd>
-          </div>
-          <div>
-            <dt>Unrealized P&amp;L</dt>
-            <dd className={toneClass(snap.unrealized_pnl_usd)}>
-              {fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, hideBalances)}
-              <small>{d.delta_active ? `${snap.open_positions_count} open positions` : "Position snapshot unavailable"}</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Realized net P&amp;L · {stats.sampled_trades} saved trades</dt>
-            <dd className={toneClass(stats.net_pnl_usd)}>
-              {fmtUsd(stats.net_pnl_usd, true, hideBalances)}
-              <small>
-                {stats.win_rate_pct != null ? `${stats.win_rate_pct}% win rate` : "No closed trades"} · {stats.wins}W/{stats.losses}L · Fees {fmtUsd(stats.fees_usd, false, hideBalances)}
-              </small>
-            </dd>
-          </div>
-          <div>
-            <dt>Algo Trading Engine</dt>
-            <dd>
-              {d.algo_summary.active_algos} / {d.algo_summary.total_algos} Active
-              <small>
-                {d.algo_summary.trailing_sl_active ? "Trailing Stop-Loss Active" : "Trailing Stop-Loss Standby"}
-              </small>
-            </dd>
-          </div>
-        </dl>
-      </section>}
+        <KpiCard
+          title="Win rate"
+          icon="check"
+          viz={
+            <div className="g-kpi-split">
+              <ul className="g-legend">
+                <li><i className="is-gain" />Won <b>{stats.wins}</b></li>
+                <li><i />Lost <b>{stats.losses}</b></li>
+              </ul>
+              <Gauge value={winRate == null ? null : winRate / 100} label={`Win rate ${winRate ?? "unknown"}%`} />
+            </div>
+          }
+          value={winRate == null ? "—" : <>{Math.floor(winRate)}<span className="g-cents">{(winRate % 1).toFixed(1).slice(1)}%</span></>}
+          foot={closed ? `${closed} closed trades` : "No closed trades yet"}
+        />
+        <KpiCard
+          title="Fees paid"
+          icon="database"
+          viz={<SegBar value={feeShare} label="Fees as a share of gross P&L" />}
+          value={<Money value={stats.fees_usd} masked={mask} />}
+          foot={stats.gross_pnl_usd ? `${Math.round(feeShare * 100)}% of gross P&L` : "Exchange & settlement fees"}
+        />
+      </Bento>
 
-      {view !== "review" && <section className="market-launcher" aria-labelledby="market-workspaces">
-        <div className="panel-head"><h2 id="market-workspaces">Market workspaces</h2>
-          <div className="mode-tabs" role="tablist" aria-label="Filter market workspaces">
-            {([
-              ["all", "All Assets"],
-              ["btc", "BTC Options"],
-              ["gold", "Gold (XAUT)"],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={assetScope === key}
-                className={assetScope === key ? "tab-pill is-active" : "tab-pill"}
-                onClick={() => { setAssetScope(key); setView("markets"); }}
-              >
-                {label}
+      <Bento cols="minmax(0, 1.25fr) minmax(0, 1fr)">
+        <Panel id="recent-trades" title="Recent trades" subtitle="Synced from Delta Exchange" action={<ViewAll to="/portfolio/history" />}>
+          {stats.recent_trades.length ? (
+            <Rows label="Recent trades">
+              {stats.recent_trades.slice(0, 6).map((t, i) => (
+                <Row
+                  key={`${t.symbol}-${i}`}
+                  lead={<Avatar name={/put/i.test(t.contract_type) || t.symbol.startsWith("P-") ? "P" : /call/i.test(t.contract_type) || t.symbol.startsWith("C-") ? "C" : t.symbol} />}
+                  title={t.symbol}
+                  meta={`${t.trade_date_ist ?? "—"} · ${t.size} lots @ ${fmtUsd(t.fill_price, false, false)}`}
+                >
+                  <Pill tone={t.side === "sell" ? "warn" : "info"}>{t.side === "sell" ? "Sell" : "Buy"}</Pill>
+                  <b className={t.net_pnl_usd == null ? undefined : t.net_pnl_usd >= 0 ? "is-gain" : "is-loss"}>{fmtUsd(t.net_pnl_usd, true, mask)}</b>
+                </Row>
+              ))}
+            </Rows>
+          ) : (
+            <Empty icon="history" title="No trades saved yet" detail="Connect Delta Exchange and your fills and P&L sync here automatically." />
+          )}
+        </Panel>
+
+        <Panel id="cycle-outcomes" title="Algo outcomes" subtitle={`${cycles.length} cycles across ${strategies.length} strategies`} action={<ViewAll to="/algo-trade?asset=btc">Algo desk</ViewAll>}>
+          <div className="g-figure-line">
+            <span className="g-figure g-count"><Money value={algoData.data?.performance.total_net_pnl_usd ?? 0} signed masked={mask} /></span>
+            <span className="g-muted">Net P&amp;L from algos</span>
+          </div>
+          {stages.length ? (
+            <div className="g-stages">
+              {stages.map(([label, g]) => (
+                <div key={label} className={`g-stage is-${toneOf(g.net)}`}>
+                  <span className="g-stage-fill" style={{ height: `${18 + (g.count / stageMax) * 82}%` }} />
+                  <strong>{label}</strong>
+                  <small>{mask ? "••••" : fmtUsd(g.net, true)} · {g.count}</small>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <Empty icon="zap" title="No algo cycles yet" detail="Each entry and exit your strategies make is grouped here by how it closed." />
+          )}
+        </Panel>
+      </Bento>
+
+      <Bento cols="minmax(0, 1.25fr) minmax(0, 1fr)">
+        <Panel id="trading-activity" title="Trading activity" subtitle="Closed trades · last 14 days" action={<span className="g-muted">{istDate(now - 13 * DAY).slice(5)} – {istDate(now).slice(5)}</span>}>
+          <div className="g-mini-tiles">
+            <div><span><i style={{ background: "var(--text-secondary)" }} />Trades</span><b className="g-count">{actWins + actLosses}</b></div>
+            <div><span><i style={{ background: "var(--accent)" }} />Wins</span><b className="g-count">{actWins}</b></div>
+            <div><span><i style={{ background: "var(--accent-2)" }} />Losses</span><b className="g-count">{actLosses}</b></div>
+          </div>
+          <StackedBars
+            data={activity.map((d, i) => ({
+              label: d.key.slice(8),
+              sub: new Date(`${d.key}T12:00:00`).toLocaleDateString("en-GB", { weekday: "narrow" }),
+              parts: [d.wins, d.losses],
+              highlight: i === activity.length - 1,
+            }))}
+            colors={["var(--accent)", "var(--accent-2)"]}
+            describe={(pt) => `${pt.label}: ${pt.parts[0]} wins, ${pt.parts[1]} losses`}
+          />
+        </Panel>
+
+        <Panel id="algo-schedule" title="Schedule" subtitle={`Week of ${new Date(weekStart).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" })}`} action={<span className="g-muted">{strategies.filter((a) => a.is_active).length} running</span>}>
+          <div className="g-week" role="group" aria-label="Pick a day">
+            {week.map((w) => (
+              <button key={w.i} type="button" aria-pressed={w.i === day} className={w.i === today ? "is-today" : undefined} onClick={() => setPickedDay(w.i)}>
+                <small>{new Date(w.t).toLocaleDateString("en-GB", { weekday: "short", timeZone: "Asia/Kolkata" })}</small>
+                <b>{new Date(w.t).toLocaleDateString("en-GB", { day: "numeric", timeZone: "Asia/Kolkata" })}</b>
+                <span className="g-week-dots" aria-label={`${w.running.length} algos`}>{w.running.slice(0, 4).map((a) => <i key={a.id} />)}</span>
               </button>
             ))}
           </div>
-        </div>
-        <div className="market-grid">
-          {assetScope !== "gold" && <article className="market-tile">
-            <div className="market-title"><span className="market-symbol coin-btc" aria-hidden="true">₿</span><div><h3>Bitcoin</h3><span>BTC · Options</span></div></div>
-            <div className="market-quote">{fmtUsd(sideways.btc_spot_usd)}<small>Spot price</small></div>
-            <div className="market-links"><Link to="/backtesting">BTC Backtest <Icon name="arrowRight" /></Link><Link to="/algo-trade?asset=btc">Algo trading <Icon name="arrowRight" /></Link></div>
-          </article>}
-          {assetScope !== "btc" && <article className="market-tile">
-            <div className="market-title"><span className="market-symbol coin-gold" aria-hidden="true">Au</span><div><h3>Gold</h3><span>XAUT · Options &amp; Futures</span></div></div>
-            <div className="market-quote">{fmtUsd(goldChain.data?.spot_usd ?? snap.xaut_spot_usd)}<small>Spot price</small></div>
-            <div className="market-links"><Link to="/backtesting?asset=gold-options">Gold Straddle Test <Icon name="arrowRight" /></Link><Link to="/algo-trade?asset=gold">Gold Options Algo <Icon name="arrowRight" /></Link></div>
-          </article>}
-        </div>
-      </section>}
-      {view === "overview" && <section className="protection-card" aria-label="Portfolio Protection Status">
-        <div className="protection-card-head">
-          <div className="protection-card-title">
-            <Icon name="shield" width="18" height="18" />
-            <Link to="/risk">Portfolio Protection</Link>
-          </div>
-          <span className={p.balance_protection_enabled ? "pill pill-gain" : "pill"}>
-            {p.balance_protection_enabled ? "Rule enabled" : "Disabled"}
-          </span>
-        </div>
-        <div className="protection-metrics">
-          <div>
-            <div className="protection-metric-label">Peak P&amp;L</div>
-            <div className={`protection-metric-val ${(p.balance_protection_peak_pnl_usd ?? 0) > 0 ? "gain" : (p.balance_protection_peak_pnl_usd ?? 0) < 0 ? "loss" : ""}`}>
-              {p.balance_protection_peak_pnl_usd != null
-                ? fmtUsd(p.balance_protection_peak_pnl_usd, true, hideBalances)
-                : "—"}
-            </div>
-          </div>
-          <div>
-            <div className="protection-metric-label">Locked Floor</div>
-            <div className="protection-metric-val">
+          {daySlots.length ? (
+            <Rows label="Algos scheduled for the selected day">
+              {daySlots.map((a, i) => (
+                <Row
+                  key={a.id}
+                  to={`/algo-trade?asset=${a.symbol === "XAUT" ? "gold" : "btc"}`}
+                  lead={<span className="g-time"><b>{a.entry_time_ist}</b><small>{a.exit_time_ist}{a.exit_next_day ? " +1" : ""}</small></span>}
+                  title={a.name}
+                  meta={`${a.symbol === "XAUT" ? "Gold" : "BTC"} · ${a.lots_per_leg} lots per leg · ${a.expiry_mode.replace("_", " ")} expiry`}
+                >
+                  {i === 0 && day === today ? <span className="g-join">Open</span> : <Pill tone={a.execution_mode === "live" ? "loss" : "accent"}>{a.execution_mode === "live" ? "Live" : "Paper"}</Pill>}
+                </Row>
+              ))}
+            </Rows>
+          ) : (
+            <Empty icon="calendar" title="Nothing scheduled" detail="No active strategy trades on this day." />
+          )}
+        </Panel>
+      </Bento>
+
+      <Bento cols="minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)">
+        <Panel id="pnl-sources" title="Trade mix" subtitle="Recent trades by contract" action={<span className="g-muted">{stats.recent_trades.length} trades</span>}>
+          {slices.length ? (
+            <Donut slices={slices} total={stats.recent_trades.length} caption="Trades" />
+          ) : (
+            <Empty icon="pie" title="No trades to break down" />
+          )}
+        </Panel>
+
+        <Panel id="top-strategies" title="Top strategies" subtitle="By net P&L of closed cycles" action={<ViewAll to="/algo-trade?asset=btc">Reports</ViewAll>}>
+          {top.length ? (
+            <ol className="g-rank">
+              {top.map(([name, g], i) => (
+                <li key={name}>
+                  <span className={`g-rank-no ${i === 0 ? "is-first" : ""}`}>{i + 1}</span>
+                  <Avatar name={name} />
+                  <div className="g-rank-main">
+                    <div><strong>{name}</strong><b className={g.net >= 0 ? "is-gain" : "is-loss"}>{mask ? "••••" : fmtUsd(g.net, true)}</b></div>
+                    <Progress value={Math.abs(g.net) / topMax} tone={g.net >= 0 ? "accent" : "loss"} />
+                    <small>{g.count} cycles · {g.count ? Math.round((g.wins / g.count) * 100) : 0}% wins</small>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <Empty icon="trophy" title="No closed cycles yet" detail="Strategies rank here once they complete a cycle." />
+          )}
+        </Panel>
+
+        <Panel id="checklist" title="Today’s checklist" subtitle="Get the desk fully set up" action={<span className="g-check-count"><span className="g-ring" style={{ "--p": doneCount / checklist.length } as CSSProperties} aria-hidden="true" />{doneCount}/{checklist.length}</span>}>
+          <Rows label="Setup checklist">
+            {checklist.map((c) => (
+              <Row key={c.label} to={c.to} strike={c.done}
+                lead={<span className={c.done ? "g-check is-done" : "g-check"} aria-label={c.done ? "Done" : "To do"}>{c.done && <Icon name="check" width="13" height="13" />}</span>}
+                title={c.label} meta={c.meta}>
+                {!c.done && <Icon name="arrowRight" width="14" height="14" />}
+              </Row>
+            ))}
+          </Rows>
+        </Panel>
+      </Bento>
+
+      <Bento cols="minmax(0, 1.4fr) minmax(0, 1fr)">
+        <Panel id="open-positions" title="Open positions" subtitle="Sorted by time to expiry" action={<ViewAll to="/portfolio/active">Positions</ViewAll>}>
+          {d.active_positions.length ? (
+            <Rows label="Open positions">
+              {d.active_positions.slice().sort((a, b) => (a.minutes_to_expiry ?? 1e9) - (b.minutes_to_expiry ?? 1e9)).slice(0, 6).map((pos) => {
+                const left = pos.minutes_to_expiry;
+                const tone: Tone = left != null && left < 60 ? "warn" : "accent";
+                return (
+                  <Row key={pos.product_id}
+                    lead={<Avatar name={pos.symbol.startsWith("P-") ? "P" : pos.symbol.startsWith("C-") ? "C" : pos.symbol} />}
+                    title={pos.symbol}
+                    meta={`${pos.side === "short" ? "Short" : "Long"} ${pos.abs_size} · entry ${fmtUsd(pos.entry_price)} · mark ${fmtUsd(pos.mark_price)}`}>
+                    <span className="g-expiry">
+                      <small>{pos.expiry_remaining ?? (left != null ? `${Math.floor(left / 60)}h ${left % 60}m` : pos.expiry_date ?? "—")}</small>
+                      <Progress value={left == null ? 0 : 1 - Math.min(1, left / 1440)} tone={tone} />
+                    </span>
+                    <b className={pos.unrealized_pnl_usd >= 0 ? "is-gain" : "is-loss"}>{fmtUsd(pos.unrealized_pnl_usd, true, mask)}</b>
+                  </Row>
+                );
+              })}
+            </Rows>
+          ) : (
+            <Empty icon="activity" title="No open positions" detail={d.delta_active ? "Positions opened on Delta Exchange appear here with time to expiry." : "Connect Delta Exchange to see live positions."} />
+          )}
+        </Panel>
+
+        <Panel id="activity-feed" title="Activity feed" subtitle="Latest algo events" action={algos.active_algos > 0 ? <Pill tone="gain">Live</Pill> : <Pill>Idle</Pill>}>
+          {logs.length ? (
+            <ol className="g-feed">
+              {logs.slice(0, 7).map((l) => (
+                <li key={l.id}>
+                  <span className="g-chip-icon"><Icon name={logIcon(l.event_type)} width="14" height="14" /></span>
+                  <div>
+                    <p><strong>{algoName.get(l.algo_id) ?? `Algo #${l.algo_id}`}</strong> {human(l.event_type).toLowerCase()}</p>
+                    <small>{[l.details, l.combined_pnl_usd != null ? `P&L ${fmtUsd(l.combined_pnl_usd, true, mask)}` : null, ago(l.created_at)].filter(Boolean).join(" · ")}</small>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <Empty icon="radio" title="No algo activity yet" detail="Entries, exits and skips from your strategies stream in here." />
+          )}
+        </Panel>
+      </Bento>
+
+      <Bento cols="minmax(0, 1fr) minmax(0, 1fr)">
+        <Panel
+          id="market-monitor"
+          title={market === "btc" ? "BTC sideways monitor" : "Gold monitor"}
+          subtitle={market === "btc" ? "Is BTC ranging enough to sell both ATM legs?" : "Live Gold options chain"}
+          action={<Segmented label="Market" value={market} onChange={setMarket} options={[{ value: "btc", label: "BTC" }, { value: "gold", label: "Gold" }]} />}
+        >
+          {market === "btc" ? (
+            <>
+              <div className="g-figure-line">
+                <span className="g-figure g-count"><Money value={sideways.btc_spot_usd} /></span>
+                {sideways.btc_spot_usd == null || !sideways.samples
+                  ? <Pill>No data</Pill>
+                  : <Pill tone={sideways.is_sideways ? "gain" : "warn"}>{sideways.is_sideways ? "Sideways" : "Trending"}</Pill>}
+              </div>
+              <dl className="g-facts">
+                <div><dt>Recent move</dt><dd>{sideways.recent_move_pct}%</dd></div>
+                <div><dt>ATM strike</dt><dd>{sideways.atm_strike != null ? fmtUsd(sideways.atm_strike) : "—"}</dd></div>
+                <div><dt>ATM straddle</dt><dd>{fmtUsd(sideways.atm_straddle_mark_usd)}</dd></div>
+                <div><dt>Samples</dt><dd>{sideways.samples}</dd></div>
+              </dl>
+              <div className="g-links"><Link to="/backtesting">BTC backtest <Icon name="arrowRight" width="13" height="13" /></Link><Link to="/algo-trade?asset=btc">BTC algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
+            </>
+          ) : (
+            <>
+              <div className="g-figure-line">
+                <span className="g-figure g-count"><Money value={goldChain.data?.spot_usd ?? snap.xaut_spot_usd} /></span>
+                <Pill tone="accent">{goldChain.data ? `${goldChain.data.contract_count} contracts` : "Gold"}</Pill>
+              </div>
+              <dl className="g-facts">
+                <div><dt>ATM straddle</dt><dd>{goldChain.data?.atm ? fmtUsd(goldChain.data.atm.combined_mark_usd) : "—"}</dd></div>
+                <div><dt>ATM strike</dt><dd>{goldChain.data?.atm ? fmtUsd(goldChain.data.atm.strike) : "—"}</dd></div>
+                <div><dt>Expiries</dt><dd>{goldChain.data?.expiries.length ?? "—"}</dd></div>
+                <div><dt>Settlement</dt><dd>{goldChain.data?.settlement_ist ?? "—"}</dd></div>
+              </dl>
+              <div className="g-links"><Link to="/backtesting?asset=gold-options">Gold backtest <Icon name="arrowRight" width="13" height="13" /></Link><Link to="/algo-trade?asset=gold">Gold algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
+            </>
+          )}
+        </Panel>
+
+
+        <Panel id="protection" title="Portfolio protection" subtitle="Daily loss floor & trailing lock" action={<Pill tone={p.balance_protection_enabled ? "gain" : "neutral"}>{p.balance_protection_enabled ? "Armed" : "Disabled"}</Pill>}>
+          <dl className="g-facts">
+            <div><dt>Peak P&amp;L</dt><dd className={(p.balance_protection_peak_pnl_usd ?? 0) > 0 ? "is-gain" : (p.balance_protection_peak_pnl_usd ?? 0) < 0 ? "is-loss" : undefined}>{p.balance_protection_peak_pnl_usd != null ? fmtUsd(p.balance_protection_peak_pnl_usd, true, mask) : "—"}</dd></div>
+            <div><dt>Locked floor</dt><dd>
               {p.balance_protection_locked_floor_usd != null
-                ? fmtUsd(p.balance_protection_locked_floor_usd, true, hideBalances)
+                ? fmtUsd(p.balance_protection_locked_floor_usd, true, mask)
                 : p.balance_protection_enabled
                   ? p.balance_protection_max_loss_unit === "percent"
                     ? `-${p.balance_protection_max_loss_usd || "10"}% day`
                     : `-$${p.balance_protection_max_loss_usd || "50"}`
                   : "—"}
-            </div>
-          </div>
-          <div>
-            <div className="protection-metric-label">Current P&amp;L</div>
-            <div className={`protection-metric-val ${toneClass(snap.unrealized_pnl_usd)}`}>
-              {fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, hideBalances)}
-            </div>
-          </div>
-          <div>
-            <div className="protection-metric-label">Trailing Activation</div>
-            <div className="protection-metric-val">
+            </dd></div>
+            <div><dt>Current P&amp;L</dt><dd className={(snap.unrealized_pnl_usd ?? 0) > 0 ? "is-gain" : (snap.unrealized_pnl_usd ?? 0) < 0 ? "is-loss" : undefined}>{fmtUsd(d.delta_active ? snap.unrealized_pnl_usd : null, true, mask)}</dd></div>
+            <div><dt>Trailing</dt><dd>
               {p.balance_protection_trailing_enabled
-                ? `+$${p.balance_protection_trail_activation_usd || "15"} (Lock +$${p.balance_protection_breakeven_profit_usd || "2"})`
-                : "Hard Loss Only"}
-            </div>
-          </div>
-        </div>
-      </section>}
+                ? `+$${p.balance_protection_trail_activation_usd || "15"} (lock +$${p.balance_protection_breakeven_profit_usd || "2"})`
+                : "Hard loss only"}
+            </dd></div>
+          </dl>
+          <div className="g-links"><Link to="/risk">Open risk center <Icon name="arrowRight" width="13" height="13" /></Link></div>
+        </Panel>
+      </Bento>
 
-      {view === "markets" && assetScope !== "btc" && goldChain.data && (
+      {market === "gold" && goldChain.data && (
         <OptionChainScene key={goldChain.data.active_expiry} asset="Gold" feed={goldChain.data} />
       )}
-      {view === "markets" && assetScope !== "btc" && (
-        <section className="panel" aria-label="Gold XAUT Options Trading and Backtesting">
-          <SectionHeading
-            title="Gold (XAUT) Options Straddle · Live & Paper"
-            description="Live Delta Exchange XAUT options quotes, ATM straddle execution (Live & Paper), and historical straddle testing."
-            action={
-              <div className="actions">
-                <Link to="/backtesting?asset=gold-options" className="button secondary">Test Gold Straddle</Link>
-                <Link to="/algo-trade?asset=gold" className="button secondary">Gold Options Algo</Link>
-              </div>
-            }
+
+      <Panel
+        id="ai-advisor"
+        title={<><Icon name="sparkles" width="17" height="17" /> AI trade advisor</>}
+        subtitle="Reviews your saved trades, mistakes, open positions and strategy confidence. Advisory only: it never places orders."
+        action={!p.nvidia_nim_configured && onOpenAiSettings ? (
+          <button type="button" className="secondary" onClick={onOpenAiSettings}><Icon name="key" width="14" height="14" /> Configure NIM key</button>
+        ) : undefined}
+      >
+        <form className="g-ask" onSubmit={(e) => { e.preventDefault(); aiMut.mutate(question); }}>
+          <input
+            type="text"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            aria-label="Question for the trade advisor"
+            placeholder="Ask about your straddles, sideways timing, or recent mistakes…"
           />
-          <dl className="kpis">
-            <div>
-              <dt>Gold Options Algos</dt>
-              <dd>
-                {algosAll.data
-                  ? (() => {
-                      const xaut = algosAll.data.algos.filter((a) => a.symbol === "XAUT");
-                      return `${xaut.filter((a) => a.is_active).length} / ${xaut.length} Active`;
-                    })()
-                  : "—"}
-                <small>Live &amp; Paper XAUT straddles</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Live ATM Straddle</dt>
-              <dd>
-                {goldChain.data?.atm ? `$${goldChain.data.atm.combined_mark_usd.toFixed(2)}` : "—"}
-                <small>{goldChain.data?.atm ? `Strike $${goldChain.data.atm.strike} · ${goldChain.data.settlement_ist}` : "Delta Exchange feed"}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Listed Contracts</dt>
-              <dd>
-                {goldChain.data ? goldChain.data.contract_count : "—"}
-                <small>{goldChain.data?.expiries.length ? `${goldChain.data.expiries.length} active expiries` : "XAUT calls & puts"}</small>
-              </dd>
-            </div>
-            <div>
-              <dt>Saved Futures Backtests</dt>
-              <dd>
-                {goldRuns.data ? goldRuns.data.length : "—"}
-                <small>XAUTUSD perpetual simulations</small>
-              </dd>
-            </div>
-          </dl>
-        </section>
-      )}
-
-      {view === "markets" && assetScope !== "gold" && (
-      <section className="panel">
-        <SectionHeading
-          title="BTC Sideways & Hedge Window Monitor"
-          description="Tracks recent BTC range to spot sideways windows ideal for selling both ATM Call & Put legs."
-          action={
-            sideways.btc_spot_usd == null || !sideways.samples ? (
-              <span className="pill">No BTC data · state unknown</span>
-            ) : (
-              <span className={sideways.is_sideways ? "pill pill-gain" : "pill pill-loss"}>
-                {sideways.is_sideways ? "SIDEWAYS · Favorable for ATM Straddle" : "TRENDING · Exercise Caution"}
-              </span>
-            )
-          }
-        />
-        <dl className="kpis">
-          <div>
-            <dt>BTC Spot</dt>
-            <dd>
-              {fmtUsd(sideways.btc_spot_usd)}
-              <small>Recent move: {sideways.recent_move_pct}% ({sideways.samples} samples)</small>
-            </dd>
-          </div>
-          <div>
-            <dt>ATM Strike</dt>
-            <dd>
-              {sideways.atm_strike != null ? fmtUsd(sideways.atm_strike) : "—"}
-              <small>Nearest Call + Put hedge strike</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Combined ATM Straddle</dt>
-            <dd>
-              {fmtUsd(sideways.atm_straddle_mark_usd)}
-              <small>Mark price (1 Call + 1 Put)</small>
-            </dd>
-          </div>
-          <div>
-            <dt>Balance Protection</dt>
-            <dd>
-              {p.balance_protection_enabled
-                ? p.balance_protection_max_loss_unit === "percent"
-                  ? `-${p.balance_protection_max_loss_usd || "10"}% Day`
-                  : `-$${p.balance_protection_max_loss_usd || "50"}`
-                : "Off"}
-              <small>
-                {p.balance_protection_enabled && p.balance_protection_trailing_enabled
-                  ? p.balance_protection_locked_floor_usd != null
-                    ? `Trailing active · Floor +$${p.balance_protection_locked_floor_usd.toFixed(2)}`
-                    : `Trail at +$${p.balance_protection_trail_activation_usd || "15"} · Lock +$${p.balance_protection_breakeven_profit_usd || "2"}`
-                  : p.delta_configured
-                    ? "Delta key ready"
-                    : "Add Delta key in Profile"}
-              </small>
-            </dd>
-          </div>
-        </dl>
-      </section>
-      )}
-
-      {view === "review" && <section className="panel">
-        <SectionHeading
-          title="AI trade advisor"
-          description="Analyzes your saved PostgreSQL trade history, mistakes, active positions (HOLD / CLOSE), account growth plan, and strategy confidence."
-          action={
-            !p.nvidia_nim_configured && onOpenAiSettings ? (
-              <button type="button" className="secondary" onClick={onOpenAiSettings}>
-                <Icon name="key" width="14" height="14" /> Configure NIM Key
-              </button>
-            ) : undefined
-          }
-        />
-        <form
-          className="form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            aiMut.mutate(question);
-          }}
-        >
-          <div className="actions spread" style={{ flexWrap: "wrap", gap: "10px" }}>
-            <input
-              type="text"
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              aria-label="Question for the trade advisor"
-              placeholder="Optional: ask AI about your current straddle, sideways timing, or mistakes…"
-              style={{ flex: "1 1 260px" }}
-            />
-            <button type="submit" disabled={aiMut.isPending}>
-              <Icon name="sparkles" width="15" height="15" />{" "}
-              {aiMut.isPending ? "Analyzing Account & DB Trades…" : "Run AI Account & Trade Audit"}
-            </button>
-            {insights && (
-              <button type="button" className="secondary" onClick={() => setAiModalOpen(true)}>
-                View Last AI Report
-              </button>
-            )}
-          </div>
+          <button type="submit" disabled={aiMut.isPending}>
+            <Icon name="sparkles" width="15" height="15" /> {aiMut.isPending ? "Analyzing…" : "Run audit"}
+          </button>
+          {insights && <button type="button" className="secondary" onClick={() => setAiModalOpen(true)}>Last report</button>}
         </form>
-
-        {aiMut.isError && (
-          <Notice kind="error">
-            {requestError(aiMut.error, "Could not generate AI insights.")}
-          </Notice>
-        )}
-      </section>}
+        {aiMut.isError && <Notice kind="error">{requestError(aiMut.error, "Could not generate AI insights.")}</Notice>}
+      </Panel>
 
       {aiModalOpen && insights && (
         <div className="modal-backdrop">
@@ -613,59 +704,6 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
         </div>
       )}
 
-      {view === "review" && <CollapsiblePanel
-        title={`Saved trade history (${stats.total_saved_trades})`}
-        description="Automatically synced from Delta Exchange into PostgreSQL and passed to your AI Coach."
-        defaultOpen={true}
-      >
-        {stats.recent_trades.length === 0 ? (
-          <DataState
-            title="No trades saved yet"
-            detail="Once your Delta Exchange API key is active and synced, all historical fills and P&L are stored here."
-          />
-        ) : (
-          <>
-          <div className="scroll">
-            <table>
-              <thead>
-                <tr>
-                  <SortTh label="Date (IST)" sortKey="date" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
-                  <SortTh label="Symbol" sortKey="symbol" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
-                  <SortTh label="Side" sortKey="side" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} />
-                  <SortTh label="Size" sortKey="size" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
-                  <SortTh label="Gross P&L" sortKey="gross" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
-                  <SortTh label="Fees" sortKey="fees" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
-                  <SortTh label="Net P&L" sortKey="net" sort={recentTradesTable.sort} onSort={recentTradesTable.toggleSort} num />
-                </tr>
-              </thead>
-              <tbody>
-                {recentTradesTable.pagedRows.map((t, i) => (
-                  <tr key={`${t.symbol}-${i}`}>
-                    <td>{t.trade_date_ist || "—"}</td>
-                    <td><strong>{t.symbol}</strong></td>
-                    <td><span className={t.side === "sell" ? "loss" : "gain"}>{t.side.toUpperCase()}</span></td>
-                    <td className="num">{t.size}</td>
-                    <td className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtUsd(t.gross_pnl_usd, true, hideBalances)}</td>
-                    <td className="num">{fmtUsd(t.fees_usd, false, hideBalances)}</td>
-                    <td className={["num", toneClass(t.net_pnl_usd)].join(" ")}>
-                      <strong>{fmtUsd(t.net_pnl_usd, true, hideBalances)}</strong>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <TablePagination
-            page={recentTradesTable.page}
-            totalPages={recentTradesTable.totalPages}
-            totalRows={recentTradesTable.totalRows}
-            pageSize={recentTradesTable.pageSize}
-            onPageChange={recentTradesTable.setPage}
-            onPageSizeChange={recentTradesTable.setPageSize}
-          />
-          </>
-        )}
-      </CollapsiblePanel>}
     </div>
   );
 }

@@ -1,0 +1,83 @@
+/* Algo & paper trading desk (AlgoTradePage). Presentation only. */
+
+/* Workspace switcher + performance filters live in one glass toolbar. */
+.algo-toolbar { gap: .8rem; }
+.algo-toolbar .g-panel-head { flex-wrap: wrap; }
+.algo-page .perf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.algo-page .perf-controls .cselect { width: 14rem; max-width: 100%; }
+
+/* Panel header tools (sort + search). */
+.algo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
+.algo-tools .table-search { min-width: 0; }
+.algo-sort { display: inline-flex; align-items: center; gap: .3rem; }
+.algo-sort .cselect { width: 10.5rem; }
+.algo-sort svg.is-flipped { transform: rotate(180deg); }
+
+/* Saved algos as glass rows. */
+.algo-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.algo-row .g-row-main small { white-space: normal; }
+.algo-window { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.algo-row-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem .6rem; }
+.algo-pnl { min-width: 5.5rem; text-align: right; font: 650 1rem/1 var(--display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.algo-pnl.is-gain { color: var(--gain); }
+.algo-pnl.is-loss { color: var(--loss); }
+.algo-pnl small { margin-left: .3rem; color: var(--muted); font-size: .8125rem; font-weight: 500; line-height: 1; }
+.algo-activity { max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
+.algo-actions { display: inline-flex; gap: .25rem; }
+.algo-actions .icon-button { width: 2rem; height: 2rem; min-height: 2rem; padding: 0; }
+
+/* Mode select reads as a pill: Live in loss tone, Paper in accent. */
+.algo-mode .cselect { min-width: 5.6rem; max-width: 6.5rem; }
+.algo-mode .cselect-trigger { min-height: 1.9rem; border-radius: 999px; font-size: .8125rem; font-weight: 600; }
+.algo-mode.is-live .cselect-trigger { color: var(--loss); background: var(--loss-soft); border-color: color-mix(in srgb, var(--loss) 40%, transparent); }
+.algo-mode.is-paper .cselect-trigger { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+@media (max-width: 1100px) {
+  .algo-row { grid-template-columns: auto minmax(0, 1fr); }
+  .algo-row-end { grid-column: 1 / -1; justify-content: flex-start; }
+  .algo-pnl { text-align: left; min-width: 0; }
+}
+
+/* Equity chart tooltip: dark floating card like the reference. */
+.algo-tip { display: grid; gap: .2rem; padding: .65rem .85rem; border-radius: 16px; background: var(--tip-bg); color: var(--tip-text); font-size: .8125rem; box-shadow: 0 18px 40px -14px rgb(0 0 0 / .6); }
+.algo-tip small { opacity: .75; }
+.algo-tip b { font-variant-numeric: tabular-nums; }
+.algo-tip b.is-gain { color: #6fe0b5; }
+.algo-tip b.is-loss { color: #ff8e86; }
+
+/* Execution logs as an activity feed. */
+.algo-feed { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+.algo-feed li { display: flex; align-items: flex-start; gap: .75rem; padding: .6rem .8rem; border-radius: 16px; background: var(--glass-row); border: 1px solid var(--glass-edge); }
+.algo-feed li > div { display: grid; gap: .2rem; min-width: 0; }
+.algo-feed p { margin: 0; font-size: .875rem; overflow-wrap: anywhere; }
+.algo-feed p strong { margin-right: .3rem; font-weight: 600; }
+.algo-feed small { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.algo-feed small b.is-gain { color: var(--gain); }
+.algo-feed small b.is-loss { color: var(--loss); }
+.algo-feed .g-chip-icon.is-loss { color: var(--loss); background: var(--loss-soft); }
+.algo-feed .g-chip-icon.is-gain { color: var(--gain); background: var(--gain-soft); }
+.algo-feed .g-chip-icon.is-warn { color: var(--warn); background: var(--warn-soft); }
+.algo-feed .g-chip-icon.is-accent { color: var(--accent); background: var(--accent-soft); }
+.algo-feed .g-chip-icon.is-info { color: var(--accent-3); background: color-mix(in srgb, var(--accent-3) 14%, transparent); }
+
+@media (max-width: 640px) {
+  .algo-tools { justify-content: flex-start; width: 100%; }
+  .algo-tools .table-search { flex: 1 1 100%; }
+  .algo-page .perf-controls .cselect { width: 100%; }
+}
+
+/* Toolbar without a header stays slim. */
+.algo-toolbar:not(:has(.g-panel-head)) { padding-block: .75rem; }
+
+/* Headers with tools wrap instead of squeezing the title. */
+.algo-page .g-panel-head { flex-wrap: wrap; }
+.algo-page .g-panel-action { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .algo-page .g-panel-action { flex: 1 1 100%; }
+  .algo-page .g-panel-action > * { width: 100%; justify-content: flex-start; }
+  .algo-page .perf-controls .mode-tabs { width: 100%; }
+  .algo-sort { flex: 1 1 auto; }
+  .algo-sort .cselect { flex: 1; width: auto; }
+  .algo-toolbar .workspace-views { flex-wrap: nowrap; width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .algo-toolbar .workspace-views button { white-space: nowrap; flex: none; }
+}

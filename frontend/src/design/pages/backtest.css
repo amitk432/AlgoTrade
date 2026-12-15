@@ -1,0 +1,89 @@
+/* Backtest page (BTC options straddle + shared straddle form pieces used by the Gold backtests). Layout only; colours via tokens. */
+
+/* Asset switch tabs in the hero (role=tab, so the selected state keys off aria-selected). */
+.bt-asset-tabs { flex-wrap: wrap; max-width: 100%; }
+.bt-asset-tabs button[aria-selected="true"] { background: var(--action-fill); color: var(--on-accent); }
+
+/* AI advisor sits on the photo inside the hero: solid white pill like the other hero actions. */
+.bt-page .g-hero-actions > .ai-btn { min-height: 2.6rem; padding: 0 1.1rem; background: var(--glass-strong); color: var(--text); border: 1px solid var(--glass-edge); }
+
+/* View switch lives on its own glass strip (nothing sits on the backdrop outside the hero). */
+.g-panel.bt-viewbar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem 1rem;
+  padding: .5rem .6rem;
+  border-radius: 999px;
+}
+.bt-viewbar .workspace-views { border: 0 !important; background: transparent !important; box-shadow: none !important; padding: 0 !important; }
+.bt-viewbar-meta { padding-right: .7rem; color: var(--muted); font-size: .875rem; }
+.bt-viewbar-meta b { margin-left: .3rem; font-variant-numeric: tabular-nums; }
+
+/* Configure: two-column form + sticky run card. */
+.bt-config { display: grid; grid-template-columns: minmax(0, 1fr) minmax(18rem, 23rem); gap: clamp(.8rem, 1.2vw, 1.1rem); align-items: start; }
+.bt-config-main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.8rem, 1.2vw, 1.1rem); align-items: stretch; min-width: 0; }
+.bt-config-main > .bt-stops { grid-column: 1 / -1; }
+.bt-config-side { display: grid; gap: clamp(.8rem, 1.2vw, 1.1rem); min-width: 0; position: sticky; top: calc(var(--topbar, 4.5rem) + 1rem); }
+.bt-config .replay-group fieldset + fieldset { margin-top: .4rem; }
+.bt-config .replay-group .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+.bt-config .bt-config-main .replay-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.bt-run { border-radius: 28px; }
+.bt-run .g-panel-head p { font-variant-numeric: tabular-nums; }
+.bt-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; margin-bottom: .5rem; border-radius: 20px; }
+.bt-presets button { min-height: 2rem; padding: 0 .7rem; font-size: .8125rem; }
+.bt-presets button:hover { background: var(--accent-soft); color: var(--text); }
+.bt-run-btn { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; width: 100%; min-height: 3rem; border-radius: 999px; font-size: 1rem; font-weight: 600; }
+.bt-linkbtn { padding: 0; min-height: 0; border: 0; background: none; box-shadow: none !important; cursor: pointer; }
+
+.bt-margin { margin: 0; padding: .55rem .8rem; border-radius: 14px; background: var(--glass-row); border: 1px solid var(--glass-edge); align-self: end; }
+
+/* Stops panel */
+.bt-stops-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
+.bt-stop { display: grid; gap: .7rem; align-content: start; padding: .85rem 1rem; border-radius: 18px; background: var(--glass-row); border: 1px solid var(--glass-edge); transition: border-color 180ms var(--ease-out); }
+.bt-stop.is-on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.bt-check { display: flex; align-items: center; gap: .55rem; cursor: pointer; }
+.bt-check input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+
+/* Results */
+.bt-summary .summary-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.bt-summary .g-panel-action { flex-wrap: wrap; justify-content: flex-end; }
+.bt-cost-note { margin: 0; }
+.bt-summary .g-panel-head + .bt-cost-note { margin-top: -.4rem; }
+.bt-analysis .replay-analysis figure { margin: 0; }
+.bt-chart-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.bt-analysis .monthly-grid { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); }
+.bt-analysis .month-card { gap: .35rem; padding: .75rem .9rem; border-radius: 16px; background: var(--glass-row); border: 1px solid var(--glass-edge); }
+.bt-analysis .month-top { flex-wrap: wrap; gap: .2rem .6rem; font-size: .8125rem; }
+.bt-analysis .month-top span { color: var(--text); font-weight: 600; }
+.bt-analysis .month-card strong { font-size: 1.125rem; font-variant-numeric: tabular-nums; }
+.bt-allstats { border-radius: 18px; }
+.bt-feed .g-kpi-value { font-size: 1.5rem; }
+.bt-feed .bt-legs { font-size: 1rem; }
+.bt-feed-panel details { margin-top: .2rem; }
+
+/* Saved runs */
+.bt-saved-row { cursor: pointer; }
+.bt-saved-row.is-selected { border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+.bt-saved-row .g-row-end { flex-wrap: wrap; justify-content: flex-end; }
+.bt-saved-row .row-action { min-height: 2rem; padding: 0 .8rem; border-radius: 999px; }
+
+.bt-tradelog .g-panel-action { flex-wrap: wrap; justify-content: flex-end; }
+.bt-tradelog .pagination { display: flex; align-items: center; justify-content: space-between; gap: .6rem; color: var(--muted); font-size: .875rem; }
+
+@media (max-width: 1180px) {
+  .bt-config { grid-template-columns: minmax(0, 1fr); }
+  .bt-config-side { position: static; }
+}
+@media (max-width: 760px) {
+  .bt-config-main, .bt-stops-grid { grid-template-columns: minmax(0, 1fr); }
+  .bt-config .replay-group .fields, .bt-config .bt-config-main .replay-pair { grid-template-columns: minmax(0, 1fr); }
+  .g-panel.bt-viewbar { border-radius: 24px; }
+  .bt-viewbar .workspace-views button { padding: 0 .75rem; white-space: nowrap; }
+  .bt-summary .g-panel-head, .bt-tradelog .g-panel-head { flex-direction: column; }
+  .bt-summary .g-panel-action, .bt-tradelog .g-panel-action { justify-content: flex-start; }
+  .bt-saved-row .g-row-end { width: 100%; justify-content: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .bt-stop { transition: none; } }
