@@ -5,6 +5,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -46,6 +47,7 @@ class PortfolioDailySnapshot(Base):
 
 class ActiveTradeSnapshot(Base):
     __tablename__ = "active_trade_snapshots"
+    __table_args__ = (Index("ix_active_trade_snapshots_owner_sampled", "owner_key", "sampled_at"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)

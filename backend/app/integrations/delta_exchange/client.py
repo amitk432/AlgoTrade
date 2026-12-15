@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from time import monotonic
 from urllib.parse import quote
 
@@ -13,6 +14,9 @@ from app.services.trading_permissions import (
     TradingBlocked,
     allowed,
 )
+
+# httpx logs every request at INFO: ~250 lines/min across workers on a CPU-starved box. Errors still log.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 _TICKER_CACHE: dict[str, tuple[float, object]] = {}
 _TICKER_TTL_SECONDS = 1.0
