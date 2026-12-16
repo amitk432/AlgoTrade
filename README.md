@@ -132,17 +132,17 @@ A unified execution workspace for **BTC options** and **Gold (XAUT) options** AT
 - **Reconciliation:** a live cycle whose legs have been gone from Delta for more than 2 minutes is closed as `reconciled`.
 
 **Margin-mode sync (live algos only):**
-- **Account-wide setting:** Delta applies the margin mode to the whole account. The engine makes sure the account is in the strategy's mode before trading.
-- **Pre-entry check, 1–2 minutes before entry:** the account is switched to the strategy's mode, and the result is logged (*Pre-entry check: account confirmed in … margin mode*).
-- **Entry gate:**
-  - just before orders are sent, the mode is confirmed again; entry is blocked (`blocked_margin_mode`, no order placed) unless Delta confirms it;
-  - the algo retries on later ticks inside the window;
+- **Account-wide setting:** Delta applies the margin mode to the whole account. The engine **tries** to switch the account to the strategy's mode; the switch never blocks or changes a trade.
+- **Pre-entry check, 1–2 minutes before entry:** the switch is attempted and the result is logged (*Pre-entry check: account confirmed in … margin mode* or *could not switch …; entry will still go ahead*).
+- **At entry:**
+  - the switch is attempted again just before orders are sent; if it fails, the algo logs it and enters anyway in the account's current mode;
   - a confirmation is cached for 5 minutes per account.
+- **In emails:** every algo email (entry, breakeven/trailing lock, exits, errors) has a **Margin Mode** line, e.g. *Cross (confirmed on Delta)*, *Cross requested; switch failed (…)*, or *Isolated (paper: account mode not changed)*.
 - **How it calls Delta:**
   - reads the account (`GET /v2/profile`, falling back to `GET /v2/sub_accounts`);
   - skips the change when Delta already reports the target mode;
   - otherwise sends `PUT /v2/users/margin_mode` with `{"margin_mode", "subaccount_user_id"}`;
-  - if Delta refuses, entry still proceeds when every open position already reports the target mode.
+  - if Delta refuses but every open position already reports the target mode, it counts as confirmed.
 - **Gold options must not use Portfolio margin.** Delta doesn't allow it for Gold, so:
   - Gold algos default to **Cross**;
   - Portfolio isn't offered for Gold in the form, and the API rejects it;

@@ -1,4 +1,4 @@
-"""Live algos must find the Delta account in the strategy's margin mode before entering (fake client, no exchange)."""
+"""Live algos try to put the Delta account in the strategy's margin mode before entering; a failure never blocks entry (fake client, no exchange)."""
 
 import asyncio
 

@@ -635,8 +635,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   onChange={setAcctMargin}
                 />
                 <p className="hint">
-                  Requires live trading to be on. Delta may refuse the switch while positions or orders are open. Live algos still switch the
-                  account to their own margin mode 1–2 minutes before each entry.
+                  Requires live trading to be on. Delta may refuse the switch while positions or orders are open. Live algos also try to switch the
+                  account to their own margin mode before each entry; if Delta refuses, the trade still goes ahead.
                 </p>
                 <div className="actions end">
                   <button type="submit" disabled={(!p?.delta_configured && !isVirtualOperator) || switchMargin.isPending}>

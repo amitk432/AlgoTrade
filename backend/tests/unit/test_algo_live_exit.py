@@ -3,6 +3,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from json import loads
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
@@ -171,9 +172,27 @@ def test_live_entry_falls_back_to_saved_leverage_when_delta_is_silent(monkeypatc
     assert len(calls) == 2 and calls[0][1] == calls[1][1] > 0  # both legs at the algo's saved value
 
 
+@pytest.mark.parametrize("err", [HTTPException(400, "bad_schema"), RuntimeError("unexpected")])
+def test_margin_mode_switch_failure_never_blocks_entry(monkeypatch, err):
+    algo_engine._MARGIN_OK.clear()
+    sent, _lookups, _intent, res = _run_entry(
+        monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500, margin_error=err,
+    )
+    assert [(o["side"], o["product_id"]) for o in sent] == [("sell", 1), ("sell", 2)]
+    assert res["status"] != "blocked_margin_mode"
+    algo = SimpleNamespace(id=next(iter(algo_engine._MARGIN_NOTE)), margin_mode="cross", execution_mode="live")
+    assert "switch failed" in algo_engine._margin_label(algo)
+
+
+def test_margin_label_for_paper_and_confirmed():
+    assert algo_engine._margin_label(SimpleNamespace(id=-1, margin_mode="isolated", execution_mode="paper")).startswith("Isolated (paper")
+    algo_engine._MARGIN_NOTE[-2] = "Cross (confirmed on Delta)"
+    assert algo_engine._margin_label(SimpleNamespace(id=-2, margin_mode="cross", execution_mode="live")) == "Cross (confirmed on Delta)"
+
+
 def _run_entry(
     monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids,
-    max_lev=None, lev_calls=None,
+    max_lev=None, lev_calls=None, margin_error=None,
 ):
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
@@ -189,6 +208,8 @@ def _run_entry(
             return []
 
         async def set_margin_mode(self, mode):
+            if margin_error is not None:
+                raise margin_error
             return mode
 
         async def set_leverage(self, product_id, leverage):
