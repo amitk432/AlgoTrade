@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
+from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -14,6 +15,10 @@ class AlgoStrategy(Base):
     __tablename__ = "algo_strategies"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Stable backend-only identity (UUID4). Never serialized to the frontend; the API keeps using `id`.
+    strategy_uid: Mapped[str] = mapped_column(
+        String(36), unique=True, nullable=False, default=lambda: str(uuid4())
+    )
     owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -101,3 +106,4 @@ class AlgoTradeCycle(Base):
     net_pnl_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     close_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    exit_thresholds: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)

@@ -483,13 +483,13 @@ async def summarize_inr(
             legs[side].update(
                 gross_pnl_inr=inr(leg_pnl), return_pct=return_pct(leg_pnl, opening)
             )
+        stop_prem, target_prem = exit_thresholds(
+            premium.entry_premium,
+            rules.stop_loss.premium_change(premium.entry_premium),
+            rules.take_profit.premium_change(premium.entry_premium),
+            rules.max_exit_points,
+        )
         if has_costs or trade.spot_at_exit is not None:
-            stop_prem, _ = exit_thresholds(
-                premium.entry_premium,
-                rules.stop_loss.premium_change(premium.entry_premium),
-                rules.take_profit.premium_change(premium.entry_premium),
-                rules.max_exit_points,
-            )
             strike_val = Decimal(trade.strike)
         trade_row = {
             "date": entry.date().isoformat(),
@@ -500,9 +500,15 @@ async def summarize_inr(
             "holding_minutes": int((premium.exit_at - opened.timestamp()) // 60),
             **legs,
             "combined_entry_price_usd": str(premium.entry_premium),
+            "initial_sl_premium": str(stop_prem),
+            "tp_target_premium": str(target_prem),
             "gross_pnl_inr": inr(premium.pnl_points),
             "return_pct": return_pct(premium.pnl_points, premium.entry_premium),
         }
+        if premium.protected_sl_premium is not None:
+            trade_row["protected_sl_premium"] = str(premium.protected_sl_premium)
+        if not premium.tp_enabled_at_exit:
+            trade_row["tp_enabled_at_exit"] = False
         if has_costs or trade.spot_at_exit is not None:
             trade_row["spot_at_exit"] = str(trade.spot_at_exit) if trade.spot_at_exit is not None else str(trade.spot)
             trade_row["sl_lower_spot"] = str(max(Decimal(0), strike_val - stop_prem).quantize(Decimal("0.01")))
@@ -1128,8 +1134,10 @@ async def replay_day_timeline(
         "spot_at_exit": str(exit_spot_val),
         "sl_lower_spot": str(max(Decimal(0), strike_val - stop_prem).quantize(Decimal("0.01"))),
         "sl_upper_spot": str((strike_val + stop_prem).quantize(Decimal("0.01"))),
-        "initial_sl_premium": str(stop_prem.quantize(Decimal("0.01"))),
-        "tp_target_premium": str(target_prem.quantize(Decimal("0.01"))),
+        "initial_sl_premium": str(stop_prem),
+        "tp_target_premium": str(target_prem),
+        "protected_sl_premium": str(premium.protected_sl_premium) if premium.protected_sl_premium is not None else None,
+        "tp_enabled_at_exit": premium.tp_enabled_at_exit,
         "call_symbol": picked_trade.call_symbol,
         "put_symbol": picked_trade.put_symbol,
         "call_entry": str(premium.call_entry),

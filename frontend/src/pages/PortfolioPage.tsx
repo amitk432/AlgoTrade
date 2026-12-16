@@ -1,4 +1,4 @@
-import { DataScene } from "../components/visuals/DataScene";
+import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { isAxiosError } from "axios";
@@ -30,7 +30,9 @@ import {
   sendActiveTradeEmail,
   type DailyLedgerRow,
   type LivePosition,
+  type OpenOrder,
 } from "../api/portfolioApi";
+import { listAlgos, type AlgoTradeCycle } from "../api/algoApi";
 import type { UserProfile } from "../api/authApi";
 import { INR_PER_USD } from "../components/forms/BacktestCurrency";
 import { premiumPointsToUsd, profileThresholds } from "../components/forms/premiumThresholds";
@@ -49,8 +51,23 @@ import {
   Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, PageHero, Panel, Pill, Row, Rows,
   SegBar, Segmented, toneOf, todayLine, type StripItem,
 } from "../design/Glass";
-import { orderReason } from "../design/statusReasons";
+import { cycleExitLabel, orderReason } from "../design/statusReasons";
 import "../design/pages/portfolio.css";
+
+function exchangeExitLabel(order?: { stop_order_type?: string | null; filled?: boolean }) {
+  if (!order?.filled) return null;
+  if (order.stop_order_type === "take_profit_order") return "TP hit";
+  if (order.stop_order_type === "stop_loss_order") return "SL hit";
+  return null;
+}
+
+function positionTriggers(position: LivePosition, orders: OpenOrder[]) {
+  const exitSide = position.side === "short" ? "buy" : "sell";
+  const exits = orders.filter((order) => order.symbol === position.symbol && order.side === exitSide);
+  const prices = (type: string) => [...new Set(exits.filter((order) => order.stop_order_type === type)
+    .flatMap((order) => order.stop_price == null ? [] : [order.stop_price]))];
+  return { sl: prices("stop_loss_order"), tp: prices("take_profit_order") };
+}
 
 type DisplayCurrency = "INR" | "USD";
 
@@ -239,14 +256,24 @@ export default function PortfolioPage({
     setSelectedDaySymbol("");
   }, [selectedDay]);
 
-  useEffect(() => {
-    if (!selectedDay) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setSelectedDay(null);
+  const algoHistory = useQuery({
+    queryKey: ["algo-strategies"],
+    queryFn: listAlgos,
+    enabled: hasDelta && (tab === "history" || Boolean(selectedDay)),
+    retry: false,
+  });
+  const cycleByExitOrder = useMemo(() => {
+    const result = new Map<string, AlgoTradeCycle>();
+    for (const cycle of algoHistory.data?.cycles ?? []) {
+      if (cycle.mode !== "live" || cycle.status !== "closed") continue;
+      for (const order of cycle.orders) {
+        if (order.order_id != null && order.action.toLowerCase() === "exit") {
+          result.set(String(order.order_id), cycle);
+        }
+      }
     }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selectedDay]);
+    return result;
+  }, [algoHistory.data]);
 
   const history = useQuery({
     queryKey: ["portfolio-history", histStart, histEnd, histSymbol, histSide, histContractType],
@@ -501,19 +528,21 @@ export default function PortfolioPage({
     return positions.reduce((sum, p) => sum + p.unrealized_pnl_usd, 0);
   }, [active.data?.positions]);
 
+  function historyExit(id: string | number | null, order?: Parameters<typeof exchangeExitLabel>[0] & { stop_price?: number | null }) {
+    const cycle = id == null ? undefined : cycleByExitOrder.get(String(id));
+    const label = (cycle && cycleExitLabel(cycle)) ?? exchangeExitLabel(order);
+    return <>
+      {label ?? "—"}
+      {order?.stop_price != null && <div className="hint">Trigger {formatMoney(order.stop_price, currency)}</div>}
+    </>;
+  }
+
   const slTpSummary = useMemo(() => {
     const allPos = active.data?.positions ?? [];
     const scopedPos = intradaySymbol ? allPos.filter((p) => p.symbol === intradaySymbol) : allPos;
     if (!scopedPos.length) return null;
 
-    const orders = active.data?.open_orders ?? [];
-    const scopedOrders = intradaySymbol ? orders.filter((o) => o.symbol === intradaySymbol) : orders;
-    const stopOrder = scopedOrders.find((o) => o.stop_price != null && o.stop_order_type !== "take_profit_order");
-    const tpOrder = scopedOrders.find(
-      (o) =>
-        o.stop_order_type === "take_profit_order" ||
-        (o.reduce_only && o.limit_price != null && o.stop_price == null),
-    );
+    const triggers = scopedPos.length === 1 ? positionTriggers(scopedPos[0], active.data?.open_orders ?? []) : null;
 
     const entryCombinedPts = scopedPos.reduce((sum, p) => sum + p.entry_price, 0);
     const markCombinedPts = scopedPos.reduce((sum, p) => sum + p.mark_price, 0);
@@ -539,8 +568,8 @@ export default function PortfolioPage({
     const tpTriggerPts = tpPts > 0 ? (isShort ? Math.max(0, entryCombinedPts - tpPts) : entryCombinedPts + tpPts) : null;
 
     return {
-      exactSlPrice: stopOrder?.stop_price ?? null,
-      exactTpPrice: tpOrder?.stop_price ?? tpOrder?.limit_price ?? null,
+      exactSlPrice: triggers?.sl.length === 1 ? triggers.sl[0] : null,
+      exactTpPrice: triggers?.tp.length === 1 ? triggers.tp[0] : null,
       slUsd,
       slPts,
       slTriggerPts,
@@ -1032,12 +1061,15 @@ export default function PortfolioPage({
                           <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
                           <SortTh label="Entry spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Expiry left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <th>SL / TP orders</th>
                           <th>Greeks (Δ / Θ / ν)</th>
                           <th />
                         </tr>
                       </thead>
                       <tbody>
-                        {positionsTable.pagedRows.map((pos) => (
+                        {positionsTable.pagedRows.map((pos) => {
+                          const triggers = positionTriggers(pos, active.data.open_orders ?? []);
+                          return (
                           <tr
                             key={pos.symbol}
                             className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
@@ -1062,6 +1094,10 @@ export default function PortfolioPage({
                               {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                             </td>
                             <td data-label="Expiry left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
+                            <td data-label="SL / TP orders">
+                              <div>SL {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                              <div>TP {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                            </td>
                             <td data-label="Greeks" className="mobile-span-2">
                               {pos.greeks
                                 ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`
@@ -1095,7 +1131,8 @@ export default function PortfolioPage({
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1548,6 +1585,7 @@ export default function PortfolioPage({
                           <SortTh label="Size" sortKey="size" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                           <SortTh label="Price" sortKey="price" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                           <SortTh label="Role" sortKey="role" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
+                          <th>Exit reason / trigger</th>
                           <SortTh label="Commission fee" sortKey="fee" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                         </tr>
                       </thead>
@@ -1560,6 +1598,7 @@ export default function PortfolioPage({
                             <td className="num">{f.size}</td>
                             <td className="num">{formatMoney(f.price, currency)}</td>
                             <td>{f.role || f.fill_type || "—"}</td>
+                            <td>{historyExit(f.order_id, history.data.orders.find((order) => String(order.id) === String(f.order_id)))}</td>
                             <td className="num">{fmtAcct(f.fee_usd)}</td>
                           </tr>
                         ))}
@@ -1586,6 +1625,7 @@ export default function PortfolioPage({
                           <SortTh label="Side" sortKey="side" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
                           <SortTh label="Source" sortKey="source" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
                           <SortTh label="State" sortKey="state" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
+                          <th>Exit reason / trigger</th>
                           <SortTh label="Size" sortKey="size" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
                           <SortTh label="Fill / limit" sortKey="price" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
                           <SortTh label="Cashflow" sortKey="cashflow" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
@@ -1602,6 +1642,7 @@ export default function PortfolioPage({
                             <td>{o.side ? <Pill tone={o.side === "sell" ? "loss" : "gain"}>{o.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
                             <td>{o.source || o.order_type}</td>
                             <td><Pill dot={false} reason={orderReason(o)}>{o.state}</Pill></td>
+                            <td>{historyExit(o.id, o)}</td>
                             <td className="num">{o.size}</td>
                             <td className="num">
                               {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
@@ -1637,49 +1678,9 @@ export default function PortfolioPage({
         )
       )}
 
-      {hasDelta && !hideBalances && tab === "overview" && overviewView === "performance" && overview.data && (
-        <DataScene title="Daily portfolio P&L" description="Daily net results from the reconciled exchange ledger."
-          points={overview.data.charts.daily_pnl.map((day) => ({ label: day.date, value: day.net_pnl_usd }))}
-          format={(value) => fmtAcct(value, true)}
-        />
-      )}
-      {hasDelta && !hideBalances && tab === "active" && activeView === "positions" && active.data && (
-        <DataScene title="Open position P&L" playback={false}
-          description="Compare the exchange-reported unrealized P&L of each open position."
-          points={active.data.positions.flatMap((position) => position.unrealized_pnl_usd == null ? [] : [{
-            label: position.symbol,
-            value: position.unrealized_pnl_usd,
-          }])}
-          format={(value) => fmtAcct(value, true)}
-        />
-      )}
-      {hasDelta && !hideBalances && tab === "active" && activeView === "timeline" && (
-        <DataScene key={intradaySymbol ?? "portfolio"} title={intradaySymbol ? "Position P&L replay" : "Portfolio equity replay"}
-          description="Recorded intraday snapshots in IST."
-          followLatest
-          points={activeSeriesRaw.filter((point) => Number.isFinite(sampleTime(point))).map((point) => ({
-            label: intradayClock.format(sampleTime(point)), value: pointValue(point),
-          }))}
-          baseline={intradaySymbol ? "zero" : "range"}
-          format={(value) => fmtAcct(value, Boolean(intradaySymbol))}
-        />
-      )}
-      {hasDelta && !hideBalances && tab === "history" && history.data && (
-        <DataScene key={histTab} title={histTab === "fills" ? "Realized fill P&L" : "Net order P&L"}
-          description="Reported P&L records in the current history range."
-          points={(histTab === "fills"
-            ? history.data.fills.map((fill) => ({ timestamp: fill.created_at, detail: fill.symbol, value: fill.realized_pnl_usd }))
-            : history.data.orders.map((order) => ({ timestamp: order.created_at, detail: order.symbol, value: order.net_pnl_usd }))
-          ).filter(({ value }) => value != null)
-            .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
-            .map(({ timestamp, value, detail }) => ({ label: new Date(timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }), value: value!, detail }))}
-          format={(value) => fmtAcct(value, true)}
-        />
-      )}
-
       {/* Close Position Confirmation Modal */}
       {closeModal && (
-        <div className="modal-backdrop">
+        <ModalBackdrop>
           <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss close confirmation" onClick={() => setCloseModal(null)} />
           <section ref={closePosDialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
             <header className="modal-head confirm-head">
@@ -1744,12 +1745,12 @@ export default function PortfolioPage({
               </div>
             </form>
           </section>
-        </div>
+        </ModalBackdrop>
       )}
 
       {/* Day-Wise Balance & Trade Breakdown Modal */}
       {selectedDay && modalDay && (
-        <div className="modal-backdrop">
+        <ModalBackdrop>
           <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss day details" onClick={() => setSelectedDay(null)} />
           <section ref={dayDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="day-detail-title">
             <header className="modal-head">
@@ -1886,6 +1887,7 @@ export default function PortfolioPage({
                         <SortTh label="Symbol" sortKey="symbol" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
                         <SortTh label="Side" sortKey="side" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
                         <SortTh label="Source" sortKey="source" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
+                        <th>Exit reason / trigger</th>
                         <SortTh label="Size" sortKey="size" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Fill Price" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Cashflow" sortKey="cashflow" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
@@ -1901,6 +1903,7 @@ export default function PortfolioPage({
                           <td><strong>{t.symbol}</strong></td>
                           <td><span className={t.side === "sell" ? "loss" : "gain"}>{t.side.toUpperCase()}</span></td>
                           <td>{t.source || t.order_type}</td>
+                          <td>{historyExit(t.id, t)}</td>
                           <td className="num">{t.size ?? "—"}</td>
                           <td className="num">{formatMoney(t.fill_price, currency)}</td>
                           <td className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
@@ -1926,7 +1929,7 @@ export default function PortfolioPage({
               )}
             </div>
           </section>
-        </div>
+        </ModalBackdrop>
       )}
       {confirm.dialog}
     </div>

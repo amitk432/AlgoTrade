@@ -1,3 +1,4 @@
+import { ModalBackdrop } from "./components/ui/ModalBackdrop";
 import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
 import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useConfirmDialog } from "./components/ui/ConfirmDialog";
@@ -769,8 +770,7 @@ export default function App() {
       )}
 
       {showCoverage && (
-        <div
-          className="modal-backdrop"
+        <ModalBackdrop
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setShowCoverage(false);
@@ -849,7 +849,7 @@ export default function App() {
               <DataState kind="loading" title="Loading archive completeness…" />
             )}
           </section>
-        </div>
+        </ModalBackdrop>
       )}
 
       <CommandPalette

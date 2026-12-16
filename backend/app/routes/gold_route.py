@@ -26,6 +26,7 @@ from app.gold.instruments import GOLD_SYMBOLS, load_spec
 from app.gold.strategy import (
     TEMPLATES,
 )
+from app.repositories import backtest_repository
 from app.routes.algo_route import get_options_preview
 from app.services.backtest_timelines import read_day
 from app.services.gold_options_runs import GoldOptionsStraddleRequest, run_options
@@ -122,17 +123,29 @@ def _shared_run_path(backtest_id: str) -> Path | None:
     return next((settings.gold_data_dir / "backtests").glob(f"*/{backtest_id}.json"), None)
 
 
+def _owner_user_id(folder_name: str) -> int | None:
+    if folder_name.startswith("user_"):
+        raw = folder_name[5:]
+        if raw.isdigit():
+            return int(raw)
+    return None
+
+
 @router.get("/backtests")
-def list_gold_backtests(account: Account):
+async def list_gold_backtests(account: Account, db: Database):
     _enabled()
     root = settings.gold_data_dir / "backtests"
     if not root.is_dir():
         return []
     mine = _owner(account)
+    files = list(root.glob("*/*.json"))
+    user_ids = {uid for p in files if (uid := _owner_user_id(p.parent.name)) is not None}
+    creators = await backtest_repository.creators_by_user_id(db, user_ids)
     out = []
-    for p in root.glob("*/*.json"):
+    for p in files:
         meta = p.with_suffix(".meta")
         run = json.loads((meta if meta.exists() else p).read_text())
+        uid = _owner_user_id(p.parent.name)
         out.append({
             "backtest_id": run["backtest_id"],
             "title": run["title"],
@@ -144,6 +157,7 @@ def list_gold_backtests(account: Account):
             "spec_hash": run["spec_hash"],
             "summary": run["summary"],
             "owned": p.parent.name == mine,
+            "run_by": backtest_repository.run_by_payload(uid, creators),
         })
     return sorted(out, key=lambda r: r["created_at"], reverse=True)
 

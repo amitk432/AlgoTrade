@@ -520,6 +520,8 @@ h2 { letter-spacing: -.025em; }
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), 0 4px 10px -4px hsl(var(--h) 50% 30% / .5);
 }
 :root[data-color="dark"] .g-avatar { color: hsl(var(--h) 70% 88%); background: radial-gradient(circle at 30% 25%, hsl(var(--h) 45% 38%), hsl(var(--h) 45% 20%)); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .12); }
+.g-avatar.has-img { padding: 0; overflow: hidden; }
+.g-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
 
 .g-empty { display: grid; justify-items: center; gap: .5rem; padding: 2.2rem 1rem; text-align: center; color: var(--muted); }
 .g-empty strong { color: var(--text); font-size: 1rem; }
@@ -595,7 +597,7 @@ h2 { letter-spacing: -.025em; }
 .terminal-main .panel-head h2 { font-size: 1.125rem; font-weight: 600; }
 .terminal-main .mode-bar h1 { font-size: clamp(2.5rem, 4.4vw, 4rem); line-height: 1; letter-spacing: -.05em; }
 
-.terminal-main :is(.kpis, .stats) > div {
+:is(.terminal-main, .modal-backdrop) :is(.kpis, .stats) > div {
   position: relative;
   border-radius: 20px;
   background: var(--glass-2);
@@ -603,9 +605,9 @@ h2 { letter-spacing: -.025em; }
   box-shadow: inset 0 1px 0 var(--glass-hi);
   transition: border-color .2s var(--ease-out);
 }
-.terminal-main :is(.kpis, .stats) > div:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-.terminal-main :is(.kpis, .stats) dt { font-weight: 500; color: var(--text-secondary); }
-.terminal-main :is(.kpis, .stats) dd { font-size: 1.5rem; font-weight: 650; letter-spacing: -.035em; }
+:is(.terminal-main, .modal-backdrop) :is(.kpis, .stats) > div:hover { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+:is(.terminal-main, .modal-backdrop) :is(.kpis, .stats) dt { font-weight: 500; color: var(--text-secondary); }
+:is(.terminal-main, .modal-backdrop) :is(.kpis, .stats) dd { font-size: 1.5rem; font-weight: 650; letter-spacing: -.035em; }
 
 .modal-dialog, [role="dialog"].panel {
   border-radius: var(--radius-lg);
@@ -675,23 +677,18 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, te
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* Tables: header quiet, rows as soft glass strips. */
-.terminal-main table { border-collapse: separate; border-spacing: 0 .35rem; }
-.terminal-main thead th { font-weight: 500; color: var(--muted); background: transparent; border-bottom: 0; }
-.terminal-main tbody tr { transition: background-color .15s var(--ease-out); }
-.terminal-main tbody td { background: var(--glass-row); border-top: 1px solid var(--glass-edge); border-bottom: 1px solid var(--glass-edge); }
-.terminal-main tbody td:first-child { border-left: 1px solid var(--glass-edge); border-radius: 14px 0 0 14px; }
-.terminal-main tbody td:last-child { border-right: 1px solid var(--glass-edge); border-radius: 0 14px 14px 0; }
-.terminal-main tbody tr:hover td { background: color-mix(in srgb, var(--accent) 7%, var(--glass-row)); }
+:is(.terminal-main, .modal-backdrop) table { border-collapse: separate; border-spacing: 0 .35rem; }
+:is(.terminal-main, .modal-backdrop) thead th { font-weight: 500; color: var(--muted); background: transparent; border-bottom: 0; }
+:is(.terminal-main, .modal-backdrop) tbody tr { transition: background-color .15s var(--ease-out); }
+:is(.terminal-main, .modal-backdrop) tbody td { background: var(--glass-row); border-top: 1px solid var(--glass-edge); border-bottom: 1px solid var(--glass-edge); }
+:is(.terminal-main, .modal-backdrop) tbody td:first-child { border-left: 1px solid var(--glass-edge); border-radius: 14px 0 0 14px; }
+:is(.terminal-main, .modal-backdrop) tbody td:last-child { border-right: 1px solid var(--glass-edge); border-radius: 0 14px 14px 0; }
+:is(.terminal-main, .modal-backdrop) tbody tr:hover td { background: color-mix(in srgb, var(--accent) 7%, var(--glass-row)); }
 
 /* Status pills, notices, data states */
 .pill, .tag, .badge, .status-pill { border-radius: 999px; }
 .notice { border-radius: 18px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
 .data-state { border-radius: 22px; }
-.spatial-data {
-  border-radius: var(--radius-lg);
-  background: radial-gradient(ellipse at 85% 5%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%), var(--terminal-plane);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), var(--glass-shadow);
-}
 
 /* Mobile bottom bar + drawer */
 .bottom-nav {

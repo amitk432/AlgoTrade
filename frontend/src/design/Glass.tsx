@@ -221,10 +221,18 @@ export function Pill({ tone = "neutral", children, dot = true, reason, className
 }
 
 const HUES = [168, 24, 268, 205, 340, 45, 120];
-export function Avatar({ name, size = 34, title }: { name: string; size?: number; title?: string }) {
+export function Avatar({ name, src, size = 34, title }: { name: string; src?: string | null; size?: number; title?: string }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const initials = name.replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "·";
   const hue = HUES[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % HUES.length];
-  return <span className="g-avatar" title={title} style={{ "--h": hue, width: size, height: size } as CSSProperties} aria-hidden="true">{initials}</span>;
+  if (src && !imgFailed) {
+    return (
+      <span className="g-avatar has-img" title={title ?? name} style={{ "--h": hue, width: size, height: size } as CSSProperties}>
+        <img src={src} alt={title ?? name} loading="lazy" referrerPolicy="no-referrer" onError={() => setImgFailed(true)} />
+      </span>
+    );
+  }
+  return <span className="g-avatar" title={title ?? name} style={{ "--h": hue, width: size, height: size } as CSSProperties} aria-hidden="true">{initials}</span>;
 }
 
 /** Empty / loading state inside a panel. */

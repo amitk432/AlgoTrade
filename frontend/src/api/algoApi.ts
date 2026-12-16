@@ -124,6 +124,12 @@ export interface AlgoTradeCycle {
   net_pnl_usd: number;
   peak_pnl_usd: number | null;
   close_reason: string | null;
+  exit_thresholds?: {
+    stop_loss_usd: number;
+    take_profit_usd: number;
+    tp_enabled: boolean;
+    protected_stop_usd: number | null;
+  } | null;
 }
 
 export interface AlgoPerformance {

@@ -61,6 +61,8 @@ class Trade:
     mfe: float = 0.0
     bars_held: int = 0
     ambiguous: bool = False
+    stop_price: Decimal | None = None
+    target_price: Decimal | None = None
 
     @property
     def net(self) -> Decimal:
@@ -74,6 +76,8 @@ class Trade:
             "gross_usd": float(self.gross), "fees_usd": float(self.fees), "funding_usd": float(self.funding),
             "net_usd": float(self.net), "reason": self.reason, "mae_usd": round(self.mae, 4),
             "mfe_usd": round(self.mfe, 4), "bars_held": self.bars_held, "ambiguous": self.ambiguous,
+            "stop_price": float(self.stop_price) if self.stop_price is not None else None,
+            "target_price": float(self.target_price) if self.target_price is not None else None,
         }
 
 
@@ -196,6 +200,7 @@ def run_backtest(
         gross = pos.direction * pos.qty * cv * (price - pos.entry_price)
         cash += gross - fee
         pos.exit_time, pos.exit_price, pos.gross, pos.reason = t, price, gross, reason
+        pos.stop_price, pos.target_price = stop_px, target_px
         pos.fees += fee
         res.trades.append(pos)
         pos = None

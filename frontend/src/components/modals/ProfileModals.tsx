@@ -1,3 +1,4 @@
+import { ModalBackdrop } from "../../components/ui/ModalBackdrop";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAuthProviders, getGoogleAuthorizeUrl } from "../../api/authApi";
@@ -331,7 +332,7 @@ export function ProfileSettingsModal({
   const isVirtualOperator = p?.id === 0;
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={dialogRef} className="panel modal-dialog modal-wide st-modal" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
         <header className="modal-head">
           <div>
@@ -940,6 +941,6 @@ export function ProfileSettingsModal({
         )}
       </section>
       {confirm.dialog}
-    </div>
+    </ModalBackdrop>
   );
 }

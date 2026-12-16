@@ -1,6 +1,10 @@
 /* Plain-language reasons shown in status tooltips (Pill reason=…). Presentation only. */
 
 const EXIT_EXPLAIN: Record<string, string> = {
+  stop: "Closed after the stop-loss level was reached.",
+  stop_gap: "The market opened beyond the stop-loss level.",
+  target: "Closed after the take-profit level was reached.",
+  end_of_data: "Closed because the backtest date range ended.",
   scheduled_exit: "Closed at the scheduled exit time.",
   take_profit: "Closed because the combined premium decayed to the take-profit target.",
   stop_loss: "Closed because the combined premium rose to the stop-loss level.",
@@ -28,9 +32,25 @@ export function exitReason(code?: string | null, extra?: string): string {
 /** Why a live/paper algo cycle has its status. */
 export function cycleReason(c: { status: string; close_reason?: string | null; exit_time_utc?: string | null }): string {
   const why = c.close_reason?.trim();
-  if (c.status === "open" || !c.exit_time_utc) return why || "Open: both legs are live and monitored for stop loss, take profit and the exit time.";
+  if (!cycleExitLabel(c)) return why || "Open: both legs are monitored for stop loss, take profit and the exit time.";
   if (!why) return "Closed. No exit reason was recorded for this cycle.";
   return EXIT_EXPLAIN[why] ?? why;
+}
+
+export function cycleExitLabel(cycle: Parameters<typeof cycleReason>[0]): string | null {
+  if (!cycle.exit_time_utc && cycle.status !== "closed") return null;
+  const reason = cycle.close_reason?.trim().toLowerCase() ?? "";
+  if (/^scheduled[ _-]exit/.test(reason)) return "Scheduled exit";
+  if (/^take[ _-]profit$|hit take-profit/.test(reason)) return "TP hit";
+  if (/^stop[ _-]loss$|hit hard stop-loss/.test(reason)) return "SL hit";
+  if (/^trailing[ _-]stop[ _-]loss$|trailing sl floor/.test(reason)) return "Trailing SL hit";
+  if (/^breakeven[ _-]stop$|breakeven sl floor/.test(reason)) return "Breakeven SL hit";
+  if (/expired|^settlement/.test(reason)) return "Expired / settled";
+  if (/^reconciled/.test(reason)) return "External close / settlement";
+  if (/^closed \d+\/\d+ active trade/.test(reason)) return "Balance protection";
+  if (/^entry failed/.test(reason)) return "Entry failed";
+  if (/^manual/.test(reason)) return "Manual close";
+  return reason ? "Other exit" : "Reason unavailable";
 }
 
 /** Why an exchange order is in its state. */

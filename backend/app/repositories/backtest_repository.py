@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import defer
 
 from app.models.backtest_models import Backtest
+from app.models.user_models import User
 
 logger = logging.getLogger(__name__)
 
@@ -170,6 +171,29 @@ async def list_saved(
     if symbol:
         stmt = stmt.where(Backtest.symbol == symbol)
     return list((await session.scalars(stmt)).all())
+
+
+async def creators_by_user_id(session, user_ids: set[int]) -> dict[int, dict[str, str | None]]:
+    """Resolve user display name and avatar_url for saved-run attribution."""
+    if not user_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(User.id, User.name, User.avatar_url).where(User.id.in_(user_ids))
+        )
+    ).all()
+    return {
+        int(uid): {"name": name, "avatar_url": avatar_url}
+        for uid, name, avatar_url in rows
+    }
+
+
+def run_by_payload(user_id: int | None, creators: dict[int, dict[str, str | None]]) -> dict[str, str | None]:
+    if user_id is not None and user_id in creators:
+        return creators[user_id]
+    if user_id is None:
+        return {"name": "Workspace Operator", "avatar_url": None}
+    return {"name": f"User #{user_id}", "avatar_url": None}
 
 
 async def save(session, **values):

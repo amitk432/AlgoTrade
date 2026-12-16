@@ -405,6 +405,8 @@ async def _simulate_one_session(
         grid_ts.append(exit_ts)
 
     peak_pnl_usd: float | None = 0.0
+    protected_sl_usd: float | None = None
+    tp_enabled_at_exit = hard_tp_usd > 0
     exit_reason = "scheduled_exit"
     final_ts = exit_ts
     ce_exit = ce_entry
@@ -463,6 +465,8 @@ async def _simulate_one_session(
             disable_tp_on_trailing=cfg.disable_tp_on_trailing,
         )
         peak_pnl_usd = decision["peak_pnl_usd"]
+        protected_sl_usd = decision["floor_pnl_usd"] if decision["active_rule"] in ("breakeven", "trailing") else None
+        tp_enabled_at_exit = decision["tp_enabled"]
         action = decision["action"]
 
         status_label = "open"
@@ -539,7 +543,10 @@ async def _simulate_one_session(
                 "exit_price": f"{pe_exit:.4f}",
             },
             "combined_entry_price_usd": f"{combined_entry_pts:.4f}",
-            "initial_sl_usd": round(-hard_sl_usd, 2) if hard_sl_usd > 0 else None,
+            "initial_sl_usd": -hard_sl_usd if hard_sl_usd > 0 else None,
+            "take_profit_usd": hard_tp_usd if hard_tp_usd > 0 else None,
+            "protected_sl_usd": protected_sl_usd,
+            "tp_enabled_at_exit": tp_enabled_at_exit,
             "gross_pnl_usd": f"{gross_usd:.2f}",
             "costs_usd": f"{costs_usd:.2f}",
             "net_pnl_usd": f"{net_usd:.2f}",

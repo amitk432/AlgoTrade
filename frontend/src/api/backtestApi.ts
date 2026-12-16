@@ -63,7 +63,17 @@ export interface StraddleLegFill {
   return_pct?: string | null;
 }
 
-export interface StraddleTradeRow {
+export interface StraddleProtection {
+  initial_sl_premium?: string;
+  tp_target_premium?: string;
+  protected_sl_premium?: string | null;
+  initial_sl_usd?: number | null;
+  take_profit_usd?: number | null;
+  protected_sl_usd?: number | null;
+  tp_enabled_at_exit?: boolean;
+}
+
+export interface StraddleTradeRow extends StraddleProtection {
   spot_at_entry?: string;
   spot_at_exit?: string;
   sl_lower_spot?: string;
@@ -146,6 +156,7 @@ export interface SavedBacktestItem {
   params: Record<string, unknown>;
   /** false when another user saved it: viewable, not deletable. */
   owned?: boolean;
+  run_by?: { name: string; avatar_url?: string | null };
 }
 
 export interface SavedBacktestDetail<T = unknown> {
@@ -315,7 +326,7 @@ export interface StraddleTimelineInterval {
     | "premium_imbalance";
 }
 
-export interface StraddleDayTimelineResponse {
+export interface StraddleDayTimelineResponse extends StraddleProtection {
   date: string;
   entry_ist: string;
   exit_ist: string;
@@ -324,8 +335,6 @@ export interface StraddleDayTimelineResponse {
   spot_at_exit?: string;
   sl_lower_spot?: string;
   sl_upper_spot?: string;
-  initial_sl_premium?: string;
-  tp_target_premium?: string;
   call_symbol: string;
   put_symbol: string;
   call_entry: string;

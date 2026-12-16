@@ -1,5 +1,4 @@
 import { OptionChainScene } from "../visuals/OptionChainScene";
-import { PipelineScene } from "../visuals/PipelineScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
 import { displayDate } from "./backtestDate";
@@ -752,17 +751,9 @@ export default function StraddleBacktest({
         {run.isError && <Notice kind="error">{requestError(run.error, "Could not queue the backtest. Try again.")}</Notice>}
         {job.isError && <Notice kind="info">Could not check status. Retrying…</Notice>}
         {running && !job.isError && (
-          <PipelineScene
-            title={status === "STARTED" ? "Backtest running" : "Backtest queued"}
-            description={job.data?.progress ?? "Waiting for a backtest worker to pick up the job."}
-            nodes={[
-              { label: "Queued", state: status === "STARTED" ? "done" : "active" },
-              { label: "Replaying sessions", state: status === "STARTED" ? "active" : "idle", detail: status === "STARTED" ? job.data?.progress : undefined },
-              { label: "Results saved", state: "idle" },
-            ]}
-          >
-            {activeBacktestId && <span className="pill mono">{activeBacktestId}</span>}
-          </PipelineScene>
+          <Notice kind="info">
+            {job.data?.progress || (status === "STARTED" ? "Backtest running…" : "Waiting for a backtest worker…")}
+          </Notice>
         )}
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
@@ -960,6 +951,7 @@ export default function StraddleBacktest({
               <div className="g-rows bt-saved" role="list" aria-label="Saved backtests">
                 {savedRuns.map((item) => {
                   const pnlTone = toneOf(item.net_pnl_usd);
+                  const runnerName = item.run_by?.name || (item.owned === false ? "Shared user" : "Workspace Operator");
                   return (
                     <div
                       key={item.backtest_id}
@@ -967,11 +959,17 @@ export default function StraddleBacktest({
                       className={`g-row is-link bt-saved-row ${displayBacktestId === item.backtest_id ? "is-selected" : ""}`}
                       onClick={() => void loadSavedManualRun(item.backtest_id)}
                     >
-                      <Avatar name={compactBacktestId(item.backtest_id)} />
+                      <Avatar
+                        src={item.run_by?.avatar_url}
+                        name={runnerName}
+                        title={`Run by ${runnerName}`}
+                      />
                       <span className="g-row-main" title={backtestConfigTooltip(item)}>
                         <strong className="mono">{compactBacktestId(item.backtest_id)}</strong>
                         <small>{item.title || "—"}</small>
-                        <small>{item.trades_count.toLocaleString()} sessions · Max DD {item.drawdown_pct.toFixed(2)}% · Saved {displayDateTime(item.created_at)} IST</small>
+                        <small>
+                          {item.trades_count.toLocaleString()} sessions · Max DD {item.drawdown_pct.toFixed(2)}% · Saved {displayDateTime(item.created_at)} IST · Run by <b>{runnerName}</b>
+                        </small>
                       </span>
                       <span className="g-row-end">
                         <Pill tone={toneOf(item.return_pct)}>{item.return_pct.toFixed(2)}%</Pill>

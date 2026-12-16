@@ -117,6 +117,8 @@ export interface GoldBacktestTrade {
   exit_time: number;
   entry_price: number;
   exit_price: number;
+  stop_price?: number | null;
+  target_price?: number | null;
   gross_usd: number;
   fees_usd: number;
   funding_usd: number;
@@ -167,6 +169,7 @@ export interface SavedGoldBacktestSummary {
   summary: GoldBacktestSummary;
   /** false when another user saved it: viewable, not deletable. */
   owned?: boolean;
+  run_by?: { name: string; avatar_url?: string | null };
 }
 
 export interface PaperState {
@@ -238,6 +241,9 @@ export interface GoldOptionsStraddleTrade {
   pe: { symbol: string; entry_ist: string; entry_price: string; exit_ist: string; exit_price: string };
   combined_entry_price_usd: string;
   initial_sl_usd?: number | null;
+  take_profit_usd?: number | null;
+  protected_sl_usd?: number | null;
+  tp_enabled_at_exit?: boolean;
   gross_pnl_usd: string;
   costs_usd: string;
   net_pnl_usd: string;

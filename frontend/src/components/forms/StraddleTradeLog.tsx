@@ -113,6 +113,7 @@ const tradeColumns: [string, SortValue, boolean?][] = [
   ["Entry Spot", (row) => row.entry_spot_num, true],
   ["SL Spot", (row) => row.sl_spot_sort, true],
   ["Exit / Hold", (row) => (row.exit_reason ? exitReasons[row.exit_reason] : undefined)],
+  ["SL / TP", () => undefined],
   ["Entry (CE / PE)", (row) => row.entry_combined, true],
   ["Exit (CE / PE)", (row) => row.exit_combined, true],
   ["Delta Fee", (row) => row.commission_num_inr, true],
@@ -142,7 +143,7 @@ export function DailyTrades({
   asset?: StraddleAsset;
   loadTimeline?: (row: StraddleTradeRow, signal: AbortSignal) => Promise<StraddleDayTimelineResponse>;
 }) {
-  const { currency, fromUsd, fromInr } = useBacktestCurrency();
+  const { currency, fromUsd, fromInr, thresholdFromUsd } = useBacktestCurrency();
   const [limit, setLimit] = useState(TRADE_BATCH_SIZE);
   const [sort, setSort] = useState({ column: 0, ascending: true });
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -230,6 +231,13 @@ export function DailyTrades({
                     sl_upper_spot: row.sl_upper_spot ?? "",
                     holding_minutes: row.holding_minutes ?? "",
                     exit_reason: row.exit_reason ?? "",
+                    sl_trigger_premium_usd: row.initial_sl_premium ?? "",
+                    tp_target_premium_usd: row.tp_target_premium ?? "",
+                    protected_sl_premium_usd: row.protected_sl_premium ?? "",
+                    hard_sl_gross_pnl_usd: row.initial_sl_usd ?? "",
+                    tp_gross_pnl_usd: row.take_profit_usd ?? "",
+                    protected_sl_gross_pnl_usd: row.protected_sl_usd ?? "",
+                    tp_enabled_at_exit: row.tp_enabled_at_exit ?? "",
                     ce_entry_usd: row.ce.entry_price,
                     pe_entry_usd: row.pe.entry_price,
                     combined_entry_usd: row.entry_combined.toFixed(2),
@@ -301,8 +309,8 @@ export function DailyTrades({
                   className={isNum ? "num" : undefined}
                   aria-sort={sort.column === column ? (sort.ascending ? "ascending" : "descending") : undefined}
                 >
-                  {label === "Process" ? (
-                    label
+                  {label === "Process" || label === "SL / TP" ? (
+                    label === "SL / TP" ? (asset.label === "Gold" ? "SL / TP (gross P&L)" : "SL / TP (premium)") : label
                   ) : (
                     <button
                       type="button"
@@ -367,6 +375,11 @@ export function DailyTrades({
                         : `${Math.floor(row.holding_minutes / 60)}h ${row.holding_minutes % 60}m`}
                     </small>
                   </td>
+                  <td>
+                    <div>SL {thresholdFromUsd(row.initial_sl_premium ?? row.initial_sl_usd)}</div>
+                    {(row.protected_sl_premium ?? row.protected_sl_usd) != null && <div>Protected SL {thresholdFromUsd(row.protected_sl_premium ?? row.protected_sl_usd)}</div>}
+                    <div>TP {thresholdFromUsd(row.tp_target_premium ?? row.take_profit_usd)}{row.tp_enabled_at_exit === false ? " (paused)" : ""}</div>
+                  </td>
                   <td className="num">
                     <strong>{fromUsd(row.entry_combined)}</strong>
                     <small className="sub">
@@ -405,7 +418,7 @@ export function DailyTrades({
           </tbody>
           <tfoot>
             <tr>
-              <th scope="row" colSpan={5}>Backtest total ({allUnified.length} trades)</th>
+              <th scope="row" colSpan={6}>Backtest total ({allUnified.length} trades)</th>
               <td className="num">
                 {entryTotals && (
                   <>

@@ -16,6 +16,7 @@ const formatters = Object.fromEntries((["INR", "USD"] as const).map((currency) =
     new Intl.NumberFormat(locale, { style: "currency", currency, ...options }).format;
   return [currency, {
     money: format({ minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    threshold: format({ minimumFractionDigits: 2, maximumFractionDigits: 4 }),
     signed: format({ minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: "exceptZero" }),
     compact: format({ notation: "compact", minimumFractionDigits: 2, maximumFractionDigits: 2 }),
   }];
@@ -27,6 +28,8 @@ export function backtestCurrency(currency: Currency) {
   return {
     currency,
     fromUsd: (value: number) => format.money(amount(value, "USD")),
+    thresholdFromUsd: (value: string | number | null | undefined) =>
+      value == null ? "Unavailable" : format.threshold(amount(Number(value), "USD")),
     fromInr: (value: number, signed = false) =>
       (signed ? format.signed : format.money)(amount(value, "INR")),
     compactInr: (value: number) => format.compact(amount(value, "INR")),

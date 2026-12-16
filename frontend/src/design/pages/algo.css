@@ -83,7 +83,6 @@
 }
 
 .modal-backdrop.algo-builder-backdrop {
-  z-index: 80;
   grid-template-rows: minmax(0, 1fr);
   overflow: clip;
 }
