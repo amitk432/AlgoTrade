@@ -1280,4 +1280,4 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 .modal-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Saved algos: filter sits on the left, above the rows. */
-.algo-search { display: flex; margin-bottom: var(--s3); }
+.algo-search { display: flex; width: min(280px, 100%); }
