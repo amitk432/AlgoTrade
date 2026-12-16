@@ -62,7 +62,7 @@ class User(Base):
     nvidia_nim_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
     nvidia_nim_key_hint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     nvidia_nim_model: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    # Column keeps its old name; per-user SMTP fields (smtp_host..smtp_use_tls) are retired and no longer mapped.
+    # Column keeps its old name (per-user SMTP was retired in 030 and its columns dropped in 031).
     email_alerts_enabled: Mapped[bool] = mapped_column("smtp_enabled", Boolean, default=True, nullable=False)
     digest_email_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     digest_interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
