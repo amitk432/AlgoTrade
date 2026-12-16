@@ -120,3 +120,26 @@ def test_gold_defaults_to_cross_and_refuses_portfolio():
     assert AlgoStrategyPayload(name="BTC").margin_mode == "portfolio"
     with pytest.raises(ValidationError, match="Portfolio margin"):
         AlgoStrategyPayload(name="Gold", symbol="XAUT", margin_mode="portfolio")
+
+
+def test_client_sends_own_user_id_and_skips_noop(monkeypatch):
+    from app.integrations.delta_exchange import client as dc
+
+    calls = []
+
+    async def fake_request(method, path, **kw):
+        calls.append((method, path, kw.get("json_body")))
+        if path == "/v2/profile":
+            return {"result": {"id": 5112346, "margin_mode": "portfolio"}}
+        return {"result": {"id": "5112346", "margin_mode": kw["json_body"]["margin_mode"]}}
+
+    async def live():
+        return LIVE
+
+    monkeypatch.setattr(dc, "_request", fake_request)
+    c = dc.DeltaClient("k", "s", permission=live)
+    assert asyncio.run(c.set_margin_mode("isolated")) == "isolated"
+    assert calls[-1] == ("PUT", "/v2/users/margin_mode", {"margin_mode": "isolated", "subaccount_user_id": "5112346"})
+    calls.clear()
+    assert asyncio.run(c.set_margin_mode("portfolio")) == "portfolio"
+    assert [m for m, *_ in calls] == ["GET"]  # already portfolio: no PUT
