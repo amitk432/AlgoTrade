@@ -689,7 +689,7 @@ async def evaluate_algo_cycle(
                     subtitle=algo.last_message,
                     mode=active_mode.upper(),
                     spot_usd=spot,
-                    details={"Algo": algo.name, "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST"},
+                    details={"Algo": algo.name, "Margin Mode": _margin_label(algo), "Window": f"{algo.entry_time_ist} → {algo.exit_time_ist} IST"},
                 )
             return {"status": "error", "message": algo.last_message}
 
@@ -794,7 +794,7 @@ async def evaluate_algo_cycle(
                             fees_usd=est_fees_usd,
                             spot_usd=spot,
                             positions=positions,
-                            details={"Algo": algo.name, "Open legs": ", ".join(str(p.get("symbol")) for p in positions)},
+                            details={"Algo": algo.name, "Margin Mode": _margin_label(algo), "Open legs": ", ".join(str(p.get("symbol")) for p in positions)},
                         )
                     await db.flush()
                     return {"status": "exit_failed", "message": algo.last_message}
@@ -912,6 +912,7 @@ async def evaluate_algo_cycle(
             combined_mark_px = round(sum(_num(p.get("mark_price") or p.get("exit_price")) for p in positions), 2)
             exit_details = {
                 "Algo": algo.name,
+                "Margin Mode": _margin_label(algo),
                 "Entry Time (IST)": entry_time_label or "—",
                 "Exit Time (IST)": exit_time_label,
                 "Holding Duration": dur_label or "—",
@@ -1008,6 +1009,7 @@ async def evaluate_algo_cycle(
                 positions=positions,
                 details={
                     "Algo": algo.name,
+                    "Margin Mode": _margin_label(algo),
                     "Protection Rule": "Trailing SL" if is_trail_lock else "Breakeven Lock",
                     "Entry Time (IST)": lock_entry_ist or "—",
                     "Elapsed Duration": lock_dur or "—",
@@ -1076,6 +1078,7 @@ async def evaluate_algo_cycle(
             details={
                 "_pnl_basis": "Last MTM",  # legs closed outside the algo: last mark, not a realized fill
                 "Algo": algo.name,
+                "Margin Mode": _margin_label(algo),
                 "Call": open_cycle.call_symbol,
                 "Put": open_cycle.put_symbol,
                 "Entry Time (IST)": rec_entry_ist or "—",
@@ -1162,17 +1165,19 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
+        # Best effort: try to put the account in the algo's margin mode, but never let it stop the trade.
         margin_mode = algo.margin_mode or "portfolio"
-        margin_err = await ensure_margin_mode(client, algo.owner_key, margin_mode)
+        try:
+            margin_err = await ensure_margin_mode(client, algo.owner_key, margin_mode)
+        except Exception as exc:  # noqa: BLE001 - a margin-mode failure must not block entry
+            margin_err = type(exc).__name__
+        _MARGIN_NOTE[algo.id] = (
+            f"{margin_mode.title()} (confirmed on Delta)"
+            if margin_err is None
+            else f"{margin_mode.title()} requested; switch failed ({margin_err}). Trade placed in the account's current mode."[:300]
+        )
         if margin_err:
-            # Not marked entered: the next tick inside the window retries once the account can switch.
-            prev_status = algo.last_status
-            algo.last_status = "blocked_margin_mode"
-            algo.last_message = f"Entry blocked: account is not in {margin_mode} margin mode ({margin_err}). No order placed."[:500]
-            if prev_status != "blocked_margin_mode":
-                await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
-            await db.flush()
-            return {"status": "blocked_margin_mode", "message": algo.last_message}
+            await _add_log(db, algo, "info", f"Margin mode not switched to {margin_mode} ({margin_err}); entering anyway."[:500], btc_spot_usd=spot)
         try:
             bals = await client.wallet_balances()
             start_capital = round(
@@ -1304,6 +1309,7 @@ async def evaluate_algo_cycle(
                     "_kind": "entry_cancelled",
                     "_exposure_unconfirmed": not reconciled,
                     "Algo": algo.name,
+                    "Margin Mode": _margin_label(algo),
                     "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
                     "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
                     "Price band": f"Sell limit {band:g}% under mark",
@@ -1398,6 +1404,7 @@ async def evaluate_algo_cycle(
         positions=entry_positions,
         details={
             "Algo": algo.name,
+            "Margin Mode": _margin_label(algo),
             "Call Leg": call_t["symbol"],
             "Put Leg": put_t["symbol"],
             "Lots Per Leg": algo.lots_per_leg,
@@ -1418,6 +1425,14 @@ TICK_CONCURRENCY = 8
 _MARGIN_OK: dict[tuple[str, str], float] = {}  # (owner_key, mode) -> monotonic time Delta last confirmed it
 MARGIN_CONFIRM_TTL_SEC = 300.0
 _MARGIN_PRESYNCED: set[tuple[int, str]] = set()  # (algo_id, IST date) already pre-synced
+_MARGIN_NOTE: dict[int, str] = {}  # algo_id -> outcome of the last live switch attempt, shown in emails
+
+
+def _margin_label(algo) -> str:
+    mode = (getattr(algo, "margin_mode", None) or "portfolio").title()
+    if getattr(algo, "execution_mode", "paper") != "live":
+        return f"{mode} (paper: account mode not changed)"
+    return _MARGIN_NOTE.get(algo.id, f"{mode} requested")
 
 
 async def ensure_margin_mode(client, owner_key: str, mode: str) -> str | None:
@@ -1466,8 +1481,10 @@ async def _presync_margin_mode(algo_id: int, today_ist_str: str) -> None:
             return
         mode = algo.margin_mode or "portfolio"
         err = await ensure_margin_mode(DeltaClient(*creds, permission=permission_for(account)), algo.owner_key, mode)
-        msg = f"Pre-entry check: account {'confirmed in' if err is None else 'NOT in'} {mode} margin mode"
-        await _add_log(db, algo, "info" if err is None else "error", msg + ("." if err is None else f": {err}."))
+        if err is None:
+            await _add_log(db, algo, "info", f"Pre-entry check: account confirmed in {mode} margin mode.")
+        else:
+            await _add_log(db, algo, "info", f"Pre-entry check: could not switch to {mode} margin ({err}); entry will still go ahead.")
 
 
 async def _run_one_algo(algo_id: int) -> bool:
