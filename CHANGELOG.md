@@ -1,7 +1,56 @@
 # Changelog — Delta Research
 
-## Unreleased — Trading Modes, Execution & Security Fixes
+## 2026-12-16 — Central Email Service, Margin-Mode Sync & Algo UI Fixes (PRs #16–#24)
 ### Added
+- **One app email service** (`app/services/mailer.py`, #20). Every email (sign-up and password-reset OTPs, trade and protection alerts, emergency stops, digests) is sent as `Delta Research <info@amitkumartech.in>` with Reply-To set; the sender is fixed in code. Transport is Brevo SMTP, with an optional Mailjet fallback (`SMTP_FALLBACK_*`) used only when the primary could not be reached or rejected the login, so nothing is sent twice. `SMTP_FROM` is removed.
+- **Email notifications panel** in Settings: alerts on/off (on by default), digest schedule (15 min to 7 days, or daily at an IST time), test email and send-digest-now (one per minute per account). New routes `PUT /api/profile/email-alerts`, `POST /api/profile/email-alerts/test`, `POST /api/profile/email-alerts/digest-now`.
+- **Margin mode for live algos** (#18): each algo has Portfolio / Cross / Isolated; the engine tries to switch the Delta account 1–2 minutes before entry and again just before orders go out. **Settings → Margin mode** switches the account by hand (Live mode only, audited) and shows the mode Delta reports (`GET|PUT /api/profile/margin-mode`, #19).
+- **Margin Mode line in every algo email** (#23): *Cross (confirmed on Delta)*, *Cross requested; switch failed (…)*, or *Isolated (paper: account mode not changed)*.
+- **Strategy UUIDs** (`algo_strategies.strategy_uid`, backend only, migration `028`) and **recorded exit thresholds** (`algo_trade_cycles.exit_thresholds`, migration `027`): SL/TP are fixed at entry and reused on later ticks (#16).
+- `backend/scripts/send_sample_emails.py`: sends one sample of every email type (2 OTPs, 16 alerts, digest) with made-up data (#21).
+
+### Changed
+- **Alerts go to each account's own email.** Per-user SMTP is retired: the settings form is gone, `/api/profile/smtp*` return `410 Gone` (#20), and migration `031` drops the old columns (#22). Migration `030` turns alerts on for accounts that never set up SMTP; an explicit "off" is kept.
+- **A margin-mode switch never blocks or changes a trade** (#23): if Delta refuses, the algo logs it and enters in the account's current mode (`blocked_margin_mode` is gone).
+- **Gold algos default to Cross margin**; Portfolio is not offered for Gold because Delta does not allow it. Migration `029` moves existing Gold algos off Portfolio (#18).
+- **Saved algos newest first** by last edit or creation (`edited_at`, migration `029`); sort dropdown removed; search in the panel header on the right (#18, #24).
+- Pop-ups no longer scroll sideways; older cycles show ≈ SL/TP estimates; the history exit label moved into the status tooltip; execution logs start collapsed (#17).
+- Settings → Connections card aligned; README fully rewritten for the current app.
+
+### Fixed
+- **Margin-mode change failed with `bad_schema`**: the request now sends the account's own user id (`subaccount_user_id`, from `GET /v2/profile`, falling back to `/v2/sub_accounts`) and skips the call when Delta already reports the target mode (#19).
+
+## 2026-12-15 — Warm Glass Redesign & Production Stability (PRs #12–#15)
+### Added
+- **Warm Glass design system** across every page, login and emails (#12): frosted panels, status tooltips explaining each status, info tips in a portal, a notification centre with unread count, OTP emails with an HTML version, Last 7 / Last 30 days performance filters, and "Gold" instead of the XAUT ticker in the UI.
+- Saved backtest runs are shared with all users; only the creator can delete one (#12).
+- Gold and BTC straddle backtests share one engine; micro-OCI runtime (`portfolio-scheduler` replaces Celery Beat on the 1 GB VM).
+
+### Fixed
+- **503s from CPU starvation:** algos ticking together now share one option-chain download per asset instead of one per algo (#13).
+- **503s from oversized saved runs:** opening or saving a backtest result over 25 MB returns HTTP 413 instead of loading it into memory (#14).
+- Quieter Delta request logging (httpx at WARNING), index on `active_trade_snapshots(owner_key, sampled_at)` (migration `026`), unused chart removed (#15).
+
+## 2026-12-12 — Strict Straddle Entry, Auto Leverage, Gold Backtest Parity & Email Redesign (PRs #3–#11)
+### Added
+- **Auto max leverage per leg** for BTC and Gold algos, live and paper: 100 / initial margin % from Delta's product data (200x on near BTC expiries, 100x on later ones and Gold); the saved value is only a fallback (#11).
+- **Gold options backtest parity with BTC** (KPIs, stops panel, trade log, replay, saved runs, AI Advisor); Gold runs saved in `backtests` (#4).
+- Algo performance follows the selected algo and period (All time / year / month / week), uses every cycle, and adds avg win, avg loss and profit factor (#6–#8).
+- Lime Ledger redesign with GSAP motion, honouring reduced motion; mouse-follow effects later removed (#9, #10).
+
+### Changed
+- **Option fees follow Delta India's schedule:** 1 bp of notional, capped at 3.5% of premium, plus 18% GST (was 1.5 bps / 10%); a product's own taker rate still wins live (#4).
+- Alert emails redesigned with corrected labels (digest open P&L, reconcile at last MTM, fee sign, peak capture) (#6).
+- CI actions moved to Node 24 (#3).
+
+### Fixed
+- **Never leave a single straddle leg:** both order books must show enough bids inside the entry band before any order; legs go one at a time, thinner book first; a second-leg failure unwinds the first (#5).
+
+## 2026-12-10 — Trading Modes, Execution & Security Fixes (PR #2 and direct commits 7–9 Dec)
+### Added
+- **Rate-limit-safe Delta polling:** paginated history cached 60 s per user; protection loop at 200 ms within its quota share; themed confirm dialogs for major actions; Emergency Stop renders in a portal.
+- **Gold (XAUT) options algos, live and paper**, with straddle backtesting; trading defaults; daily digest time (`digest_time_ist`, 09:00 IST default); responsive email templates with inline charts and AI briefs; *disable TP once trailing SL activates*.
+- Single-loop `algo_loop` replaces the Celery realtime worker; self-hosted PostgreSQL 17; day-% balance protection.
 - **Trading mode** (`read_only` / `close_only` / `live`) per account, enforced on every Delta order, cancel, edit and leverage call; header control with typed `ENABLE LIVE TRADING` confirmation; `audit_events` table (migration `020`). **All accounts start in `close_only`: live algos stop opening new cycles until live trading is enabled.**
 - Docs: `docs/PROJECT_AUDIT.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/FEATURE_DECISIONS.md`.
 
