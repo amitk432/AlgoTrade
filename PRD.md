@@ -121,7 +121,7 @@ Delta Research unifies these into one cohesive web application backed by **89.99
 - **FR-8.1 Context-Aware Modal Advisor:** Clicking the **AI Advisor** button in any module opens a pop-up modal sending module-specific live/backtest context to the user's selected NVIDIA NIM model and rendering structured actionable insights, risks, and follow-up Q&A.
 
 ### 4.9 Notifications & Journaling
-- **FR-9.1 Email Notifications:** Per-user SMTP config (`/api/profile/smtp*`) sends action emails on algo entry/exit/error and protection closes, plus scheduled AI account digests every `5 min`–`7 days`.
+- **FR-9.1 Email Notifications:** One app-managed email service sends every email (OTPs, action emails on algo entry/exit/error and protection closes, scheduled AI account digests every `15 min`–`7 days`) from the fixed sender `Delta Research <info@amitkumartech.in>` to the account's own email. Provider: Brevo SMTP, with an optional Mailjet fallback. Users only choose alerts on/off and digest timing (`/api/profile/email-alerts*`); per-user SMTP is retired.
 - **FR-9.2 Trading Journal (`/journal`, `/api/journal`):** CRUD journal entries with strategy/mistake tags, P&L, rationale, and lessons learned.
 - **FR-9.3 Risk Center (`/risk`) & System Health (`/system-health`):** Portfolio risk summary and platform status views.
 

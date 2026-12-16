@@ -363,7 +363,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
         {info && <Notice kind="info">{info}</Notice>}
         {devOtp && (
           <Notice kind="success">
-            SMTP not configured. Local development OTP code: <strong>{devOtp}</strong>
+            Email service not configured. Local development OTP code: <strong>{devOtp}</strong>
           </Notice>
         )}
 

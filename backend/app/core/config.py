@@ -75,8 +75,12 @@ class Settings(BaseSettings):
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: SecretStr | None = None
-    smtp_from: str = ""
     smtp_use_tls: bool = True
+    # Optional second provider (e.g. Mailjet), used only when the primary cannot be reached or rejects the login.
+    smtp_fallback_host: str = ""
+    smtp_fallback_port: int = 587
+    smtp_fallback_user: str = ""
+    smtp_fallback_password: SecretStr | None = None
 
     nvidia_nim_api_key: SecretStr | None = None
     nvidia_nim_model: str = "nvidia/nemotron-3-ultra-550b-a55b"

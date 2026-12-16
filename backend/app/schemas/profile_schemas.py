@@ -105,26 +105,13 @@ class NvidiaNimRequest(BaseModel):
         return cleaned or None
 
 
-class SmtpConfigRequest(BaseModel):
-    smtp_enabled: bool = True
-    smtp_host: str = Field(min_length=2, max_length=255)
-    smtp_port: int = Field(default=587, ge=1, le=65535)
-    smtp_user: str | None = Field(default=None, max_length=255)
-    smtp_password: SecretStr | None = None
-    smtp_from: str | None = Field(default=None, max_length=255)
-    smtp_to: str | None = Field(default=None, max_length=255)
-    smtp_use_tls: bool = True
-    digest_email_enabled: bool = False
-    digest_interval_minutes: int = Field(default=60, ge=5, le=10080)
-    digest_time_ist: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+class EmailAlertsRequest(BaseModel):
+    """Per-user email preferences. Sender and transport are fixed server-side; alerts go to the account email."""
 
-    @field_validator("smtp_host", "smtp_user", "smtp_from", "smtp_to")
-    @classmethod
-    def clean_smtp_str(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        cleaned = value.strip()
-        return cleaned or None
+    email_alerts_enabled: bool = True
+    digest_email_enabled: bool = False
+    digest_interval_minutes: int = Field(default=1440, ge=15, le=10080)
+    digest_time_ist: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class PasswordChangeRequest(BaseModel):

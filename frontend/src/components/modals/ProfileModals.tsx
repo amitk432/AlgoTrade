@@ -13,7 +13,7 @@ import {
   updateProfile,
 } from "../../api/profileApi";
 import { NvidiaNimConfig } from "../forms/NvidiaNimConfig";
-import { SmtpConfigForm } from "../forms/SmtpConfigForm";
+import { EmailAlertsForm } from "../forms/EmailAlertsForm";
 import { PremiumField } from "../forms/PremiumField";
 import { profileThresholds } from "../forms/premiumThresholds";
 import { CustomSelect } from "../ui/CustomSelect";
@@ -52,8 +52,8 @@ const MODAL_META: Record<ProfileModalSection, { title: string; subtitle: string 
     subtitle: "Connect your NVIDIA NIM API key and select any model from build.nvidia.com/models.",
   },
   smtp: {
-    title: "SMTP and email alerts",
-    subtitle: "Configure per-user SMTP to receive rich HTML trade & risk reports with AI BTC analysis.",
+    title: "Email alerts",
+    subtitle: "Trade and risk reports with AI analysis, sent from Delta Research to your account email.",
   },
   security: {
     title: "Security and workspace operator",
@@ -384,7 +384,7 @@ export function ProfileSettingsModal({
               aria-selected={section === "smtp"}
               onClick={() => { onChangeSection("smtp"); setMsg(null); }}
             >
-              <Icon name="bell" width="14" height="14" /> SMTP alerts
+              <Icon name="bell" width="14" height="14" /> Email alerts
             </button>
             <button
               type="button"
@@ -936,7 +936,7 @@ export function ProfileSettingsModal({
           </div>
         ) : (
           <div className="stack">
-            <SmtpConfigForm profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
+            <EmailAlertsForm profile={p} compact onUpdated={refreshAll} onMessage={setMsg} />
           </div>
         )}
       </section>

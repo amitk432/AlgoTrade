@@ -4,18 +4,15 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
-import smtplib
 from datetime import UTC, datetime, timedelta, timezone
-from email.message import EmailMessage
 from typing import Any
 
 import httpx
-from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
 from app.integrations.delta_exchange.client import public_btc_spot, public_xaut_spot
 from app.services import email_theme as theme
-from app.services.delta_credentials import decrypt_secret
+from app.services import mailer
 from app.services.email_charts import payoff_chart_metadata, render_payoff_chart
 from app.services.nvidia_nim import (
     call_nim_with_fallback,
@@ -148,39 +145,13 @@ def _short_model_name(raw_model: str | None) -> str:
     return s.rstrip(")")
 
 
-def resolve_user_smtp(account) -> dict[str, Any] | None:
-    """Return decrypted user-specific SMTP config for an account if enabled & configured."""
-    if account is None:
+def alert_recipient(account) -> str | None:
+    """Where this account's alerts go: its own sign-in email, if the email service is up and alerts are on."""
+    if account is None or not mailer.configured():
         return None
-    if not getattr(account, "smtp_enabled", False):
+    if not getattr(account, "email_alerts_enabled", True):
         return None
-    host = (getattr(account, "smtp_host", None) or "").strip()
-    if not host:
-        return None
-    port = int(getattr(account, "smtp_port", None) or 587)
-    user = (getattr(account, "smtp_user", None) or "").strip()
-    pw_enc = getattr(account, "smtp_password_encrypted", None)
-    password = ""
-    if pw_enc:
-        try:
-            password = decrypt_secret(pw_enc) or ""
-        except (InvalidToken, ValueError):
-            logger.warning("Could not decrypt SMTP password for user_id=%s", getattr(account, "id", None))
-            return None
-    from_addr = (getattr(account, "smtp_from", None) or user).strip()
-    to_addr = (getattr(account, "smtp_to", None) or getattr(account, "email", None) or "").strip()
-    if not to_addr:
-        return None
-    use_tls = bool(getattr(account, "smtp_use_tls", True))
-    return {
-        "host": host,
-        "port": port,
-        "user": user,
-        "password": password,
-        "from_addr": from_addr or to_addr,
-        "to_addr": to_addr,
-        "use_tls": use_tls,
-    }
+    return (getattr(account, "email", None) or "").strip() or None
 
 
 def _fmt_money(val: float | None, *, signed: bool = False) -> str:
@@ -750,7 +721,7 @@ async def _generate_email_ai_analysis(
     positions: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     if category == "test":
-        return {"category": "test", "source": "SMTP Verification", "model_short": "System", "next_steps": []}
+        return {"category": "test", "source": "Delivery check", "model_short": "System", "next_steps": []}
 
     clean_spot = _resolve_spot_for_asset(asset, positions, spot_usd)
     api_key, model = resolve_user_nim_credentials(account) if account is not None else (None, "")
@@ -1585,40 +1556,13 @@ def build_action_email(**kwargs) -> tuple[str, str, str]:
 
 
 def _send_email_sync(
-    cfg: dict[str, Any],
+    to_addr: str,
     subject: str,
     plain: str,
     html_body: str,
     charts: list[tuple[str, bytes, str]] | None = None,
 ) -> None:
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = cfg["from_addr"]
-    msg["To"] = cfg["to_addr"]
-    msg.set_content(plain)
-    msg.add_alternative(html_body, subtype="html")
-    if charts:
-        html_part = msg.get_payload()[1]
-        for cid, png_bytes, _alt in charts:
-            html_part.add_related(
-                png_bytes,
-                maintype="image",
-                subtype="png",
-                cid=f"<{cid}>",
-                filename=f"{cid}.png",
-            )
-    if cfg["port"] == 465:
-        with smtplib.SMTP_SSL(cfg["host"], cfg["port"], timeout=12) as client:
-            if cfg["user"] and cfg["password"]:
-                client.login(cfg["user"], cfg["password"])
-            client.send_message(msg)
-    else:
-        with smtplib.SMTP(cfg["host"], cfg["port"], timeout=12) as client:
-            if cfg["use_tls"]:
-                client.starttls()
-            if cfg["user"] and cfg["password"]:
-                client.login(cfg["user"], cfg["password"])
-            client.send_message(msg)
+    mailer.send_mail(to_addr, subject, plain, html_body, [(cid, png) for cid, png, _alt in charts or []])
 
 
 async def send_action_email(
@@ -1637,8 +1581,8 @@ async def send_action_email(
     positions: list[dict[str, Any]] | None = None,
     raise_on_error: bool = False,
 ) -> bool:
-    cfg = resolve_user_smtp(account)
-    if cfg is None:
+    to_addr = alert_recipient(account)
+    if to_addr is None:
         return False
     category = _event_category(event_type)
     asset = _detect_asset(positions, title, subtitle, details)
@@ -1692,7 +1636,7 @@ async def send_action_email(
         account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
     )
     try:
-        await asyncio.to_thread(_send_email_sync, cfg, subject, plain, html_body, charts)
+        await asyncio.to_thread(_send_email_sync, to_addr, subject, plain, html_body, charts)
         return True
     except Exception as exc:
         logger.warning("Action email failed (%s) for user_id=%s: %s", event_type, getattr(account, "id", None), exc)
@@ -1706,7 +1650,7 @@ _PENDING_EMAIL_TASKS: set[asyncio.Task[Any]] = set()
 
 def fire_action_email(account, **kwargs) -> None:
     """Schedule non-blocking action email on the running event loop without delaying trade execution."""
-    if resolve_user_smtp(account) is None:
+    if alert_recipient(account) is None:
         return
     try:
         loop = asyncio.get_running_loop()
@@ -1737,8 +1681,8 @@ async def send_account_digest_email(
     """Send a deep, infographic-enriched AI account digest covering active trades, today vs yesterday, and market outlook."""
     from app.services import portfolio_services
 
-    cfg = resolve_user_smtp(account)
-    if cfg is None:
+    to_addr = alert_recipient(account)
+    if to_addr is None:
         return False
 
     now_ist = datetime.now(UTC).astimezone(IST)
@@ -1977,7 +1921,7 @@ async def send_account_digest_email(
         digest_stats={"today": t_stats, "yesterday": y_stats, "open_upnl": open_upnl},
     )
     try:
-        await asyncio.to_thread(_send_email_sync, cfg, subject, plain, html_body, charts)
+        await asyncio.to_thread(_send_email_sync, to_addr, subject, plain, html_body, charts)
         account.digest_last_sent_at = datetime.now(UTC)
         if db is not None:
             await db.flush()
