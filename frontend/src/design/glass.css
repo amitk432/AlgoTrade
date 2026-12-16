@@ -1270,3 +1270,11 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 }
 /* Floating pickers and menus are solid so nothing behind them bleeds through. */
 :is(.popover, .ctime-popover, .cselect-menu) { background: var(--surface) !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+
+/* Pop-ups never scroll sideways: their tables fill the dialog and wrap instead of overflowing. */
+.modal-dialog { overflow-x: hidden; }
+.modal-dialog :is(.scroll, .fit-table) { overflow-x: visible; }
+.modal-dialog :is(.scroll, .fit-table) > table { width: 100%; min-width: 0; }
+.modal-dialog :is(th, td) { white-space: normal; overflow-wrap: break-word; }
+.modal-dialog td .muted { font-size: .8125rem; }
+.modal-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
