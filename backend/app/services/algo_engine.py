@@ -453,7 +453,8 @@ def _leg_outcome(res: Any, lots: int) -> str:
     filled = _filled_lots(res, lots)
     if filled is None:
         return str(res) if isinstance(res, BaseException) else "fill unverified"
-    return f"filled {filled}/{lots} inside price band"
+    reason = res.get("cancellation_reason") if isinstance(res, dict) else None
+    return f"filled {filled}/{lots} inside price band" + (f" ({str(reason).replace('_', ' ')})" if reason else "")
 
 
 def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None:
@@ -1165,6 +1166,8 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
+        if monotonic() < _ENTRY_RETRY_AT.get(algo.id, 0.0):
+            return {"status": "entry_retrying", "message": algo.last_message}
         # Best effort: try to put the account in the algo's margin mode, but never let it stop the trade.
         margin_mode = algo.margin_mode or "portfolio"
         try:
@@ -1278,6 +1281,35 @@ async def evaluate_algo_cycle(
                 intent.close_reason = (
                     "Entry failed; unwind fills confirmed." if confirmed else "Entry failed; no entry fills found."
                 )
+            if reconciled and not legs and fills == (0, 0):
+                # Nothing filled and nothing is open (e.g. bids moved below the band): retry while the window lasts.
+                _ENTRY_RETRY_AT[algo.id] = monotonic() + ENTRY_RETRY_SEC
+                prev_status = algo.last_status
+                algo.last_status = "entry_retrying"
+                algo.last_message = (
+                    f"Entry not filled (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
+                    f"limit {band:g}% under mark). No position opened; retrying every {ENTRY_RETRY_SEC:g}s "
+                    "until the entry window closes."
+                )[:500]
+                await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
+                await db.flush()
+                if prev_status != "entry_retrying":
+                    fire_action_email(
+                        account,
+                        event_type="ALGO ERROR",
+                        title=f"{algo.name} · Entry not filled, retrying",
+                        subtitle="No bids inside the price band, so nothing was opened. The algo keeps retrying until the entry window closes.",
+                        mode="LIVE",
+                        spot_usd=spot,
+                        details={
+                            "Algo": algo.name,
+                            "Margin Mode": _margin_label(algo),
+                            "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
+                            "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
+                            "Price band": f"Sell limit {band:g}% under mark",
+                        },
+                    )
+                return {"status": "entry_retrying", "message": algo.last_message}
             # An uncertain unwind leaves the cycle open for the existing position checks.
             algo.last_entered_date_ist = today_ist_str
             algo.last_status = "error"
@@ -1425,6 +1457,8 @@ TICK_CONCURRENCY = 8
 _MARGIN_OK: dict[tuple[str, str], float] = {}  # (owner_key, mode) -> monotonic time Delta last confirmed it
 MARGIN_CONFIRM_TTL_SEC = 300.0
 _MARGIN_PRESYNCED: set[tuple[int, str]] = set()  # (algo_id, IST date) already pre-synced
+_ENTRY_RETRY_AT: dict[int, float] = {}  # algo_id -> monotonic time the next zero-fill entry retry may run
+ENTRY_RETRY_SEC = 15.0
 _MARGIN_NOTE: dict[int, str] = {}  # algo_id -> outcome of the last live switch attempt, shown in emails
 
 
