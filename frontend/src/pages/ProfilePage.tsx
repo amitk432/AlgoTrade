@@ -10,6 +10,7 @@ import {
   removeProfileOperatorToken,
   saveProfileDeltaKey,
   saveProfileOperatorToken,
+  getAccountMarginMode,
   setAccountMarginMode,
   type MarginMode,
   unlinkGoogleAccount,
@@ -243,6 +244,17 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
   const [acctMargin, setAcctMargin] = useState<MarginMode>("portfolio");
   const [confirmedMargin, setConfirmedMargin] = useState<MarginMode | null>(null);
+  const deltaMargin = useQuery({
+    queryKey: ["profile", "margin-mode"],
+    queryFn: getAccountMarginMode,
+    enabled: activeTab === "delta" && (!!profile.data?.delta_configured || profile.data?.id === 0),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const currentMargin = confirmedMargin ?? deltaMargin.data?.margin_mode ?? null;
+  useEffect(() => {
+    if (deltaMargin.data?.margin_mode) setAcctMargin(deltaMargin.data.margin_mode);
+  }, [deltaMargin.data?.margin_mode]);
   const marginLabel = (m: MarginMode) => MARGIN_MODE_OPTS.find((o) => o.value === m)!.label;
   const switchMargin = useMutation({
     mutationFn: () => setAccountMarginMode(acctMargin),
@@ -604,7 +616,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               title="Margin mode"
               subtitle="Applies to your whole Delta Exchange account, not a single trade or strategy."
               id="st-margin"
-              action={confirmedMargin ? <Pill tone="gain">{`Delta confirmed · ${marginLabel(confirmedMargin)}`}</Pill> : undefined}
+              action={
+                currentMargin ? <Pill tone="gain">{`On Delta · ${marginLabel(currentMargin)}`}</Pill>
+                : deltaMargin.isPending && deltaMargin.fetchStatus !== "idle" ? <Pill>Reading Delta…</Pill> : undefined
+              }
             >
               <form
                 className="form st-form"

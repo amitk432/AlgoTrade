@@ -134,3 +134,8 @@ export type MarginMode = "portfolio" | "cross" | "isolated";
 export async function setAccountMarginMode(margin_mode: MarginMode): Promise<{ margin_mode: MarginMode }> {
   return (await api.put("/profile/margin-mode", { margin_mode })).data;
 }
+
+/** Read-only: the margin mode Delta reports for the account (null when it doesn't say). */
+export async function getAccountMarginMode(): Promise<{ margin_mode: MarginMode | null }> {
+  return (await api.get("/profile/margin-mode")).data;
+}

@@ -197,6 +197,16 @@ class MarginModeRequest(BaseModel):
     margin_mode: Literal["portfolio", "cross", "isolated"]
 
 
+@router.get("/margin-mode")
+async def get_account_margin_mode(account: Account):
+    """Read-only: the margin mode Delta reports for this account (None when it doesn't say)."""
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        raise HTTPException(400, "Connect your Delta Exchange API key first.")
+    profile = await DeltaClient(*creds, permission=permission_for(account)).account_profile()
+    return {"margin_mode": profile.get("margin_mode")}
+
+
 @router.put("/margin-mode")
 async def set_account_margin_mode(payload: MarginModeRequest, account: Account, db: Database):
     """Switch the whole Delta account's margin mode now (live trading must be on)."""
