@@ -38,7 +38,7 @@ class _FakeClient:
         return [{"symbol": CALL, "size": -100}, {"symbol": PUT, "size": -100}]
 
     async def wallet_balances(self):
-        return [{"balance": "940", "asset_symbol": "USD"}]
+        return [{"balance": "940", "available_balance": str(AVAILABLE["usd"]), "asset_symbol": "USD"}]
 
 
 def _setup(monkeypatch, closed_legs: int):
@@ -107,11 +107,14 @@ def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
 
 
 FULL = {"size": 100, "unfilled_size": 0, "state": "closed"}
+AVAILABLE = {"usd": 940.0}
 
 
 @pytest.mark.parametrize(
     ("put_result", "call_result", "lookup_result", "close_result", "expected_sides", "expected_status", "expected_unwind"),
     [
+        # PUT (thinner book) goes first; it does not fill -> CALL is never sent, nothing to close.
+        ({"size": 100, "unfilled_size": 100}, FULL, None, None, ["sell"], "entry_failed", "0/0"),
         # PUT ack ambiguous and not found -> CALL never sent; flat positions confirm nothing to close.
         ({"success": True}, FULL, None, None, ["sell"], "entry_failed", "0/0"),
         # PUT partly fills -> CALL never sent, the 40 filled PUT lots are bought back.
@@ -170,23 +173,29 @@ def test_live_entry_falls_back_to_saved_leverage_when_delta_is_silent(monkeypatc
     assert len(calls) == 2 and calls[0][1] == calls[1][1] > 0  # both legs at the algo's saved value
 
 
-def test_zero_fill_entry_retries_inside_the_window_instead_of_ending_the_day(monkeypatch):
-    # PUT (thinner book) goes first; Delta cancels it unfilled -> CALL never sent, nothing opened.
-    no_match = {"size": 100, "unfilled_size": 100, "state": "cancelled", "cancellation_reason": "no_match_at_price"}
-    sent, _lookups, intent, res = _run_entry(monkeypatch, no_match, FULL, None, None, call_bids=500, put_bids=200)
-    assert [o["side"] for o in sent] == ["sell"]
-    assert res["status"] == "entry_retrying"
-    assert "no match at price" in res["message"] and "retrying every 15s" in res["message"]
-    assert intent.status == "entry_failed"  # this attempt's row is closed; the algo itself is not marked entered
-    algo_id = next(iter(algo_engine._ENTRY_RETRY_AT))
-    assert algo_engine._ENTRY_RETRY_AT[algo_id] > 0
+def test_margin_estimate_matches_deltas_order_screen():
+    # Delta showed $131.29 for 300 lots/leg (0.3 BTC) at 200x with BTC at 43,763.9; fees come on top.
+    async def _lev(_s):
+        return 200
+
+    algo = SimpleNamespace(lots_per_leg=300, leverage=200)
+    legs = [{"symbol": s, "contract_value": 0.001, "mark_price": 0} for s in (CALL, PUT)]
+    orig = algo_engine.public_max_leverage
+    algo_engine.public_max_leverage = _lev
+    try:
+        assert asyncio.run(algo_engine.estimate_entry_margin(algo, *legs, 43763.9)) == 131.29
+    finally:
+        algo_engine.public_max_leverage = orig
 
 
-def test_zero_fill_retry_waits_before_the_next_attempt(monkeypatch):
-    no_match = {"size": 100, "unfilled_size": 100, "state": "cancelled"}
-    _run_entry(monkeypatch, no_match, FULL, None, None, call_bids=500, put_bids=200)
-    sent, _l, _i, res = _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500, keep_retry_timer=True)
-    assert sent == [] and res["status"] == "entry_retrying"
+def test_live_entry_skips_without_orders_when_balance_is_short(monkeypatch):
+    AVAILABLE["usd"] = 1.0
+    try:
+        sent, _l, _i, res = _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500)
+    finally:
+        AVAILABLE["usd"] = 940.0
+    assert sent == []
+    assert res["status"] == "skipped_insufficient_margin" and "margin needed" in res["message"]
 
 
 @pytest.mark.parametrize("err", [HTTPException(400, "bad_schema"), RuntimeError("unexpected")])
@@ -209,10 +218,8 @@ def test_margin_label_for_paper_and_confirmed():
 
 def _run_entry(
     monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids,
-    max_lev=None, lev_calls=None, margin_error=None, keep_retry_timer=False,
+    max_lev=None, lev_calls=None, margin_error=None,
 ):
-    if not keep_retry_timer:
-        algo_engine._ENTRY_RETRY_AT.clear()
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
     algo.entry_time_ist = (datetime.now(UTC) + timedelta(hours=6)).strftime("%H:%M")  # far outside the window

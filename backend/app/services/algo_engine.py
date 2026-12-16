@@ -34,7 +34,10 @@ from app.services.delta_credentials import (
     resolve_user_delta_credentials,
 )
 from app.services.email_notifications import _event_label, fire_action_email
-from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
+from app.services.finance_math import (
+    DEFAULT_BTC_OPTION_CONTRACT_VALUE,
+    option_fee_per_btc,
+)
 from app.services.finance_math import option_exit_price as _option_exit_price
 from app.services.portfolio_services import (
     IST,
@@ -1166,8 +1169,25 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
-        if monotonic() < _ENTRY_RETRY_AT.get(algo.id, 0.0):
-            return {"status": "entry_retrying", "message": algo.last_message}
+        # Enough balance for this straddle? Otherwise skip today without touching the account.
+        try:
+            need = await estimate_entry_margin(algo, call_t, put_t, spot)
+            avail = await available_margin_usd(client)
+            short = avail < need
+            why = f"about ${need:,.2f} margin needed, ${avail:,.2f} available"
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+            need = avail = 0.0
+            short, why = True, f"balance could not be read ({getattr(exc, 'detail', None) or type(exc).__name__})"
+        if short:
+            algo.last_entered_date_ist = today_ist_str
+            algo.last_status = "skipped_insufficient_margin"
+            algo.last_message = f"Entry skipped: {why}. No order placed."[:500]
+            await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            if need and (algo.id, today_ist_str) not in _MARGIN_SHORT_EMAILED:
+                _MARGIN_SHORT_EMAILED.add((algo.id, today_ist_str))
+                _email_low_margin(account, algo, need, avail, skipped=True)
+            return {"status": "skipped_insufficient_margin", "message": algo.last_message}
         # Best effort: try to put the account in the algo's margin mode, but never let it stop the trade.
         margin_mode = algo.margin_mode or "portfolio"
         try:
@@ -1281,35 +1301,6 @@ async def evaluate_algo_cycle(
                 intent.close_reason = (
                     "Entry failed; unwind fills confirmed." if confirmed else "Entry failed; no entry fills found."
                 )
-            if reconciled and not legs and fills == (0, 0):
-                # Nothing filled and nothing is open (e.g. bids moved below the band): retry while the window lasts.
-                _ENTRY_RETRY_AT[algo.id] = monotonic() + ENTRY_RETRY_SEC
-                prev_status = algo.last_status
-                algo.last_status = "entry_retrying"
-                algo.last_message = (
-                    f"Entry not filled (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
-                    f"limit {band:g}% under mark). No position opened; retrying every {ENTRY_RETRY_SEC:g}s "
-                    "until the entry window closes."
-                )[:500]
-                await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
-                await db.flush()
-                if prev_status != "entry_retrying":
-                    fire_action_email(
-                        account,
-                        event_type="ALGO ERROR",
-                        title=f"{algo.name} · Entry not filled, retrying",
-                        subtitle="No bids inside the price band, so nothing was opened. The algo keeps retrying until the entry window closes.",
-                        mode="LIVE",
-                        spot_usd=spot,
-                        details={
-                            "Algo": algo.name,
-                            "Margin Mode": _margin_label(algo),
-                            "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
-                            "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
-                            "Price band": f"Sell limit {band:g}% under mark",
-                        },
-                    )
-                return {"status": "entry_retrying", "message": algo.last_message}
             # An uncertain unwind leaves the cycle open for the existing position checks.
             algo.last_entered_date_ist = today_ist_str
             algo.last_status = "error"
@@ -1457,8 +1448,59 @@ TICK_CONCURRENCY = 8
 _MARGIN_OK: dict[tuple[str, str], float] = {}  # (owner_key, mode) -> monotonic time Delta last confirmed it
 MARGIN_CONFIRM_TTL_SEC = 300.0
 _MARGIN_PRESYNCED: set[tuple[int, str]] = set()  # (algo_id, IST date) already pre-synced
-_ENTRY_RETRY_AT: dict[int, float] = {}  # algo_id -> monotonic time the next zero-fill entry retry may run
-ENTRY_RETRY_SEC = 15.0
+_MARGIN_SHORT_EMAILED: set[tuple[int, str]] = set()  # (algo_id, IST date) already emailed about low balance
+
+
+async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float) -> float:
+    """Approx. USD needed to open the straddle: Delta's order margin (lots x contract value x spot / leverage,
+    per leg; matches Delta's order screen) plus entry fees."""
+    levs = await _entry_leverage(algo, call_t, put_t)
+    need = 0.0
+    for t, lev in zip((call_t, put_t), levs, strict=True):
+        qty = algo.lots_per_leg * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+        need += qty * spot / max(lev, 1)
+        need += option_fee_per_btc(spot, _num(t.get("mark_price"))) * qty
+    return round(need, 2)
+
+
+async def available_margin_usd(client) -> float:
+    return round(
+        sum(_to_usd(_num(b.get("available_balance")), str(b.get("asset_symbol") or "USD")) for b in await client.wallet_balances()),
+        2,
+    )
+
+
+async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], now_utc) -> tuple[float, float] | None:
+    """(needed, available) for the straddle this algo would enter now; None when it cannot be worked out."""
+    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc,
+                                asset=(algo.symbol or "BTC").upper())
+    if picked is None:
+        return None
+    need = await estimate_entry_margin(algo, picked[0], picked[1], spot)
+    return need, await available_margin_usd(client)
+
+
+def _email_low_margin(account, algo, need: float, avail: float, *, skipped: bool) -> None:
+    fire_action_email(
+        account,
+        event_type="ALGO ERROR",
+        title=f"{algo.name} · {'Entry skipped' if skipped else 'Not enough margin'}",
+        subtitle=(
+            f"Entry skipped today: about ${need:,.2f} margin needed, ${avail:,.2f} available. No order was placed."
+            if skipped
+            else f"About ${need:,.2f} margin needed at {algo.entry_time_ist} IST, ${avail:,.2f} available. "
+            "Add funds or reduce lots, or the entry will be skipped."
+        ),
+        mode="LIVE",
+        details={
+            "Algo": algo.name,
+            "Lots Per Leg": algo.lots_per_leg,
+            "Margin needed (approx.)": f"${need:,.2f} (order margin + entry fees)",
+            "Available balance": f"${avail:,.2f}",
+            "Shortfall": f"${need - avail:,.2f}",
+            "Margin Mode": _margin_label(algo),
+        },
+    )
 _MARGIN_NOTE: dict[int, str] = {}  # algo_id -> outcome of the last live switch attempt, shown in emails
 
 
@@ -1501,7 +1543,8 @@ def note_margin_mode(owner_key: str, mode: str) -> None:
 
 
 async def _presync_margin_mode(algo_id: int, today_ist_str: str) -> None:
-    """1-2 min before a live entry: switch the account to the algo's margin mode so entry finds it ready."""
+    """1-2 min before a live entry: check the balance covers the approx. margin (else email and touch nothing),
+    then switch the account to the algo's margin mode so entry finds it ready."""
     from app.db.database import sessions
 
     _MARGIN_PRESYNCED.add((algo_id, today_ist_str))
@@ -1513,8 +1556,27 @@ async def _presync_margin_mode(algo_id: int, today_ist_str: str) -> None:
         creds = resolve_user_delta_credentials(account) if account is not None or algo.owner_key == "operator" else None
         if creds is None:
             return
+        client = DeltaClient(*creds, permission=permission_for(account))
+        asset = (algo.symbol or "BTC").upper()
+        try:
+            tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
+            spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
+            spot = spot or await (public_xaut_spot() if asset == "XAUT" else public_btc_spot())
+            check = await _check_entry_margin(algo, client, spot, tickers, datetime.now(UTC))
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+            check = None
+            await _add_log(db, algo, "info", f"Pre-entry check: margin estimate unavailable ({type(exc).__name__}); checked again at entry.")
+        if check is not None:
+            need, avail = check
+            if avail < need:
+                # Not enough balance: touch nothing on the account, just tell the user.
+                await _add_log(db, algo, "error", f"Pre-entry check: about ${need:,.2f} margin needed, ${avail:,.2f} available. Entry will be skipped unless the balance rises.")
+                _MARGIN_SHORT_EMAILED.add((algo.id, today_ist_str))
+                _email_low_margin(account, algo, need, avail, skipped=False)
+                return
+            await _add_log(db, algo, "info", f"Pre-entry check: about ${need:,.2f} margin needed, ${avail:,.2f} available.")
         mode = algo.margin_mode or "portfolio"
-        err = await ensure_margin_mode(DeltaClient(*creds, permission=permission_for(account)), algo.owner_key, mode)
+        err = await ensure_margin_mode(client, algo.owner_key, mode)
         if err is None:
             await _add_log(db, algo, "info", f"Pre-entry check: account confirmed in {mode} margin mode.")
         else:

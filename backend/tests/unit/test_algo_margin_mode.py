@@ -143,3 +143,51 @@ def test_client_sends_own_user_id_and_skips_noop(monkeypatch):
     calls.clear()
     assert asyncio.run(c.set_margin_mode("portfolio")) == "portfolio"
     assert [m for m, *_ in calls] == ["GET"]  # already portfolio: no PUT
+
+
+def test_pre_entry_check_emails_and_touches_nothing_when_balance_is_short(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from app.db import database
+    from app.services import algo_engine
+
+    algo = SimpleNamespace(id=901, execution_mode="live", is_active=True, user_id=3, owner_key="user:3",
+                           symbol="BTC", margin_mode="cross", name="4:30 PM BTC | Live", lots_per_leg=300,
+                           entry_time_ist="16:30", expiry_mode="daily")
+    logs, emails = [], []
+
+    class DB:
+        async def get(self, model, _id):
+            return algo if model is algo_engine.AlgoStrategy else SimpleNamespace(id=3)
+
+    class Sessions:
+        @asynccontextmanager
+        async def begin(self):
+            yield DB()
+
+    async def _tickers(*_a):
+        return [{"spot_price": 43763.9}]
+
+    async def _check(*_a):
+        return 131.29 + 3.0, 133.66 - 10
+
+    async def _log(_db, _algo, kind, msg, **_k):
+        logs.append((kind, msg))
+
+    async def _never(*_a, **_k):
+        raise AssertionError("margin mode must not be switched when the balance is short")
+
+    monkeypatch.setattr(database, "sessions", Sessions())
+    monkeypatch.setattr(algo_engine, "resolve_user_delta_credentials", lambda _a: ("k", "s"))
+    monkeypatch.setattr(algo_engine, "DeltaClient", lambda *a, **k: object())
+    monkeypatch.setattr(algo_engine, "public_btc_option_tickers", _tickers)
+    monkeypatch.setattr(algo_engine, "_check_entry_margin", _check)
+    monkeypatch.setattr(algo_engine, "_add_log", _log)
+    monkeypatch.setattr(algo_engine, "ensure_margin_mode", _never)
+    monkeypatch.setattr(algo_engine, "fire_action_email", lambda _acct, **kw: emails.append(kw))
+
+    asyncio.run(algo_engine._presync_margin_mode(901, "2026-12-16"))
+    assert logs and logs[0][0] == "error" and "Entry will be skipped" in logs[0][1]
+    assert len(emails) == 1 and "Not enough margin" in emails[0]["title"]
+    assert (901, "2026-12-16") in algo_engine._MARGIN_SHORT_EMAILED
