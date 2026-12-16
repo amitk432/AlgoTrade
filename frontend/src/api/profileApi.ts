@@ -92,34 +92,25 @@ export async function unlinkGoogleAccount(): Promise<UserProfile> {
   return (await api.delete<UserProfile>("/profile/google/link")).data;
 }
 
-export interface SmtpConfigPayload {
-  smtp_enabled: boolean;
-  smtp_host?: string | null;
-  smtp_port?: number;
-  smtp_user?: string | null;
-  smtp_password?: string | null;
-  smtp_from?: string | null;
-  smtp_to?: string | null;
-  smtp_use_tls?: boolean;
-  digest_email_enabled?: boolean;
-  digest_interval_minutes?: number;
-  digest_time_ist?: string;
+export interface EmailAlertsPayload {
+  email_alerts_enabled: boolean;
+  digest_email_enabled: boolean;
+  digest_interval_minutes: number;
+  digest_time_ist: string;
 }
 
-export async function saveSmtpConfig(payload: SmtpConfigPayload): Promise<UserProfile> {
-  return (await api.put<UserProfile>("/profile/smtp", payload)).data;
+type MailSent = { status: string; recipient?: string };
+
+export async function saveEmailAlerts(payload: EmailAlertsPayload): Promise<UserProfile> {
+  return (await api.put<UserProfile>("/profile/email-alerts", payload)).data;
 }
 
-export async function testSmtpConfig(): Promise<{ status: string; recipient?: string; message?: string }> {
-  return (await api.post<{ status: string; recipient?: string; message?: string }>("/profile/smtp/test")).data;
+export async function sendTestEmail(): Promise<MailSent> {
+  return (await api.post<MailSent>("/profile/email-alerts/test")).data;
 }
 
-export async function sendDigestNow(): Promise<{ status: string; recipient?: string; message?: string }> {
-  return (await api.post<{ status: string; recipient?: string; message?: string }>("/profile/smtp/digest-now")).data;
-}
-
-export async function deleteSmtpConfig(): Promise<UserProfile> {
-  return (await api.delete<UserProfile>("/profile/smtp")).data;
+export async function sendDigestNow(): Promise<MailSent> {
+  return (await api.post<MailSent>("/profile/email-alerts/digest-now")).data;
 }
 
 export type TradingMode = "read_only" | "close_only" | "live";

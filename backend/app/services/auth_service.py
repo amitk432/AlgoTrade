@@ -3,9 +3,7 @@ import base64
 import hashlib
 import hmac
 import logging
-import smtplib
 from datetime import UTC, datetime, timedelta
-from email.message import EmailMessage
 from secrets import compare_digest, randbelow, token_bytes, token_urlsafe
 from time import monotonic
 from urllib.parse import urlencode
@@ -16,6 +14,7 @@ from fastapi import HTTPException
 
 from app.core.config import settings
 from app.repositories import user_repository
+from app.services import mailer
 from app.services.delta_credentials import decrypt_secret
 from app.services.email_theme import otp_email
 from app.services.trading_permissions import normalize_mode
@@ -91,28 +90,6 @@ def verify_oauth_state(state: str) -> str:
     return mode
 
 
-def _send_smtp_sync(to_email: str, subject: str, body: str, html_body: str | None = None) -> None:
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = settings.smtp_from or settings.smtp_user
-    msg["To"] = to_email
-    msg.set_content(body)
-    if html_body:
-        msg.add_alternative(html_body, subtype="html")
-    if settings.smtp_port == 465:
-        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=10) as client:
-            if settings.smtp_user and settings.smtp_password:
-                client.login(settings.smtp_user, settings.smtp_password.get_secret_value())
-            client.send_message(msg)
-    else:
-        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as client:
-            if settings.smtp_use_tls:
-                client.starttls()
-            if settings.smtp_user and settings.smtp_password:
-                client.login(settings.smtp_user, settings.smtp_password.get_secret_value())
-            client.send_message(msg)
-
-
 async def send_email_otp(email: str, code: str, purpose: str) -> dict:
     label = "verify your account" if purpose == "signup_verify" else "complete your request"
     subject = f"Delta Research Verification Code: {code}"
@@ -120,13 +97,13 @@ async def send_email_otp(email: str, code: str, purpose: str) -> dict:
         f"Your 6-digit verification code to {label} is: {code}\n\n"
         "This code expires in 10 minutes. If you did not request this, ignore this email."
     )
-    if settings.smtp_host:
+    if mailer.configured():
         try:
-            await asyncio.to_thread(_send_smtp_sync, email, subject, body, otp_email(code, label))
+            await asyncio.to_thread(mailer.send_mail, email, subject, body, otp_email(code, label))
             return {"delivery": "email"}
         except Exception as error:
-            logger.exception("SMTP delivery failed for %s", email)
-            raise HTTPException(502, "Could not send verification email via configured SMTP.") from error
+            logger.warning("OTP email delivery failed (%s): %s", purpose, type(error).__name__)
+            raise HTTPException(502, "Could not send the verification email. Try again in a minute.") from error
     logger.info("DEV_EMAIL_OTP email=%s purpose=%s code=%s", email, purpose, code)
     return {"delivery": "dev", "dev_otp": code}
 
@@ -321,15 +298,9 @@ def user_summary(user) -> dict | None:
         "nvidia_nim_configured": bool(user.nvidia_nim_key_encrypted),
         "nvidia_nim_key_hint": user.nvidia_nim_key_hint,
         "nvidia_nim_model": user.nvidia_nim_model or settings.nvidia_nim_model,
-        "smtp_enabled": bool(getattr(user, "smtp_enabled", False)),
-        "smtp_configured": bool(getattr(user, "smtp_host", None)),
-        "smtp_host": getattr(user, "smtp_host", None) or "",
-        "smtp_port": getattr(user, "smtp_port", None) or 587,
-        "smtp_user": getattr(user, "smtp_user", None) or "",
-        "smtp_password_set": bool(getattr(user, "smtp_password_encrypted", None)),
-        "smtp_from": getattr(user, "smtp_from", None) or "",
-        "smtp_to": getattr(user, "smtp_to", None) or user.email or "",
-        "smtp_use_tls": bool(getattr(user, "smtp_use_tls", True)),
+        "email_alerts_enabled": bool(getattr(user, "email_alerts_enabled", True)),
+        "email_service_ready": mailer.configured(),
+        "email_sender": mailer.SENDER,
         "digest_email_enabled": bool(getattr(user, "digest_email_enabled", False)),
         "digest_interval_minutes": int(getattr(user, "digest_interval_minutes", 60) or 60),
         "digest_time_ist": getattr(user, "digest_time_ist", None) or "09:00",
@@ -387,7 +358,7 @@ async def google_config() -> dict:
         "supabase_configured": supa_configured,
         "client_id": settings.google_client_id if direct_enabled else None,
         "redirect_uri": settings.google_redirect_uri,
-        "smtp_configured": bool(settings.smtp_host),
+        "smtp_configured": mailer.configured(),
     }
 
 

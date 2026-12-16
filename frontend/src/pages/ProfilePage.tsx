@@ -17,7 +17,7 @@ import {
   updateProfile,
 } from "../api/profileApi";
 import { NvidiaNimConfig } from "../components/forms/NvidiaNimConfig";
-import { SmtpConfigForm } from "../components/forms/SmtpConfigForm";
+import { EmailAlertsForm } from "../components/forms/EmailAlertsForm";
 import { PremiumField } from "../components/forms/PremiumField";
 import { profileThresholds } from "../components/forms/premiumThresholds";
 import { CustomSelect } from "../components/ui/CustomSelect";
@@ -341,7 +341,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     delta: p?.delta_configured ? { tone: "gain", text: "Connected" } : { tone: "warn", text: "Missing" },
     protection: p?.balance_protection_enabled ? { tone: "gain", text: "Armed" } : { tone: "neutral", text: "Off" },
     ai: p?.nvidia_nim_configured ? { tone: "gain", text: "Ready" } : { tone: "neutral", text: "Off" },
-    smtp: p?.smtp_configured ? { tone: p.smtp_enabled ? "gain" : "neutral", text: p.smtp_enabled ? "On" : "Paused" } : { tone: "neutral", text: "Off" },
+    smtp: p?.email_service_ready && p.email ? { tone: p.email_alerts_enabled === false ? "neutral" : "gain", text: p.email_alerts_enabled === false ? "Paused" : "On" } : { tone: "neutral", text: "Off" },
     security: p?.operator_valid ? { tone: "accent", text: "Operator" } : undefined,
   };
   const displayName = isVirtualOperator ? "Workspace operator" : p?.name || "Trader";
@@ -405,7 +405,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
               </Row>
               <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
-                title="Email alerts" meta={p?.smtp_host || "SMTP alerts"}>
+                title="Email alerts" meta={p?.email || "Delta Research mail"}>
                 <Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>
               </Row>
               {!isVirtualOperator && (
@@ -957,12 +957,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
           {activeTab === "smtp" && (
             <Panel
-              title="Email notifications and SMTP"
-              subtitle="Rich HTML alerts for every live or algo execution, breakeven lock, trailing SL, stop loss, and emergency stop."
+              title="Email notifications"
+              subtitle="Alerts for every live or algo execution, breakeven lock, trailing SL, stop loss, and emergency stop, sent from Delta Research."
               id="st-smtp"
               action={<Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>}
             >
-              <SmtpConfigForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
+              <EmailAlertsForm profile={p} onUpdated={refreshAll} onMessage={setMsg} />
             </Panel>
           )}
 

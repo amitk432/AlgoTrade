@@ -363,11 +363,7 @@ def test_digest_includes_both_btc_and_xaut_spots(monkeypatch):
 
     from app.services import email_notifications, portfolio_services
 
-    monkeypatch.setattr(
-        email_notifications,
-        "resolve_user_smtp",
-        lambda _a: {"host": "smtp.test", "port": 587, "user": "u", "password": "p", "from_addr": "a@b.com", "to_addr": "c@d.com", "use_tls": True},
-    )
+    monkeypatch.setattr(email_notifications, "alert_recipient", lambda _a: "amit@example.com")
     monkeypatch.setattr(
         portfolio_services,
         "portfolio_overview",
@@ -389,7 +385,7 @@ def test_digest_includes_both_btc_and_xaut_spots(monkeypatch):
 
     sent_payload = {}
 
-    def _fake_smtp(cfg, subject, plain, html_body, charts=None):
+    def _fake_smtp(to_addr, subject, plain, html_body, charts=None):
         sent_payload["subject"] = subject
         sent_payload["html"] = html_body
         sent_payload["plain"] = plain

@@ -7,6 +7,7 @@ from sqlalchemy import delete, or_, select, update
 from app.db.database import sessions
 from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
+from app.services import mailer
 from app.services.algo_engine import run_active_algos_tick
 from app.services.delta_credentials import env_delta_credentials
 from app.services.email_notifications import (
@@ -58,6 +59,8 @@ async def _run_scheduled_account_digests() -> int:
     """Send periodic AI account digest emails based on interval or scheduled daily IST time (default 09:00)."""
     from app.services.email_notifications import IST
 
+    if not mailer.configured():
+        return 0
     sent_count = 0
     now_utc = datetime.now(UTC)
     now_ist = now_utc.astimezone(IST)
@@ -65,8 +68,8 @@ async def _run_scheduled_account_digests() -> int:
         candidates = (
             await db.execute(
                 select(User.id, User.digest_interval_minutes, User.digest_time_ist, User.digest_last_sent_at).where(
-                    User.smtp_enabled.is_(True),
-                    User.smtp_host.is_not(None),
+                    User.email_alerts_enabled.is_(True),
+                    User.email.is_not(None),
                     User.digest_email_enabled.is_(True),
                 )
             )

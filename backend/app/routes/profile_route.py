@@ -1,3 +1,4 @@
+from time import monotonic
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -15,13 +16,13 @@ from app.schemas.auth_schemas import (
 )
 from app.schemas.profile_schemas import (
     DeltaKeyRequest,
+    EmailAlertsRequest,
     NvidiaNimRequest,
     OperatorTokenRequest,
     PasswordChangeRequest,
     ProfileUpdateRequest,
-    SmtpConfigRequest,
 )
-from app.services import auth_service
+from app.services import auth_service, mailer
 from app.services.algo_engine import note_margin_mode
 from app.services.delta_credentials import (
     encrypt_delta_pair,
@@ -337,36 +338,40 @@ async def unlink_google(account: Account, db: Database):
     return auth_service.user_summary(account)
 
 
-@router.put("/smtp")
-async def save_smtp_config(payload: SmtpConfigRequest, account: Account, db: Database):
+_MAIL_COOLDOWN_SEC = 60
+_LAST_MANUAL_MAIL: dict[int, float] = {}
+
+
+def _mail_account(account):
+    """Manual sends: signed-in user with an email, service configured, at most one per minute per account."""
+    if account is None or not account.email:
+        raise HTTPException(400, "Sign in with an email or Google account to receive email.")
+    if not mailer.configured():
+        raise HTTPException(503, "The email service is not configured on this server.")
+    now = monotonic()
+    if now - _LAST_MANUAL_MAIL.get(account.id, -_MAIL_COOLDOWN_SEC) < _MAIL_COOLDOWN_SEC:
+        raise HTTPException(429, "Please wait a minute before sending another email.")
+    _LAST_MANUAL_MAIL[account.id] = now
+    return account
+
+
+@router.put("/email-alerts")
+async def save_email_alerts(payload: EmailAlertsRequest, account: Account, db: Database):
     if account is None:
-        raise HTTPException(400, "Sign in with a user account to configure SMTP notifications.")
-    account.smtp_enabled = payload.smtp_enabled
-    account.smtp_host = payload.smtp_host
-    account.smtp_port = payload.smtp_port
-    account.smtp_user = payload.smtp_user
-    account.smtp_from = payload.smtp_from
-    account.smtp_to = payload.smtp_to
-    account.smtp_use_tls = payload.smtp_use_tls
+        raise HTTPException(400, "Sign in with a user account to manage email alerts.")
+    account.email_alerts_enabled = payload.email_alerts_enabled
     account.digest_email_enabled = payload.digest_email_enabled
     account.digest_interval_minutes = payload.digest_interval_minutes
     account.digest_time_ist = payload.digest_time_ist
-    if payload.smtp_password is not None:
-        raw_pw = payload.smtp_password.get_secret_value().strip()
-        if raw_pw:
-            account.smtp_password_encrypted = encrypt_secret(raw_pw)
     await db.flush()
     return auth_service.user_summary(account)
 
 
-@router.post("/smtp/test")
-async def test_smtp_config(account: Account):
-    if account is None:
-        raise HTTPException(400, "Sign in with a user account to test SMTP notifications.")
-    if not getattr(account, "smtp_host", None):
-        raise HTTPException(400, "Save your SMTP host and credentials before sending a test email.")
-    was_enabled = bool(account.smtp_enabled)
-    account.smtp_enabled = True
+@router.post("/email-alerts/test")
+async def send_test_email(account: Account):
+    account = _mail_account(account)
+    was_enabled = account.email_alerts_enabled
+    account.email_alerts_enabled = True
     try:
         sent = await send_action_email(
             account,
@@ -375,60 +380,40 @@ async def test_smtp_config(account: Account):
             subtitle="Your Delta Research account is verified to receive responsive trade, protection, incident, and digest alerts.",
             mode="LIVE" if account.delta_key_encrypted else "PAPER",
             details={
-                "Recipient": account.smtp_to or account.email,
-                "SMTP Server": f"{account.smtp_host}:{account.smtp_port}",
-                "TLS": "Enabled" if account.smtp_use_tls else "Disabled",
+                "Recipient": account.email,
+                "Sender": mailer.SENDER,
                 "Alerts": "Trade Entry, Exit Debriefs, Floor Locks, Balance Protection, Incidents, Account Digests",
             },
             raise_on_error=True,
         )
     except Exception as exc:
-        raise HTTPException(502, f"SMTP test failed: {exc}") from exc
+        raise HTTPException(502, "The test email could not be sent. Try again shortly.") from exc
     finally:
-        account.smtp_enabled = was_enabled
+        account.email_alerts_enabled = was_enabled
     if not sent:
-        raise HTTPException(400, "SMTP configuration is incomplete.")
-    recipient = account.smtp_to or account.email
-    return {"status": "sent", "to": recipient, "recipient": recipient}
+        raise HTTPException(503, "The email service is not configured on this server.")
+    return {"status": "sent", "to": account.email, "recipient": account.email}
 
 
-@router.post("/smtp/digest-now")
+@router.post("/email-alerts/digest-now")
 async def send_digest_now(account: Account, db: Database):
-    if account is None:
-        raise HTTPException(400, "Sign in with a user account to send an account digest.")
-    if not getattr(account, "smtp_host", None):
-        raise HTTPException(400, "Save your SMTP host and credentials before sending an account digest.")
-    was_enabled = bool(account.smtp_enabled)
-    account.smtp_enabled = True
+    account = _mail_account(account)
+    was_enabled = account.email_alerts_enabled
+    account.email_alerts_enabled = True
     try:
         sent = await send_account_digest_email(db, account, raise_on_error=True)
     except Exception as exc:
-        raise HTTPException(502, f"Account digest email failed: {exc}") from exc
+        raise HTTPException(502, "The account digest email could not be sent. Try again shortly.") from exc
     finally:
-        account.smtp_enabled = was_enabled
+        account.email_alerts_enabled = was_enabled
     if not sent:
-        raise HTTPException(400, "SMTP configuration is incomplete.")
-    recipient = account.smtp_to or account.email
-    return {"status": "sent", "to": recipient, "recipient": recipient}
+        raise HTTPException(503, "The email service is not configured on this server.")
+    return {"status": "sent", "to": account.email, "recipient": account.email}
 
 
-@router.delete("/smtp")
-async def delete_smtp_config(account: Account, db: Database):
-    if account is None:
-        raise HTTPException(400, "Sign in with a user account.")
-    account.smtp_enabled = False
-    account.smtp_host = None
-    account.smtp_port = 587
-    account.smtp_user = None
-    account.smtp_password_encrypted = None
-    account.smtp_from = None
-    account.smtp_to = None
-    account.smtp_use_tls = True
-    account.digest_email_enabled = False
-    account.digest_interval_minutes = 60
-    account.digest_time_ist = "09:00"
-    await db.flush()
-    return auth_service.user_summary(account)
+@router.api_route("/smtp{rest:path}", methods=["GET", "PUT", "POST", "DELETE"], include_in_schema=False)
+async def retired_smtp_routes(rest: str):
+    raise HTTPException(410, "Per-user SMTP settings were retired; all email now comes from Delta Research. Reload the page.")
 
 
 class TradingModeRequest(BaseModel):
