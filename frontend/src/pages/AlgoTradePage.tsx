@@ -1419,17 +1419,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           id="algo-saved"
           title={`Saved algos (${algos.length})`}
           subtitle="Select a row to open its parameters, P&L statement, equity graph, cycles and logs."
-        >
-          {algosQuery.isPending ? (
-            <DataState kind="loading" title="Loading saved algos…" />
-          ) : algosQuery.isError ? <DataError error={algosQuery.error} retry={() => void algosQuery.refetch()} title="Saved strategies unavailable" /> : algos.length === 0 ? (
-            <Empty
-              icon="zap"
-              title={`No saved ${assetTab === "gold" ? "Gold options " : assetTab === "btc" ? "BTC options " : ""}algos yet`}
-              detail={`Click New ${assetTab === "gold" ? "Gold Options " : ""}Algo to configure a live or paper ATM straddle strategy.`}
-            />
-          ) : (
-            <>
+          action={
+            algos.length > 0 ? (
               <div className="table-search algo-search">
                 <Icon name="search" width="14" height="14" className="table-search-icon" />
                 <input
@@ -1456,6 +1447,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   </button>
                 )}
               </div>
+            ) : undefined
+          }
+        >
+          {algosQuery.isPending ? (
+            <DataState kind="loading" title="Loading saved algos…" />
+          ) : algosQuery.isError ? <DataError error={algosQuery.error} retry={() => void algosQuery.refetch()} title="Saved strategies unavailable" /> : algos.length === 0 ? (
+            <Empty
+              icon="zap"
+              title={`No saved ${assetTab === "gold" ? "Gold options " : assetTab === "btc" ? "BTC options " : ""}algos yet`}
+              detail={`Click New ${assetTab === "gold" ? "Gold Options " : ""}Algo to configure a live or paper ATM straddle strategy.`}
+            />
+          ) : (
+            <>
               {!matchingAlgos.length && <p className="hint">No strategies match “{algoSearch}”.</p>}
               <div className="g-rows" role="list" aria-label="Saved algos">
                 {algosTable.pagedRows.map((a) => {
