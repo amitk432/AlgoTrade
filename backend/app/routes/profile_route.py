@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.core.security import Account, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
+from app.integrations.delta_exchange.client import DeltaClient
 from app.models.user_models import AuditEvent
 from app.schemas.auth_schemas import (
     GoogleCallbackRequest,
@@ -21,6 +22,7 @@ from app.schemas.profile_schemas import (
     SmtpConfigRequest,
 )
 from app.services import auth_service
+from app.services.algo_engine import note_margin_mode
 from app.services.delta_credentials import (
     encrypt_delta_pair,
     encrypt_secret,
@@ -39,7 +41,13 @@ from app.services.nvidia_nim import (
     verify_nim_key,
 )
 from app.services.portfolio_services import owner_key_for
-from app.services.trading_permissions import LIVE, LIVE_CONFIRMATION, normalize_mode
+from app.services.trading_permissions import (
+    LIVE,
+    LIVE_CONFIRMATION,
+    TradingBlocked,
+    normalize_mode,
+    permission_for,
+)
 
 router = APIRouter(prefix="/profile")
 
@@ -183,6 +191,30 @@ async def delete_delta_key(account: Account, db: Database):
     account.balance_protection_enabled = False
     await db.flush()
     return auth_service.user_summary(account)
+
+
+class MarginModeRequest(BaseModel):
+    margin_mode: Literal["portfolio", "cross", "isolated"]
+
+
+@router.put("/margin-mode")
+async def set_account_margin_mode(payload: MarginModeRequest, account: Account, db: Database):
+    """Switch the whole Delta account's margin mode now (live trading must be on)."""
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        raise HTTPException(400, "Connect your Delta Exchange API key before changing the margin mode.")
+    mode = payload.margin_mode
+    try:
+        got = await DeltaClient(*creds, permission=permission_for(account)).set_margin_mode(mode)
+    except TradingBlocked as exc:
+        raise HTTPException(403, "Turn on LIVE TRADING to change the Delta account margin mode.") from exc
+    if got != mode:
+        raise HTTPException(502, f"Delta reported {got or 'no'} margin mode instead of {mode}.")
+    note_margin_mode(owner_key_for(account), mode)
+    if account is not None:
+        db.add(AuditEvent(user_id=account.id, owner_key=owner_key_for(account), kind="margin_mode_changed", detail=mode))
+        await db.flush()
+    return {"margin_mode": got}
 
 
 @router.put("/operator-token")

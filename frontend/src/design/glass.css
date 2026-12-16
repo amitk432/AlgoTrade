@@ -1278,3 +1278,6 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 .modal-dialog :is(th, td) { white-space: normal; overflow-wrap: break-word; }
 .modal-dialog td .muted { font-size: .8125rem; }
 .modal-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Saved algos: filter sits on the left, above the rows. */
+.algo-search { display: flex; margin-bottom: var(--s3); }

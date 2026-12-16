@@ -38,7 +38,22 @@
 .st-nav-dot.is-accent { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .st-nav-item.is-active .st-nav-dot { background: currentColor; box-shadow: none; }
 
-.st-connections .g-row { min-height: 3.2rem; padding: .45rem .7rem; }
+/* Connections: title and status share the top line, detail runs full width underneath, so every row aligns. */
+.st-connections .g-row {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  grid-template-areas: "lead title end" "lead meta meta";
+  column-gap: .65rem;
+  row-gap: .1rem;
+  align-items: center;
+  min-height: 3.2rem;
+  padding: .55rem .75rem;
+}
+.st-connections .g-row > .g-chip-icon { grid-area: lead; }
+.st-connections .g-row-main { display: contents; }
+.st-connections .g-row-main strong { grid-area: title; }
+.st-connections .g-row-main small { grid-area: meta; }
+.st-connections .g-row-end { grid-area: end; }
 .st-connections .g-chip-icon { width: 2rem; height: 2rem; }
 .st-chip-accent { color: var(--accent); background: var(--accent-soft); }
 
@@ -126,5 +141,5 @@
 @media (prefers-reduced-motion: reduce) {
   .st-nav-item, .st-rule, .st-toggle input[type="checkbox"], .st-toggle input[type="checkbox"]::before { transition: none; }
 }
-.st-connections .g-row-main strong { white-space: normal; }
 .st-content .g-row-main small { white-space: normal; }
+.st-connections .g-pill { padding: .25rem .6rem; }

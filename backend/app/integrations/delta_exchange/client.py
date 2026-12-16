@@ -439,6 +439,13 @@ class DeltaClient:
         except (httpx.HTTPError, HTTPException, ValueError, TypeError):
             return None
 
+    async def set_margin_mode(self, mode: str) -> str | None:
+        """PUT /v2/users/margin_mode (account-wide); returns the mode Delta reports back."""
+        await self._authorize("set_margin_mode")
+        data = await _request("PUT", "/v2/users/margin_mode", auth=self.auth, json_body={"margin_mode": mode})
+        result = data.get("result") if isinstance(data, dict) else None
+        return result.get("margin_mode") if isinstance(result, dict) else None
+
     async def edit_order(self, payload: dict) -> dict:
         await self._authorize("edit_order")
         data = await _request("PUT", "/v2/orders", auth=self.auth, json_body=payload)

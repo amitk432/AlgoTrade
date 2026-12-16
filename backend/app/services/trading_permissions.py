@@ -37,7 +37,7 @@ class TradingBlocked(HTTPException):
 def allowed(mode: str, action: str, *, reduce_only: bool = False, protective: bool = False) -> bool:
     """Single decision table for every exchange mutation.
 
-    action: place_order | edit_order | cancel_order | set_leverage
+    action: place_order | edit_order | cancel_order | set_leverage | set_margin_mode
     reduce_only: the order can only shrink an existing position (Delta enforces this flag).
     protective: for cancel_order, the target order is a reduce-only/stop order guarding a position.
     """
@@ -48,7 +48,7 @@ def allowed(mode: str, action: str, *, reduce_only: bool = False, protective: bo
             return reduce_only
         if action == "cancel_order":
             return not protective  # pending entries may be cancelled; protective orders are preserved
-        return False  # edits could raise size; leverage changes only precede entries
+        return False  # edits could raise size; leverage and margin-mode changes only precede entries
     return False  # read_only and unknown modes
 
 

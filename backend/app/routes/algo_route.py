@@ -530,6 +530,7 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.lots_per_leg = payload.lots_per_leg
     algo.leverage = payload.leverage
     algo.margin_mode = payload.margin_mode
+    algo.edited_at = datetime.now(UTC)
     algo.sideways_filter_enabled = payload.sideways_filter_enabled
     algo.max_spot_move_pct = payload.max_spot_move_pct
     algo.min_combined_premium_usd = payload.min_combined_premium_usd
