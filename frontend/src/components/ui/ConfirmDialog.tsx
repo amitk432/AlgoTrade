@@ -1,5 +1,5 @@
+import { ModalBackdrop } from "./ModalBackdrop";
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Icon, type IconName } from "./Icon";
 import { Notice, requestError, useDialogA11y } from "./Workspace";
 
@@ -76,29 +76,6 @@ export function ConfirmDialog({
 
   useDialogA11y(open, safeClose, dialogRef, busy);
 
-  // Capture Escape ahead of underlying modals (e.g. ProfileModals / Strategy Drawer) so only this dialog closes.
-  useEffect(() => {
-    if (!open) return;
-    function onCaptureKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      if (!busy) onCancel();
-    }
-    window.addEventListener("keydown", onCaptureKeyDown, true);
-    return () => window.removeEventListener("keydown", onCaptureKeyDown, true);
-  }, [open, busy, onCancel]);
-
-  useEffect(() => {
-    if (!open || typeof document === "undefined") return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [open]);
-
   if (!open || typeof document === "undefined") return null;
 
   const trimmedReq = requireText?.trim();
@@ -120,9 +97,9 @@ export function ConfirmDialog({
         ? "pill pill-warn"
         : "pill pill-accent";
 
-  const content = (
-    <div
-      className="modal-backdrop confirm-backdrop"
+  return (
+    <ModalBackdrop
+      className="confirm-backdrop"
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onCancel();
@@ -250,10 +227,9 @@ export function ConfirmDialog({
           </button>
         </footer>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 
-  return createPortal(content, document.body);
 }
 
 export interface ConfirmRequest {

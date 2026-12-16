@@ -158,6 +158,8 @@ def test_inr_summary_includes_intraday_drawdown_and_scales_by_lots(monkeypatch):
         "cumulative_pnl_inr": "170.00",
         "holding_minutes": 3,
         "combined_entry_price_usd": "100",
+        "initial_sl_premium": "150",
+        "tp_target_premium": "50",
         "ce": {
             "symbol": "call",
             "entry_ist": "2026-11-15T23:58+05:30",

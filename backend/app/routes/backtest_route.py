@@ -220,6 +220,9 @@ async def list_saved_backtests(
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
 ):
     rows = await backtest_repository.list_saved(db, mode=mode, symbol=symbol, limit=limit)
+    creators = await backtest_repository.creators_by_user_id(
+        db, {r.user_id for r in rows if r.user_id is not None}
+    )
     return [
         {
             "backtest_id": r.backtest_code,
@@ -233,6 +236,7 @@ async def list_saved_backtests(
             "created_at": r.created_at.isoformat(),
             "params": loads(r.params_json) if r.params_json else {},
             "owned": backtest_repository.is_owner(r, account),
+            "run_by": backtest_repository.run_by_payload(r.user_id, creators),
         }
         for r in rows
     ]

@@ -95,6 +95,12 @@ def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
     assert cycle.ending_capital_usd == 940.0  # live: real wallet balance, not a computed one
     assert algo.last_status == "close_sl"
     assert algo.total_pnl_usd == -62.0
+    assert cycle.exit_thresholds == {
+        "stop_loss_usd": -50.0,
+        "take_profit_usd": 500.0,
+        "tp_enabled": True,
+        "protected_stop_usd": None,
+    }
     exits = [o for o in loads(cycle.orders_json) if o["action"] == "EXIT"]
     assert {o["symbol"] for o in exits} == {CALL, PUT}
 

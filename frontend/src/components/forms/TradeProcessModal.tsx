@@ -1,4 +1,4 @@
-import { DataScene } from "../visuals/DataScene";
+import { ModalBackdrop } from "../../components/ui/ModalBackdrop";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -95,7 +95,7 @@ export function TradeProcessModal({
   asset?: StraddleAsset;
   loadTimeline?: (signal: AbortSignal) => Promise<StraddleDayTimelineResponse>;
 }) {
-  const { currency, fromUsd, fromInr } = useBacktestCurrency();
+  const { currency, fromUsd, fromInr, thresholdFromUsd } = useBacktestCurrency();
   const [viewMode, setViewMode] = useState<"both" | "table" | "charts">("both");
   const [tableFilter, setTableFilter] = useState<"all" | "milestones">("all");
   const dialogRef = useRef<HTMLElement>(null);
@@ -177,8 +177,7 @@ export function TradeProcessModal({
   const curSymbol = currency === "INR" ? "₹" : "$";
 
   return (
-    <div
-      className="modal-backdrop"
+    <ModalBackdrop
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -260,6 +259,18 @@ export function TradeProcessModal({
           <div className="process-body">
             <dl className="kpis process-kpis">
               <div>
+                <dt>{asset.code === "XAUT" ? "Hard SL (gross P&L)" : "Initial SL (combined premium)"}</dt>
+                <dd>{thresholdFromUsd(data.initial_sl_premium ?? data.initial_sl_usd)}
+                  {(data.protected_sl_premium ?? data.protected_sl_usd) != null && <small>Protected SL {thresholdFromUsd(data.protected_sl_premium ?? data.protected_sl_usd)}</small>}
+                </dd>
+              </div>
+              <div>
+                <dt>{asset.code === "XAUT" ? "TP (gross P&L)" : "TP (combined premium)"}</dt>
+                <dd>{thresholdFromUsd(data.tp_target_premium ?? data.take_profit_usd)}
+                  {data.tp_enabled_at_exit === false && (data.tp_target_premium ?? data.take_profit_usd) != null && <small>Paused at exit</small>}
+                </dd>
+              </div>
+              <div>
                 <dt>Entry (CE + PE)</dt>
                 <dd>
                   {fromUsd(Number(data.combined_entry))}
@@ -309,12 +320,6 @@ export function TradeProcessModal({
               </div>
             </dl>
 
-            <DataScene key={date} title="Intraday trade replay" compact
-              description="Recorded P&L and the active protection rule at each interval."
-              points={chartData.map((point) => ({ label: point.label, value: point.netPnl, reference: point.slFloor, detail: point.stateLabel }))}
-              referenceLabel="P&L floor"
-              format={(value) => `${curSymbol}${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`}
-            />
             <div className="process-toolbar">
               <div className="process-tabs" role="tablist" aria-label="Trade process view mode">
                 <button
@@ -612,6 +617,6 @@ export function TradeProcessModal({
           </div>
         )}
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }

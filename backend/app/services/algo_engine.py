@@ -115,6 +115,8 @@ def evaluate_trailing_stop_loss(
     new_peak = pnl if peak_pnl_usd is None else max(float(peak_pnl_usd), pnl)
     new_peak = round(new_peak, 4)
 
+    trailing_triggered = trailing_enabled and offset_usd > 0 and new_peak >= activate_usd
+    tp_enabled = hard_tp_usd > 0 and not (disable_tp_on_trailing and trailing_triggered)
     if hard_sl_usd > 0 and pnl <= -abs(hard_sl_usd):
         return {
             "action": "close_sl",
@@ -122,17 +124,18 @@ def evaluate_trailing_stop_loss(
             "floor_pnl_usd": -abs(hard_sl_usd),
             "active_rule": "hard_sl",
             "breakeven_superseded": False,
+            "tp_enabled": tp_enabled,
             "reason": f"Combined P&L ${pnl:.2f} hit hard stop-loss -${abs(hard_sl_usd):.2f}",
         }
 
-    trailing_triggered = trailing_enabled and offset_usd > 0 and new_peak >= activate_usd
-    if not (disable_tp_on_trailing and trailing_triggered) and hard_tp_usd > 0 and pnl >= abs(hard_tp_usd):
+    if tp_enabled and pnl >= abs(hard_tp_usd):
         return {
             "action": "close_tp",
             "peak_pnl_usd": new_peak,
             "floor_pnl_usd": abs(hard_tp_usd),
             "active_rule": "take_profit",
             "breakeven_superseded": False,
+            "tp_enabled": tp_enabled,
             "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
         }
 
@@ -159,6 +162,7 @@ def evaluate_trailing_stop_loss(
             "floor_pnl_usd": floor,
             "active_rule": active_rule,
             "breakeven_superseded": breakeven_superseded,
+            "tp_enabled": tp_enabled,
             "reason": (
                 f"Combined P&L ${pnl:.2f} dropped below {rule_label} SL floor ${floor:.2f} "
                 f"(peak ${new_peak:.2f})"
@@ -171,6 +175,7 @@ def evaluate_trailing_stop_loss(
         "floor_pnl_usd": floor,
         "active_rule": active_rule,
         "breakeven_superseded": breakeven_superseded,
+        "tp_enabled": tp_enabled,
         "reason": "Monitoring active trades",
     }
 
@@ -256,6 +261,7 @@ def serialize_cycle(cycle: AlgoTradeCycle) -> dict[str, Any]:
         "net_pnl_usd": round(cycle.net_pnl_usd, 2),
         "peak_pnl_usd": round(cycle.peak_pnl_usd, 2) if cycle.peak_pnl_usd is not None else None,
         "close_reason": cycle.close_reason,
+        "exit_thresholds": getattr(cycle, "exit_thresholds", None),
     }
 
 
@@ -725,6 +731,15 @@ async def evaluate_algo_cycle(
         )
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]
+        if open_cycle is not None:
+            open_cycle.exit_thresholds = {
+                "stop_loss_usd": -hard_sl_usd,
+                "take_profit_usd": hard_tp_usd,
+                "tp_enabled": decision["tp_enabled"],
+                "protected_stop_usd": (
+                    decision["floor_pnl_usd"] if decision["active_rule"] in ("breakeven", "trailing") else None
+                ),
+            }
 
         exit_mins = _minutes_of_day(algo.exit_time_ist)
         entry_mins = _minutes_of_day(algo.entry_time_ist)
@@ -1301,18 +1316,17 @@ async def evaluate_algo_cycle(
     # The cycle records the credit actually received; combined_prem (mark) only gated the entry decision.
     filled_prem = round(call_px + put_px, 2)
     if algo.execution_mode == "live":
-        intent = await db.get(AlgoTradeCycle, intent_id)
-        if intent is not None:
-            intent.orders_json = dumps(entry_orders, default=str)
-            intent.entry_combined_premium_usd = filled_prem
+        entered_cycle = await db.get(AlgoTradeCycle, intent_id)
+        if entered_cycle is not None:
+            entered_cycle.orders_json = dumps(entry_orders, default=str)
+            entered_cycle.entry_combined_premium_usd = filled_prem
     else:
         levs = await _entry_leverage(algo, call_t, put_t)
-        db.add(
-            _new_cycle(
-                algo, call_t, put_t, filled_prem, spot, now_utc, start_capital,
-                orders=entry_orders, leverage=levs,
-            )
+        entered_cycle = _new_cycle(
+            algo, call_t, put_t, filled_prem, spot, now_utc, start_capital,
+            orders=entry_orders, leverage=levs,
         )
+        db.add(entered_cycle)
 
     algo.last_entered_date_ist = today_ist_str
     algo.total_runs += 1
@@ -1322,7 +1336,6 @@ async def evaluate_algo_cycle(
         f"({algo.lots_per_leg} lots/leg, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
     )
     await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
-    await db.flush()
 
     entry_ist_str = now_ist.strftime("%d-%b-%Y %H:%M IST")
     raw_entry_positions = [
@@ -1346,6 +1359,14 @@ async def evaluate_algo_cycle(
         ep["unrealized_pnl_usd"] = 0.0
     est_fees = _estimate_positions_roundtrip_fee_usd(entry_positions)
     hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, entry_positions)
+    if entered_cycle is not None:
+        entered_cycle.exit_thresholds = {
+            "stop_loss_usd": -hard_sl_usd,
+            "take_profit_usd": hard_tp_usd,
+            "tp_enabled": hard_tp_usd > 0,
+            "protected_stop_usd": None,
+        }
+    await db.flush()
     combined_credit_usd = round(
         sum(_num(ep.get("entry_price")) * abs(_num(ep.get("size"))) * _num(ep.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE) for ep in entry_positions),
         2,

@@ -58,6 +58,9 @@ export interface DailyLedgerTrade {
   contract_type: string;
   side: string;
   order_type: string;
+  stop_order_type?: string | null;
+  stop_price?: number | null;
+  filled?: boolean;
   size: number | null;
   fill_price: number;
   cashflow_usd: number;
@@ -211,6 +214,8 @@ export interface HistoricalOrderRow {
   side: string;
   order_type: string;
   stop_order_type?: string | null;
+  stop_price?: number | null;
+  filled?: boolean;
   state: string;
   size: number;
   limit_price: number | null;

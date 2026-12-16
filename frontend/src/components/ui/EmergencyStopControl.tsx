@@ -1,5 +1,5 @@
+import { ModalBackdrop } from "./ModalBackdrop";
 import { useCallback, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { emergencyStop, type EmergencyStopResult } from "../../api/algoApi";
 import { Icon } from "./Icon";
@@ -50,9 +50,8 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
         <Icon name="warning" width="16" height="16" />
         <span>Stop</span>
       </button>
-      {open && createPortal(
-        // Portal: the glass topbar uses backdrop-filter, which would trap a fixed-position dialog inside the header.
-        <div className="modal-backdrop confirm-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+      {open && (
+        <ModalBackdrop className="confirm-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
           <section ref={dialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="alertdialog" aria-modal="true" aria-labelledby="estop-title" aria-describedby="estop-desc">
             <header className="modal-head confirm-head">
               <div className="confirm-head-main">
@@ -118,8 +117,7 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
               </div>
             )}
           </section>
-        </div>,
-        document.body,
+        </ModalBackdrop>
       )}
     </>
   );

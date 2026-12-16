@@ -2372,10 +2372,14 @@ td.reasons b {
 }
 
 /* Modals */
+body:has(> .modal-backdrop) {
+  overflow: hidden;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 300;
   background: var(--scrim);
   display: grid;
   place-items: center;
@@ -5409,7 +5413,7 @@ td.num, .mono {
    ============================================================================================================ */
 
 .modal-backdrop.confirm-backdrop {
-  z-index: 90;
+  z-index: 350;
   background: var(--scrim);
   backdrop-filter: blur(3px);
   animation: confirmBackdropIn .14s ease-out;

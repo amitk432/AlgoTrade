@@ -253,6 +253,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
     scale = float(cycle.lots_per_leg or 1) * 0.001
     fees_usd = float(cycle.fees_usd or 0.0)
     algo = await db.get(AlgoStrategy, cycle.algo_id)
+    recorded_thresholds = getattr(cycle, "exit_thresholds", None)
 
     def _resolve_amt(raw_val: float, unit: str, base_comb: float) -> float:
         if unit == "percent":
@@ -301,8 +302,8 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
         gross = (entry_comb - comb) * scale
         net = round(gross - fees_usd, 2)
 
-        hard_sl_usd = _resolve_amt(sl_raw, sl_unit, entry_comb)
-        hard_tp_usd = _resolve_amt(tp_raw, tp_unit, entry_comb)
+        hard_sl_usd = -recorded_thresholds["stop_loss_usd"] if recorded_thresholds else _resolve_amt(sl_raw, sl_unit, entry_comb)
+        hard_tp_usd = recorded_thresholds["take_profit_usd"] if recorded_thresholds else _resolve_amt(tp_raw, tp_unit, entry_comb)
         be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
         tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
         peak_for_off = max(peak_gross or 0.0, gross)
@@ -342,7 +343,10 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
             }
         )
 
-    initial_sl_usd = round(-_resolve_amt(sl_raw, sl_unit, entry_comb), 2) if entry_comb > 0 else None
+    initial_sl_usd = (
+        recorded_thresholds["stop_loss_usd"] if recorded_thresholds
+        else round(-_resolve_amt(sl_raw, sl_unit, entry_comb), 2) if entry_comb > 0 else None
+    )
 
     return {
         "cycle_id": cycle.id,

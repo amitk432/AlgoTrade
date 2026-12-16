@@ -1,3 +1,5 @@
+import { cycleExitLabel } from "../design/statusReasons";
+import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -134,7 +136,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
   const algoName = new Map(strategies.map((a) => [a.id, a.name]));
   const stageMap = new Map<string, { net: number; count: number }>();
   for (const c of cycles) {
-    const key = c.status === "open" || !c.exit_time_utc ? "Open" : human(c.close_reason ?? "Closed");
+    const key = cycleExitLabel(c) ?? "Open";
     const g = stageMap.get(key) ?? { net: 0, count: 0 };
     g.net += c.net_pnl_usd ?? 0;
     g.count += 1;
@@ -577,7 +579,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
       </Panel>
 
       {aiModalOpen && insights && (
-        <div className="modal-backdrop">
+        <ModalBackdrop>
           <button type="button" className="modal-dismiss" tabIndex={-1} aria-label="Dismiss report" onClick={closeAiModal} />
           <section ref={aiDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="dash-ai-title">
             <header className="modal-head">
@@ -701,7 +703,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
               </div>
             </div>
           </section>
-        </div>
+        </ModalBackdrop>
       )}
 
     </div>

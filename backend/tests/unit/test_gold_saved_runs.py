@@ -49,3 +49,21 @@ def test_run_saved_as_xaut_manual_backtest():
 
 def test_db_failure_returns_none_instead_of_losing_result():
     assert asyncio.run(gold_options_runs._save_options_run(_FakeDb(fail=True), None, BODY, RESULT)) is None
+
+
+def test_run_by_payload_resolves_creator_and_fallbacks():
+    from app.repositories import backtest_repository
+
+    creators = {7: {"name": "Amit Kumar", "avatar_url": "https://example.com/a.png"}}
+    assert backtest_repository.run_by_payload(7, creators) == {
+        "name": "Amit Kumar",
+        "avatar_url": "https://example.com/a.png",
+    }
+    assert backtest_repository.run_by_payload(None, creators) == {
+        "name": "Workspace Operator",
+        "avatar_url": None,
+    }
+    assert backtest_repository.run_by_payload(99, creators) == {
+        "name": "User #99",
+        "avatar_url": None,
+    }

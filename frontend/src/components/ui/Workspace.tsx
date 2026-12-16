@@ -7,6 +7,12 @@ import { useReasonTip } from "../../design/Glass";
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+function isTopDialog(container: HTMLElement) {
+  const layers = Array.from(document.querySelectorAll("body > .modal-backdrop"));
+  const top = layers.filter((layer) => layer.classList.contains("confirm-backdrop")).at(-1) ?? layers.at(-1);
+  return top?.contains(container) && !document.querySelector("dialog:modal");
+}
+
 /** Trap Tab focus, handle Escape (unless locked), and restore focus to the trigger when a modal closes. */
 export function useDialogA11y(
   open: boolean,
@@ -19,7 +25,7 @@ export function useDialogA11y(
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const container = dialogRef.current;
     const raf = requestAnimationFrame(() => {
-      if (!container) return;
+      if (!container || !isTopDialog(container)) return;
       if (container.contains(document.activeElement)) return;
       const preferred =
         container.querySelector<HTMLElement>("[autofocus]") ??
@@ -28,6 +34,7 @@ export function useDialogA11y(
     });
 
     function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || !container || !isTopDialog(container)) return;
       if (event.key === "Escape") {
         if (!locked) {
           event.preventDefault();
@@ -35,7 +42,7 @@ export function useDialogA11y(
         }
         return;
       }
-      if (event.key !== "Tab" || !container) return;
+      if (event.key !== "Tab") return;
       const focusables = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
         (el) => el.offsetParent !== null || el === document.activeElement,
       );

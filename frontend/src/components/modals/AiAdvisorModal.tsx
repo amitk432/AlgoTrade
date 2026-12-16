@@ -1,3 +1,4 @@
+import { ModalBackdrop } from "../../components/ui/ModalBackdrop";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type AiAdviceResponse, type AiModule, getNimModels, requestAiAdvice } from "../../api/aiApi";
@@ -116,7 +117,7 @@ export function AiAdvisorModal({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <section ref={dialogRef} className="panel modal-dialog modal-wide ai-modal" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
         <header className="modal-head">
           <div>
@@ -272,7 +273,7 @@ export function AiAdvisorModal({
           </div>
         )}
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }
 

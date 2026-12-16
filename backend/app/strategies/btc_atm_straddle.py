@@ -97,6 +97,8 @@ class PremiumTrade:
     max_drawdown_points: Decimal
     call_exit_mark: Decimal | None = None
     put_exit_mark: Decimal | None = None
+    protected_sl_premium: Decimal | None = None
+    tp_enabled_at_exit: bool = True
 
     @property
     def entry_premium(self):
@@ -314,9 +316,10 @@ def trades_at_exits(
 
         reason = None
         fill = premium
+        tp_enabled = not (rules.disable_tp_on_trailing and best_trail_step > 0)
         if premium >= stop:
             reason = "stop_loss"  # fill at the observed premium: a stop cannot cap a gap through it
-        elif not (rules.disable_tp_on_trailing and best_trail_step > 0) and premium <= target:
+        elif tp_enabled and premium <= target:
             reason = "take_profit"
             if rules.max_exit_points is not None:
                 fill = target
@@ -379,6 +382,8 @@ def trades_at_exits(
             max_drawdown,
             call_mark if fill != premium else None,
             put_mark if fill != premium else None,
+            protected_sl_premium=(credit - locked_floor if locked_floor is not None and locked_floor > -sl_points else None),
+            tp_enabled_at_exit=tp_enabled,
         )
         if reason != "scheduled_exit":
             return

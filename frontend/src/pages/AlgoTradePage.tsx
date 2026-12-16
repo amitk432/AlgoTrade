@@ -1,7 +1,5 @@
-import { createPortal } from "react-dom";
+import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { defaultLots } from "../components/forms/straddleAsset";
-import { PipelineScene } from "../components/visuals/PipelineScene";
-import { DataScene } from "../components/visuals/DataScene";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -46,7 +44,7 @@ import {
   Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, Money, PageHero, Panel, Pill, SegBar, Sparkline, todayLine, toneOf,
   type Tone,
 } from "../design/Glass";
-import { algoReason, cycleReason } from "../design/statusReasons";
+import { algoReason, cycleExitLabel, cycleReason } from "../design/statusReasons";
 import "../design/pages/algo.css";
 import {
   CHART_GRID_PROPS,
@@ -101,6 +99,49 @@ const DEFAULT_FORM: AlgoPayload = defaultFormFor("BTC");
 function fmtUsd(val: number | null | undefined, signed = false, masked = false) {
   if (masked) return "••••••";
   return formatMoney(val, "USD", undefined, signed);
+}
+
+function formatAlgoThreshold(value: number, unit: "usd" | "percent" | "points" | undefined) {
+  if (unit === "percent") return `${value}%`;
+  if (unit === "points") return `${value} pts`;
+  return `$${value}`;
+}
+
+const THRESHOLD_FORMAT = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", signDisplay: "exceptZero", maximumFractionDigits: 4,
+});
+
+function cycleThresholds(cycle: AlgoTradeCycle, masked: boolean) {
+  const snapshot = cycle.exit_thresholds;
+  const reason = cycle.close_reason ?? "";
+  const legacySl = reason.match(/hit hard stop-loss -\$(\d+(?:\.\d+)?)/i);
+  const legacyTp = reason.match(/hit take-profit \+\$(\d+(?:\.\d+)?)/i);
+  const legacyFloor = reason.match(/(?:trailing|breakeven) SL floor \$(-?\d+(?:\.\d+)?)/i);
+  const format = (value: number | null) => value == null ? "Unavailable" : masked ? "••••••" : THRESHOLD_FORMAT.format(value);
+  return {
+    sl: format(snapshot?.stop_loss_usd ?? (legacySl ? -Number(legacySl[1]) : null)),
+    tp: format(snapshot?.take_profit_usd ?? (legacyTp ? Number(legacyTp[1]) : null)),
+    tpPaused: snapshot?.tp_enabled === false,
+    protectedStop: snapshot?.protected_stop_usd != null || legacyFloor
+      ? format(snapshot?.protected_stop_usd ?? Number(legacyFloor?.[1]))
+      : null,
+  };
+}
+
+function CycleExit({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }) {
+  const label = cycleExitLabel(cycle);
+  if (!label) return <span className="muted">—</span>;
+  return <Pill dot={false} tone={label === "TP hit" ? "gain" : label.endsWith("SL hit") ? "loss" : "neutral"}
+    reason={masked ? undefined : cycleReason(cycle)}>{label}</Pill>;
+}
+
+function CycleProtection({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }) {
+  const { sl, tp, tpPaused, protectedStop } = cycleThresholds(cycle, masked);
+  return <>
+    <div>SL {sl}</div>
+    {protectedStop && <div>Protected SL {protectedStop}</div>}
+    <div>TP {tp}{tpPaused ? " (paused)" : ""}</div>
+  </>;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1289,12 +1330,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         ]} />
       </Panel>
       {evalMut.isPending && (
-        <PipelineScene title="Evaluating strategy" description="Checking positions, exits and entry rules against live Delta Exchange data."
-          nodes={[
-            { label: "Request sent", state: "done" },
-            { label: "Exit and entry checks", state: "active" },
-            { label: "Orders and log", state: "idle" },
-          ]} />
+        <Notice kind="info">Checking positions, exits and entry rules against Delta Exchange…</Notice>
       )}
       {workspace !== "strategies" && algosQuery.isError && (
         <DataError title="Strategy activity unavailable" error={algosQuery.error} retry={() => void algosQuery.refetch()} />
@@ -1441,7 +1477,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
                     `Sizing: ${a.lots_per_leg} lots/leg · auto (max) leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
-                    `Hard SL / TP: -${a.combined_sl_unit === "percent" ? `${a.combined_stop_loss_usd}%` : a.combined_sl_unit === "points" ? `${a.combined_stop_loss_usd} pts` : `$${a.combined_stop_loss_usd}`} / +${a.combined_tp_unit === "percent" ? `${a.combined_take_profit_usd}%` : a.combined_tp_unit === "points" ? `${a.combined_take_profit_usd} pts` : `$${a.combined_take_profit_usd}`}`,
+                    `Hard SL / TP: -${formatAlgoThreshold(a.combined_stop_loss_usd, a.combined_sl_unit)} / +${formatAlgoThreshold(a.combined_take_profit_usd, a.combined_tp_unit)}`,
                     `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
                     `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
                   ].join("\n");
@@ -1708,9 +1744,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       )}
 
       {/* CREATE / EDIT ALGO POP-UP MODAL */}
-      {builderOpen && createPortal(
-        <div
-          className="modal-backdrop algo-builder-backdrop"
+      {builderOpen && (
+        <ModalBackdrop
+          className="algo-builder-backdrop"
           role="presentation"
           onClick={(e) => {
             if (e.target === e.currentTarget) setBuilderOpen(false);
@@ -1728,8 +1764,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           </header>
           <div className="algo-builder-body">{builderForm}</div>
         </section>
-        </div>,
-        document.body,
+        </ModalBackdrop>
       )}
 
       {workspace === "activity" && algosQuery.isSuccess && <>
@@ -1778,7 +1813,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     <td data-label="Algo" className="mobile-span-2"><strong>{c.algo_name}</strong></td>
                     <td data-label="Mode"><Pill tone={c.mode === "live" ? "loss" : "accent"}>{c.mode === "live" ? "Live" : "Paper"}</Pill></td>
                     <td data-label="Lots / leg" className="num">{c.lots_per_leg.toLocaleString("en-IN")}</td>
-                    <td data-label="Status"><Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"} reason={cycleReason(c)}>{c.status}</Pill></td>
+                    <td data-label="Status">
+                      <Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"} reason={hideBalances ? undefined : cycleReason(c)}>{c.status}</Pill>
+                      {c.close_reason && <div className="hint" style={{ margin: 0 }}>{cycleExitLabel(c)}</div>}
+                    </td>
                     <td data-label="Straddle legs" className="mobile-span-2">
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
                       <div style={{ fontSize: "0.82rem" }}>{c.put_symbol}</div>
@@ -1876,7 +1914,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       </>}
       {/* POPUP 1: CLICKED ALGO STRATEGY DETAILS, P&L STATEMENT & EQUITY GRAPH */}
       {activeModalAlgo && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setSelectedAlgo(null); }}>
+        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setSelectedAlgo(null); }}>
           <section ref={detailDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-detail-title">
             <header className="modal-head">
               <div>
@@ -1914,10 +1952,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   </dd>
                 </div>
                 <div>
-                  <dt>Trailing &amp; Risk Rules</dt>
+                  <dt>Configured SL / TP</dt>
                   <dd>
-                    {activeModalAlgo.trailing_sl_enabled ? `Trail $${activeModalAlgo.trailing_sl_offset_usd}` : `Hard -$${activeModalAlgo.combined_stop_loss_usd}`}
-                    <small>Act +${activeModalAlgo.trailing_sl_activate_usd} · BE +${activeModalAlgo.move_sl_to_breakeven_usd}</small>
+                    −{formatAlgoThreshold(activeModalAlgo.combined_stop_loss_usd, activeModalAlgo.combined_sl_unit)}
+                    {" / +"}{formatAlgoThreshold(activeModalAlgo.combined_take_profit_usd, activeModalAlgo.combined_tp_unit)}
+                    {activeModalAlgo.trailing_sl_enabled && (
+                      <small>
+                        Trailing activation {formatAlgoThreshold(activeModalAlgo.trailing_sl_activate_usd, activeModalAlgo.trailing_activate_unit)}
+                        {" · Offset "}{formatAlgoThreshold(activeModalAlgo.trailing_sl_offset_usd, activeModalAlgo.trailing_offset_unit)}
+                      </small>
+                    )}
+                    {activeModalAlgo.breakeven_enabled && (
+                      <small>Breakeven activation {formatAlgoThreshold(activeModalAlgo.move_sl_to_breakeven_usd ?? 0, activeModalAlgo.breakeven_unit)}</small>
+                    )}
                   </dd>
                 </div>
               </dl>
@@ -1964,6 +2011,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           <th>Entry (IST)</th>
                           <th>Exit (IST)</th>
                           <th>Status</th>
+                          <th>Exit reason</th>
+                          <th>SL / TP</th>
                           <th>Legs</th>
                           <th className="num">Prem (Entry → Exit)</th>
                           <th className="num">Fee</th>
@@ -1979,6 +2028,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                               <td>{fmtIstDateTime(c.entry_time_utc)}</td>
                               <td>{c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}</td>
                               <td><Pill tone={c.status === "open" ? "gain" : "neutral"} reason={cycleReason(c)}>{c.status}</Pill></td>
+                              <td><CycleExit cycle={c} masked={hideBalances} /></td>
+                              <td><CycleProtection cycle={c} masked={hideBalances} /></td>
                               <td>{c.call_symbol} / {c.put_symbol}</td>
                               <td className="num">{fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}</td>
                               <td className="num muted">{fmtUsd(c.fees_usd)}</td>
@@ -2000,7 +2051,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               </div>
             </div>
           </section>
-        </div>
+        </ModalBackdrop>
       )}
 
       {/* POPUP 2: INDIVIDUAL CYCLE ORDERS, PERFORMANCE CHART & CAPITAL BREAKDOWN */}
@@ -2014,6 +2065,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         const durMins = Number.isFinite(entryMs) ? Math.max(1, Math.round((endMs - entryMs) / 60_000)) : null;
         const durLabel = durMins == null ? "—" : durMins >= 60 ? `${Math.floor(durMins / 60)}h ${durMins % 60}m` : `${durMins}m`;
         const latestBar = tlBars.length ? tlBars[tlBars.length - 1] : null;
+        const protection = cycleThresholds(viewCycle, hideBalances);
+        const exitLabel = cycleExitLabel(viewCycle);
         const entryPrem = Number(viewCycle.entry_combined_premium_usd ?? 0);
         const exitPrem = Number(viewCycle.exit_combined_premium_usd ?? latestBar?.combined_premium ?? entryPrem);
         const decayPts = entryPrem - exitPrem;
@@ -2023,7 +2076,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         const ceEntry = ceOrder?.price != null ? fmtUsd(ceOrder.price) : "—";
         const peEntry = peOrder?.price != null ? fmtUsd(peOrder.price) : "—";
         return (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeViewCycle(); }}>
+        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeViewCycle(); }}>
           <section ref={cycleDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
             <header className="modal-head">
               <div>
@@ -2038,6 +2091,22 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </header>
 
             <dl className="kpis">
+              <div>
+                <dt>Hard stop loss (gross P&amp;L)</dt>
+                <dd>{protection.sl}
+                  {protection.protectedStop && <small>Protected SL {protection.protectedStop}</small>}
+                </dd>
+              </div>
+              <div>
+                <dt>Take profit (gross P&amp;L)</dt>
+                <dd>{protection.tp}{protection.tpPaused && <small>Paused while trailing stop is active</small>}</dd>
+              </div>
+              {exitLabel && <div>
+                <dt>Exit reason</dt>
+                <dd>{exitLabel}
+                  {!hideBalances && viewCycle.close_reason && <small>{viewCycle.close_reason}</small>}
+                </dd>
+              </div>}
               <div>
                 <dt>Net P&amp;L</dt>
                 <dd className={viewCycle.net_pnl_usd > 0 ? "gain" : viewCycle.net_pnl_usd < 0 ? "loss" : ""}>
@@ -2084,26 +2153,13 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               </div>
             </dl>
 
-            {!hideBalances && (
-              <DataScene key={viewCycle.id} title="Execution cycle replay" compact followLatest
-                description="Recorded P&L with a dashed protection threshold."
-                points={tlBars.map((bar) => ({
-                  label: bar.time_ist,
-                  value: bar.net_pnl_usd ?? bar.pnl_usd,
-                  reference: bar.sl_usd,
-                  detail: bar.sl_rule?.replaceAll("_", " "),
-                }))}
-                referenceLabel="Protection threshold"
-                format={(value) => fmtSignedUsd(value, true)}
-              />
-            )}
             <div className="ai-section">
               <div className="panel-head" style={{ marginBottom: "var(--s2)" }}>
                 <div>
                   <h3>Trade Performance Over Time</h3>
                   <p className="hint">
                     {cycleTimelineQuery.data
-                      ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}${cycleTimelineQuery.data.initial_sl_usd != null ? ` · Initial SL ${fmtSignedUsd(cycleTimelineQuery.data.initial_sl_usd, true)}` : ""}`
+                      ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}`
                       : "Loading intraday option mark & spot trajectory…"}
                   </p>
                 </div>
@@ -2144,14 +2200,14 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                             sl_rule?: string | null;
                           };
                           const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
-                          const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : "Hard SL";
+                          const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "take_profit" ? "TP" : "Hard SL";
                           return (
                             <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
                               <div><strong>{pt.time_ist} IST</strong></div>
                               <div>{cycleSym} Spot: {pt.spot != null ? `$${pt.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"} · Prem: <strong>${pt.combined_premium.toFixed(2)}</strong></div>
                               <div>Gross P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong> · Net P&amp;L: <strong>${netVal.toFixed(2)}</strong>{pt.fees_usd != null ? ` (Fee $${pt.fees_usd.toFixed(2)})` : ""}</div>
                               {pt.sl_usd != null && (
-                                <div>Active SL ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
+                                <div>Reconstructed threshold ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
                               )}
                             </div>
                           );
@@ -2166,12 +2222,14 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         stroke={viewCycle.gross_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"}
                         strokeWidth={2}
                         fill="url(#cyclePnlGrad)"
+                        isAnimationActive={false}
                       />
                       <Line
                         yAxisId="pnl"
                         type="stepAfter"
                         dataKey="sl_usd"
-                        name="Active SL / Trail"
+                        name="Reconstructed threshold"
+                        isAnimationActive={false}
                         stroke="var(--chart-trail)"
                         strokeWidth={2}
                         strokeDasharray="5 4"
@@ -2182,6 +2240,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         type="monotone"
                         dataKey="spot"
                         name={`${cycleSym} Spot ($)`}
+                        isAnimationActive={false}
                         stroke="var(--chart-spot)"
                         strokeWidth={1.75}
                         dot={false}
@@ -2191,8 +2250,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 </div>
               )}
             </div>
-
-            {viewCycle.close_reason && <Notice kind="info">Exit Reason: {viewCycle.close_reason}</Notice>}
 
             <div className="ai-section">
               <h3>Orders Added ({viewCycle.orders.length})</h3>
@@ -2253,7 +2310,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               </div>
             </div>
           </section>
-        </div>
+        </ModalBackdrop>
         );
       })()}
       {confirm.dialog}

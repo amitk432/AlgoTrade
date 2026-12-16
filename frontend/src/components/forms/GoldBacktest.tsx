@@ -1,4 +1,3 @@
-import { PipelineScene } from "../visuals/PipelineScene";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -63,6 +62,9 @@ const TIMEFRAME_LABELS: Record<number, string> = {
 };
 
 const EXIT_REASON_LABELS: Record<string, string> = {
+  stop: "SL hit",
+  stop_gap: "SL hit (gap)",
+  target: "TP hit",
   stop_loss: "Stop loss",
   take_profit: "Take profit",
   trailing_stop: "Trailing SL",
@@ -71,6 +73,7 @@ const EXIT_REASON_LABELS: Record<string, string> = {
   reverse_signal: "Reverse signal",
   max_hold: "Max hold",
   end_of_range: "End of range",
+  end_of_data: "End of range",
   liquidation: "Liquidation",
 };
 
@@ -363,6 +366,8 @@ export function GoldBacktest() {
         "Exit UTC": formatUtcEpoch(t.exit_time),
         "Entry Price": t.entry_price,
         "Exit Price": t.exit_price,
+        "Stop Price": t.stop_price ?? "",
+        "Target Price": t.target_price ?? "",
         "Gross USD": t.gross_usd,
         "Fees USD": t.fees_usd,
         "Funding USD": t.funding_usd,
@@ -421,12 +426,7 @@ export function GoldBacktest() {
       </div>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
       {runMutation.isPending && (
-        <PipelineScene title="Running Gold futures backtest" description="Replaying the pinned Gold futures archive snapshot with your rules."
-          nodes={[
-            { label: "Request sent", state: "done" },
-            { label: "Simulating trades", state: "active" },
-            { label: "Results saved", state: "idle" },
-          ]} />
+        <Notice kind="info">Running Gold futures backtest…</Notice>
       )}
       {view === "configure" && <form className="gold-bt-config gold-config-layout" onSubmit={handleSubmit} aria-label="Gold futures backtest configuration">
         <div className="gold-bt-main">
@@ -1124,6 +1124,7 @@ export function GoldBacktest() {
                         <SortTh label="Qty" sortKey="qty" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Entry $" sortKey="entry_price" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Exit $" sortKey="exit_price" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
+                        <th scope="col">SL / TP at exit</th>
                         <SortTh label="Fees+Fund" sortKey="fees_usd" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Net P&L" sortKey="net_usd" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Bars" sortKey="bars_held" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
@@ -1141,6 +1142,10 @@ export function GoldBacktest() {
                           <td className="num">{t.qty}</td>
                           <td className="num">{t.entry_price.toFixed(2)}</td>
                           <td className="num">{t.exit_price.toFixed(2)}</td>
+                          <td>
+                            <div>SL {t.stop_price ?? "—"}</div>
+                            <div>TP {t.target_price ?? "—"}</div>
+                          </td>
                           <td className="num">{maskMoney(-(t.fees_usd + t.funding_usd))}</td>
                           <td className={`num ${t.net_usd > 0 ? "gain" : t.net_usd < 0 ? "loss" : ""}`}>
                             {maskMoney(t.net_usd, true)}
@@ -1188,12 +1193,14 @@ export function GoldBacktest() {
             <Empty icon="history" title="No saved Gold backtests yet" detail="Completed simulations appear here." />
           ) : (
             <Rows label="Saved Gold futures backtests">
-              {savedQuery.data.map((run: SavedGoldBacktestSummary) => (
+              {savedQuery.data.map((run: SavedGoldBacktestSummary) => {
+                const runnerName = run.run_by?.name || (run.owned === false ? "Shared user" : "Workspace Operator");
+                return (
                 <div key={run.backtest_id} className={activeRun?.backtest_id === run.backtest_id ? "gold-bt-saved is-selected" : "gold-bt-saved"}>
                   <Row
-                    lead={<Avatar name={run.title} />}
+                    lead={<Avatar src={run.run_by?.avatar_url} name={runnerName} title={`Run by ${runnerName}`} />}
                     title={run.title}
-                    meta={<><span className="mono">{run.backtest_id}</span> · {run.start_date} → {run.end_date} · {run.summary.trades} trades · Max DD {run.summary.max_drawdown_pct != null ? `-${Math.abs(run.summary.max_drawdown_pct).toFixed(2)}%` : "—"} · Sharpe {run.summary.sharpe != null ? run.summary.sharpe.toFixed(2) : "—"}</>}
+                    meta={<><span className="mono">{run.backtest_id}</span> · {run.start_date} → {run.end_date} · {run.summary.trades} trades · Max DD {run.summary.max_drawdown_pct != null ? `-${Math.abs(run.summary.max_drawdown_pct).toFixed(2)}%` : "—"} · Sharpe {run.summary.sharpe != null ? run.summary.sharpe.toFixed(2) : "—"} · Run by <b>{runnerName}</b></>}
                   >
                     <Pill tone="info" dot={false}>{run.summary.win_rate_pct != null ? `${run.summary.win_rate_pct.toFixed(1)}% win` : "—"}</Pill>
                     <b className={hiddenBalances ? undefined : (run.summary.net_pnl_usd ?? 0) >= 0 ? "is-gain" : "is-loss"}>
@@ -1237,7 +1244,8 @@ export function GoldBacktest() {
                     )}
                   </Row>
                 </div>
-              ))}
+                );
+              })}
             </Rows>
           )}
         </Panel>
