@@ -131,6 +131,10 @@ A unified execution workspace for **BTC options** and **Gold (XAUT) options** AT
 - **Order tags:** orders carry `client_order_id` tags (`dr<cycle>-e|u|x-<product>`).
 - **Reconciliation:** a live cycle whose legs have been gone from Delta for more than 2 minutes is closed as `reconciled`.
 
+**Balance check (live algos only):**
+- **2 minutes before entry:** the engine picks the straddle it would trade and estimates the margin needed: per leg, lots × contract value × spot ÷ leverage (the same figure as Delta's order screen), plus entry fees. It compares this with the wallet's available balance. If the balance is short, it logs it, emails the user once and does nothing else on the account (no margin-mode switch).
+- **At entry time:** the estimate is repeated. If the balance covers it, the trade is placed (one attempt); if not, or if the balance can't be read, the entry is skipped for the day (`skipped_insufficient_margin`, no order placed).
+
 **Margin-mode sync (live algos only):**
 - **Account-wide setting:** Delta applies the margin mode to the whole account. The engine **tries** to switch the account to the strategy's mode; the switch never blocks or changes a trade.
 - **Pre-entry check, 1–2 minutes before entry:** the switch is attempted and the result is logged (*Pre-entry check: account confirmed in … margin mode* or *could not switch …; entry will still go ahead*).
