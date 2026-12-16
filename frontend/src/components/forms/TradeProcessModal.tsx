@@ -542,7 +542,7 @@ export function TradeProcessModal({
                 aria-label={`3-minute prices for ${displayDate(date)}`}
                 tabIndex={0}
               >
-                <table>
+                <table className="mobile-cards">
                   <thead>
                     <tr>
                       <th>Time (IST)</th>
@@ -566,11 +566,11 @@ export function TradeProcessModal({
                       const isSlHit = SL_TRIGGER_REASONS.has(item.status);
                       return (
                         <tr key={`${item.time_ist}-${idx}`} className={isSpecial ? "timeline-row-highlight" : undefined}>
-                          <td>
+                          <td data-label="Time (IST)">
                             <time dateTime={item.time_ist}>{displayDateTime(item.time_ist)}</time>
                           </td>
-                          <td className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
-                          <td className="num">
+                          <td data-label={`${asset.label} Spot`} className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
+                          <td data-label="SL Spot" className="num">
                             {item.sl_spot == null ? (
                               "—"
                             ) : (
@@ -584,25 +584,25 @@ export function TradeProcessModal({
                               </>
                             )}
                           </td>
-                          <td className="num">{fromUsd(Number(item.call_price))}</td>
-                          <td className="num">{fromUsd(Number(item.put_price))}</td>
-                          <td className="num">{fromUsd(Number(item.combined_price))}</td>
-                          <td className="num">
+                          <td data-label="CE" className="num">{fromUsd(Number(item.call_price))}</td>
+                          <td data-label="PE" className="num">{fromUsd(Number(item.put_price))}</td>
+                          <td data-label="Combined" className="num">{fromUsd(Number(item.combined_price))}</td>
+                          <td data-label="SL Level" className="num">
                             {fromUsd(Number(item.sl_premium))}
                             {item.sl_remaining_pct != null && (
                               <small className="sub">{item.sl_remaining_pct}% SL left</small>
                             )}
                           </td>
-                          <td className="num">
+                          <td data-label="Delta Fee" className="num">
                             {item.commission_inr == null ? "—" : fromInr(Number(item.commission_inr))}
                           </td>
-                          <td className={["num", profitClass(pnlInr)].join(" ")}>
+                          <td data-label={effectiveCosts ? "Net P&L" : "P&L"} className={["num", profitClass(pnlInr)].join(" ")}>
                             {pnlInr == null ? "—" : fromInr(Number(pnlInr), true)}
                           </td>
-                          <td className={["num", profitClass(retPct)].join(" ")}>
+                          <td data-label="Return %" className={["num", profitClass(retPct)].join(" ")}>
                             {retPct == null ? "—" : `${Number(retPct) >= 0 ? "+" : ""}${Number(retPct).toFixed(2)}%`}
                           </td>
-                          <td>
+                          <td data-label="State">
                             <Pill className={`timeline-state-pill ${stateToneClass(item.status)}`} dot={false} reason={exitReason(item.status)}>
                               {stateBadgeLabel(item)}
                             </Pill>

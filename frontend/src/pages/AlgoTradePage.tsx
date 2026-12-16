@@ -111,16 +111,34 @@ const THRESHOLD_FORMAT = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", signDisplay: "exceptZero", maximumFractionDigits: 4,
 });
 
-function cycleThresholds(cycle: AlgoTradeCycle, masked: boolean) {
+/** Same maths as the engine's resolve_algo_sl_tp_usd: credit = combined premium x lots x 0.001 contract value. */
+function thresholdFromSettings(cycle: AlgoTradeCycle, value: number, unit: string | undefined) {
+  const lots = Number(cycle.lots_per_leg) || 0;
+  if (unit === "percent") {
+    const credit = Number(cycle.entry_combined_premium_usd ?? 0) * lots * 0.001;
+    return credit > 0 ? Math.round(credit * value) / 100 : null;
+  }
+  if (unit === "points") return Math.round(value * lots * 0.001 * 100) / 100;
+  return value;
+}
+
+function cycleThresholds(cycle: AlgoTradeCycle, masked: boolean, algo?: AlgoStrategy) {
   const snapshot = cycle.exit_thresholds;
   const reason = cycle.close_reason ?? "";
   const legacySl = reason.match(/hit hard stop-loss -\$(\d+(?:\.\d+)?)/i);
   const legacyTp = reason.match(/hit take-profit \+\$(\d+(?:\.\d+)?)/i);
   const legacyFloor = reason.match(/(?:trailing|breakeven) SL floor \$(-?\d+(?:\.\d+)?)/i);
   const format = (value: number | null) => value == null ? "Unavailable" : masked ? "••••••" : THRESHOLD_FORMAT.format(value);
+  // Cycles opened before thresholds were recorded only name the rule that fired; estimate the other from current settings.
+  const est = (value: number | null) => value == null ? "Unavailable" : `≈ ${format(value)}`;
+  const estSl = algo ? thresholdFromSettings(cycle, algo.combined_stop_loss_usd, algo.combined_sl_unit) : null;
+  const estTp = algo ? thresholdFromSettings(cycle, algo.combined_take_profit_usd, algo.combined_tp_unit) : null;
+  const sl = snapshot?.stop_loss_usd ?? (legacySl ? -Number(legacySl[1]) : null);
+  const tp = snapshot?.take_profit_usd ?? (legacyTp ? Number(legacyTp[1]) : null);
   return {
-    sl: format(snapshot?.stop_loss_usd ?? (legacySl ? -Number(legacySl[1]) : null)),
-    tp: format(snapshot?.take_profit_usd ?? (legacyTp ? Number(legacyTp[1]) : null)),
+    sl: sl != null ? format(sl) : est(estSl != null ? -estSl : null),
+    tp: tp != null ? format(tp) : est(estTp),
+    estimated: (sl == null && estSl != null) || (tp == null && estTp != null),
     tpPaused: snapshot?.tp_enabled === false,
     protectedStop: snapshot?.protected_stop_usd != null || legacyFloor
       ? format(snapshot?.protected_stop_usd ?? Number(legacyFloor?.[1]))
@@ -135,13 +153,13 @@ function CycleExit({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }
     reason={masked ? undefined : cycleReason(cycle)}>{label}</Pill>;
 }
 
-function CycleProtection({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }) {
-  const { sl, tp, tpPaused, protectedStop } = cycleThresholds(cycle, masked);
-  return <>
+function CycleProtection({ cycle, masked, algo }: { cycle: AlgoTradeCycle; masked: boolean; algo?: AlgoStrategy }) {
+  const { sl, tp, tpPaused, protectedStop, estimated } = cycleThresholds(cycle, masked, algo);
+  return <div title={estimated ? "≈ estimated from the strategy's current SL/TP settings; this cycle predates recorded thresholds." : undefined}>
     <div>SL {sl}</div>
     {protectedStop && <div>Protected SL {protectedStop}</div>}
     <div>TP {tp}{tpPaused ? " (paused)" : ""}</div>
-  </>;
+  </div>;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -323,7 +341,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [cyclesOpen, setCyclesOpen] = useState(true);
-  const [logsOpen, setLogsOpen] = useState(true);
+  const [logsOpen, setLogsOpen] = useState(false);
   const confirm = useConfirmDialog();
 
   const builderDialogRef = useRef<HTMLElement>(null);
@@ -1814,8 +1832,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     <td data-label="Mode"><Pill tone={c.mode === "live" ? "loss" : "accent"}>{c.mode === "live" ? "Live" : "Paper"}</Pill></td>
                     <td data-label="Lots / leg" className="num">{c.lots_per_leg.toLocaleString("en-IN")}</td>
                     <td data-label="Status">
-                      <Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"} reason={hideBalances ? undefined : cycleReason(c)}>{c.status}</Pill>
-                      {c.close_reason && <div className="hint" style={{ margin: 0 }}>{cycleExitLabel(c)}</div>}
+                      <Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"}
+                        reason={hideBalances ? undefined : <>{c.close_reason && <b>{cycleExitLabel(c)}. </b>}{cycleReason(c)}</>}>{c.status}</Pill>
                     </td>
                     <td data-label="Straddle legs" className="mobile-span-2">
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
@@ -2004,18 +2022,15 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 {cycles.filter((c) => c.algo_id === activeModalAlgo.id).length === 0 ? (
                   <p className="hint">No trade cycles recorded for this algo yet.</p>
                 ) : (
-                  <div className="scroll">
-                    <table>
+                  <div className="fit-table">
+                    <table className="mobile-cards">
                       <thead>
                         <tr>
-                          <th>Entry (IST)</th>
-                          <th>Exit (IST)</th>
-                          <th>Status</th>
-                          <th>Exit reason</th>
+                          <th>Entry → exit (IST)</th>
+                          <th>Exit</th>
                           <th>SL / TP</th>
                           <th>Legs</th>
-                          <th className="num">Prem (Entry → Exit)</th>
-                          <th className="num">Fee</th>
+                          <th className="num">Premium</th>
                           <th className="num">Net P&amp;L</th>
                           <th />
                         </tr>
@@ -2025,15 +2040,20 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           .filter((c) => c.algo_id === activeModalAlgo.id)
                           .map((c) => (
                             <tr key={c.id}>
-                              <td>{fmtIstDateTime(c.entry_time_utc)}</td>
-                              <td>{c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}</td>
-                              <td><Pill tone={c.status === "open" ? "gain" : "neutral"} reason={cycleReason(c)}>{c.status}</Pill></td>
-                              <td><CycleExit cycle={c} masked={hideBalances} /></td>
-                              <td><CycleProtection cycle={c} masked={hideBalances} /></td>
-                              <td>{c.call_symbol} / {c.put_symbol}</td>
-                              <td className="num">{fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}</td>
-                              <td className="num muted">{fmtUsd(c.fees_usd)}</td>
-                              <td className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
+                              <td data-label="Entry → exit (IST)">
+                                <div>{fmtIstDateTime(c.entry_time_utc)}</div>
+                                <div className="muted">{c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : "Active (open)"}</div>
+                              </td>
+                              <td data-label="Exit">{c.exit_time_utc
+                                ? <CycleExit cycle={c} masked={hideBalances} />
+                                : <Pill tone="gain" reason={cycleReason(c)}>{c.status}</Pill>}</td>
+                              <td data-label="SL / TP"><CycleProtection cycle={c} masked={hideBalances} algo={activeModalAlgo} /></td>
+                              <td data-label="Legs"><div>{c.call_symbol}</div><div>{c.put_symbol}</div></td>
+                              <td data-label="Premium" className="num">
+                                <div>{fmtUsd(c.entry_combined_premium_usd)} → {fmtUsd(c.exit_combined_premium_usd)}</div>
+                                <div className="muted">Fee {fmtUsd(c.fees_usd)}</div>
+                              </td>
+                              <td data-label="Net P&L" className={["num", c.net_pnl_usd >= 0 ? "gain" : "loss"].join(" ")}><strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong></td>
                               <td className="num">
                                 <button type="button" className="secondary row-action" onClick={() => setSelectedCycle(c)}>View</button>
                               </td>
@@ -2065,7 +2085,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         const durMins = Number.isFinite(entryMs) ? Math.max(1, Math.round((endMs - entryMs) / 60_000)) : null;
         const durLabel = durMins == null ? "—" : durMins >= 60 ? `${Math.floor(durMins / 60)}h ${durMins % 60}m` : `${durMins}m`;
         const latestBar = tlBars.length ? tlBars[tlBars.length - 1] : null;
-        const protection = cycleThresholds(viewCycle, hideBalances);
+        const protection = cycleThresholds(viewCycle, hideBalances, allAlgos.find((a) => a.id === viewCycle.algo_id));
         const exitLabel = cycleExitLabel(viewCycle);
         const entryPrem = Number(viewCycle.entry_combined_premium_usd ?? 0);
         const exitPrem = Number(viewCycle.exit_combined_premium_usd ?? latestBar?.combined_premium ?? entryPrem);
@@ -2254,7 +2274,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             <div className="ai-section">
               <h3>Orders Added ({viewCycle.orders.length})</h3>
               <div className="scroll">
-                <table>
+                <table className="mobile-cards">
                   <thead>
                     <tr>
                       <th>Action</th>
@@ -2289,19 +2309,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           : "Active";
                       return (
                       <tr key={`${o.order_id ?? idx}-${idx}`}>
-                        <td><span className="pill">{o.action}</span></td>
-                        <td>{o.leg || "—"}</td>
-                        <td><strong>{o.symbol}</strong></td>
-                        <td>{(o.side || "—").toUpperCase()}</td>
-                        <td className="num">{o.size ?? "—"}</td>
-                        <td className="num">{o.price != null ? fmtUsd(o.price) : "—"}</td>
-                        <td className="num">{markOrExit != null ? fmtUsd(markOrExit) : "—"}</td>
-                        <td className={["num", legPnl != null && legPnl > 0 ? "gain" : legPnl != null && legPnl < 0 ? "loss" : ""].join(" ")}>
+                        <td data-label="Action"><span className="pill">{o.action}</span></td>
+                        <td data-label="Leg">{o.leg || "—"}</td>
+                        <td data-label="Symbol"><strong>{o.symbol}</strong></td>
+                        <td data-label="Side">{(o.side || "—").toUpperCase()}</td>
+                        <td data-label="Size" className="num">{o.size ?? "—"}</td>
+                        <td data-label="Entry price" className="num">{o.price != null ? fmtUsd(o.price) : "—"}</td>
+                        <td data-label="Mark / exit" className="num">{markOrExit != null ? fmtUsd(markOrExit) : "—"}</td>
+                        <td data-label="Leg P&amp;L" className={["num", legPnl != null && legPnl > 0 ? "gain" : legPnl != null && legPnl < 0 ? "loss" : ""].join(" ")}>
                           {legPnl != null ? fmtSignedUsd(legPnl, true) : "—"}
                         </td>
-                        <td><code>{String(o.order_id ?? "—")}</code></td>
-                        <td>{fmtIstDateTime(o.time_utc)}</td>
-                        <td>{o.action === "ENTRY" ? exitTimeStr : fmtIstDateTime(o.time_utc)}</td>
+                        <td data-label="Order ID"><code>{String(o.order_id ?? "—")}</code></td>
+                        <td data-label="Entry (IST)">{fmtIstDateTime(o.time_utc)}</td>
+                        <td data-label="Exit (IST)">{o.action === "ENTRY" ? exitTimeStr : fmtIstDateTime(o.time_utc)}</td>
                       </tr>
                       );
                     })}
