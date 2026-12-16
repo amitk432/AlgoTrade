@@ -36,6 +36,8 @@ export interface AlgoStrategy {
   trailing_floor_pnl_usd: number | null;
   last_entered_date_ist: string | null;
   last_run_at: string | null;
+  created_at?: string | null;
+  edited_at?: string | null;
   last_status: string | null;
   last_message: string | null;
   total_runs: number;

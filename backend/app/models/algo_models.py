@@ -61,6 +61,8 @@ class AlgoStrategy(Base):
     total_pnl_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+    # Last create/edit by the user (updated_at also moves on every engine run); orders the saved-algos list.
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=True)
 
 
 class AlgoExecutionLog(Base):

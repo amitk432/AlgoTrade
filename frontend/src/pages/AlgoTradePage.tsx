@@ -75,7 +75,8 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
   leverage: 100, // fallback only: entries use the max Delta allows per contract
-  margin_mode: user?.default_margin_mode ?? "portfolio",
+  // Delta does not allow Gold options in Portfolio margin, so Gold starts on Cross.
+  margin_mode: symbol === "XAUT" ? "cross" : (user?.default_margin_mode ?? "portfolio"),
   sideways_filter_enabled: true,
   max_spot_move_pct: 1.2,
   min_combined_premium_usd: 0,
@@ -572,16 +573,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const [algoSearch, setAlgoSearch] = useState("");
   const matchingAlgos = algos.filter(algo => [algo.name, algo.symbol, algo.execution_mode, algo.last_status].join(" ").toLowerCase().includes(algoSearch.trim().toLowerCase()));
   const algosTable = useTableData(matchingAlgos, {
-    defaultSort: { key: "net_pnl", dir: "desc" },
-    accessors: {
-      name: (a) => a.name,
-      execution_mode: (a) => a.execution_mode,
-      status: (a) => (a.is_active ? 1 : 0),
-      window: (a) => a.entry_time_ist,
-      size: (a) => a.lots_per_leg,
-      net_pnl: (a) => a.stats?.net_pnl_usd ?? 0,
-      activity: (a) => a.last_status || "saved",
-    },
+    // Last created or edited first (LIFO); id breaks ties so equal timestamps stay stable.
+    defaultSort: { key: "recent", dir: "desc" },
+    accessors: { recent: (a) => `${a.edited_at ?? a.created_at ?? ""}#${String(a.id).padStart(10, "0")}` },
   });
 
   const cyclesTable = useTableData(cycles, {
@@ -773,7 +767,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           ...defaultFormFor(nextSym, profileQuery.data),
                           execution_mode: prev.execution_mode,
                           leverage: prev.leverage,
-                          margin_mode: prev.margin_mode,
                         }));
                       } else {
                         setForm((prev) => ({
@@ -891,14 +884,15 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   Leverage
                   <input type="text" readOnly value="Auto · max Delta allows" />
                 </label>
-                <label>
+                <label title="Live algos only: 1–2 min before entry the Delta account is switched to this mode, and entry is blocked if Delta does not confirm it.">
                   Margin Mode
                   <CustomSelect
                     ariaLabel="Margin mode"
                     value={form.margin_mode}
                     onChange={(v) => setForm({ ...form, margin_mode: v as "portfolio" | "cross" | "isolated" })}
                     options={[
-                      { value: "portfolio", label: "Portfolio (Risk Offset)" },
+                      // Delta does not allow Gold options in Portfolio margin.
+                      ...(form.symbol === "XAUT" ? [] : [{ value: "portfolio", label: "Portfolio" }]),
                       { value: "cross", label: "Cross" },
                       { value: "isolated", label: "Isolated" },
                     ]}
@@ -1425,52 +1419,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           id="algo-saved"
           title={`Saved algos (${algos.length})`}
           subtitle="Select a row to open its parameters, P&L statement, equity graph, cycles and logs."
-          action={
-            algos.length > 0 ? (
-              <div className="algo-tools">
-                <SortControl
-                  label="Sort strategies"
-                  sort={algosTable.sort}
-                  onSort={algosTable.toggleSort}
-                  options={[
-                    { value: "net_pnl", label: "Net P&L" },
-                    { value: "name", label: "Name" },
-                    { value: "execution_mode", label: "Execution mode" },
-                    { value: "status", label: "Status" },
-                    { value: "window", label: "Window (IST)" },
-                    { value: "size", label: "Size" },
-                    { value: "activity", label: "Activity" },
-                  ]}
-                />
-                <div className="table-search">
-                  <Icon name="search" width="14" height="14" className="table-search-icon" />
-                  <input
-                    type="search"
-                    aria-label="Filter strategies"
-                    value={algoSearch}
-                    placeholder="Filter strategies…"
-                    onChange={(e) => {
-                      setAlgoSearch(e.target.value);
-                      algosTable.setPage(1);
-                    }}
-                  />
-                  {algoSearch && (
-                    <button
-                      type="button"
-                      className="table-search-clear"
-                      aria-label="Clear strategy filter"
-                      onClick={() => {
-                        setAlgoSearch("");
-                        algosTable.setPage(1);
-                      }}
-                    >
-                      <Icon name="close" width="12" height="12" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : undefined
-          }
         >
           {algosQuery.isPending ? (
             <DataState kind="loading" title="Loading saved algos…" />
@@ -1482,6 +1430,32 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             />
           ) : (
             <>
+              <div className="table-search algo-search">
+                <Icon name="search" width="14" height="14" className="table-search-icon" />
+                <input
+                  type="search"
+                  aria-label="Filter strategies"
+                  value={algoSearch}
+                  placeholder="Filter strategies…"
+                  onChange={(e) => {
+                    setAlgoSearch(e.target.value);
+                    algosTable.setPage(1);
+                  }}
+                />
+                {algoSearch && (
+                  <button
+                    type="button"
+                    className="table-search-clear"
+                    aria-label="Clear strategy filter"
+                    onClick={() => {
+                      setAlgoSearch("");
+                      algosTable.setPage(1);
+                    }}
+                  >
+                    <Icon name="close" width="12" height="12" />
+                  </button>
+                )}
+              </div>
               {!matchingAlgos.length && <p className="hint">No strategies match “{algoSearch}”.</p>}
               <div className="g-rows" role="list" aria-label="Saved algos">
                 {algosTable.pagedRows.map((a) => {

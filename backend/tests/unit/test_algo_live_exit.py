@@ -188,6 +188,9 @@ def _run_entry(
         async def margined_positions(self):
             return []
 
+        async def set_margin_mode(self, mode):
+            return mode
+
         async def set_leverage(self, product_id, leverage):
             if lev_calls is not None:
                 lev_calls.append((product_id, leverage))

@@ -21,7 +21,9 @@ class AlgoStrategyPayload(BaseModel):
         ge=1, le=100_000,
     )
     leverage: int = Field(default=100, ge=1, le=200)
-    margin_mode: Literal["portfolio", "cross", "isolated"] = "portfolio"
+    margin_mode: Literal["portfolio", "cross", "isolated"] = Field(
+        default_factory=lambda data: "cross" if data.get("symbol") == "XAUT" else "portfolio",
+    )
     sideways_filter_enabled: bool = True
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
     min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
@@ -74,5 +76,7 @@ class AlgoStrategyPayload(BaseModel):
             raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
         if self.trailing_offset_unit == "percent" and self.trailing_sl_offset_usd > 100:
             raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
+        if self.symbol == "XAUT" and self.margin_mode == "portfolio":
+            raise ValueError("Delta does not allow Gold options in Portfolio margin; choose Cross or Isolated.")
         self.strategy_type = "xaut_atm_straddle" if self.symbol == "XAUT" else "btc_atm_straddle"
         return self

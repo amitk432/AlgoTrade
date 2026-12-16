@@ -10,6 +10,8 @@ import {
   removeProfileOperatorToken,
   saveProfileDeltaKey,
   saveProfileOperatorToken,
+  setAccountMarginMode,
+  type MarginMode,
   unlinkGoogleAccount,
   updateProfile,
 } from "../api/profileApi";
@@ -22,6 +24,7 @@ import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";
 import {
   buildBalanceProtectionConfirm,
+  buildChangeMarginModeConfirm,
   buildRemoveDeltaKeyConfirm,
   buildRemoveOperatorTokenConfirm,
   buildSaveOperatorTokenConfirm,
@@ -30,7 +33,7 @@ import {
   buildUpdatePasswordConfirm,
 } from "../components/modals/profileConfirmPresets";
 import { DataError, DataState, Notice, requestError } from "../components/ui/Workspace";
-import { Avatar, PageHero, Panel, Pill, Row, Rows, todayLine, type Tone } from "../design/Glass";
+import { Avatar, PageHero, Panel, Pill, Row, Rows, Segmented, todayLine, type Tone } from "../design/Glass";
 import "../design/pages/settings.css";
 
 const TIMEZONES = [
@@ -238,6 +241,18 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     onError: (err) => setMsg({ kind: "error", text: requestError(err, "Delta rejected the API key.") }),
   });
 
+  const [acctMargin, setAcctMargin] = useState<MarginMode>("portfolio");
+  const [confirmedMargin, setConfirmedMargin] = useState<MarginMode | null>(null);
+  const marginLabel = (m: MarginMode) => MARGIN_MODE_OPTS.find((o) => o.value === m)!.label;
+  const switchMargin = useMutation({
+    mutationFn: () => setAccountMarginMode(acctMargin),
+    onSuccess: (res) => {
+      setConfirmedMargin(res.margin_mode);
+      setMsg({ kind: "success", text: `Delta confirmed: your account is now in ${marginLabel(res.margin_mode)}.` });
+    },
+    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Delta did not change the margin mode.") }),
+  });
+
   const removeDelta = useMutation({
     mutationFn: removeProfileDeltaKey,
     onSuccess: () => {
@@ -370,7 +385,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           <Panel title="Connections" subtitle="Live status of every integration" id="st-connections" className="st-connections">
             <Rows label="Integrations">
               <Row to="/profile?section=delta" lead={<span className="g-chip-icon"><Icon name="key" width="15" height="15" /></span>}
-                title="Delta exchange" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
+                title="Delta API" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
                 <Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>
               </Row>
               <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
@@ -519,6 +534,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           )}
 
           {activeTab === "delta" && (
+          <>
             <Panel
               title="Delta Exchange India API key"
               subtitle="Encrypted per user. Powers Portfolio overview, Active trades, History and Live orders (api.india.delta.exchange)."
@@ -584,6 +600,37 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 </div>
               </form>
             </Panel>
+            <Panel
+              title="Margin mode"
+              subtitle="Applies to your whole Delta Exchange account, not a single trade or strategy."
+              id="st-margin"
+              action={confirmedMargin ? <Pill tone="gain">{`Delta confirmed · ${marginLabel(confirmedMargin)}`}</Pill> : undefined}
+            >
+              <form
+                className="form st-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  confirm.ask(buildChangeMarginModeConfirm(marginLabel(acctMargin), () => switchMargin.mutate()));
+                }}
+              >
+                <Segmented
+                  label="Delta account margin mode"
+                  value={acctMargin}
+                  options={MARGIN_MODE_OPTS.map((o) => ({ value: o.value as MarginMode, label: o.label.replace(" Margin", "") }))}
+                  onChange={setAcctMargin}
+                />
+                <p className="hint">
+                  Requires live trading to be on. Delta may refuse the switch while positions or orders are open. Live algos still switch the
+                  account to their own margin mode 1–2 minutes before each entry.
+                </p>
+                <div className="actions end">
+                  <button type="submit" disabled={(!p?.delta_configured && !isVirtualOperator) || switchMargin.isPending}>
+                    <Icon name="shield" width="15" height="15" /> {switchMargin.isPending ? "Switching on Delta…" : `Switch to ${marginLabel(acctMargin)}`}
+                  </button>
+                </div>
+              </form>
+            </Panel>
+          </>
           )}
 
           {activeTab === "protection" && (

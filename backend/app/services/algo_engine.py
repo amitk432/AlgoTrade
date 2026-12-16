@@ -45,7 +45,7 @@ from app.services.portfolio_services import (
     client_order_id,
     close_all_active_positions,
 )
-from app.services.trading_permissions import LIVE, permission_for
+from app.services.trading_permissions import LIVE, TradingBlocked, permission_for
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +227,7 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "total_pnl_usd": round(algo.total_pnl_usd, 2),
         "created_at": algo.created_at.isoformat() if algo.created_at else None,
         "updated_at": algo.updated_at.isoformat() if algo.updated_at else None,
+        "edited_at": edited.isoformat() if (edited := getattr(algo, "edited_at", None) or algo.created_at) else None,
     }
 
 
@@ -1161,6 +1162,17 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
+        margin_mode = algo.margin_mode or "portfolio"
+        margin_err = await ensure_margin_mode(client, algo.owner_key, margin_mode)
+        if margin_err:
+            # Not marked entered: the next tick inside the window retries once the account can switch.
+            prev_status = algo.last_status
+            algo.last_status = "blocked_margin_mode"
+            algo.last_message = f"Entry blocked: account is not in {margin_mode} margin mode ({margin_err}). No order placed."[:500]
+            if prev_status != "blocked_margin_mode":
+                await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "blocked_margin_mode", "message": algo.last_message}
         try:
             bals = await client.wallet_balances()
             start_capital = round(
@@ -1403,6 +1415,61 @@ async def evaluate_algo_cycle(
 TICK_CONCURRENCY = 8
 
 
+_MARGIN_OK: dict[tuple[str, str], float] = {}  # (owner_key, mode) -> monotonic time Delta last confirmed it
+MARGIN_CONFIRM_TTL_SEC = 300.0
+_MARGIN_PRESYNCED: set[tuple[int, str]] = set()  # (algo_id, IST date) already pre-synced
+
+
+async def ensure_margin_mode(client, owner_key: str, mode: str) -> str | None:
+    """Live only: put the Delta account in `mode` before entry. None = confirmed, else why not."""
+    key = (owner_key, mode)
+    if monotonic() - _MARGIN_OK.get(key, float("-inf")) < MARGIN_CONFIRM_TTL_SEC:
+        return None
+    try:
+        got = await client.set_margin_mode(mode)
+        if got != mode:
+            return f"Delta reported {got or 'no'} margin mode after the switch to {mode}"
+    except TradingBlocked:
+        return "live trading is off, so the margin mode was not changed"
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
+        reason = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
+        # Delta may refuse any change while positions are open; open positions already in `mode` prove the account is.
+        try:
+            held = {str(p.get("margin_mode")) for p in await client.margined_positions() if _num(p.get("size"))}
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+            held = set()
+        if held != {mode}:
+            return f"Delta refused the switch to {mode} margin ({reason})"
+    note_margin_mode(owner_key, mode)
+    return None
+
+
+def note_margin_mode(owner_key: str, mode: str) -> None:
+    """Record that Delta confirmed `mode` for this account (it holds one mode at a time)."""
+    for other in [k for k in _MARGIN_OK if k[0] == owner_key]:
+        del _MARGIN_OK[other]
+    _MARGIN_OK[(owner_key, mode)] = monotonic()
+
+
+async def _presync_margin_mode(algo_id: int, today_ist_str: str) -> None:
+    """1-2 min before a live entry: switch the account to the algo's margin mode so entry finds it ready."""
+    from app.db.database import sessions
+
+    _MARGIN_PRESYNCED.add((algo_id, today_ist_str))
+    async with sessions.begin() as db:
+        algo = await db.get(AlgoStrategy, algo_id)
+        if algo is None or algo.execution_mode != "live" or not algo.is_active:
+            return
+        account = await db.get(User, algo.user_id) if algo.user_id is not None else None
+        creds = resolve_user_delta_credentials(account) if account is not None or algo.owner_key == "operator" else None
+        if creds is None:
+            return
+        mode = algo.margin_mode or "portfolio"
+        err = await ensure_margin_mode(DeltaClient(*creds, permission=permission_for(account)), algo.owner_key, mode)
+        msg = f"Pre-entry check: account {'confirmed in' if err is None else 'NOT in'} {mode} margin mode"
+        await _add_log(db, algo, "info" if err is None else "error", msg + ("." if err is None else f": {err}."))
+
+
 async def _run_one_algo(algo_id: int) -> bool:
     from app.db.database import LOCK_ALGO, sessions, try_xact_lock
 
@@ -1456,6 +1523,7 @@ async def run_active_algos_tick() -> int:
                     AlgoStrategy.last_entered_date_ist,
                     AlgoStrategy.last_status,
                     AlgoStrategy.last_run_at,
+                    AlgoStrategy.execution_mode,
                 ).where(AlgoStrategy.is_active.is_(True))
             )
         ).all()
@@ -1469,6 +1537,7 @@ async def run_active_algos_tick() -> int:
 
     due_ids: set[int] = set(with_open_cycle)
     heartbeat_ids: list[int] = []
+    presync_ids: list[int] = []
     near_entry = bool(with_open_cycle)
 
     for row in sched_rows:
@@ -1488,6 +1557,8 @@ async def run_active_algos_tick() -> int:
         )
         if weekday in active_days and row.last_entered_date_ist != today_ist_str and -2 <= delta_mins <= 6:
             near_entry = True
+            if row.execution_mode == "live" and -2 <= delta_mins <= -1 and (aid, today_ist_str) not in _MARGIN_PRESYNCED:
+                presync_ids.append(aid)
         if in_window or row.last_status != "waiting_window":
             due_ids.add(aid)
             continue
@@ -1504,6 +1575,12 @@ async def run_active_algos_tick() -> int:
                 .where(AlgoStrategy.id.in_(heartbeat_ids))
                 .values(last_run_at=now_utc)
             )
+
+    for aid in presync_ids:
+        try:
+            await _presync_margin_mode(aid, today_ist_str)
+        except Exception:
+            logger.warning("Margin mode pre-sync failed for algo_id=%s", aid, exc_info=True)
 
     _IDLE_SCAN_UNTIL = 0.0 if (due_ids or near_entry) else (mono_now + _IDLE_SCAN_INTERVAL_SEC)
     if not due_ids:
