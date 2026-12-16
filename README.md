@@ -267,7 +267,8 @@ Alembic migrations run automatically through the `migrate` container on every de
 | `027` | `algo_trade_cycles.exit_thresholds` (SL/TP recorded at entry) |
 | `028` | `algo_strategies.strategy_uid` (backend-only UUID, unique, backfilled) |
 | `029` | `algo_strategies.edited_at` (newest-first ordering, backfilled from `created_at`); moves Gold algos from Portfolio to Cross margin (not reverted on downgrade) |
-| `030` | Central email service: `users.smtp_enabled` now means "email alerts on" and defaults to true; accounts that never set up SMTP are switched on. The retired per-user SMTP columns stay unread until an approved cleanup drops them |
+| `030` | Central email service: `users.smtp_enabled` now means "email alerts on" and defaults to true; accounts that never set up SMTP are switched on |
+| `031` | Drops the retired per-user SMTP columns (`smtp_host`, `smtp_port`, `smtp_user`, `smtp_password_encrypted`, `smtp_from`, `smtp_to`, `smtp_use_tls`); downgrade re-creates them empty |
 
 > **Caution:** a local `.env` may point `DATABASE_URL` at the shared production database. Test migrations against a throwaway Postgres (e.g. `docker run postgres:17-alpine`) rather than running `alembic upgrade` locally.
 
