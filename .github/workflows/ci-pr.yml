@@ -495,6 +495,19 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+      - name: Wait for GitHub Pages artifact metadata to index
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name' | grep -qx 'github-pages'; then
+              echo "github-pages artifact indexed (attempt $i)"
+              sleep 3
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Proceeding after wait window"
       - id: deployment
         uses: actions/deploy-pages@v5
 

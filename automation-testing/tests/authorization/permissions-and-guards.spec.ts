@@ -17,8 +17,10 @@ test.describe("Authorization, Trading Permission Modes & Tenant Isolation", () =
     async ({ createIsolatedStack, browser }) => {
       const stack = await createIsolatedStack({ withWeb: true }, "mode-ui");
       const trader = await bootstrapVerifiedTrader(stack, "mode");
-      await trader.client.profile.setDeltaKey("qaMockDeltaKey001", "qaMockDeltaSecret001");
-      await trader.client.profile.setTradingMode("close_only");
+      const keyRes = await trader.client.profile.setDeltaKey("qaMockDeltaKey001", "qaMockDeltaSecret001");
+      expect(keyRes.status(), await keyRes.text()).toBe(200);
+      const modeRes = await trader.client.profile.setTradingMode("close_only");
+      expect(modeRes.status(), await modeRes.text()).toBe(200);
 
       const ctx = await stack.openUiContext(browser);
       const page = await ctx.newPage();

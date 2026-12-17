@@ -90,9 +90,9 @@ test.describe("Backtest Matrix (4,032 Scenarios) Schema & Boundary Verification"
           lot_size: 100,
         });
         if (expectedValid) {
-          expect([200, 202]).toContain(res.status());
+          expect([200, 202], `exit_time=${exitTime} body=${await res.text()}`).toContain(res.status());
         } else {
-          expect(res.status()).toBe(422);
+          expect(res.status(), `exit_time=${exitTime} body=${await res.text()}`).toBe(422);
         }
       }
 
