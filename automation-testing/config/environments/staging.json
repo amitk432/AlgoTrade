@@ -1,0 +1,13 @@
+{
+  "name": "staging",
+  "apiUrl": "http://127.0.0.1:8010",
+  "webUrl": "http://127.0.0.1:4173",
+  "managedServer": false,
+  "readOnly": false,
+  "allowDestructiveTestData": true,
+  "timeouts": {
+    "actionMs": 20000,
+    "navigationMs": 45000,
+    "workerJobMs": 120000
+  }
+}

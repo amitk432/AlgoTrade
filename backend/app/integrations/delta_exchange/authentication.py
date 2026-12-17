@@ -5,7 +5,9 @@ from time import time
 import httpx
 from fastapi import HTTPException
 
-INDIA_API = "https://api.india.delta.exchange"
+from app.core.config import settings
+
+INDIA_API = settings.delta_url.rstrip("/")
 
 
 def signature(secret, method, timestamp, path, query="", body=""):

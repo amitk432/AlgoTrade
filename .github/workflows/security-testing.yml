@@ -27,7 +27,7 @@ jobs:
         run: |
           python -m pip install pip-audit==2.10.0
           mkdir -p security-evidence
-          pip-audit -r automation-testing/api/requirements-ci.txt --no-deps --disable-pip --format json --output security-evidence/python.json || true
+          pip-audit -r automation-testing/requirements-ci.txt --no-deps --disable-pip --format json --output security-evidence/python.json || true
       - name: Frontend dependency advisories
         if: ${{ !cancelled() }}
         run: |

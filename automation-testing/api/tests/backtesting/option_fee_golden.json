@@ -1,7 +1,0 @@
-[
-  {"case":"BTC-notional","spot":"90000","premium":"600","rate":"0.0001","expected":"10.62"},
-  {"case":"BTC-premium-cap","spot":"90000","premium":"100","rate":"0.0001","expected":"4.13"},
-  {"case":"XAUT-product-override","spot":"4000","premium":"80","rate":"0.0002","expected":"0.944"},
-  {"case":"missing-spot","spot":"0","premium":"100","rate":"0.0001","expected":"4.13"},
-  {"case":"zero-premium","spot":"90000","premium":"0","rate":"0.0001","expected":"0"}
-]

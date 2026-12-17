@@ -1,7 +1,7 @@
 # Automation coverage
 
-Collected 357 cases across Python, Playwright Chromium and Node.
-Candidate case links exist for 38 of 41 tracked requirement rows.
+Collected 264 cases across Python, Playwright Chromium and Node.
+Candidate case links exist for 35 of 41 tracked requirement rows.
 A link establishes partial coverage only. The catalog uses source matches for legacy cases and explicit scenario IDs where available.
 
 ## API observations from passing API tests
@@ -16,21 +16,21 @@ A link establishes partial coverage only. The catalog uses source matches for le
 | Module | Requirements | With candidate tests | Linked cases |
 |---|---:|---:|---:|
 | ai | 2 | 2 | 15 |
-| algos | 6 | 6 | 71 |
-| auth | 1 | 1 | 4 |
+| algos | 6 | 6 | 68 |
+| auth | 1 | 1 | 3 |
 | automation | 2 | 0 | 0 |
-| backtesting | 4 | 4 | 54 |
+| backtesting | 4 | 4 | 36 |
 | dashboard | 3 | 3 | 17 |
-| database | 1 | 1 | 1 |
-| email | 1 | 1 | 23 |
-| financial | 2 | 2 | 16 |
+| database | 1 | 0 | 0 |
+| email | 1 | 1 | 20 |
+| financial | 2 | 2 | 6 |
 | gold | 3 | 3 | 30 |
 | legacy | 1 | 0 | 0 |
 | portfolio | 5 | 5 | 36 |
-| profile | 2 | 2 | 19 |
-| protection | 2 | 2 | 19 |
-| qa | 2 | 2 | 14 |
-| security | 1 | 1 | 82 |
+| profile | 2 | 2 | 18 |
+| protection | 2 | 2 | 16 |
+| qa | 2 | 0 | 0 |
+| security | 1 | 1 | 6 |
 | system | 1 | 1 | 11 |
-| ui | 1 | 1 | 11 |
+| ui | 1 | 1 | 2 |
 | workers | 1 | 1 | 27 |

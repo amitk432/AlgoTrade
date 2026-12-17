@@ -26,11 +26,19 @@ jobs:
       QA_PARENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
       QA_PARENT_NAME: ${{ github.event.workflow_run.name }}
       QA_REPORT_ARTIFACT_URL: ${{ github.event.workflow_run.html_url }}
+      QA_REPORT_PAGES_URL: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: automation-testing/package-lock.json
+      - name: Install TypeScript reporting dependencies
+        run: cd automation-testing && npm ci --no-audit --no-fund
       - name: Select protected branch evidence
         id: evidence
         if: >-
@@ -62,14 +70,7 @@ jobs:
         run: |
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/actions/runs/$QA_RUN_ID/attempts/$QA_RUN_ATTEMPT/jobs?per_page=100" > parent-jobs.json
-      - name: Generate detailed report from run evidence
-        run: python3 automation-testing/reporting/completion_summary.py
-      - name: Generate charts
-        continue-on-error: true
-        run: |
-          python3 -m pip install -r automation-testing/reporting/requirements-charts.txt
-          python3 automation-testing/reporting/generate_charts.py --summary completion/summary.json
-      - name: Email QA report
+      - name: Email Glass Infographic QA report with Custom & Allure Pages URLs
         env:
           QA_REPORT_ENABLED: ${{ vars.QA_REPORT_ENABLED || 'true' }}
           QA_SMTP_HOST: ${{ vars.QA_SMTP_HOST || 'smtp-relay.brevo.com' }}
@@ -81,13 +82,21 @@ jobs:
           QA_REPORT_RECIPIENTS: ${{ vars.QA_REPORT_RECIPIENTS || 'amitkumar0432@gmail.com' }}
           QA_REPORT_CC: ${{ vars.QA_REPORT_CC }}
           QA_REPORT_BCC: ${{ vars.QA_REPORT_BCC }}
-          QA_REPORT_PAGES_URL: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
-        run: python3 automation-testing/reporting/send_email.py --summary completion/summary.json --output delivery --send
+        run: |
+          if [ ! -f parent-evidence/summary.json ]; then
+            mkdir -p parent-evidence
+            printf '{"projectName":"Delta Research","environment":"ci","githubRunId":"%s","runAttempt":"%s","commitSha":"%s","branch":"%s","workflow":"%s","executedAtIst":"%s","generatedAt":"%s","pagesUrl":"%s","totals":{"discovered":0,"executed":0,"passed":0,"failed":0,"flaky":0,"skipped":0,"blocked":0,"retried":0,"passRatePct":null,"flakyRatePct":null,"completionRatePct":null},"byPriority":{},"byModule":{},"bySuite":{},"byBrowser":{},"sources":{},"cases":[],"qualityGate":{"decision":"INCOMPLETE","softwareGatesPassed":false,"reasons":["Parent workflow summary unavailable; inspect GitHub Actions run"],"failedP0Count":0,"financialFailed":false,"tradingSafetyFailed":false,"securityFailed":false,"passRatePct":null,"flakyRatePct":null,"completionRatePct":null},"performance":null,"securitySummary":null}\n' \
+              "$QA_RUN_ID" "$QA_RUN_ATTEMPT" "$QA_COMMIT_SHA" "$QA_BRANCH" "$QA_PARENT_NAME" "$(date -u)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$QA_REPORT_PAGES_URL" > parent-evidence/summary.json
+          fi
+          npx --prefix automation-testing tsx automation-testing/reporting/sendEmail.ts \
+            --summary parent-evidence/summary.json \
+            --jobs-json parent-jobs.json \
+            --output delivery --send
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
           name: qa-report-delivery
           path: |
-            completion/
             delivery/delivery.json
+            delivery/qa-report.html
           retention-days: 14

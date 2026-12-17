@@ -117,19 +117,20 @@ def collect_pytest(directory, *selectors):
 
 def catalog():
     for directory, selectors in [
-        ("backend", []), ("automation-testing/api", []), ("automation-testing", ["reporting/tests"]),
+        ("backend", []),
     ]:
         for node in collect_pytest(directory, *selectors):
             file, name = node.split("::", 1)
             yield file, name, "pytest"
     ui = subprocess.run(
-        ["npm", "exec", "--", "playwright", "test", "--list", "--project=chromium"],
-        cwd=QA / "ui", check=True, capture_output=True, text=True, env={**os.environ, "QA_VISUAL": "1"},
+        ["npm", "exec", "--", "playwright", "test", "--list"],
+        cwd=QA, check=True, capture_output=True, text=True,
+        env={**os.environ, "BROWSER": "chromium", "QA_VISUAL": "1"},
     )
     for line in ui.stdout.splitlines():
         item = re.match(r"\s*\[chromium\] › (.+?\.ts):\d+:\d+ › (.+)", line)
         if item:
-            yield "automation-testing/ui/tests/" + item[1], item[2], "playwright"
+            yield "automation-testing/tests/" + item[1], item[2], "playwright"
     for path in sorted((ROOT / "frontend/tests").glob("*.test.ts")):
         for name in re.findall(r'\btest\("([^"]+)"', path.read_text()):
             yield str(path.relative_to(ROOT)), name, "node:test"

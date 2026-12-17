@@ -1,18 +1,28 @@
-# CI and release controls
+# CI/CD Setup & Live GitHub Pages Reporting
 
-| Workflow | Triggers | Function |
-|---|---|---|
-| CI — PR & Main Validation | PR, main push, manual | PostgreSQL migrations, backend/API/financial/safety/matrix tests, inventory freshness, Docker/Compose verify, security audit, Chromium + Firefox + WebKit + Mobile UI suites, Allure & Playwright merge, GitHub Pages live deploy & QA email |
-| Defensive Security Checks | PR, main push, scheduled, manual | Dependency advisories (`pip-audit`, `npm audit --audit-level=critical`) and defensive source/manifest scanning |
-| Nightly Regression | Nightly, manual browser selection | API regression and Chromium, Firefox, WebKit and mobile profiles |
-| Exhaustive Backtest Matrix | Weekly schema validation, manual preview/campaign | Runtime validation of all 4,032 classifications and archival campaign when dedicated data infrastructure is configured |
-| Production Deployment Gate (Read-Only Verify) | Manual on main | Public readiness-only by default. Select deploy to require exact-commit quality/security, approved OCI deployment and readiness |
-| Trusted QA Completion Report | Nightly, matrix and deployment completion | Independent parent conclusion, job outcomes, QA SMTP and retained delivery evidence |
+## Workflows (`.github/workflows/`)
 
-Configure required branch checks for the aggregate release-quality job and the defensive security job. Restrict `production` and `qa-reporting` environments to the protected default branch. Require a reviewer for production. Use `OCI_HOST`, `OCI_SSH_KEY` and `OCI_KNOWN_HOSTS` in the production environment. The managed job passes a checked-out SHA to the existing deployment script, retains the VM's provisioned environment and historical archives and validates the SSH host key. Set up the VM and data before the first managed attempt. Keep configured secrets outside repository checkout and artifacts.
+| Workflow | Trigger | Purpose |
+| --- | --- | --- |
+| `ci-pr.yml` | PR, push to `main`, manual | Backend lint + PG migrations + pytest, frontend tests + Vite build, Docker packaging, security audits (`pip-audit`, `npm audit`, Trivy), unified Playwright + Allure across 5 browsers (`chromium` 1/2 & 2/2, `firefox`, `webkit`, `mobile-chromium`, `mobile-webkit`), dual GitHub Pages deployment (**Custom Report** + **Allure Report**), and Brevo/Gmail Glass Infographic email delivery. |
+| `nightly-regression.yml` | Daily `02:00 UTC`, manual | Full cross-browser unified Playwright + Allure suite, fetches prior Allure trend history, deploys updated **Custom Report** + **Allure Report** to GitHub Pages. |
+| `security-testing.yml` | PR, push to `main`, weekly Monday `03:30 UTC`, manual | `pip-audit`, `npm audit`, and Trivy secret/misconfig scan. |
+| `backtest-matrix.yml` | Weekly Sunday `03:20 UTC`, manual | Validates all 4,032 scenario classifications via Playwright Backtest Matrix suite + preview campaign (optional self-hosted historical runner). |
+| `deploy-oci.yml` | Manual (`workflow_dispatch`) | Gates OCI deployment on passing `ci-pr.yml` and `security-testing.yml` for the exact `main` commit SHA, then executes read-only health verification. |
+| `deployment-validation.yml` | `workflow_run` completion | Dispatches consolidated Glass Infographic QA email with live Custom + Allure Pages links for Nightly, Matrix, and Production Gate runs. |
 
-In GitHub Actions, choose **Production Deployment Gate (Read-Only Verify)**, select `main`, optionally enter the correlation ID and leave `deploy` cleared for a readiness check. To deploy, first verify requirements and approved risk acceptance, then request the production environment approval through the workflow. The release uses OCI Compose, so its pinned source commit still depends on the host's Compose configuration, mounted data and base-image tags.
+## Dual Live GitHub Pages URLs
 
-Review Caddy/nginx readiness, backend state, migration completion, research worker availability and heartbeat health in the approved operator context. Public probes verify only the frontend and HTTP API. Before rollback, identify active strategies and protection state, retain current deployment and database evidence, verify migration compatibility and obtain authorization. Re-deploy the last known approved source/artifact with the appropriate schema. Migration 031's dropped legacy SMTP values cannot be restored by downgrade.
+Updated automatically after every mainline test run with Allure `history/` preserved across runs:
 
-Artifact storage must be private or organization-restricted before enabling live mail or uploading sensitive QA evidence. CI artifact retention is 7 days for advisory reports and 14 days for QA evidence. GitHub artifacts inherit repository access.
+- **Portal Home**: `https://amitk432.github.io/AlgoTrade/`
+- **Custom QA Report (Dedicated)**: `https://amitk432.github.io/AlgoTrade/custom/`
+- **Allure Report (Dedicated)**: `https://amitk432.github.io/AlgoTrade/allure/`
+- **Playwright Cross-Browser Report**: `https://amitk432.github.io/AlgoTrade/playwright/`
+
+## Required GitHub Environments & Secrets
+
+- `github-pages` environment: enabled for GitHub Actions Pages deployment.
+- `qa-reporting` environment:
+  - Variables: `QA_REPORT_ENABLED=true`, `QA_SMTP_HOST=smtp-relay.brevo.com`, `QA_SMTP_FROM=info@amitkumartech.in`, `QA_REPORT_RECIPIENTS=amitkumar0432@gmail.com`
+  - Secrets: `QA_SMTP_USER`, `QA_SMTP_PASSWORD` (or Gmail fallback `QA_GMAIL_ADDRESS`, `QA_GMAIL_APP_PASSWORD`)

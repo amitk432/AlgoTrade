@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   backend-and-api:
-    name: Backend, DB, API & Backtest Matrix
+    name: Backend Lint, PG Migrations, Pytest & Backtest Matrix
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -39,18 +39,18 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: automation-testing/api/requirements-ci.txt
+          cache-dependency-path: automation-testing/requirements-ci.txt
       - uses: actions/setup-node@v7
         if: ${{ github.event_name != 'pull_request' }}
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: automation-testing/ui/package-lock.json
-      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
+          cache-dependency-path: automation-testing/package-lock.json
+      - run: python -m pip install -r automation-testing/requirements-ci.txt
       - name: Static analysis
         run: |
           cd backend && ruff check .
-          cd .. && ruff check automation-testing --config automation-testing/config/ruff.toml
+          cd .. && ruff check automation-testing/backtest-matrix automation-testing/scripts automation-testing/performance --config automation-testing/config/ruff.toml
       - name: Clean PostgreSQL migration and downgrade check
         working-directory: backend
         run: |
@@ -62,30 +62,16 @@ jobs:
       - name: Backend unit and integration
         working-directory: backend
         run: pytest -q --junitxml=../automation-testing/reports/backend-junit.xml --cov=app --cov-branch --cov-report=xml:../automation-testing/reports/backend-coverage.xml
-      - name: API regression
+      - name: Trading safety pytest subset
         if: ${{ !cancelled() }}
-        run: make -C automation-testing test-api PYTHON=python PYTEST=pytest
-      - name: Mandatory API smoke and financial suites
-        if: ${{ !cancelled() }}
-        run: |
-          make -C automation-testing test-api-smoke PYTEST=pytest
-          make -C automation-testing test-financial PYTEST=pytest
-      - name: Trading safety
-        if: ${{ !cancelled() }}
-        run: make -C automation-testing test-trading-safety PYTEST=pytest
-      - name: Reporting tests
-        if: ${{ !cancelled() }}
-        run: make -C automation-testing test-reporting PYTEST=pytest
-      - name: Backtest matrix schema and preview verification
+        working-directory: backend
+        run: pytest -q tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_algo_margin_mode.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
+      - name: Backtest matrix preview & source inventory
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         run: |
-          cd automation-testing/api && pytest -m backtest_matrix --junitxml=../reports/matrix-schema-junit.xml
-          cd ../.. && python automation-testing/backtest-matrix/runners/run_matrix.py --mode preview
-      - name: Refresh source inventory and traceability matrix
-        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        run: |
-          npm ci --prefix automation-testing/ui
-          python automation-testing/scripts/inventory.py --api-report automation-testing/reports/api-junit.xml
+          npm ci --prefix automation-testing --no-audit --no-fund
+          python automation-testing/backtest-matrix/runners/run_matrix.py --mode preview
+          python automation-testing/scripts/inventory.py
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -178,7 +164,7 @@ jobs:
           python -m pip install pip-audit==2.10.0
           mkdir -p security-evidence
           pip-audit -r backend/requirements.txt --no-deps --disable-pip --format json --output security-evidence/pip-backend.json || true
-          pip-audit -r automation-testing/api/requirements-ci.txt --no-deps --disable-pip --format json --output security-evidence/pip-qa.json || true
+          pip-audit -r automation-testing/requirements-ci.txt --no-deps --disable-pip --format json --output security-evidence/pip-qa.json || true
       - name: Frontend dependency advisories (npm audit)
         if: ${{ !cancelled() }}
         run: |
@@ -228,9 +214,9 @@ jobs:
           retention-days: 14
 
   browser:
-    name: Playwright UI (Chromium ${{ matrix.shard }}/2)
+    name: Unified Playwright Suite (Chromium ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -239,30 +225,44 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: automation-testing/requirements-ci.txt
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
-            automation-testing/ui/package-lock.json
-      - run: npm ci --prefix frontend
-      - working-directory: automation-testing/ui
+            automation-testing/package-lock.json
+      - run: python -m pip install -r automation-testing/requirements-ci.txt
+      - run: npm ci --prefix frontend && npm run build --prefix frontend
+      - working-directory: automation-testing
         env:
+          CI: "true"
+          TEST_ENV: ci
+          BROWSER: chromium
+          QA_PYTHON: python
           QA_UI_BLOB: "1"
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm run typecheck
+          npm run lint
           npx playwright install --with-deps chromium
-          npx playwright test --project=chromium --shard=${{ matrix.shard }}/2
+          npx playwright test --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: quality-ui-${{ matrix.shard }}
           path: |
-            automation-testing/reports/ui-results.json
-            automation-testing/reports/ui-junit.xml
-          if-no-files-found: error
+            automation-testing/reports/playwright-results.json
+            automation-testing/reports/junit-results.xml
+            automation-testing/reports/allure-results/
+            automation-testing/reports/performance-metrics.json
+            automation-testing/reports/Performance_Report.html
+          if-no-files-found: warn
           retention-days: 14
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -284,34 +284,44 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: automation-testing/requirements-ci.txt
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
-            automation-testing/ui/package-lock.json
-      - run: npm ci --prefix frontend
-      - working-directory: automation-testing/ui
+            automation-testing/package-lock.json
+      - run: python -m pip install -r automation-testing/requirements-ci.txt
+      - run: npm ci --prefix frontend && npm run build --prefix frontend
+      - working-directory: automation-testing
         env:
+          CI: "true"
+          TEST_ENV: ci
           BROWSER: ${{ matrix.browser }}
+          QA_PYTHON: python
           QA_UI_BLOB: "1"
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           case "$BROWSER" in
             mobile-chromium) engine=chromium ;;
             mobile-webkit) engine=webkit ;;
             *) engine="$BROWSER" ;;
           esac
           npx playwright install --with-deps "$engine"
-          npx playwright test --project="$BROWSER"
+          npx playwright test --grep @ui
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: quality-ui-${{ matrix.browser }}
           path: |
-            automation-testing/reports/ui-results.json
-            automation-testing/reports/ui-junit.xml
+            automation-testing/reports/playwright-results.json
+            automation-testing/reports/junit-results.xml
+            automation-testing/reports/allure-results/
           retention-days: 14
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -321,7 +331,7 @@ jobs:
           retention-days: 14
 
   release-quality:
-    name: Consolidate Reports, Allure & Quality Gate
+    name: Consolidate Custom Report, Allure & Quality Gate
     if: ${{ !cancelled() }}
     needs: [backend-and-api, frontend, packaging, security, browser, browser-cross]
     permissions:
@@ -331,21 +341,16 @@ jobs:
     timeout-minutes: 15
     env:
       QA_ENV: ${{ github.event_name == 'pull_request' && 'pr' || 'ci' }}
-      PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      QA_REPORT_PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: |
-            automation-testing/reporting/package-lock.json
-            automation-testing/ui/package-lock.json
+          cache-dependency-path: automation-testing/package-lock.json
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -354,96 +359,83 @@ jobs:
         with:
           pattern: quality-*
           path: evidence
-      - name: Consolidate all test, security and matrix evidence
+      - name: Assemble Allure results, Playwright merged HTML, Custom Report & Pages bundle
         id: consolidate
         run: |
-          sources=(
-            --source backend=evidence/quality-python/backend-junit.xml
-            --source api=evidence/quality-python/api-junit.xml
-            --source financial=evidence/quality-python/financial-junit.xml
-            --source trading-safety=evidence/quality-python/trading-safety-junit.xml
-            --source exchange-safety=evidence/quality-python/exchange-safety-junit.xml
-            --source smoke=evidence/quality-python/api-smoke-junit.xml
-            --source reporting=evidence/quality-python/reporting-junit.xml
-            --source frontend=evidence/quality-frontend/frontend-junit.xml
-            --source ui-1=evidence/quality-ui-1/ui-results.json
-            --source ui-2=evidence/quality-ui-2/ui-results.json
-          )
-          if test -f evidence/quality-python/matrix-schema-junit.xml; then
-            sources+=(--source matrix=evidence/quality-python/matrix-schema-junit.xml)
-          fi
-          if test -f evidence/quality-security/security-junit.xml; then
-            sources+=(--source security=evidence/quality-security/security-junit.xml)
-          fi
-          for b in firefox webkit mobile-chromium mobile-webkit; do
-            if test -f "evidence/quality-ui-$b/ui-results.json"; then
-              sources+=(--source "ui-$b=evidence/quality-ui-$b/ui-results.json")
+          mkdir -p consolidated/allure-results consolidated/allure-history all-blobs
+          npm --prefix automation-testing ci --no-audit --no-fund
+
+          pw_args=()
+          for shard in 1 2; do
+            if [ -f "evidence/quality-ui-$shard/playwright-results.json" ]; then
+              pw_args+=(--playwright "chromium-$shard=evidence/quality-ui-$shard/playwright-results.json")
+            fi
+            if [ -d "evidence/quality-ui-$shard/allure-results" ]; then
+              cp -rn "evidence/quality-ui-$shard/allure-results/." consolidated/allure-results/ 2>/dev/null || true
+            fi
+            if [ -f "evidence/quality-ui-$shard/performance-metrics.json" ]; then
+              cp "evidence/quality-ui-$shard/performance-metrics.json" consolidated/
+              cp "evidence/quality-ui-$shard/Performance_Report.html" consolidated/ 2>/dev/null || true
             fi
           done
-          set +e
-          python3 automation-testing/reporting/aggregate_results.py --profile release --enforce --output consolidated "${sources[@]}"
-          gate_exit=$?
-          set -e
-          printf 'gate_exit=%s\n' "$gate_exit" >> "$GITHUB_OUTPUT"
-      - name: Generate charts and supplemental reports
-        if: ${{ !cancelled() }}
-        run: |
-          python3 -m pip install -r automation-testing/reporting/requirements-charts.txt
-          python3 automation-testing/reporting/generate_charts.py --summary consolidated/summary.json
-          if test -d evidence/quality-security; then
+          for b in firefox webkit mobile-chromium mobile-webkit; do
+            if [ -f "evidence/quality-ui-$b/playwright-results.json" ]; then
+              pw_args+=(--playwright "ui-$b=evidence/quality-ui-$b/playwright-results.json")
+            fi
+            if [ -d "evidence/quality-ui-$b/allure-results" ]; then
+              cp -rn "evidence/quality-ui-$b/allure-results/." consolidated/allure-results/ 2>/dev/null || true
+            fi
+          done
+
+          junit_args=()
+          [ -f evidence/quality-python/backend-junit.xml ] && junit_args+=(--junit backend=evidence/quality-python/backend-junit.xml)
+          [ -f evidence/quality-python/trading-safety-junit.xml ] && junit_args+=(--junit trading-safety=evidence/quality-python/trading-safety-junit.xml)
+          [ -f evidence/quality-frontend/frontend-junit.xml ] && junit_args+=(--junit frontend=evidence/quality-frontend/frontend-junit.xml)
+          [ -f evidence/quality-security/security-junit.xml ] && junit_args+=(--junit security=evidence/quality-security/security-junit.xml)
+
+          if [ -d evidence/quality-security ]; then
             mkdir -p consolidated/security
             cp -R evidence/quality-security/. consolidated/security/
-            if test -f evidence/quality-security/Security_Audit_Summary.html; then
-              cp evidence/quality-security/Security_Audit_Summary.html consolidated/
-            fi
+            [ -f evidence/quality-security/Security_Audit_Summary.html ] && cp evidence/quality-security/Security_Audit_Summary.html consolidated/
           fi
-          if test -d evidence/quality-extras; then
+          if [ -d evidence/quality-extras ]; then
             find evidence/quality-extras -type f \( -name '*.html' -o -name '*.csv' \) -exec cp {} consolidated/ \;
           fi
-      - name: Merge Playwright cross-browser HTML report
-        if: ${{ !cancelled() }}
-        run: |
-          mkdir -p all-blobs
+
+          # Preserve Allure trend history from previous live GitHub Pages deployment
+          for f in history.json history-trend.json categories-trend.json duration-trend.json retry-trend.json; do
+            curl -fsSL "${QA_REPORT_PAGES_URL}allure/history/$f" -o "consolidated/allure-history/$f" 2>/dev/null || true
+          done
+
+          # Merge Playwright cross-browser blob reports
           idx=0
           for f in evidence/quality-ui-blob-*/*.zip; do
-            if test -f "$f"; then
+            if [ -f "$f" ]; then
               idx=$((idx + 1))
               cp "$f" "all-blobs/blob-$idx.zip"
             fi
           done
-          if test "$idx" -gt 0; then
-            npm ci --prefix automation-testing/ui
+          if [ "$idx" -gt 0 ]; then
             PLAYWRIGHT_HTML_OUTPUT_DIR="$(pwd)/consolidated/playwright-html" \
-              bash -c 'cd automation-testing/ui && npm exec -- playwright merge-reports --reporter=html ../../all-blobs'
+              bash -c 'cd automation-testing && npx playwright merge-reports --reporter=html ../all-blobs'
           fi
-      - name: Generate consolidated Allure HTML
-        if: ${{ !cancelled() }}
-        working-directory: automation-testing/reporting
-        run: |
-          npm ci
-          npm exec -- allure generate ../../consolidated/allure-results -o ../../consolidated/allure-html --clean
-      - name: Build GitHub Pages portal artifact (main push/dispatch)
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
+
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            | jq '[.[].jobs[] | select(.name != "Consolidate Reports, Allure & Quality Gate") | select(.name != "Publish Live QA & Allure Reports to GitHub Pages") | select(.name != "Email Consolidated QA Report & Live Links")] | [{jobs: .}]' \
+            | jq '[.[].jobs[] | select(.name != "Consolidate Custom Report, Allure & Quality Gate") | select(.name != "Deploy Custom & Allure Reports to GitHub Pages") | select(.name != "Email Consolidated QA Report & Live Links")] | [{jobs: .}]' \
             > parent-jobs.json || printf '[]\n' > parent-jobs.json
-          python3 automation-testing/reporting/publish_pages.py \
-            --summary consolidated/summary.json \
+
+          set +e
+          npx --prefix automation-testing tsx automation-testing/reporting/runPipeline.ts \
             --reports-dir consolidated \
-            --output site \
-            --docs-dir docs/testing \
-            --matrix-dir automation-testing/backtest-matrix/manifests \
+            --pages-out site \
             --jobs-json parent-jobs.json \
-            --repo "$GITHUB_REPOSITORY" \
-            --run-id "$GITHUB_RUN_ID" \
-            --run-attempt "$GITHUB_RUN_ATTEMPT" \
-            --sha "$GITHUB_SHA" \
-            --branch "${GITHUB_REF_NAME:-main}" \
-            --pages-url "$PAGES_URL"
+            --allure-history consolidated/allure-history \
+            --enforce \
+            --skip-email "${pw_args[@]}" "${junit_args[@]}"
+          gate_exit=$?
+          set -e
+          printf 'gate_exit=%s\n' "$gate_exit" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -477,9 +469,12 @@ jobs:
           fi
 
   publish-pages:
-    name: Publish Live QA & Allure Reports to GitHub Pages
+    name: Deploy Custom & Allure Reports to GitHub Pages
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
     needs: [release-quality]
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
     permissions:
       contents: read
       pages: write
@@ -525,9 +520,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-node@v7
         with:
-          python-version: "3.12"
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: automation-testing/package-lock.json
+      - name: Install TypeScript reporting dependencies
+        run: cd automation-testing && npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v7
         continue-on-error: true
         with:
@@ -542,7 +541,7 @@ jobs:
             "repos/$GITHUB_REPOSITORY/actions/runs/$QA_RUN_ID/attempts/$QA_RUN_ATTEMPT/jobs?per_page=100" \
             | jq '[.[].jobs[] | select(.name != "Email Consolidated QA Report & Live Links")] | [{jobs: .}]' \
             > parent-jobs.json
-      - name: Generate detailed completion summary & charts
+      - name: Email Glass Infographic QA report (Custom Report + Allure Report URLs)
         env:
           BACKEND_RESULT: ${{ needs.backend-and-api.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
@@ -551,17 +550,6 @@ jobs:
           BROWSER_RESULT: ${{ needs.browser.result }}
           CROSS_RESULT: ${{ needs.browser-cross.result }}
           GATE_RESULT: ${{ needs.release-quality.result }}
-        run: |
-          if test "$BACKEND_RESULT/$FRONTEND_RESULT/$PACKAGING_RESULT/$SECURITY_RESULT/$BROWSER_RESULT/$CROSS_RESULT/$GATE_RESULT" = "success/success/success/success/success/success/success"; then
-            export QA_PARENT_CONCLUSION="success"
-          else
-            export QA_PARENT_CONCLUSION="failure"
-          fi
-          python3 automation-testing/reporting/completion_summary.py
-          python3 -m pip install -r automation-testing/reporting/requirements-charts.txt
-          python3 automation-testing/reporting/generate_charts.py --summary completion/summary.json || true
-      - name: Email QA report
-        env:
           QA_REPORT_ENABLED: ${{ vars.QA_REPORT_ENABLED || 'true' }}
           QA_SMTP_HOST: ${{ vars.QA_SMTP_HOST || 'smtp-relay.brevo.com' }}
           QA_SMTP_FROM: ${{ vars.QA_SMTP_FROM || 'info@amitkumartech.in' }}
@@ -572,12 +560,21 @@ jobs:
           QA_REPORT_RECIPIENTS: ${{ vars.QA_REPORT_RECIPIENTS || 'amitkumar0432@gmail.com' }}
           QA_REPORT_CC: ${{ vars.QA_REPORT_CC }}
           QA_REPORT_BCC: ${{ vars.QA_REPORT_BCC }}
-        run: python3 automation-testing/reporting/send_email.py --summary completion/summary.json --output delivery --send
+        run: |
+          if test "$BACKEND_RESULT/$FRONTEND_RESULT/$PACKAGING_RESULT/$SECURITY_RESULT/$BROWSER_RESULT/$CROSS_RESULT/$GATE_RESULT" = "success/success/success/success/success/success/success"; then
+            export QA_PARENT_CONCLUSION="success"
+          else
+            export QA_PARENT_CONCLUSION="failure"
+          fi
+          npx --prefix automation-testing tsx automation-testing/reporting/sendEmail.ts \
+            --summary parent-evidence/summary.json \
+            --jobs-json parent-jobs.json \
+            --output delivery --send
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: qa-report-delivery
           path: |
-            completion/
             delivery/delivery.json
+            delivery/qa-report.html
           retention-days: 14

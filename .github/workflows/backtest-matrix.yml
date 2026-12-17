@@ -30,10 +30,21 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
-      - name: Validate all case classifications against the API schema
-        working-directory: automation-testing/api
-        run: pytest -m backtest_matrix --junitxml=../reports/matrix-schema-junit.xml
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: automation-testing/package-lock.json
+      - run: python -m pip install -r automation-testing/requirements-ci.txt
+      - name: Validate all 4,032 case classifications via Playwright Backtest Matrix suite
+        env:
+          TEST_ENV: ci
+          BROWSER: chromium
+          QA_PYTHON: python
+        run: |
+          cd automation-testing
+          npm ci --no-audit --no-fund
+          npx playwright test tests/backtest_matrix
       - name: Preview campaign
         run: python automation-testing/backtest-matrix/runners/run_matrix.py --mode preview
       - uses: actions/upload-artifact@v7
@@ -42,9 +53,9 @@ jobs:
           name: matrix-evidence
           path: |
             automation-testing/backtest-matrix/manifests/
-            automation-testing/reports/matrix-schema-junit.xml
+            automation-testing/reports/junit-results.xml
+            automation-testing/reports/allure-results/
           retention-days: 14
-
 
   historical:
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode != 'preview' }}
@@ -59,7 +70,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
+      - run: python -m pip install -r automation-testing/requirements-ci.txt
       - name: Start archive-equipped isolated stack
         env:
           QA_ARCHIVE_DIR: ${{ vars.QA_ARCHIVE_DIR }}

@@ -1,56 +1,42 @@
-# Test execution guide
+# Test Execution Guide — Delta Research
 
-Run from the repository root. CI uses Python 3.12 and Node 24. The local Python dependency snapshot also runs on the tested Python 3.13 environment.
+## Unified Framework Commands (`automation-testing/`)
 
-```sh
-make -C automation-testing test-setup
-make -C automation-testing test-smoke
-make -C automation-testing test-regression
-make -C automation-testing test-api MARKER=negative
-make -C automation-testing test-financial
-make -C automation-testing test-trading-safety
-make -C automation-testing test-contract
-make -C automation-testing test-accessibility
-make -C automation-testing test-responsive
-make -C automation-testing test-cross-browser
-make -C automation-testing test-reporting
+```bash
+cd automation-testing
+npm ci --no-audit --no-fund
+npx playwright install chromium firefox webkit
+npm run typecheck
+npm run lint
 ```
 
-Set `BROWSER=chromium`, `firefox`, `webkit`, `mobile-chromium` or `mobile-webkit`. Playwright starts a loopback Vite preview on 4173. For an installed Chrome, set `QA_CHROMIUM_CHANNEL=chrome`. Failed checks retain traces and screenshots in the local Playwright output. Local `ENV` is `local`, `test` or `ci`. Remote staging is not registered as a permitted mutable target.
+### Suite Targets (`Makefile`)
 
-For the local disposable service stack, run the procedures below on a Docker host. The second command starts a short guarded baseline. Mailpit is accessible from the QA host at `http://127.0.0.1:8010/qa-mail/`. Save any required evidence before stopping the isolated services.
+- `make test-smoke` — Health, login/theme cycling, authenticated Terminal entry
+- `make test-sanity` — Protected route redirects & full module navigation
+- `make test-auth` — Signup/OTP/login/logout lifecycle, Live Trading phrase gate, tenant isolation
+- `make test-trading` — Dashboard, BTC/Gold Backtesting, Algo Strategies CRUD/units, Portfolio/Orders, Balance Protection/Trailing/Breakeven, Profile Settings
+- `make test-api` — OpenAPI discovery & strict Zod contract enforcement
+- `make test-database` — Isolated SQLite WAL integrity & schema checks (+ read-only DuckDB archive checks when mounted)
+- `make test-financial` — Exact decimal option fees, property-based invariants & 4,032-scenario backtest matrix schema/boundary verification
+- `make test-security` — OWASP probes, static secret hygiene, lost-response partial-fill ledger reconciliation & Close Only reduce-only enforcement
+- `make test-reliability` — Transient HTTP 503 recovery & atomic Emergency Stop
+- `make test-accessibility` — Automated WCAG 2.2 AA Axe-core scans
+- `make test-responsive` — Zero horizontal overflow across 9 viewports (`360px`–`1920px`)
+- `make test-performance` — Autocannon read-API benchmark (`P95 <= 500ms`)
+- `make test-visual` — Dark/light glass visual baseline checks (`QA_VISUAL=1`)
+- `make test-e2e` — End-to-end authenticated trader journey
 
-```sh
-docker compose -f automation-testing/docker-compose.test.yml up -d --build
-make -C automation-testing test-performance
-docker compose -f automation-testing/docker-compose.test.yml down
+### Reporting, Allure & Dual GitHub Pages
+
+```bash
+make report-generate   # Aggregates results, exports non-Playwright cases to Allure, builds Allure HTML, Custom Report, Charts & Pages site
+make email-preview     # Renders Glass Infographic email HTML & EML without sending SMTP
+make email-report      # Sends live email via configured Brevo/Gmail STARTTLS relay
 ```
 
-Matrix preview and validation are independent of archive-backed execution.
-
-```sh
-make -C automation-testing backtest-preview
-make -C automation-testing backtest-generate
-make -C automation-testing backtest-smoke
-make -C automation-testing backtest-regression
-make -C automation-testing backtest-day DAY=Monday
-make -C automation-testing backtest-exhaustive CONFIRM=1 WORKERS=2
-```
-
-The last two commands require the isolated gateway and read-only historical data for the supported BTC campaign. Commands fail when the QA marker or expected execution evidence is missing. CSV, JSON and HTML catalog output is in `backtest-matrix/manifests/`.
-
-The production probe is separate and anonymous. Use `make -C automation-testing test-deployment ENV=production_read_only` only when the public checks are authorized. It reads the fixed HTTPS frontend and API health route with bounded retries and rejects redirects.
-
-```sh
-make -C automation-testing report-generate
-make -C automation-testing report-open
-make -C automation-testing email-preview
-```
-
-Read `automation-testing/reports/consolidated/Test_Execution_Summary.html` and `automation-testing/reports/email/qa-report.eml`. For hosted CI, open the workflow run and use its authenticated Artifacts section.
-
-To use the archive override, set `QA_ARCHIVE_DIR` to a data-only directory containing the reviewed BTC DuckDB snapshot. Start both Compose files with `docker compose -f automation-testing/docker-compose.test.yml -f automation-testing/docker-compose.archive.yml up -d --build --wait`. For manual hosted campaigns, provision a private runner with label `delta-qa-archive` in the approved `qa-archive` environment and define the same variable there.
-
-Run `make -C automation-testing report-allure` with Java installed to render Allure HTML. Open `automation-testing/reports/consolidated/allure-html/index.html` through the Allure server or the browser report path.
-
-Use `make -C automation-testing test-visual` with the pinned Playwright Chromium on macOS for the checked-in sign-in baselines. Linux and other browser baselines require separate review. To propose a baseline, explicitly generate candidates using `QA_VISUAL=1 npx playwright test tests/visual --project=chromium --update-snapshots=missing` from the UI directory and review the image diff before including a baseline change.
+Live GitHub Pages destinations:
+- Portal Home: `https://amitk432.github.io/AlgoTrade/`
+- Custom QA Report: `https://amitk432.github.io/AlgoTrade/custom/`
+- Allure Report: `https://amitk432.github.io/AlgoTrade/allure/`
+- Playwright Report: `https://amitk432.github.io/AlgoTrade/playwright/`

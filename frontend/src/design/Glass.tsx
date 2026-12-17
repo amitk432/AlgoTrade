@@ -173,7 +173,7 @@ export function Row({ lead, title, meta, children, onClick, to, strike }: {
 }
 
 export function Rows({ children, label }: { children: ReactNode; label?: string }) {
-  return <div className="g-rows" role="list" aria-label={label}>{children}</div>;
+  return <div className="g-rows" role="group" aria-label={label}>{children}</div>;
 }
 
 /** Fixed-position tooltip in a portal, so no parent (a display heading, a clipped panel) can restyle or cut it off. */

@@ -1,0 +1,32 @@
+version: 2
+project: "Delta Research — Options & Gold Trading Desk"
+
+thresholds:
+  smoke_pass_rate_min: 100.0
+  p0_pass_rate_min: 100.0
+  p1_pass_rate_min: 98.0
+  financial_pass_rate_min: 100.0
+  trading_safety_pass_rate_min: 100.0
+  overall_regression_pass_rate_min: 98.0
+  max_flaky_rate_pct: 2.0
+  p95_read_api_latency_ms_max: 500
+  coverage_targets:
+    backend_line_percent: 80
+    critical_financial_branch_percent: 90
+
+mandatory_suites:
+  - smoke
+  - financial
+  - trading_safety
+  - security
+  - api
+  - e2e
+
+release_blocking_conditions:
+  - any_p0_failure
+  - any_financial_failure
+  - any_trading_safety_failure
+  - any_security_or_secret_failure
+  - overall_regression_below_threshold
+  - missing_required_test_evidence
+  - severe_console_or_uncaught_page_error_in_critical_flow

@@ -1,0 +1,17 @@
+title = "Delta Research AlgoTrade Gitleaks Config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test placeholders, isolated QA tokens, and generated manifests"
+regexes = [
+  '''nvapi-T3stKeyValue.*''',
+  '''qa-synthetic-.*''',
+  '''[a-f0-9]{64}''',
+]
+paths = [
+  '''automation-testing/backtest-matrix/manifests/.*''',
+  '''automation-testing/api/tests/backtesting/option_fee_golden\.json''',
+  '''docs/.*''',
+]

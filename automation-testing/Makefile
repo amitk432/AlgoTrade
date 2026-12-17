@@ -1,8 +1,11 @@
 SHELL := /bin/bash
-PYTHON ?= $(abspath ../backend/.venv/bin/python)
-PYTEST ?= $(PYTHON) -m pytest
+TEST_ENV ?= local
 BROWSER ?= chromium
-ENV ?= local
+HEADLESS ?= true
+PYTHON ?= $(abspath ../backend/.venv/bin/python)
+PW := TEST_ENV=$(TEST_ENV) BROWSER=$(BROWSER) HEADLESS=$(HEADLESS) npx playwright test
+TSX := npx tsx
+
 DAY ?= Monday
 WORKERS ?= 2
 CONFIRM ?= 0
@@ -12,130 +15,136 @@ SHARD_INDEX ?= 0
 TOTAL_SHARDS ?= 7
 API_BASE_URL ?= http://127.0.0.1:8010
 ASSET ?= btc
-MARKER ?= not backtest_exhaustive and not requires_full_dataset
 MATRIX = API_BASE_URL="$(API_BASE_URL)" $(PYTHON) backtest-matrix/runners/run_matrix.py
 LOCAL_ENVIRONMENTS := local test ci
-UI = cd ui && npm exec -- playwright test
-API = cd api && $(PYTEST)
-GATE_REPORT = reports/consolidated
-UI_REPORT ?= reports/ui-results.json
-PERF_REPORT ?=
-REPORT_SOURCES ?= --source backend=reports/backend-junit.xml --source api=reports/api-junit.xml \
-                  --source frontend=reports/frontend-junit.xml --source financial=reports/financial-junit.xml \
-                  --source trading-safety=reports/trading-safety-junit.xml --source exchange-safety=reports/exchange-safety-junit.xml \
-                  --source smoke=reports/api-smoke-junit.xml --source ui=$(UI_REPORT) --source reporting=reports/reporting-junit.xml
 
-.PHONY: check-isolated test-setup test-api test-api-smoke test-ui test-all test-smoke test-sanity test-regression test-e2e \
-        test-security test-performance test-accessibility test-visual test-cross-browser test-responsive \
-        test-financial test-trading-safety test-data-integrity test-database test-contract test-reporting \
-        test-positive test-negative test-reliability test-deployment backtest-generate backtest-preview backtest-smoke \
-        backtest-regression backtest-pairwise backtest-exhaustive backtest-day backtest-case \
-        backtest-resume backtest-failed backtest-shard report-generate report-charts report-allure report-open email-preview email-report test-report test-clean
+.PHONY: help check-isolated test-setup install-browsers typecheck lint test-all test-smoke test-sanity \
+        test-auth test-trading test-api test-database test-financial test-trading-safety test-security \
+        test-reliability test-accessibility test-responsive test-performance test-deployment test-visual \
+        test-e2e test-regression test-chrome test-firefox test-webkit test-mobile-chromium test-mobile-webkit \
+        report-generate report-charts report-allure pages-prepare email-preview email-report \
+        backtest-generate backtest-preview backtest-smoke backtest-regression backtest-exhaustive \
+        backtest-day backtest-case backtest-resume backtest-failed backtest-shard test-report test-clean
+
+help:
+	@echo "Delta Research Automation Testing Framework (TypeScript + Playwright)"
+	@echo "  make test-setup              Install node/playwright dependencies & Python venv"
+	@echo "  make typecheck lint          Run TypeScript compiler and ESLint checks"
+	@echo "  make test-smoke              Run P0/P1 smoke suite"
+	@echo "  make test-sanity             Run sanity suite"
+	@echo "  make test-financial          Run decimal precision, fee, oracle & backtest-matrix schema checks"
+	@echo "  make test-trading            Run dashboard, backtesting, algo trading, portfolio, protection, settings"
+	@echo "  make test-security           Run OWASP, header, secret hygiene & exchange ledger safety tests"
+	@echo "  make test-all                Run complete Playwright suite (excludes visual baselines)"
+	@echo "  make report-generate         Aggregate results, RTM, charts, Allure & GitHub Pages portal"
+	@echo "  make email-preview           Render sanitized HTML & EML without sending live SMTP"
+	@echo "  make email-report            Send live QA report via configured Brevo/Gmail STARTTLS relay"
 
 check-isolated:
-	@test -n "$(filter $(ENV),$(LOCAL_ENVIRONMENTS))" || { echo 'Use ENV=local, test or ci for isolated suites'; exit 2; }
+	@test -n "$(filter $(TEST_ENV),$(LOCAL_ENVIRONMENTS))" || { echo 'Use TEST_ENV=local, test or ci for isolated suites'; exit 2; }
 
 test-setup:
-	python3 -m venv ../backend/.venv
-	$(PYTHON) -m pip install -r api/requirements-ci.txt -r reporting/requirements-charts.txt
-	npm ci --prefix ../frontend
-	npm ci --prefix reporting
-	cd ui && npm ci && npm exec -- playwright install chromium firefox webkit
+	npm ci --no-audit --no-fund
+	npm ci --prefix ../frontend --no-audit --no-fund
+	npx playwright install chromium firefox webkit
 
-test-api: check-isolated
-	$(API) -m "$(MARKER)" --junitxml=../reports/api-junit.xml
+install-browsers:
+	npx playwright install --with-deps chromium firefox webkit
 
-test-api-smoke: check-isolated
-	$(API) -m smoke --junitxml=../reports/api-smoke-junit.xml
+typecheck:
+	npm run typecheck
 
-test-ui: check-isolated
-	$(UI) --project="$(BROWSER)"
+lint:
+	npm run lint
 
-test-all: test-api test-ui test-reporting
+test-all: check-isolated
+	$(PW)
 
-test-smoke: test-api-smoke
-	$(UI) tests/smoke/ --project="$(BROWSER)"
+test-smoke: check-isolated
+	$(PW) tests/smoke
 
 test-sanity: check-isolated
-	$(UI) --grep '@sanity' --project="$(BROWSER)"
+	$(PW) tests/sanity
 
-test-regression: test-api test-ui
+test-auth: check-isolated
+	$(PW) tests/authentication tests/authorization
 
-test-e2e: check-isolated
-	$(UI) tests/e2e/ --project="$(BROWSER)"
+test-trading: check-isolated
+	$(PW) tests/dashboard tests/backtesting tests/algo_trading tests/portfolio tests/protection tests/settings
 
-test-security: check-isolated
-	$(API) -m security
-
-test-performance: check-isolated
-	mkdir -p reports
-	cd performance && $(PYTHON) -m locust -f locustfile.py --headless -u 5 -r 1 -t 15s --host "$(API_BASE_URL)" --csv ../reports/locust --html ../reports/Performance_Report.html --only-summary
-
-test-accessibility: check-isolated
-	$(UI) tests/accessibility/ --project="$(BROWSER)"
-
-test-responsive: check-isolated
-	$(UI) tests/responsive/ --project="$(BROWSER)"
-
-test-visual: check-isolated
-	cd ui && QA_VISUAL=1 npm exec -- playwright test tests/visual/ --project="$(BROWSER)"
-
-test-cross-browser: check-isolated
-	$(UI)
-
-test-financial: check-isolated
-	$(API) -m financial_accuracy --junitxml=../reports/financial-junit.xml
-
-test-data-integrity: check-isolated
-	$(API) tests/database/test_duckdb_integrity.py
+test-api: check-isolated
+	$(PW) tests/api tests/authentication tests/authorization
 
 test-database: check-isolated
-	$(API) -m 'database and not requires_full_dataset'
+	$(PW) tests/database
 
-test-contract: check-isolated
-	$(API) -m contract
-
-test-positive: check-isolated
-	$(API) -m 'positive or functional'
-
-test-negative: check-isolated
-	$(API) -m negative
-
-test-reliability: check-isolated
-	cd ../backend && $(PYTEST) tests/unit/test_micro_runtime.py tests/unit/test_delta_request_errors.py
+test-financial: check-isolated
+	$(PW) tests/financial tests/backtest_matrix
 
 test-trading-safety: check-isolated
-	cd ../backend && $(PYTEST) tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_algo_margin_mode.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
-	$(API) -m trading_safety --junitxml=../reports/exchange-safety-junit.xml
+	cd ../backend && $(PYTHON) -m pytest tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_algo_margin_mode.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
+	$(PW) tests/protection tests/security/owasp-and-exchange-ledger.spec.ts
 
-test-reporting: check-isolated
-	$(PYTEST) reporting/tests --junitxml=reports/reporting-junit.xml
+test-security: check-isolated
+	$(PW) tests/security tests/authorization
+
+test-reliability: check-isolated
+	$(PW) tests/reliability
+
+test-accessibility: check-isolated
+	$(PW) tests/accessibility
+
+test-responsive: check-isolated
+	$(PW) tests/responsive
+
+test-performance: check-isolated
+	$(PW) tests/performance
 
 test-deployment:
-	@test "$(ENV)" = production_read_only || { echo 'Use ENV=production_read_only for approved public checks'; exit 2; }
-	$(PYTHON) scripts/deployment_check.py --output reports/deployment
+	$(PW) tests/deployment
+
+test-visual: check-isolated
+	QA_VISUAL=1 $(PW) tests/visual
+
+test-e2e: check-isolated
+	$(PW) tests/e2e
+
+test-regression: check-isolated
+	$(PW) --grep-invert "@visual"
+
+test-chrome: check-isolated
+	TEST_ENV=$(TEST_ENV) BROWSER=chrome HEADLESS=$(HEADLESS) npx playwright test tests/smoke tests/sanity tests/e2e
+
+test-firefox: check-isolated
+	TEST_ENV=$(TEST_ENV) BROWSER=firefox HEADLESS=$(HEADLESS) npx playwright test --grep @ui
+
+test-webkit: check-isolated
+	TEST_ENV=$(TEST_ENV) BROWSER=webkit HEADLESS=$(HEADLESS) npx playwright test --grep @ui
+
+test-mobile-chromium: check-isolated
+	TEST_ENV=$(TEST_ENV) BROWSER=mobile-chromium HEADLESS=$(HEADLESS) npx playwright test --grep @ui
+
+test-mobile-webkit: check-isolated
+	TEST_ENV=$(TEST_ENV) BROWSER=mobile-webkit HEADLESS=$(HEADLESS) npx playwright test --grep @ui
 
 report-generate:
-	QA_COMMIT_SHA="$$(git rev-parse HEAD)" QA_BRANCH="$$(git branch --show-current)" $(PYTHON) reporting/aggregate_results.py --output $(GATE_REPORT) $(REPORT_SOURCES)
-
-	cp ../docs/testing/REQUIREMENTS_TRACEABILITY_MATRIX.csv $(GATE_REPORT)/
-	@if [ -n "$(PERF_REPORT)" ]; then $(PYTHON) reporting/performance_summary.py --metrics "$(PERF_REPORT)" --summary $(GATE_REPORT)/summary.json; fi
+	$(TSX) reporting/runPipeline.ts --skip-email
 
 report-charts:
-	$(PYTHON) reporting/generate_charts.py --summary $(GATE_REPORT)/summary.json
+	$(TSX) reporting/generateCharts.ts --summary reports/summary.json
 
 report-allure:
-	cd reporting && npm exec -- allure generate ../$(GATE_REPORT)/allure-results -o ../$(GATE_REPORT)/allure-html --clean
-	cd $(GATE_REPORT) && zip -q -r -FS Allure_Report.zip allure-html
+	npx allure generate reports/allure-results -o reports/allure-html --clean
+	cd reports && zip -q -r -FS Allure_Report.zip allure-html
 
-report-open:
-	@printf '%s\n' "$(abspath $(GATE_REPORT)/Test_Execution_Summary.html)"
+pages-prepare:
+	$(TSX) reporting/preparePagesSite.ts
 
 email-preview:
-	$(PYTHON) reporting/send_email.py --summary $(GATE_REPORT)/summary.json --output reports/email
+	$(TSX) reporting/runPipeline.ts --email-dry-run
 
 email-report:
-	$(PYTHON) reporting/send_email.py --summary $(GATE_REPORT)/summary.json --output reports/email --send
+	$(TSX) reporting/sendEmail.ts
 
 backtest-generate:
 	$(PYTHON) backtest-matrix/generators/generate_matrix.py
@@ -144,13 +153,10 @@ backtest-preview:
 	$(PYTHON) backtest-matrix/generators/generate_matrix.py --preview-only
 
 backtest-smoke:
-	cd api && $(PYTEST) tests/backtesting/test_matrix_smoke.py
+	$(PW) tests/backtest_matrix --grep "@smoke"
 
 backtest-regression:
-	cd api && $(PYTEST) tests/backtesting/test_matrix_regression.py
-
-backtest-pairwise:
-	cd api && $(PYTEST) -m "backtest_pairwise"
+	$(PW) tests/backtest_matrix
 
 backtest-exhaustive:
 	@if [ "$(CONFIRM)" != "1" ]; then echo "Refusing exhaustive 4,032-case run without CONFIRM=1"; exit 1; fi
@@ -173,7 +179,7 @@ backtest-shard:
 	CONFIRM=$(CONFIRM) $(MATRIX) --asset "$(ASSET)" --mode full_matrix --shard-index $(SHARD_INDEX) --total-shards $(TOTAL_SHARDS) --workers $(WORKERS)
 
 test-report:
-	@echo "Reports directory: automation-testing/reports/" && ls -la reports/
+	@echo "Reports directory: automation-testing/reports/" && ls -la reports/ || true
 
 test-clean:
-	rm -rf reports/* ui/playwright-report ui/test-results api/.pytest_cache
+	rm -rf reports/* artifacts/* test-results/* playwright-report/* allure-results/* allure-report/* .tmp-runs/*
