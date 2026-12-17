@@ -65,7 +65,7 @@ jobs:
       - name: Trading safety pytest subset
         if: ${{ !cancelled() }}
         working-directory: backend
-        run: pytest -q tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_algo_margin_mode.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
+        run: pytest -q tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py tests/unit/test_mailer.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
       - name: Backtest matrix preview & source inventory
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         run: |

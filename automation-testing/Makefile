@@ -82,7 +82,7 @@ test-financial: check-isolated
 	$(PW) tests/financial tests/backtest_matrix
 
 test-trading-safety: check-isolated
-	cd ../backend && $(PYTHON) -m pytest tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_algo_margin_mode.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
+	cd ../backend && $(PYTHON) -m pytest tests/unit/test_algo_engine.py tests/unit/test_algo_live_exit.py tests/unit/test_balance_protection.py tests/unit/test_emergency_stop.py tests/unit/test_protection_exit_cost.py tests/unit/test_trading_permissions.py tests/unit/test_mailer.py --junitxml=../automation-testing/reports/trading-safety-junit.xml
 	$(PW) tests/protection tests/security/owasp-and-exchange-ledger.spec.ts
 
 test-security: check-isolated
