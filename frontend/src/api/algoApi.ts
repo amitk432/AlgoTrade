@@ -14,7 +14,6 @@ export interface AlgoStrategy {
   active_days: number[];
   lots_per_leg: number;
   leverage: number;
-  margin_mode: "portfolio" | "cross" | "isolated";
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
   min_combined_premium_usd: number;
@@ -107,7 +106,6 @@ export interface AlgoTradeCycle {
   mode: string;
   status: string;
   leverage: number;
-  margin_mode: string;
   entry_time_utc: string | null;
   exit_time_utc: string | null;
   entry_spot_usd: number | null;
@@ -155,7 +153,6 @@ export interface AlgoPayload {
   active_days: number[];
   lots_per_leg: number;
   leverage: number;
-  margin_mode: "portfolio" | "cross" | "isolated";
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
   min_combined_premium_usd: number;

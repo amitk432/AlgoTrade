@@ -15,7 +15,6 @@ class ProfileUpdateRequest(BaseModel):
     default_lot_size: int | None = Field(default=None, ge=1, le=1_000_000)
     default_capital_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
     default_leverage: int | None = Field(default=None, ge=1, le=200)
-    default_margin_mode: Literal["portfolio", "cross", "isolated"] | None = None
     default_expiry_mode: Literal["daily", "weekly"] | None = None
     default_entry_time_ist: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
     default_exit_time_ist: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")

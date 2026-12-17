@@ -71,8 +71,6 @@ POST,/api/profile/email-alerts/digest-now,send_digest_now_api_profile_email_aler
 POST,/api/profile/email-alerts/test,send_test_email_api_profile_email_alerts_test_post,Bearer,200
 DELETE,/api/profile/google/link,unlink_google_api_profile_google_link_delete,Bearer,200
 POST,/api/profile/google/link,link_google_api_profile_google_link_post,Bearer,"200, 422"
-GET,/api/profile/margin-mode,get_account_margin_mode_api_profile_margin_mode_get,Bearer,200
-PUT,/api/profile/margin-mode,set_account_margin_mode_api_profile_margin_mode_put,Bearer,"200, 422"
 DELETE,/api/profile/nvidia-nim,delete_nvidia_nim_api_profile_nvidia_nim_delete,Bearer,200
 PUT,/api/profile/nvidia-nim,save_nvidia_nim_api_profile_nvidia_nim_put,Bearer,"200, 422"
 DELETE,/api/profile/operator-token,delete_operator_token_api_profile_operator_token_delete,Bearer,200

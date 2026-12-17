@@ -26,7 +26,6 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
       );
       expect(btc.symbol).toBe("BTC");
       expect(btc.lots_per_leg).toBe(100);
-      expect(btc.margin_mode).toBe("portfolio");
       expect(btc.disable_tp_on_trailing).toBe(true);
 
       const gold = await trader.client.algo.create(
@@ -37,7 +36,6 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
       );
       expect(gold.symbol).toBe("XAUT");
       expect(gold.lots_per_leg).toBe(1000);
-      expect(gold.margin_mode).toBe("cross");
 
       // Toggle activation on BTC Paper Algo
       const toggled = await trader.client.algo.toggle(btc.id);
@@ -64,9 +62,9 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
   );
 
   test(
-    "TC-ALGO-MARGIN-001 | Rejects invalid percentages (>100%) and Gold Portfolio margin mode",
+    "TC-ALGO-VAL-001 | Rejects invalid percentages (>100%) on take-profit and breakeven thresholds",
     tagCase({
-      tcId: "TC-ALGO-MARGIN-001",
+      tcId: "TC-ALGO-VAL-001",
       reqId: "FR-4.2",
       module: "AlgoTrading",
       priority: "P0",
@@ -80,11 +78,6 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
         buildSyntheticAlgoStrategy({ combined_take_profit_usd: 120, combined_tp_unit: "percent" }),
       );
       expect(badTp.status()).toBe(422);
-
-      const badGoldMargin = await trader.client.algo.createRaw(
-        buildSyntheticAlgoStrategy({ symbol: "XAUT", margin_mode: "portfolio" }),
-      );
-      expect(badGoldMargin.status()).toBe(422);
 
       const badBePct = await trader.client.algo.createRaw(
         buildSyntheticAlgoStrategy({ breakeven_unit: "percent", move_sl_to_breakeven_usd: 105 }),

@@ -10,9 +10,6 @@ import {
   removeProfileOperatorToken,
   saveProfileDeltaKey,
   saveProfileOperatorToken,
-  getAccountMarginMode,
-  setAccountMarginMode,
-  type MarginMode,
   unlinkGoogleAccount,
   updateProfile,
 } from "../api/profileApi";
@@ -25,7 +22,6 @@ import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";
 import {
   buildBalanceProtectionConfirm,
-  buildChangeMarginModeConfirm,
   buildRemoveDeltaKeyConfirm,
   buildRemoveOperatorTokenConfirm,
   buildSaveOperatorTokenConfirm,
@@ -48,12 +44,6 @@ const TIMEZONES = [
 const CURRENCY_OPTS = [
   { value: "USD", label: "USD ($)" },
   { value: "INR", label: "INR (₹)" },
-];
-
-const MARGIN_MODE_OPTS = [
-  { value: "portfolio", label: "Portfolio Margin" },
-  { value: "cross", label: "Cross Margin" },
-  { value: "isolated", label: "Isolated Margin" },
 ];
 
 const EXPIRY_MODE_OPTS = [
@@ -88,7 +78,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [lotSize, setLotSize] = useState("100");
   const [capitalUsd, setCapitalUsd] = useState("100");
   const [leverage, setLeverage] = useState("50");
-  const [marginMode, setMarginMode] = useState<"portfolio" | "cross" | "isolated">("portfolio");
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
@@ -126,7 +115,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setLotSize(String(profile.data.default_lot_size ?? 100));
     setCapitalUsd(profile.data.default_capital_usd || "100");
     setLeverage(String(profile.data.default_leverage ?? 50));
-    setMarginMode(profile.data.default_margin_mode || "portfolio");
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
@@ -165,7 +153,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         default_lot_size: Number(lotSize) || 100,
         default_capital_usd: capitalUsd,
         default_leverage: Math.min(200, Math.max(1, Number(leverage) || 50)),
-        default_margin_mode: marginMode,
         default_expiry_mode: expiryMode,
         default_entry_time_ist: entryTimeIst || "23:00",
         default_exit_time_ist: exitTimeIst || "09:00",
@@ -240,29 +227,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
       refreshAll();
     },
     onError: (err) => setMsg({ kind: "error", text: requestError(err, "Delta rejected the API key.") }),
-  });
-
-  const [acctMargin, setAcctMargin] = useState<MarginMode>("portfolio");
-  const [confirmedMargin, setConfirmedMargin] = useState<MarginMode | null>(null);
-  const deltaMargin = useQuery({
-    queryKey: ["profile", "margin-mode"],
-    queryFn: getAccountMarginMode,
-    enabled: activeTab === "delta" && (!!profile.data?.delta_configured || profile.data?.id === 0),
-    staleTime: 30_000,
-    retry: false,
-  });
-  const currentMargin = confirmedMargin ?? deltaMargin.data?.margin_mode ?? null;
-  useEffect(() => {
-    if (deltaMargin.data?.margin_mode) setAcctMargin(deltaMargin.data.margin_mode);
-  }, [deltaMargin.data?.margin_mode]);
-  const marginLabel = (m: MarginMode) => MARGIN_MODE_OPTS.find((o) => o.value === m)!.label;
-  const switchMargin = useMutation({
-    mutationFn: () => setAccountMarginMode(acctMargin),
-    onSuccess: (res) => {
-      setConfirmedMargin(res.margin_mode);
-      setMsg({ kind: "success", text: `Delta confirmed: your account is now in ${marginLabel(res.margin_mode)}.` });
-    },
-    onError: (err) => setMsg({ kind: "error", text: requestError(err, "Delta did not change the margin mode.") }),
   });
 
   const removeDelta = useMutation({
@@ -504,10 +468,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
                     </label>
                     <label>
-                      Default margin mode
-                      <CustomSelect ariaLabel="Default Margin Mode" value={marginMode} options={MARGIN_MODE_OPTS} onChange={(v) => setMarginMode(v as "portfolio" | "cross" | "isolated")} />
-                    </label>
-                    <label>
                       Default expiry mode
                       <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />
                     </label>
@@ -608,39 +568,6 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   )}
                   <button type="submit" disabled={saveDelta.isPending}>
                     <Icon name="key" width="15" height="15" /> {saveDelta.isPending ? "Verifying with Delta…" : p?.delta_configured ? "Verify & replace key" : "Verify & save key"}
-                  </button>
-                </div>
-              </form>
-            </Panel>
-            <Panel
-              title="Margin mode"
-              subtitle="Applies to your whole Delta Exchange account, not a single trade or strategy."
-              id="st-margin"
-              action={
-                currentMargin ? <Pill tone="gain">{`On Delta · ${marginLabel(currentMargin)}`}</Pill>
-                : deltaMargin.isPending && deltaMargin.fetchStatus !== "idle" ? <Pill>Reading Delta…</Pill> : undefined
-              }
-            >
-              <form
-                className="form st-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  confirm.ask(buildChangeMarginModeConfirm(marginLabel(acctMargin), () => switchMargin.mutate()));
-                }}
-              >
-                <Segmented
-                  label="Delta account margin mode"
-                  value={acctMargin}
-                  options={MARGIN_MODE_OPTS.map((o) => ({ value: o.value as MarginMode, label: o.label.replace(" Margin", "") }))}
-                  onChange={setAcctMargin}
-                />
-                <p className="hint">
-                  Requires live trading to be on. Delta may refuse the switch while positions or orders are open. Live algos also try to switch the
-                  account to their own margin mode before each entry; if Delta refuses, the trade still goes ahead.
-                </p>
-                <div className="actions end">
-                  <button type="submit" disabled={(!p?.delta_configured && !isVirtualOperator) || switchMargin.isPending}>
-                    <Icon name="shield" width="15" height="15" /> {switchMargin.isPending ? "Switching on Delta…" : `Switch to ${marginLabel(acctMargin)}`}
                   </button>
                 </div>
               </form>

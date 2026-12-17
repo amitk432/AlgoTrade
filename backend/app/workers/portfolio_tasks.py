@@ -113,6 +113,7 @@ async def _run_scheduled_account_digests() -> int:
             ).first()
         if claimed is None:
             continue
+        sent = False
         async with sessions.begin() as send_db:
             user_obj = await send_db.scalar(select(User).where(User.id == uid))
             if user_obj is None:
@@ -120,8 +121,17 @@ async def _run_scheduled_account_digests() -> int:
             try:
                 if await send_account_digest_email(send_db, user_obj):
                     sent_count += 1
+                    sent = True
             except Exception:
                 logger.warning("Scheduled digest email failed for user_id=%s", uid, exc_info=True)
+        if not sent:
+            # Roll back the claim so transient SMTP failures retry on the next tick instead of skipping 24h.
+            async with sessions.begin() as rollback_db:
+                await rollback_db.execute(
+                    update(User)
+                    .where(User.id == uid, User.digest_last_sent_at == now_utc)
+                    .values(digest_last_sent_at=last_sent)
+                )
     return sent_count
 
 

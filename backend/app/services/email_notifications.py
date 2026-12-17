@@ -154,6 +154,14 @@ def alert_recipient(account) -> str | None:
     return (getattr(account, "email", None) or "").strip() or None
 
 
+def _mail_recipient(account, *, ignore_preferences: bool = False) -> str | None:
+    if ignore_preferences:
+        if account is None or not mailer.configured():
+            return None
+        return (getattr(account, "email", None) or "").strip() or None
+    return alert_recipient(account)
+
+
 def _fmt_money(val: float | None, *, signed: bool = False) -> str:
     if val is None:
         return "—"
@@ -1580,72 +1588,82 @@ async def send_action_email(
     details: dict[str, Any] | None = None,
     positions: list[dict[str, Any]] | None = None,
     raise_on_error: bool = False,
+    ignore_preferences: bool = False,
 ) -> bool:
-    to_addr = alert_recipient(account)
+    to_addr = _mail_recipient(account, ignore_preferences=ignore_preferences)
     if to_addr is None:
         return False
-    category = _event_category(event_type)
-    asset = _detect_asset(positions, title, subtitle, details)
-    spot_usd = _resolve_spot_for_asset(asset, positions, spot_usd)
-    if spot_usd is None and category != "test":
-        try:
-            if asset in {"XAUT", "XAUUSD"}:
-                spot_usd = await public_xaut_spot()
-            elif asset == "BTC":
-                spot_usd = await public_btc_spot()
-            else:
-                btc_sp, xaut_sp = await asyncio.gather(public_btc_spot(), public_xaut_spot())
-                spot_usd = btc_sp
-                details = dict(details or {})
-                if btc_sp and xaut_sp:
-                    details.setdefault("_spot_label", "BTC / XAUT Spot")
-                    details.setdefault("_spot_summary", f"${btc_sp:,.0f} / ${xaut_sp:,.0f}")
-                    details.setdefault("Market Spots", f"BTC ${btc_sp:,.2f} · XAUT ${xaut_sp:,.2f}")
-        except (httpx.HTTPError, ValueError, TypeError):
-            spot_usd = None
-
-    ai_analysis = await _generate_email_ai_analysis(
-        account,
-        category=category,
-        asset=asset,
-        event_type=event_type,
-        title=title,
-        subtitle=subtitle,
-        mode=mode,
-        pnl_usd=pnl_usd,
-        fees_usd=fees_usd,
-        peak_pnl_usd=peak_pnl_usd,
-        floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
-        details=details,
-        positions=positions,
-    )
-    subject, plain, html_body, charts = build_action_email_bundle(
-        event_type=event_type,
-        title=title,
-        subtitle=subtitle,
-        mode=mode,
-        pnl_usd=pnl_usd,
-        fees_usd=fees_usd,
-        peak_pnl_usd=peak_pnl_usd,
-        floor_pnl_usd=floor_pnl_usd,
-        spot_usd=spot_usd,
-        details=details,
-        positions=positions,
-        ai_analysis=ai_analysis,
-        account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
-    )
     try:
+        category = _event_category(event_type)
+        asset = _detect_asset(positions, title, subtitle, details)
+        spot_usd = _resolve_spot_for_asset(asset, positions, spot_usd)
+        if spot_usd is None and category != "test":
+            try:
+                if asset in {"XAUT", "XAUUSD"}:
+                    spot_usd = await public_xaut_spot()
+                elif asset == "BTC":
+                    spot_usd = await public_btc_spot()
+                else:
+                    btc_sp, xaut_sp = await asyncio.gather(public_btc_spot(), public_xaut_spot())
+                    spot_usd = btc_sp
+                    details = dict(details or {})
+                    if btc_sp and xaut_sp:
+                        details.setdefault("_spot_label", "BTC / XAUT Spot")
+                        details.setdefault("_spot_summary", f"${btc_sp:,.0f} / ${xaut_sp:,.0f}")
+                        details.setdefault("Market Spots", f"BTC ${btc_sp:,.2f} · XAUT ${xaut_sp:,.2f}")
+            except (httpx.HTTPError, ValueError, TypeError):
+                spot_usd = None
+
+        ai_analysis = await _generate_email_ai_analysis(
+            account,
+            category=category,
+            asset=asset,
+            event_type=event_type,
+            title=title,
+            subtitle=subtitle,
+            mode=mode,
+            pnl_usd=pnl_usd,
+            fees_usd=fees_usd,
+            peak_pnl_usd=peak_pnl_usd,
+            floor_pnl_usd=floor_pnl_usd,
+            spot_usd=spot_usd,
+            details=details,
+            positions=positions,
+        )
+        subject, plain, html_body, charts = build_action_email_bundle(
+            event_type=event_type,
+            title=title,
+            subtitle=subtitle,
+            mode=mode,
+            pnl_usd=pnl_usd,
+            fees_usd=fees_usd,
+            peak_pnl_usd=peak_pnl_usd,
+            floor_pnl_usd=floor_pnl_usd,
+            spot_usd=spot_usd,
+            details=details,
+            positions=positions,
+            ai_analysis=ai_analysis,
+            account_name=getattr(account, "name", None) or getattr(account, "email", "Trader"),
+        )
         await asyncio.to_thread(_send_email_sync, to_addr, subject, plain, html_body, charts)
         return True
     except Exception as exc:
-        logger.warning("Action email failed (%s) for user_id=%s: %s", event_type, getattr(account, "id", None), exc)
+        logger.warning("Action email failed (%s) for user_id=%s: %s", event_type, getattr(account, "id", None), exc, exc_info=True)
         if raise_on_error:
             raise
         return False
 
 
 _PENDING_EMAIL_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _on_email_task_done(task: asyncio.Task[Any]) -> None:
+    _PENDING_EMAIL_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logger.warning("Background email task failed: %s", exc, exc_info=exc)
 
 
 def fire_action_email(account, **kwargs) -> None:
@@ -1656,9 +1674,9 @@ def fire_action_email(account, **kwargs) -> None:
         loop = asyncio.get_running_loop()
         task = loop.create_task(send_action_email(account, **kwargs))
         _PENDING_EMAIL_TASKS.add(task)
-        task.add_done_callback(_PENDING_EMAIL_TASKS.discard)
+        task.add_done_callback(_on_email_task_done)
     except RuntimeError:
-        pass
+        logger.warning("No running event loop for fire_action_email (%s)", kwargs.get("event_type"))
 
 
 async def flush_pending_emails() -> None:
@@ -1677,11 +1695,12 @@ async def send_account_digest_email(
     account,
     *,
     raise_on_error: bool = False,
+    ignore_preferences: bool = False,
 ) -> bool:
     """Send a deep, infographic-enriched AI account digest covering active trades, today vs yesterday, and market outlook."""
     from app.services import portfolio_services
 
-    to_addr = alert_recipient(account)
+    to_addr = _mail_recipient(account, ignore_preferences=ignore_preferences)
     if to_addr is None:
         return False
 

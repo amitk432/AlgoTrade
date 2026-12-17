@@ -1,3 +1,4 @@
+import logging
 from time import monotonic
 from typing import Literal
 
@@ -7,7 +8,6 @@ from pydantic import BaseModel
 from app.core.security import Account, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
-from app.integrations.delta_exchange.client import DeltaClient
 from app.models.user_models import AuditEvent
 from app.schemas.auth_schemas import (
     GoogleCallbackRequest,
@@ -23,7 +23,6 @@ from app.schemas.profile_schemas import (
     ProfileUpdateRequest,
 )
 from app.services import auth_service, mailer
-from app.services.algo_engine import note_margin_mode
 from app.services.delta_credentials import (
     encrypt_delta_pair,
     encrypt_secret,
@@ -45,9 +44,7 @@ from app.services.portfolio_services import owner_key_for
 from app.services.trading_permissions import (
     LIVE,
     LIVE_CONFIRMATION,
-    TradingBlocked,
     normalize_mode,
-    permission_for,
 )
 
 router = APIRouter(prefix="/profile")
@@ -84,8 +81,6 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_capital_usd = str(payload.default_capital_usd)
     if payload.default_leverage is not None:
         account.default_leverage = payload.default_leverage
-    if payload.default_margin_mode is not None:
-        account.default_margin_mode = payload.default_margin_mode
     if payload.default_expiry_mode is not None:
         account.default_expiry_mode = payload.default_expiry_mode
     if payload.default_entry_time_ist is not None:
@@ -192,40 +187,6 @@ async def delete_delta_key(account: Account, db: Database):
     account.balance_protection_enabled = False
     await db.flush()
     return auth_service.user_summary(account)
-
-
-class MarginModeRequest(BaseModel):
-    margin_mode: Literal["portfolio", "cross", "isolated"]
-
-
-@router.get("/margin-mode")
-async def get_account_margin_mode(account: Account):
-    """Read-only: the margin mode Delta reports for this account (None when it doesn't say)."""
-    creds = resolve_user_delta_credentials(account)
-    if creds is None:
-        raise HTTPException(400, "Connect your Delta Exchange API key first.")
-    profile = await DeltaClient(*creds, permission=permission_for(account)).account_profile()
-    return {"margin_mode": profile.get("margin_mode")}
-
-
-@router.put("/margin-mode")
-async def set_account_margin_mode(payload: MarginModeRequest, account: Account, db: Database):
-    """Switch the whole Delta account's margin mode now (live trading must be on)."""
-    creds = resolve_user_delta_credentials(account)
-    if creds is None:
-        raise HTTPException(400, "Connect your Delta Exchange API key before changing the margin mode.")
-    mode = payload.margin_mode
-    try:
-        got = await DeltaClient(*creds, permission=permission_for(account)).set_margin_mode(mode)
-    except TradingBlocked as exc:
-        raise HTTPException(403, "Turn on LIVE TRADING to change the Delta account margin mode.") from exc
-    if got != mode:
-        raise HTTPException(502, f"Delta reported {got or 'no'} margin mode instead of {mode}.")
-    note_margin_mode(owner_key_for(account), mode)
-    if account is not None:
-        db.add(AuditEvent(user_id=account.id, owner_key=owner_key_for(account), kind="margin_mode_changed", detail=mode))
-        await db.flush()
-    return {"margin_mode": got}
 
 
 @router.put("/operator-token")
@@ -338,6 +299,8 @@ async def unlink_google(account: Account, db: Database):
     return auth_service.user_summary(account)
 
 
+logger = logging.getLogger(__name__)
+
 _MAIL_COOLDOWN_SEC = 60
 _LAST_MANUAL_MAIL: dict[int, float] = {}
 
@@ -351,8 +314,11 @@ def _mail_account(account):
     now = monotonic()
     if now - _LAST_MANUAL_MAIL.get(account.id, -_MAIL_COOLDOWN_SEC) < _MAIL_COOLDOWN_SEC:
         raise HTTPException(429, "Please wait a minute before sending another email.")
-    _LAST_MANUAL_MAIL[account.id] = now
     return account
+
+
+def _record_manual_mail(account_id: int) -> None:
+    _LAST_MANUAL_MAIL[account_id] = monotonic()
 
 
 @router.put("/email-alerts")
@@ -370,8 +336,6 @@ async def save_email_alerts(payload: EmailAlertsRequest, account: Account, db: D
 @router.post("/email-alerts/test")
 async def send_test_email(account: Account):
     account = _mail_account(account)
-    was_enabled = account.email_alerts_enabled
-    account.email_alerts_enabled = True
     try:
         sent = await send_action_email(
             account,
@@ -385,29 +349,28 @@ async def send_test_email(account: Account):
                 "Alerts": "Trade Entry, Exit Debriefs, Floor Locks, Balance Protection, Incidents, Account Digests",
             },
             raise_on_error=True,
+            ignore_preferences=True,
         )
     except Exception as exc:
+        logger.warning("Manual test email failed for user_id=%s: %s", getattr(account, "id", None), exc, exc_info=True)
         raise HTTPException(502, "The test email could not be sent. Try again shortly.") from exc
-    finally:
-        account.email_alerts_enabled = was_enabled
     if not sent:
         raise HTTPException(503, "The email service is not configured on this server.")
+    _record_manual_mail(account.id)
     return {"status": "sent", "to": account.email, "recipient": account.email}
 
 
 @router.post("/email-alerts/digest-now")
 async def send_digest_now(account: Account, db: Database):
     account = _mail_account(account)
-    was_enabled = account.email_alerts_enabled
-    account.email_alerts_enabled = True
     try:
-        sent = await send_account_digest_email(db, account, raise_on_error=True)
+        sent = await send_account_digest_email(db, account, raise_on_error=True, ignore_preferences=True)
     except Exception as exc:
+        logger.warning("Manual digest email failed for user_id=%s: %s", getattr(account, "id", None), exc, exc_info=True)
         raise HTTPException(502, "The account digest email could not be sent. Try again shortly.") from exc
-    finally:
-        account.email_alerts_enabled = was_enabled
     if not sent:
         raise HTTPException(503, "The email service is not configured on this server.")
+    _record_manual_mail(account.id)
     return {"status": "sent", "to": account.email, "recipient": account.email}
 
 

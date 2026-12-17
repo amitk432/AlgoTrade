@@ -30,23 +30,10 @@ TC-SRC-783823b42390,algos,test_live_entry_sets_each_legs_max_leverage,pytest,bac
 TC-SRC-4455d440a2bf,algos,test_live_entry_falls_back_to_saved_leverage_when_delta_is_silent,pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
 TC-SRC-a203db19c7c7,algos,test_margin_estimate_matches_deltas_order_screen,pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
 TC-SRC-0dc614f35326,algos,test_live_entry_skips_without_orders_when_balance_is_short,pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
-TC-SRC-4c11cf47c34a,algos,test_margin_mode_switch_failure_never_blocks_entry[err0],pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
-TC-SRC-c989a69a7fac,algos,test_margin_mode_switch_failure_never_blocks_entry[err1],pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
-TC-SRC-5911ee22704c,algos,test_margin_label_for_paper_and_confirmed,pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
+TC-SRC-c0404fa46868,algos,test_pre_entry_check_emails_when_balance_is_short,pytest,backend/tests/unit/test_algo_live_exit.py,"FR-5.2, FR-5.3, BR-ENTRY-RETRY",collected
 TC-SRC-cf64d8a86eb6,algos,test_algo_loop_interval_and_run_once_handles_email_failure,pytest,backend/tests/unit/test_algo_loop_and_chart.py,FR-5.2,collected
 TC-SRC-bc0e73d96bc3,algos,test_list_algos_sorts_main_chart_by_plotted_time,pytest,backend/tests/unit/test_algo_loop_and_chart.py,FR-5.2,collected
 TC-SRC-7b9fce1b416a,algos,test_capture_active_snapshot_skips_option_tickers_when_flat,pytest,backend/tests/unit/test_algo_loop_and_chart.py,FR-5.2,collected
-TC-SRC-94af1bd95e1f,algos,test_switch_confirmed_by_echo,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-7ca49e7d1ca1,algos,test_echo_mismatch_blocks,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-96554eb2f357,algos,test_rejected_switch_blocks_unless_open_positions_already_in_mode,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-05cedeeefb89,algos,test_live_trading_off_blocks,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-503fecd3c789,algos,test_confirmation_cached_per_owner_and_mode,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-9690650d40ea,algos,test_permission_table,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-136a350f0461,algos,test_profile_route_switches_and_audits,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-e3de35c675f6,algos,test_profile_route_refuses_without_live_trading_or_key,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-7c3a82e88491,algos,test_gold_defaults_to_cross_and_refuses_portfolio,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-f86cfc42fa8e,algos,test_client_sends_own_user_id_and_skips_noop,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
-TC-SRC-5e6862c20d3b,algos,test_pre_entry_check_emails_and_touches_nothing_when_balance_is_short,pytest,backend/tests/unit/test_algo_margin_mode.py,"FR-5.1, FR-10.3",collected
 TC-SRC-4635addc9989,algos,test_resolve_algo_sl_tp_percent_matches_entry_premium_formula,pytest,backend/tests/unit/test_algo_sl_tp.py,FR-5.1,collected
 TC-SRC-ab945d9b8300,algos,test_resolve_algo_sl_tp_points_and_usd,pytest,backend/tests/unit/test_algo_sl_tp.py,FR-5.1,collected
 TC-SRC-a08a83a68c35,algos,test_evaluate_trailing_sl_gross_be_then_trail_supersedes,pytest,backend/tests/unit/test_algo_sl_tp.py,FR-5.1,collected
@@ -161,6 +148,9 @@ TC-SRC-0c5e7f20c942,email,test_alerts_off_when_service_unconfigured,pytest,backe
 TC-SRC-a7c68ab687e2,email,test_otp_goes_through_central_sender,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
 TC-SRC-c772f6d6f111,email,test_retired_smtp_routes_return_gone,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
 TC-SRC-62ae7821268f,email,test_manual_mail_is_rate_limited,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
+TC-SRC-92edc1a3dba2,email,test_failed_manual_mail_does_not_lock_out_retry,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
+TC-SRC-33c7600ada74,email,test_sender_refused_falls_back_to_secondary,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
+TC-SRC-18c6778a1cfe,email,test_fire_and_forget_catches_pre_smtp_errors,pytest,backend/tests/unit/test_mailer.py,FR-9.1,collected
 TC-SRC-0803b5be592c,system,test_broker_outage_does_not_spawn_api_threads,pytest,backend/tests/unit/test_micro_runtime.py,"FR-9.3, NFR-3",collected
 TC-SRC-f68a78b90a42,system,test_oversize_rejected_before_fetch_or_insert,pytest,backend/tests/unit/test_micro_runtime.py,"FR-9.3, NFR-3",collected
 TC-SRC-bb383f0bfd81,system,test_job_reads_summary_from_postgres[True],pytest,backend/tests/unit/test_micro_runtime.py,"FR-9.3, NFR-3",collected
@@ -207,7 +197,7 @@ TC-SRC-e1d483c91b59,portfolio,test_unknown_or_missing_mode_is_never_live,pytest,
 TC-SRC-d07064801b4b,portfolio,test_emergency_cancel_leaves_protective_orders_and_reports_failures,pytest,backend/tests/unit/test_trading_permissions.py,"FR-6.4, BR-MODE-01",collected
 TC-A11Y-001-bbd8e0d4a41c,ui,Accessibility Audits (WCAG 2.2 AA Automated Axe-core Checks) › TC-A11Y-001 | Zero critical Axe-core WCAG violations across Sign In and core authenticated routes,playwright,automation-testing/tests/accessibility/wcag-a11y.spec.ts,NFR-2,collected
 TC-ALGO-CRUD-001-3fdf5520aab3,unmapped,"Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail & Validation › TC-ALGO-CRUD-001 | Create, update, toggle, duplicate & delete BTC/XAUT Algos with percent/USD units",playwright,automation-testing/tests/algo_trading/algo-strategies-execution.spec.ts,,collected
-TC-ALGO-MARGIN-001-46f7e3e87eca,unmapped,"Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail & Validation › TC-ALGO-MARGIN-001 | Rejects invalid percentages (>100%) and Gold Portfolio margin mode",playwright,automation-testing/tests/algo_trading/algo-strategies-execution.spec.ts,,collected
+TC-ALGO-VAL-001-178f686852c6,unmapped,"Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail & Validation › TC-ALGO-VAL-001 | Rejects invalid percentages (>100%) on take-profit and breakeven thresholds",playwright,automation-testing/tests/algo_trading/algo-strategies-execution.spec.ts,,collected
 TC-CONTRACT-HEALTH-001-f57b837dae77,unmapped,"OpenAPI Contract Discovery, Strict Response Schemas & Unauthenticated Route Matrix › TC-CONTRACT-HEALTH-001 | Public /health and /api/health satisfy strict Zod HealthResponse schema",playwright,automation-testing/tests/api/openapi-and-contracts.spec.ts,,collected
 TC-CONTRACT-SESSION-001-717a3bd135db,unmapped,"OpenAPI Contract Discovery, Strict Response Schemas & Unauthenticated Route Matrix › TC-CONTRACT-SESSION-001 | Operator and authenticated Trader sessions conform to strict SessionResponse contract",playwright,automation-testing/tests/api/openapi-and-contracts.spec.ts,,collected
 TC-CONTRACT-OPENAPI-001-7e134a02e664,unmapped,"OpenAPI Contract Discovery, Strict Response Schemas & Unauthenticated Route Matrix › TC-CONTRACT-OPENAPI-001 | OpenAPI discovers >= 50 documented routes and security-marked routes reject missing Bearer",playwright,automation-testing/tests/api/openapi-and-contracts.spec.ts,,collected
@@ -244,8 +234,8 @@ TC-SANITY-002-30293c9041ee,unmapped,"Sanity Suite — Route Protection, Navigati
 TC-SEC-001-1f06e5014952,unmapped,"OWASP Probes, Static Secret Hygiene & Exchange Order Ledger Reconciliation › TC-SEC-001 | Unauthenticated rejections, SQLi/XSS payload validation & profile secret masking",playwright,automation-testing/tests/security/owasp-and-exchange-ledger.spec.ts,,collected
 TC-SEC-002-873160ba0ceb,unmapped,"OWASP Probes, Static Secret Hygiene & Exchange Order Ledger Reconciliation › TC-SEC-002 | Static secret scan verifies zero real NIM keys, private keys, or AWS secrets in source",playwright,automation-testing/tests/security/owasp-and-exchange-ledger.spec.ts,,collected
 TC-EXEC-LEDGER-001-b47689ecf10d,unmapped,"OWASP Probes, Static Secret Hygiene & Exchange Order Ledger Reconciliation › TC-EXEC-LEDGER-001 | Lost HTTP exchange response reconciles partial fill & enforces Close Only reduce_only orders",playwright,automation-testing/tests/security/owasp-and-exchange-ledger.spec.ts,,collected
-TC-SET-001-4bc87ebe1ca0,unmapped,"Profile Settings, Encrypted Credentials, Margin Modes & Alert Controls › TC-SET-001 | Profile updates defaults cleanly and never exposes plaintext API secrets in responses",playwright,automation-testing/tests/settings/profile-credentials-alerts.spec.ts,,collected
-TC-SET-UI-001-9cb2e796789d,unmapped,"Profile Settings, Encrypted Credentials, Margin Modes & Alert Controls › TC-SET-UI-001 | Profile Settings UI switches between Trading Defaults, Exchange Connection & Protection sections",playwright,automation-testing/tests/settings/profile-credentials-alerts.spec.ts,,collected
+TC-SET-001-c1f7a01383cd,unmapped,"Profile Settings, Encrypted Credentials, Trading Mode & Alert Controls › TC-SET-001 | Profile updates defaults cleanly and never exposes plaintext API secrets in responses",playwright,automation-testing/tests/settings/profile-credentials-alerts.spec.ts,,collected
+TC-SET-UI-001-14f6737d6409,unmapped,"Profile Settings, Encrypted Credentials, Trading Mode & Alert Controls › TC-SET-UI-001 | Profile Settings UI switches between Trading Defaults, Exchange Connection & Protection sections",playwright,automation-testing/tests/settings/profile-credentials-alerts.spec.ts,,collected
 TC-SMOKE-001-c49be62b865d,unmapped,"Smoke Suite — Core Health, Theme Controls & Authenticated Terminal Entry › TC-SMOKE-001 | API health & root readiness return valid strict schema on isolated FastAPI backend",playwright,automation-testing/tests/smoke/terminal-smoke.spec.ts,,collected
 TC-SMOKE-002-f6cde7ef1fc6,unmapped,"Smoke Suite — Core Health, Theme Controls & Authenticated Terminal Entry › TC-SMOKE-002 | UI login page renders without uncaught errors and cycles Light/Dark/System theme",playwright,automation-testing/tests/smoke/terminal-smoke.spec.ts,,collected
 TC-SMOKE-003-291a69ce583c,unmapped,"Smoke Suite — Core Health, Theme Controls & Authenticated Terminal Entry › TC-SMOKE-003 | Authenticated trader lands on Terminal dashboard with live mock spot ticker",playwright,automation-testing/tests/smoke/terminal-smoke.spec.ts,,collected

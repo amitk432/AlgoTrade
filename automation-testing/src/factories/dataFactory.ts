@@ -30,7 +30,6 @@ export function buildSyntheticAlgoStrategy(overrides: Partial<Record<string, unk
     active_days: [0, 1, 2, 3, 4, 5, 6],
     lots_per_leg: isGold ? 1000 : 100,
     leverage: 100,
-    margin_mode: isGold ? "cross" : "portfolio",
     sideways_filter_enabled: true,
     max_spot_move_pct: 1.5,
     min_combined_premium_usd: 0,

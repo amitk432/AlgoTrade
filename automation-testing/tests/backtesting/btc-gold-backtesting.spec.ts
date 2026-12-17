@@ -153,7 +153,6 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       await expect.poll(async () => (await trader.client.algo.list()).algos.length).toBe(1);
       const saved = await trader.client.algo.list();
       expect(saved.algos[0].symbol).toBe("XAUT");
-      expect(saved.algos[0].margin_mode).toBe("cross");
       expect(saved.algos[0].lots_per_leg).toBe(1000);
 
       await bt.expectNoRuntimeErrors();

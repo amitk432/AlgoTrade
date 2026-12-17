@@ -439,33 +439,6 @@ class DeltaClient:
         except (httpx.HTTPError, HTTPException, ValueError, TypeError):
             return None
 
-    async def account_profile(self) -> dict:
-        """Own account: GET /v2/profile (id, margin_mode); falls back to the main entry of GET /v2/sub_accounts."""
-        try:
-            data = await _request("GET", "/v2/profile", auth=self.auth)
-            result = data.get("result") if isinstance(data, dict) else None
-            if isinstance(result, dict) and result.get("id") is not None:
-                return result
-        except (httpx.HTTPError, HTTPException):
-            pass
-        data = await _request("GET", "/v2/sub_accounts", auth=self.auth)
-        accounts = data.get("result") if isinstance(data, dict) else None
-        return next((a for a in accounts or [] if isinstance(a, dict) and not a.get("is_sub_account")), {})
-
-    async def set_margin_mode(self, mode: str) -> str | None:
-        """PUT /v2/users/margin_mode (account-wide); returns the mode Delta reports back."""
-        await self._authorize("set_margin_mode")
-        profile = await self.account_profile()
-        if profile.get("margin_mode") == mode:
-            return mode  # already there; Delta may refuse even a no-op switch while positions are open
-        user_id = profile.get("id")
-        if user_id is None:
-            raise HTTPException(502, "Could not read your Delta user id to change the margin mode.")
-        body = {"margin_mode": mode, "subaccount_user_id": str(user_id)}  # Delta rejects the call (bad_schema) without it
-        data = await _request("PUT", "/v2/users/margin_mode", auth=self.auth, json_body=body)
-        result = data.get("result") if isinstance(data, dict) else None
-        return result.get("margin_mode") if isinstance(result, dict) else None
-
     async def edit_order(self, payload: dict) -> dict:
         await self._authorize("edit_order")
         data = await _request("PUT", "/v2/orders", auth=self.auth, json_body=payload)

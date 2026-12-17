@@ -323,13 +323,13 @@ export async function dispatchQaReportEmail(opts: {
     return { status: "dry-run", emlPath, htmlPath };
   }
 
-  const host = process.env.QA_SMTP_HOST || "smtp-relay.brevo.com";
-  const port = Number(process.env.QA_SMTP_PORT || "587");
+  const host = (process.env.QA_SMTP_HOST || "smtp-relay.brevo.com").trim();
+  const port = Number((process.env.QA_SMTP_PORT || "587").trim());
   if (!ALLOWED_SMTP_HOSTS.has(host) || port !== 587) {
     throw new Error(`Unsupported SMTP relay (${host}:${port}); STARTTLS on approved relay port 587 is required`);
   }
-  const pass = process.env.QA_SMTP_PASSWORD || process.env.QA_GMAIL_APP_PASSWORD || "";
-  const user = process.env.QA_SMTP_USER || process.env.QA_GMAIL_ADDRESS || sender;
+  const pass = (process.env.QA_SMTP_PASSWORD || process.env.QA_GMAIL_APP_PASSWORD || "").trim();
+  const user = (process.env.QA_SMTP_USER || process.env.QA_GMAIL_ADDRESS || sender).trim();
   if (process.env.QA_REPORT_ENABLED?.toLowerCase() !== "true" || !pass) {
     throw new Error("QA mail delivery disabled or SMTP credentials missing");
   }
@@ -346,15 +346,30 @@ export async function dispatchQaReportEmail(opts: {
 
   const transporter = nodemailer.createTransport({
     host,
-    port: 587,
+    port,
     secure: false,
     requireTLS: true,
     auth: { user, pass },
   });
-  await transporter.sendMail(mailOptions);
+  const info = await transporter.sendMail(mailOptions);
+  const rejected = Array.isArray(info.rejected) ? info.rejected : [];
+  const accepted = Array.isArray(info.accepted) ? info.accepted : [];
+  if (rejected.length > 0 || accepted.length === 0) {
+    ledger.prepare("UPDATE mail SET status = 'rejected' WHERE identity = ?").run(messageId);
+    ledger.close();
+    throw new Error(`SMTP relay did not accept recipients (accepted=${accepted.length}, rejected=${rejected.join(",")}, response=${info.response})`);
+  }
   ledger.prepare("UPDATE mail SET status = 'accepted' WHERE identity = ?").run(messageId);
   ledger.close();
-  fs.writeFileSync(path.join(outDir, "delivery.json"), JSON.stringify({ qa_delivery: "accepted" }));
+  fs.writeFileSync(
+    path.join(outDir, "delivery.json"),
+    JSON.stringify({
+      qa_delivery: "accepted",
+      messageId: info.messageId,
+      response: info.response,
+      accepted,
+    }),
+  );
   return { status: "accepted", emlPath, htmlPath };
 }
 

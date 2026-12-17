@@ -75,8 +75,6 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
   leverage: 100, // fallback only: entries use the max Delta allows per contract
-  // Delta does not allow Gold options in Portfolio margin, so Gold starts on Cross.
-  margin_mode: symbol === "XAUT" ? "cross" : (user?.default_margin_mode ?? "portfolio"),
   sideways_filter_enabled: true,
   max_spot_move_pct: 1.2,
   min_combined_premium_usd: 0,
@@ -459,7 +457,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       active_days: a.active_days,
       lots_per_leg: a.lots_per_leg,
       leverage: a.leverage ?? 100,
-      margin_mode: a.margin_mode ?? "portfolio",
       sideways_filter_enabled: a.sideways_filter_enabled,
       max_spot_move_pct: a.max_spot_move_pct,
       min_combined_premium_usd: a.min_combined_premium_usd,
@@ -647,7 +644,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         exit_ist: a.exit_time_ist,
         lots: a.lots_per_leg,
         leverage: a.leverage,
-        margin_mode: a.margin_mode,
         sideways_pct: a.max_spot_move_pct,
         sl_usd: a.combined_stop_loss_usd,
         tp_usd: a.combined_take_profit_usd,
@@ -883,20 +879,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
                   Leverage
                   <input type="text" readOnly value="Auto · max Delta allows" />
-                </label>
-                <label title="Live algos only: 1–2 min before entry the Delta account is switched to this mode, and entry is blocked if Delta does not confirm it.">
-                  Margin Mode
-                  <CustomSelect
-                    ariaLabel="Margin mode"
-                    value={form.margin_mode}
-                    onChange={(v) => setForm({ ...form, margin_mode: v as "portfolio" | "cross" | "isolated" })}
-                    options={[
-                      // Delta does not allow Gold options in Portfolio margin.
-                      ...(form.symbol === "XAUT" ? [] : [{ value: "portfolio", label: "Portfolio" }]),
-                      { value: "cross", label: "Cross" },
-                      { value: "isolated", label: "Isolated" },
-                    ]}
-                  />
                 </label>
               </div>
               <div className={form.sideways_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
@@ -1469,7 +1451,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   const waiting = a.is_active && a.last_status === "waiting_window";
                   const configTooltip = [
                     `Name: ${a.name}`,
-                    `Mode: ${a.execution_mode.toUpperCase()} · Margin: ${a.margin_mode} · Expiry: ${a.expiry_mode}`,
+                    `Mode: ${a.execution_mode.toUpperCase()} · Expiry: ${a.expiry_mode}`,
                     `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
                     `Sizing: ${a.lots_per_leg} lots/leg · auto (max) leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
@@ -1484,7 +1466,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         <strong>{a.name}</strong>
                         <small>
                           <span className="algo-window">{a.entry_time_ist} → {a.exit_time_ist}{a.exit_next_day ? " (+1d)" : ""}</span>
-                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.lots_per_leg} lots · Auto leverage · {a.margin_mode} margin · {a.expiry_mode}
+                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.lots_per_leg} lots · Auto leverage · {a.expiry_mode}
                         </small>
                       </span>
                       <span className="algo-row-end">
@@ -1916,7 +1898,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <div>
                 <h2 id="algo-detail-title">{activeModalAlgo.name}</h2>
                 <p className="hint">
-                  {activeModalAlgo.execution_mode.toUpperCase()} · Auto (max) leverage ({activeModalAlgo.margin_mode}) · {activeModalAlgo.entry_time_ist} → {activeModalAlgo.exit_time_ist} IST · {activeModalAlgo.lots_per_leg} lots/leg
+                  {activeModalAlgo.execution_mode.toUpperCase()} · Auto (max) leverage · {activeModalAlgo.entry_time_ist} → {activeModalAlgo.exit_time_ist} IST · {activeModalAlgo.lots_per_leg} lots/leg
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close algo detail" onClick={() => setSelectedAlgo(null)}>
@@ -2080,7 +2062,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <div>
                 <h2 id="cycle-detail-title">{viewCycle.algo_name} · Cycle #{viewCycle.id}</h2>
                 <p className="hint">
-                  {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x ({viewCycle.margin_mode}) · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
+                  {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
                 </p>
               </div>
               <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={closeViewCycle}>

@@ -162,16 +162,3 @@ export function buildUpdatePasswordConfirm(onConfirm: () => unknown | Promise<un
     onConfirm,
   };
 }
-
-export function buildChangeMarginModeConfirm(label: string, onConfirm: () => unknown | Promise<unknown>): ConfirmRequest {
-  return {
-    tone: "warning",
-    icon: "shield",
-    badge: "DELTA ACCOUNT",
-    title: `Switch Delta account to ${label}?`,
-    description: `Changes the margin mode of your whole Delta Exchange account to ${label} right now.`,
-    note: "Delta may refuse while positions or orders are open. Live algos still switch the account to their own margin mode 1–2 minutes before each entry.",
-    confirmLabel: `Switch to ${label}`,
-    onConfirm,
-  };
-}

@@ -34,8 +34,10 @@ def _providers() -> list[tuple[str, int, str, str]]:
         (settings.smtp_host, settings.smtp_port, settings.smtp_user, settings.smtp_password),
         (settings.smtp_fallback_host, settings.smtp_fallback_port, settings.smtp_fallback_user, settings.smtp_fallback_password),
     ):
-        if host:
-            out.append((host, port, user, pw.get_secret_value() if pw else ""))
+        clean_host = (host or "").strip()
+        if clean_host:
+            secret = pw.get_secret_value().strip() if pw else ""
+            out.append((clean_host, int(port or 587), (user or "").strip(), secret))
     return out
 
 
@@ -78,8 +80,17 @@ def _deliver(msg: EmailMessage, host: str, port: int, user: str, password: str) 
                 client.login(user, password)
         except (OSError, smtplib.SMTPException) as exc:
             raise _NotSent(f"handshake {host}: {type(exc).__name__}") from exc
-        # From here a failure is ambiguous (the server may have queued it): never retry elsewhere.
-        client.send_message(msg, from_addr=SENDER_ADDRESS)
+        # From here check pre-DATA rejections before treating failures as ambiguous.
+        try:
+            refused = client.send_message(msg, from_addr=SENDER_ADDRESS)
+        except (smtplib.SMTPSenderRefused, smtplib.SMTPRecipientsRefused) as exc:
+            raise _NotSent(f"rejected before DATA on {host}: {type(exc).__name__} ({exc})") from exc
+        except (OSError, smtplib.SMTPException) as exc:
+            logger.warning("Mail delivery failed via %s:%s for %s: %s", host, port, msg["To"], exc)
+            raise
+        if refused:
+            raise _NotSent(f"recipient refused on {host}: {refused}")
+        logger.info("Email accepted by %s:%s for %s", host, port, msg["To"])
 
 
 def send_mail(

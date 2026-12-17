@@ -178,7 +178,7 @@ MODULE_SPECS: dict[str, dict[str, str]] = {
         "title": "Algo Trade Strategy & Trailing SL Coach",
         "focus": (
             "Analyze the user's saved BTC ATM short straddle algo strategies, sideways filter thresholds, "
-            "leverage & margin mode, portfolio trailing stop-loss parameters, and saved algo trade cycles. "
+            "leverage, portfolio trailing stop-loss parameters, and saved algo trade cycles. "
             "Recommend optimal sideways entry/exit IST windows, safe leverage sizing for their capital, "
             "trailing SL activation/offset tuning, and concrete improvements to maximize risk-adjusted return."
         ),

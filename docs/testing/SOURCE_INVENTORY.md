@@ -51,7 +51,7 @@ Current ORM tables (14)
 - `user_sessions`
 - `users`
 
-Alembic revisions (31)
+Alembic revisions (32)
 
 - `001_initial.py`
 - `002_user_tokens.py`
@@ -84,5 +84,6 @@ Alembic revisions (31)
 - `029_algo_edited_at.py`
 - `030_central_email_alerts.py`
 - `031_drop_user_smtp_columns.py`
+- `032_drop_margin_mode_columns.py`
 
-FastAPI OpenAPI methods (86) are listed in [API endpoint inventory](API_ENDPOINT_INVENTORY.html). FastAPI framework routes also serve `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`.
+FastAPI OpenAPI methods (84) are listed in [API endpoint inventory](API_ENDPOINT_INVENTORY.html). FastAPI framework routes also serve `/openapi.json`, `/docs`, `/docs/oauth2-redirect` and `/redoc`.

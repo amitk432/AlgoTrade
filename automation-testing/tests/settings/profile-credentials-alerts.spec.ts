@@ -3,7 +3,7 @@ import { tagCase } from "../../src/core/testMeta";
 import { bootstrapVerifiedTrader } from "../../src/workflows/apiSetupHelper";
 import { ProfilePage } from "../../src/pages/profilePage";
 
-test.describe("Profile Settings, Encrypted Credentials, Margin Modes & Alert Controls", () => {
+test.describe("Profile Settings, Encrypted Credentials, Trading Mode & Alert Controls", () => {
   test(
     "TC-SET-001 | Profile updates defaults cleanly and never exposes plaintext API secrets in responses",
     tagCase({
@@ -34,14 +34,9 @@ test.describe("Profile Settings, Encrypted Credentials, Margin Modes & Alert Con
       expect(keyState.delta_configured).toBe(true);
       expect(JSON.stringify(keyState)).not.toContain("qaMockDeltaSecret001");
 
-      // Margin mode switch requires LIVE trading mode: 403 while read_only/close_only, 200 once enabled
-      const blockedMargin = await trader.client.profile.setMarginMode("cross");
-      expect(blockedMargin.status()).toBe(403);
-
       await trader.client.profile.setTradingMode("live", "ENABLE LIVE TRADING");
-      const putMargin = await trader.client.profile.setMarginMode("cross");
-      expect(putMargin.status()).toBe(200);
-      expect(stack.mockExternal.marginMode).toBe("cross");
+      const updated = await (await trader.client.profile.get()).json();
+      expect(updated.trading_mode).toBe("live");
 
       expect((await trader.client.profile.deleteDeltaKey()).status()).toBe(200);
       await trader.client.raw.dispose();

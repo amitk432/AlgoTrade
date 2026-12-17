@@ -100,7 +100,6 @@ export function ProfileSettingsModal({
   const [lotSize, setLotSize] = useState("100");
   const [capitalUsd, setCapitalUsd] = useState("100");
   const [leverage, setLeverage] = useState("50");
-  const [marginMode, setMarginMode] = useState<"portfolio" | "cross" | "isolated">("portfolio");
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
@@ -137,7 +136,6 @@ export function ProfileSettingsModal({
     setLotSize(String(profile.data.default_lot_size ?? 100));
     setCapitalUsd(profile.data.default_capital_usd || "100");
     setLeverage(String(profile.data.default_leverage ?? 50));
-    setMarginMode(profile.data.default_margin_mode || "portfolio");
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
@@ -184,7 +182,6 @@ export function ProfileSettingsModal({
         default_lot_size: Number(lotSize) || 100,
         default_capital_usd: capitalUsd,
         default_leverage: Math.min(200, Math.max(1, Number(leverage) || 50)),
-        default_margin_mode: marginMode,
         default_expiry_mode: expiryMode,
         default_entry_time_ist: entryTimeIst || "23:00",
         default_exit_time_ist: exitTimeIst || "09:00",
@@ -452,19 +449,6 @@ export function ProfileSettingsModal({
                 <label>
                   Default leverage (x)
                   <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
-                </label>
-                <label>
-                  Default margin mode
-                  <CustomSelect
-                    ariaLabel="Default Margin Mode"
-                    value={marginMode}
-                    options={[
-                      { value: "portfolio", label: "Portfolio Margin" },
-                      { value: "cross", label: "Cross Margin" },
-                      { value: "isolated", label: "Isolated Margin" },
-                    ]}
-                    onChange={(v) => setMarginMode(v as "portfolio" | "cross" | "isolated")}
-                  />
                 </label>
                 <label>
                   Default expiry mode

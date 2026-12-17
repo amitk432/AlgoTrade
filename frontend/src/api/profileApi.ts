@@ -15,7 +15,6 @@ export async function updateProfile(payload: {
   default_lot_size?: number;
   default_capital_usd?: string;
   default_leverage?: number;
-  default_margin_mode?: "portfolio" | "cross" | "isolated";
   default_expiry_mode?: "daily" | "weekly";
   default_entry_time_ist?: string;
   default_exit_time_ist?: string;
@@ -117,16 +116,4 @@ export type TradingMode = "read_only" | "close_only" | "live";
 
 export async function setTradingMode(mode: TradingMode, confirmation?: string): Promise<{ trading_mode: TradingMode }> {
   return (await api.put("/profile/trading-mode", { mode, confirmation })).data;
-}
-
-export type MarginMode = "portfolio" | "cross" | "isolated";
-
-/** Switches the whole Delta account's margin mode now; Delta's confirmed mode comes back. */
-export async function setAccountMarginMode(margin_mode: MarginMode): Promise<{ margin_mode: MarginMode }> {
-  return (await api.put("/profile/margin-mode", { margin_mode })).data;
-}
-
-/** Read-only: the margin mode Delta reports for the account (null when it doesn't say). */
-export async function getAccountMarginMode(): Promise<{ margin_mode: MarginMode | null }> {
-  return (await api.get("/profile/margin-mode")).data;
 }

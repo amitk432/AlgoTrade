@@ -487,7 +487,6 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         active_days_json=dumps(payload.active_days),
         lots_per_leg=payload.lots_per_leg,
         leverage=payload.leverage,
-        margin_mode=payload.margin_mode,
         sideways_filter_enabled=payload.sideways_filter_enabled,
         max_spot_move_pct=payload.max_spot_move_pct,
         min_combined_premium_usd=payload.min_combined_premium_usd,
@@ -529,7 +528,6 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.active_days_json = dumps(payload.active_days)
     algo.lots_per_leg = payload.lots_per_leg
     algo.leverage = payload.leverage
-    algo.margin_mode = payload.margin_mode
     algo.edited_at = datetime.now(UTC)
     algo.sideways_filter_enabled = payload.sideways_filter_enabled
     algo.max_spot_move_pct = payload.max_spot_move_pct

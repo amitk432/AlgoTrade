@@ -98,7 +98,6 @@ def test_gold_options_algo_paper_cycle(monkeypatch):
         active_days_json="[0,1,2,3,4,5,6]",
         lots_per_leg=100,
         leverage=100,
-        margin_mode="portfolio",
         sideways_filter_enabled=True,
         max_spot_move_pct=1.2,
         min_combined_premium_usd=0.0,

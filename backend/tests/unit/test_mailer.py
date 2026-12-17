@@ -117,8 +117,49 @@ def test_manual_mail_is_rate_limited(smtp):
     from app.routes import profile_route
 
     profile_route._LAST_MANUAL_MAIL.clear()
-    acct = SimpleNamespace(id=77, email="a@example.com")
-    assert profile_route._mail_account(acct) is acct
+    acct = SimpleNamespace(id=77, email="a@example.com", delta_key_encrypted=None)
+    asyncio.run(profile_route.send_test_email(acct))
     with pytest.raises(HTTPException) as err:
         profile_route._mail_account(acct)
     assert err.value.status_code == 429
+
+
+def test_failed_manual_mail_does_not_lock_out_retry(smtp):
+    from app.routes import profile_route
+
+    profile_route._LAST_MANUAL_MAIL.clear()
+    smtp.fail_send = {"smtp-relay.brevo.test"}
+    acct = SimpleNamespace(id=78, email="a@example.com", delta_key_encrypted=None)
+    with pytest.raises(HTTPException) as err:
+        asyncio.run(profile_route.send_test_email(acct))
+    assert err.value.status_code == 502
+    smtp.fail_send = set()
+    # Retry succeeds immediately without hitting 429
+    res = asyncio.run(profile_route.send_test_email(acct))
+    assert res["status"] == "sent"
+
+
+def test_sender_refused_falls_back_to_secondary(smtp, monkeypatch):
+    class _RefuseSenderSMTP(_FakeSMTP):
+        def send_message(self, msg, from_addr=None):
+            if self.host == "smtp-relay.brevo.test":
+                raise smtplib.SMTPSenderRefused(550, b"Sender rejected", from_addr)
+            return super().send_message(msg, from_addr=from_addr)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", _RefuseSenderSMTP)
+    mailer.send_mail("user@example.com", "Hi", "plain")
+    assert [i.host for i in _FakeSMTP.instances] == ["smtp-relay.brevo.test", "in-v3.mailjet.test"]
+
+
+def test_fire_and_forget_catches_pre_smtp_errors(smtp, monkeypatch):
+    monkeypatch.setattr(email_notifications, "build_action_email_bundle", lambda **_kw: (_ for _ in ()).throw(ValueError("bad chart")))
+    acct = SimpleNamespace(id=79, email="a@example.com", email_alerts_enabled=True, delta_key_encrypted=None)
+    assert asyncio.run(
+        email_notifications.send_action_email(
+            acct,
+            event_type="TEST NOTIFICATION",
+            title="Test",
+            subtitle="Sub",
+            spot_usd=50000.0,
+        )
+    ) is False

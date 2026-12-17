@@ -28,7 +28,6 @@ class User(Base):
     default_lot_size: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
     default_capital_usd: Mapped[str] = mapped_column(String(32), default="100", nullable=False)
     default_leverage: Mapped[int] = mapped_column(Integer, default=50, server_default="50", nullable=False)
-    default_margin_mode: Mapped[str] = mapped_column(String(16), default="portfolio", server_default="portfolio", nullable=False)
     default_expiry_mode: Mapped[str] = mapped_column(String(16), default="daily", server_default="daily", nullable=False)
     default_entry_time_ist: Mapped[str] = mapped_column(String(5), default="23:00", server_default="23:00", nullable=False)
     default_exit_time_ist: Mapped[str] = mapped_column(String(5), default="09:00", server_default="09:00", nullable=False)

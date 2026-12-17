@@ -199,27 +199,60 @@ def test_live_entry_skips_without_orders_when_balance_is_short(monkeypatch):
     assert res["status"] == "skipped_insufficient_margin" and "margin needed" in res["message"]
 
 
-@pytest.mark.parametrize("err", [HTTPException(400, "bad_schema"), RuntimeError("unexpected")])
-def test_margin_mode_switch_failure_never_blocks_entry(monkeypatch, err):
-    algo_engine._MARGIN_OK.clear()
-    sent, _lookups, _intent, res = _run_entry(
-        monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500, margin_error=err,
+def test_pre_entry_check_emails_when_balance_is_short(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from app.db import database
+
+    algo = SimpleNamespace(
+        id=901,
+        execution_mode="live",
+        is_active=True,
+        user_id=3,
+        owner_key="user:3",
+        symbol="BTC",
+        name="4:30 PM BTC | Live",
+        lots_per_leg=300,
+        entry_time_ist="16:30",
+        expiry_mode="daily",
     )
-    assert [(o["side"], o["product_id"]) for o in sent] == [("sell", 1), ("sell", 2)]
-    assert res["status"] != "blocked_margin_mode"
-    algo = SimpleNamespace(id=next(iter(algo_engine._MARGIN_NOTE)), margin_mode="cross", execution_mode="live")
-    assert "switch failed" in algo_engine._margin_label(algo)
+    logs, emails = [], []
 
+    class DB:
+        async def get(self, model, _id):
+            return algo if model is algo_engine.AlgoStrategy else SimpleNamespace(id=3)
 
-def test_margin_label_for_paper_and_confirmed():
-    assert algo_engine._margin_label(SimpleNamespace(id=-1, margin_mode="isolated", execution_mode="paper")).startswith("Isolated (paper")
-    algo_engine._MARGIN_NOTE[-2] = "Cross (confirmed on Delta)"
-    assert algo_engine._margin_label(SimpleNamespace(id=-2, margin_mode="cross", execution_mode="live")) == "Cross (confirmed on Delta)"
+    class Sessions:
+        @asynccontextmanager
+        async def begin(self):
+            yield DB()
+
+    async def _tickers(*_a):
+        return [{"spot_price": 43763.9}]
+
+    async def _check(*_a):
+        return 131.29 + 3.0, 133.66 - 10
+
+    async def _log(_db, _algo, kind, msg, **_k):
+        logs.append((kind, msg))
+
+    monkeypatch.setattr(database, "sessions", Sessions())
+    monkeypatch.setattr(algo_engine, "resolve_user_delta_credentials", lambda _a: ("k", "s"))
+    monkeypatch.setattr(algo_engine, "DeltaClient", lambda *a, **k: object())
+    monkeypatch.setattr(algo_engine, "public_btc_option_tickers", _tickers)
+    monkeypatch.setattr(algo_engine, "_check_entry_margin", _check)
+    monkeypatch.setattr(algo_engine, "_add_log", _log)
+    monkeypatch.setattr(algo_engine, "fire_action_email", lambda _acct, **kw: emails.append(kw))
+
+    asyncio.run(algo_engine._precheck_entry_margin(901, "2026-12-16"))
+    assert logs and logs[0][0] == "error" and "Entry will be skipped" in logs[0][1]
+    assert len(emails) == 1 and "Not enough margin" in emails[0]["title"]
+    assert (901, "2026-12-16") in algo_engine._MARGIN_SHORT_EMAILED
 
 
 def _run_entry(
     monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids,
-    max_lev=None, lev_calls=None, margin_error=None, verify_no_scheduled_retry=False,
+    max_lev=None, lev_calls=None, verify_no_scheduled_retry=False,
 ):
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
@@ -233,11 +266,6 @@ def _run_entry(
     class _EntryClient(_FakeClient):
         async def margined_positions(self):
             return []
-
-        async def set_margin_mode(self, mode):
-            if margin_error is not None:
-                raise margin_error
-            return mode
 
         async def set_leverage(self, product_id, leverage):
             if lev_calls is not None:

@@ -16,14 +16,6 @@ export class ProfileClient {
     return this.api.put("/api/profile/trading-mode", { mode, confirmation });
   }
 
-  async getMarginMode(): Promise<APIResponse> {
-    return this.api.get("/api/profile/margin-mode");
-  }
-
-  async setMarginMode(marginMode: "portfolio" | "cross" | "isolated"): Promise<APIResponse> {
-    return this.api.put("/api/profile/margin-mode", { margin_mode: marginMode });
-  }
-
   async setDeltaKey(apiKey: string, apiSecret: string): Promise<APIResponse> {
     return this.api.put("/api/profile/delta-key", { api_key: apiKey, api_secret: apiSecret });
   }

@@ -431,7 +431,6 @@ def test_algo_engine_fires_breakeven_locked_not_trailing_when_breakeven_triggers
         active_days_json="[0,1,2,3,4,5,6]",
         lots_per_leg=1000,
         leverage=50,
-        margin_mode="portfolio",
         sideways_filter_enabled=False,
         max_spot_move_pct=1.2,
         min_combined_premium_usd=0.0,

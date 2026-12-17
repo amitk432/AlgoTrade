@@ -28,7 +28,6 @@ export class MockExchangeAndNimServer {
   public port = 0;
   public btcSpotUsd = 50_750;
   public xautSpotUsd = 3_760;
-  public marginMode: "portfolio" | "cross" | "isolated" = "cross";
   public deltaOrderOutcome: MockDeltaOrderOutcome = "filled";
   public nimMode: MockNimMode = "ok";
   public calls: RecordedExternalCall[] = [];
@@ -46,7 +45,6 @@ export class MockExchangeAndNimServer {
   reset(opts: MockExchangeOptions = {}): void {
     this.btcSpotUsd = opts.btcSpotUsd ?? 50_750;
     this.xautSpotUsd = opts.xautSpotUsd ?? 3_760;
-    this.marginMode = "cross";
     this.deltaOrderOutcome = "filled";
     this.nimMode = "ok";
     this.calls = [];
@@ -210,29 +208,6 @@ export class MockExchangeAndNimServer {
 
       if (reqPath === "/v2/orders/history" || reqPath === "/v2/fills" || reqPath === "/v2/wallet/transactions") {
         sendJson(200, { success: true, result: [], meta: { after: null } });
-        return;
-      }
-
-      if (reqPath === "/v2/profile") {
-        sendJson(200, { success: true, result: { id: 12345, margin_mode: this.marginMode, is_sub_account: false } });
-        return;
-      }
-
-      if (reqPath === "/v2/sub_accounts") {
-        sendJson(200, { success: true, result: [{ id: 12345, margin_mode: this.marginMode, is_sub_account: false }] });
-        return;
-      }
-
-      if (reqPath === "/v2/users/margin_mode" || reqPath === "/v2/profile/margin_mode") {
-        if (req.method === "PUT" || req.method === "POST") {
-          try {
-            const parsed = JSON.parse(rawBody || "{}") as { margin_mode?: "portfolio" | "cross" | "isolated" };
-            if (parsed.margin_mode) this.marginMode = parsed.margin_mode;
-          } catch {
-            // ignore parse error
-          }
-        }
-        sendJson(200, { success: true, result: { margin_mode: this.marginMode } });
         return;
       }
 
