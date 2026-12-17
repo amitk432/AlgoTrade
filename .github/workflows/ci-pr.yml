@@ -150,8 +150,11 @@ jobs:
         run: |
           docker compose -f automation-testing/docker-compose.test.yml config -q
           docker compose -f docker-compose.yml -f deploy/oci/docker-compose.micro.yml config -q
-      - name: Build backend container image
-        run: docker build -t delta-backend-qa:ci ./backend
+          docker compose -f docker-compose.yml -f deploy/oci/docker-compose.prod.yml config -q
+      - name: Build container images
+        run: |
+          docker build -t delta-backend-qa:ci ./backend
+          docker build -t delta-frontend-qa:ci ./frontend
 
   security:
     name: Security & Dependency Audit

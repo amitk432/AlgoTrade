@@ -1028,13 +1028,23 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 @media (max-width: 640px) {
   .g-top { gap: .25rem; padding: .3rem .35rem; min-height: 3.2rem; }
   .g-top-end { gap: .25rem; min-width: 0; }
-  .g-top .theme-toggle-btn, .g-top .g-search { display: none; }
+  .g-top .theme-toggle-btn, .g-top .g-search { display: none !important; }
   .g-top .g-round, .g-top .profile-trigger { width: 2.25rem; height: 2.25rem; min-height: 2.25rem; flex: none; }
   .g-top .profile-trigger { padding: .1rem; }
   .g-top .profile-avatar { width: 1.95rem; height: 1.95rem; }
-  .g-top .notif-wrap { min-width: 0; flex: 0 1 auto; max-width: 7.5rem; }
+  .g-top .notif-wrap { min-width: 0; flex: 0 1 7.2rem; max-width: 7.2rem; }
   .g-top .pill-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 2.25rem; padding-inline: .45rem; font-size: .72rem; }
   .g-top .emergency-trigger { min-height: 2.25rem; padding-inline: .55rem; flex: none; }
+}
+@media (max-width: 440px) {
+  .terminal-chrome { padding: .35rem .35rem 0; }
+  .g-top { gap: .2rem; padding: .28rem .32rem; min-height: 3.1rem; }
+  .g-top-end { gap: .2rem; }
+  .g-top .g-round, .g-top .profile-trigger { width: 2.15rem; height: 2.15rem; min-height: 2.15rem; }
+  .g-top .profile-avatar { width: 1.85rem; height: 1.85rem; }
+  .g-top .notif-wrap { flex: 0 1 6.1rem; max-width: 6.1rem; }
+  .g-top .pill-btn { min-height: 2.15rem; padding-inline: .4rem; font-size: .7rem; }
+  .g-top .emergency-trigger { min-height: 2.15rem; padding-inline: .5rem; font-size: .72rem; }
 }
 
 /* ======================================================================= Button system (reference pass 2)

@@ -33,6 +33,7 @@ export default defineConfig({
   use: {
     baseURL,
     serviceWorkers: "block",
+    reducedMotion: "reduce",
     actionTimeout: 12000,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

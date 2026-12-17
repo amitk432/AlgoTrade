@@ -7,10 +7,10 @@ A link establishes partial coverage only. The catalog uses source matches for le
 ## API observations from passing API tests
 
 - Operations inventoried from the application OpenAPI document — 86.
-- Operations observed — 80.
-- Positive — 13.
-- Negative — 76.
-- Permission rejection — 74.
+- Operations observed — 0.
+- Positive — 0.
+- Negative — 0.
+- Permission rejection — 0.
 - Observations count exercised HTTP paths and statuses. Complete response schema and permission coverage is open.
 
 | Module | Requirements | With candidate tests | Linked cases |

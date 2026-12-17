@@ -99,19 +99,19 @@ function enter(root: ParentNode, delay = 0) {
   const panels = collect(root, PANELS);
   const now = panels.filter(inView);
   const later = panels.filter((p) => !now.includes(p));
-  // Reference motion: glass panels arrive soft and out of focus, then sharpen into place.
+  // Keep below-fold panels free of vertical shifts and blur filters so WebKit scroll hit-testing stays responsive.
   gsap.fromTo(
     now,
-    { opacity: 0, y: 26, scale: 0.98, filter: "blur(14px)" },
-    { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.8, ease: "power3.out", stagger: 0.05, delay: delay + 0.08, clearProps: "transform,opacity,filter" },
+    { opacity: 0, y: 18 },
+    { opacity: 1, y: 0, duration: 0.55, ease: "power3.out", stagger: 0.04, delay: delay + 0.06, clearProps: "transform,opacity" },
   );
   later.forEach((el) => {
-    gsap.set(el, { opacity: 0, y: 50, scale: 0.97 });
+    gsap.set(el, { opacity: 0 });
     ScrollTrigger.create({
       trigger: el,
-      start: "top 94%",
+      start: "top 96%",
       once: true,
-      onEnter: () => gsap.fromTo(el, { filter: "blur(12px)" }, { opacity: 1, y: 0, scale: 1, filter: "blur(0px)", duration: 0.8, ease: "power3.out", clearProps: "transform,opacity,filter" }),
+      onEnter: () => gsap.to(el, { opacity: 1, duration: 0.45, ease: "power2.out", clearProps: "opacity" }),
     });
   });
 

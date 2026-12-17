@@ -1,6 +1,6 @@
 algotradedelta.duckdns.org {
 	# While the app restarts (deploys), the health check fails and every request gets the maintenance page.
-	reverse_proxy frontend:80 {
+	reverse_proxy frontend:8080 {
 		health_uri /api/health
 		health_interval 5s
 		health_timeout 10s
