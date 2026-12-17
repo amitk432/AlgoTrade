@@ -129,6 +129,7 @@ def test_live_entry_never_leaves_a_single_leg(
 ):
     sent, lookups, intent, res = _run_entry(
         monkeypatch, put_result, call_result, lookup_result, close_result, call_bids=500, put_bids=200,
+        verify_no_scheduled_retry=True,
     )
     assert [o["side"] for o in sent] == expected_sides
     assert sent[0]["product_id"] == 2  # thinner book first
@@ -218,7 +219,7 @@ def test_margin_label_for_paper_and_confirmed():
 
 def _run_entry(
     monkeypatch, put_result, call_result, lookup_result, close_result, *, call_bids, put_bids,
-    max_lev=None, lev_calls=None, margin_error=None,
+    max_lev=None, lev_calls=None, margin_error=None, verify_no_scheduled_retry=False,
 ):
     algo, intent, db = _setup(monkeypatch, closed_legs=0)
     db.cycle = None  # no open cycle: the manual check should enter now
@@ -243,6 +244,7 @@ def _run_entry(
                 lev_calls.append((product_id, leverage))
 
         async def place_order(self, payload):
+            assert committed == [99], "An exchange order requires a committed entry intent"
             sent.append(payload)
             if payload.get("reduce_only"):
                 return close_result
@@ -296,6 +298,15 @@ def _run_entry(
     db.get = _get
 
     res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), force_check=True))
+    if verify_no_scheduled_retry:
+        assert res["status"] == "error"
+        ist_now = datetime.now(algo_engine.IST)
+        assert algo.last_entered_date_ist == ist_now.date().isoformat()
+        algo.entry_time_ist = ist_now.strftime("%H:%M")
+        prior_orders = list(sent)
+        later = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
+        assert later["status"] == "waiting_window"
+        assert sent == prior_orders
     if not sent:
         assert committed == []  # no intent row when nothing is sent
     return sent, lookups, intent, res

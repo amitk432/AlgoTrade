@@ -1,5 +1,5 @@
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
-import { defaultLots } from "../components/forms/straddleAsset";
+import { defaultLots } from "../components/backtesting/straddleAsset";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";

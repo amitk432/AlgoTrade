@@ -1,0 +1,19 @@
+# Mount an approved QA data-only directory. Keep credentials outside it.
+x-history: &history
+  type: bind
+  source: ${QA_ARCHIVE_DIR:?Set the path of a data-only QA archive directory}
+  target: /srv/options-data
+  read_only: true
+services:
+  backend-test:
+    volumes:
+      - *history
+    environment:
+      DELTA_CREDENTIALS_PATH: /var/empty/qa-excluded-delta
+      NVIDIA_NIM_CREDENTIALS_PATH: /var/empty/qa-excluded-nim
+  research-worker:
+    volumes:
+      - *history
+    environment:
+      DELTA_CREDENTIALS_PATH: /var/empty/qa-excluded-delta
+      NVIDIA_NIM_CREDENTIALS_PATH: /var/empty/qa-excluded-nim

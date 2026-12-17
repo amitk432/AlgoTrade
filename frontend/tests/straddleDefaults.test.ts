@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BTC_ASSET, XAUT_ASSET, DEFAULT_BACKTEST_CAPITAL_USD, defaultLots } from "../src/components/forms/straddleAsset.ts";
+import { BTC_ASSET, XAUT_ASSET, DEFAULT_BACKTEST_CAPITAL_USD, defaultLots } from "../src/components/backtesting/straddleAsset.ts";
 
 test("new option backtests and algos use asset-specific sizing", () => {
   assert.equal(defaultLots(BTC_ASSET.code), 100);

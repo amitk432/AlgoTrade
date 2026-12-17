@@ -1,16 +1,97 @@
+name: delta-research-qa
+x-backend: &backend
+  build: ../backend
+  networks: [qa-internal]
+  environment:
+    DATABASE_URL: postgresql+asyncpg://delta_qa:delta_qa@postgres-test:5432/delta_qa
+    API_TOKEN: qa-synthetic-operator
+    AUTH_SECRET: qa-synthetic-local-signing-key-only
+    REDIS_URL: redis://redis-test:6379/0
+    SMTP_HOST: mailpit
+    SMTP_PORT: "1025"
+    SMTP_USE_TLS: "false"
+    OPERATOR_TRADING_MODE: disconnected
+    LOW_MEMORY_MODE: "true"
+    BACKTEST_DATA_SOURCE: auto
+    BACKTEST_EXPORT_DIR: /srv/backtest-exports
+    DELTA_URL: http://127.0.0.1:1
+    NVIDIA_NIM_URL: http://127.0.0.1:1
+  volumes:
+    - qa-exports:/srv/backtest-exports
+
+x-dependencies: &ready
+  migrate:
+    condition: service_completed_successfully
+  redis-test:
+    condition: service_healthy
+
 services:
+  postgres-test:
+    image: postgres:17-alpine
+    networks: [qa-internal]
+    environment:
+      POSTGRES_USER: delta_qa
+      POSTGRES_PASSWORD: delta_qa
+      POSTGRES_DB: delta_qa
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, delta_qa, -d, delta_qa]
+      interval: 2s
+      timeout: 2s
+      retries: 20
   redis-test:
     image: redis:7-alpine
-    ports: ["127.0.0.1:6389:6379"]
-
+    networks: [qa-internal]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    networks: [qa-internal]
+  migrate:
+    <<: *backend
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres-test:
+        condition: service_healthy
   backend-test:
-    build: ../backend
-    environment:
-      DATABASE_URL: sqlite+aiosqlite:////tmp/delta_test.db
-      API_TOKEN: test-operator-token
-      BACKTEST_DATA_SOURCE: auto
-      DELTA_URL: http://mock-delta:9101
+    <<: *backend
+    depends_on: *ready
+    healthcheck:
+      test: [CMD, python, -c, "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  research-worker:
+    <<: *backend
+    command: [celery, -A, 'app.workers.worker:worker', worker, -Q, celery, '--pool=solo']
+    depends_on: *ready
+  algo-worker:
+    <<: *backend
+    command: [python, -m, app.workers.algo_loop]
+    depends_on: *ready
+  protection-worker:
+    <<: *backend
+    command: [python, -m, app.workers.protection_loop]
+    depends_on: *ready
+  portfolio-scheduler:
+    <<: *backend
+    command: [python, -m, app.workers.portfolio_loop]
+    depends_on: *ready
+  gateway:
+    image: nginx:alpine
+    networks: [qa-internal, qa-ingress]
+    ports: ["127.0.0.1:8010:8080"]
     volumes:
-      - ../options-data:/srv/options-data:ro
-    ports: ["127.0.0.1:8010:8000"]
-    depends_on: [redis-test]
+      - ./config/qa-nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend-test:
+        condition: service_healthy
+networks:
+  qa-internal:
+    internal: true
+  qa-ingress: {}
+volumes:
+  qa-exports: {}

@@ -1,6 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../fixtures/test";
+import { BacktestingPage } from "../../pages/BacktestingPage";
 
-test("Account permission selection and session recovery use confirmed, isolated state", async ({page, context}) => {
+test("TC-MODE-UI-001 | Account permission selection and session recovery use confirmed, isolated state", async ({page, context}) => {
   const writes: string[] = [];
   let unavailable = false;
   const user = { id: 1, name: "Fixture trader", email: "fixture@example.invalid", timezone: "Asia/Kolkata",
@@ -25,14 +26,15 @@ test("Account permission selection and session recovery use confirmed, isolated 
   });
   await page.goto(preview + "/risk");
   await page.getByRole("button", {name:/LIVE TRADING OFF/}).click();
-  await page.getByRole("radio", {name:/Live trading on/i}).check();
-  await expect(page.getByRole("button", {name:"Enable live trading"})).toBeDisabled();
-  await page.getByLabel(/Real money/).fill("wrong phrase");
-  await expect(page.getByRole("button", {name:"Enable live trading"})).toBeDisabled();
+  await page.getByRole("radio", {name:/Live trading on/i}).click();
+  await expect(page.getByRole("button", {name:/^Enable live trading$/i})).toBeDisabled();
+  await page.getByLabel(/confirm real-money trading/i).fill("wrong phrase");
+  await expect(page.getByRole("button", {name:/^Enable live trading$/i})).toBeDisabled();
   await page.getByRole("button", {name:"Cancel",exact:true}).click();
-  await page.getByRole("radio", {name:/Read only/i}).check();
+  await page.getByRole("button", {name:/LIVE TRADING OFF/}).click();
+  await page.getByRole("radio", {name:/Read only/i}).click();
   expect(writes).toEqual([]);
-  await page.getByRole("button", {name:"Confirm read only"}).click();
+  await page.getByRole("button", {name:/^Confirm read only$/i}).click();
   await expect(page.getByRole("button", {name:"READ ONLY",exact:true})).toBeVisible();
   expect(writes).toEqual(["PUT /api/profile/trading-mode"]);
   await page.goto(preview + "/risk");
@@ -47,7 +49,7 @@ test("Account permission selection and session recovery use confirmed, isolated 
   await expect(page.getByRole("heading",{name:"Portfolio Risk Center"})).toBeVisible();
 });
 
-test("Unified Backtesting switches between BTC and Gold cleanly and removed routes redirect", async ({page, context}) => {
+test("TC-BT-UI-001 | Unified Backtesting switches between BTC and Gold cleanly and removed routes redirect", async ({page, context}) => {
   const preview = "http://localhost:4173";
   await context.addInitScript(() => localStorage.setItem("auth_token","fixture"));
   await context.route("**/*", route => {
@@ -63,16 +65,17 @@ test("Unified Backtesting switches between BTC and Gold cleanly and removed rout
     return route.fulfill({status:503,json:{detail:"Fixture unavailable"}});
   });
   await page.goto(preview + "/backtesting");
-  await expect(page.getByRole("radiogroup", { name: "Theme mode" })).toHaveCount(1);
-  await page.getByRole("tab", { name: "Gold Options" }).click();
-  await expect(page.getByRole("heading", { name: /Gold Options Straddle Backtest/ })).toBeVisible();
-  await page.getByRole("tab", { name: "Gold Futures" }).click();
-  await expect(page.getByRole("heading", { name: /Gold Futures Candle Backtest/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "BTC Options" })).toHaveAttribute("aria-selected", "true");
+  const backtesting = new BacktestingPage(page);
+  await backtesting.selectAsset("Gold Options");
+  await expect(backtesting.heading(/Gold options straddle backtest/i)).toBeVisible();
+  await backtesting.selectAsset("Gold Futures");
+  await expect(backtesting.heading(/Gold Futures Candle Backtest/)).toBeVisible();
   await page.goto(preview + "/journal");
   await page.waitForURL(`${preview}/`);
 });
 
-test("Gold Options straddle backtest and unified Algo & Paper Trading support BTC & Gold Options", async ({page, context}) => {
+test("TC-GOLD-UI-001 | Gold Options straddle backtest and unified Algo & Paper Trading support BTC & Gold Options", async ({page, context}) => {
   const preview = "http://localhost:4173";
   const createdAlgos: Record<string, unknown>[] = [];
   const xautPreview = {
@@ -194,23 +197,28 @@ test("Gold Options straddle backtest and unified Algo & Paper Trading support BT
   });
 
   await page.goto(preview + "/backtesting?asset=gold-options");
-  await expect(page.getByText(/\$3,728\.4/)).toBeVisible();
-  await page.getByRole("button", { name: "Run Gold Options Straddle Test" }).click();
-  await expect(page.getByRole("heading", { name: "Gold Options Straddle Backtest Summary" })).toBeVisible();
-  await expect(page.getByText("C-XAUT-3730-041226")).toHaveCount(0);
+  await expect(page.getByRole("definition").filter({ hasText: /\$3,728\.4/ })).toBeVisible();
+  await page.getByRole("button", { name: "Run backtest" }).click();
+  await expect(page.getByRole("heading", { name: "Backtest summary" })).toBeVisible();
+  const replay = page.getByRole("dialog", { name: /^Trade Process/ });
+  await expect(replay).toHaveCount(0);
   await page.getByRole("button", { name: "Process" }).click();
-  await expect(page.getByText("C-XAUT-3730-041226")).toBeVisible();
+  const exit = replay.getByRole("row", { name: /21:15.*Scheduled exit/ });
+  await expect(exit.getByRole("cell", { name: /\+\$9\.00/ })).toBeVisible();
+  await expect(replay.getByRole("button", { name: "Export 5m CSV" })).toBeEnabled();
   await page.keyboard.press("Escape");
 
   await page.goto(preview + "/algo-trade?asset=gold");
   await expect(page.getByText(/No Gold \(XAUTUSD\) Paper Algos|Paper Only · no live Gold orders/)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: /Delta Exchange India · Live Gold Options Feed/ })).toBeVisible();
+  await page.getByRole("button", { name: /^Option chain/ }).click();
+  await expect(page.getByRole("heading", { name: "Gold option chain" })).toBeVisible();
   await page.getByRole("button", { name: /New Gold Options Algo/ }).click();
   await page.getByRole("button", { name: "Save Algo Strategy" }).click();
-  await expect(page.getByText("Sideways Gold ATM Straddle", { exact: true })).toBeVisible();
+  await expect.poll(() => createdAlgos.length).toBe(1);
+  expect(createdAlgos[0]).toMatchObject({ execution_mode: "paper", is_active: false, symbol: "XAUT", margin_mode: "cross" });
 });
 
-test("Close Only gates manual exposure and a lost order response requires reconciliation", async ({page,context}) => {
+test("TC-ORDER-UI-001 | Close Only gates manual exposure and a lost order response requires reconciliation", async ({page,context}) => {
   const origin="http://localhost:4173";
   const orders: boolean[]=[];
   await context.addInitScript(() => localStorage.setItem("auth_token","fixture"));
@@ -233,17 +241,18 @@ test("Close Only gates manual exposure and a lost order response requires reconc
   await page.getByLabel("Reduce-only").check();
   await page.getByLabel("Or Product ID").fill("1");
   await page.getByLabel("Limit Price (USD)").fill("1");
-  page.once("dialog",dialog=>dialog.dismiss());
+  const confirmation = page.getByRole("alertdialog", { name: "Submit Live Order to Delta Exchange" });
   await submit.click();
+  await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(orders).toEqual([]);
-  page.once("dialog",dialog=>dialog.accept());
   await submit.click();
+  await confirmation.getByRole("button", { name: "Submit SELL Order" }).click();
   await expect(page.getByText(/Order outcome unconfirmed/)).toBeVisible();
   await expect(submit).toBeDisabled();
   expect(orders).toEqual([true]);
 });
 
-test("Dashboard asset filter, modal focus return, and 360px header remain accessible", async ({ page, context }) => {
+test("TC-DASH-UI-001 | Dashboard asset filter, modal focus return, and 360px header remain accessible", async ({ page, context }) => {
   const preview = "http://localhost:4173";
   await context.addInitScript(() => localStorage.setItem("auth_token", "local-fixture"));
   await context.route("**/*", (route) => {
@@ -285,7 +294,7 @@ test("Dashboard asset filter, modal focus return, and 360px header remain access
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(preview + "/dashboard");
-  await expect(page.getByRole("radiogroup", { name: "Theme mode" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Theme: / })).toHaveCount(1);
   const monitor = page.getByRole("group", { name: "Market" });
   await expect(page.getByRole("heading", { name: /BTC sideways/i })).toBeVisible();
   await monitor.getByRole("button", { name: "Gold" }).click();
@@ -295,7 +304,8 @@ test("Dashboard asset filter, modal focus return, and 360px header remain access
   await expect(page.getByRole("heading", { name: /BTC sideways/i })).toBeVisible();
 
   const opener = page.getByRole("button", { name: "Inspect archive coverage" });
-  await opener.click();
+  await opener.focus();
+  await opener.press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("dialog")).not.toContainText(/Delta Ticks|Deribit|1m Candles|Hybrid/i);
   await page.keyboard.press("Escape");
@@ -308,7 +318,7 @@ test("Dashboard asset filter, modal focus return, and 360px header remain access
   expect((profileBox?.x ?? 0) + (profileBox?.width ?? 0)).toBeLessThanOrEqual(360);
 });
 
-test("Portfolio workspaces expose the ledger, order ticket, and risk scenarios for a populated account", async ({ page, context }) => {
+test("TC-PORT-UI-001 | Portfolio workspaces expose the ledger, order ticket, and risk scenarios for a populated account", async ({ page, context }) => {
   const origin = "http://localhost:4173";
   const position = {
     symbol: "C-BTC-75000-041226", product_id: 11, side: "long", contract_type: "call_options",

@@ -7,6 +7,7 @@ All formulas are implemented from first principles against PRD.md & Delta Exchan
 
 from __future__ import annotations
 
+from decimal import Decimal
 from math import sqrt
 
 BTC_OPTION_CONTRACT_VALUE = 0.001
@@ -110,3 +111,10 @@ def oracle_portfolio_metrics(pnls: list[float], initial_capital: float) -> dict[
         "max_drawdown_pct": round(max_dd, 2),
         "sharpe_ratio": round(sharpe, 2),
     }
+
+
+def decimal_option_fee(spot: Decimal, premium: Decimal, rate: Decimal = Decimal("0.0001")) -> Decimal:
+    """Independent fee per unit of underlying, including the approved tax."""
+    premium_ceiling = max(premium, Decimal(0)) * Decimal("0.035")
+    charge = premium_ceiling if spot <= 0 else min(premium_ceiling, spot * rate)
+    return charge + charge * Decimal("0.18")

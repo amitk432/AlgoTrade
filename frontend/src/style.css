@@ -4288,7 +4288,14 @@ h2 { letter-spacing: -.025em; }
   .rail-tools .theme-switch { justify-self: stretch; min-height: 2.3rem; }
 }
 @media (max-width: 48rem) {
-  .notification-center .notif-popover { position: fixed; inset: 3.65rem .5rem auto; width: auto; }
+  .notif-wrap .notif-popover,
+  .notification-center .notif-popover {
+    position: fixed;
+    inset: 4.1rem .5rem auto;
+    width: auto;
+    max-width: none;
+    max-height: min(32rem, calc(100dvh - 5rem));
+  }
   .market-links a { min-height: 2.25rem; }
 }
 @media (max-width: 48rem) {

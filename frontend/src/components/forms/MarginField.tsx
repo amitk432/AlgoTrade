@@ -1,4 +1,4 @@
-import type { StraddleAsset } from "./straddleAsset";
+import type { StraddleAsset } from "../backtesting/straddleAsset";
 
 export const DEFAULT_LEVERAGE = "50";
 

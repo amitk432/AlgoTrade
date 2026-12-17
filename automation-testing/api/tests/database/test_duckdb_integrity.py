@@ -4,6 +4,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
+pytestmark = pytest.mark.requires_full_dataset
+
 OPTIONS_DIR = Path(__file__).resolve().parents[4] / "options-data"
 
 

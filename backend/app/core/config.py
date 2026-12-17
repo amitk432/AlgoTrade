@@ -50,9 +50,10 @@ class Settings(BaseSettings):
     # Algo entries sell with an IOC limit no worse than mark minus this %; anything that can't fill inside it is
     # cancelled and the entry is abandoned (filled legs unwound). Exits stay market: getting out beats price.
     entry_price_band_pct: float = 5.0
-    # Gold / XAUT research module. Data lives apart from the read-only BTC archives.
+    # Gold / XAUT workspace. Data lives apart from the read-only BTC archives.
+    # Gold Options support Paper & Live straddle execution; Gold Futures backtesting is research-only (see docs/architecture/GOLD_WORKSPACE.md).
     gold_data_dir: Path = Path("gold-data")
-    gold_enabled: bool = True  # research/paper only; live Gold execution has no code path yet (see docs/gold)
+    gold_enabled: bool = True
     operator_trading_mode: str = "close_only"  # env OPERATOR_TRADING_MODE for headless API_TOKEN use of env Delta keys
     backtest_data_source: str = "auto"
     low_memory_mode: bool = False

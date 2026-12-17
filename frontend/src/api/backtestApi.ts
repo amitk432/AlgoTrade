@@ -1,5 +1,5 @@
 import { api } from "./axios";
-import type { DayCoverageStatus } from "../components/forms/Calendar";
+import type { DayCoverageStatus } from "../components/ui/Calendar";
 import type { Job } from "../types/trading";
 
 export type PremiumUnit = "percent" | "points";

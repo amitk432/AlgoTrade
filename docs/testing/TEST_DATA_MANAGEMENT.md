@@ -1,0 +1,7 @@
+# Test data and financial validation
+
+API automation overrides database, broker, credentials and provider settings before imports, creates a temporary SQLite database and denies outbound socket connections. SQLite database files and generated bearer sessions are scoped to the process and deleted with its temporary directory. Browser contexts each get their own synthetic API routes. Compose owns a temporary PostgreSQL volume and a separate Redis and captured SMTP service. The QA gateway binds to loopback.
+
+Treat exchange and AI fixtures as synthetic. Do not use an application seed script with real credentials or connect to a shared database. Historical data in an archive-backed campaign must come from a read-only, approved snapshot. Preserve case and snapshot identity in campaign records and use a new checkpoint identity for new archive contents. Use small fixtures for normal CI.
+
+The independent Decimal oracle derives an entry/exit cashflow for signed positions and a fee from the 1-basis-point notional schedule, the 3.5% cap and 18% GST. Golden examples cover premium cap, missing spot, a product-rate override and zero premium. Assertions include actual/expected deviation for fee discrepancies. Existing backend replay tests cover the causality of selected candle/tick scenarios. Global performance metrics, financing, round-trip ledger parity and exchange-calibrated quotes retain the gaps shown in the traceability matrix.

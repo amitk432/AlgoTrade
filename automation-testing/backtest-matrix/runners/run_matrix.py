@@ -12,6 +12,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from html import escape
 from pathlib import Path
 
 import httpx
@@ -21,8 +23,10 @@ MANIFEST_DIR = ROOT / "manifests"
 CHECKPOINT_DB = ROOT / "checkpoints" / "campaign_checkpoint.sqlite"
 REPORT_DIR = ROOT / "reports"
 
+sys.path.insert(0, str(ROOT.parent / "scripts"))
 sys.path.insert(0, str(ROOT / "generators"))
 from generate_matrix import generate_catalog, write_outputs  # noqa: E402
+from targets import isolated_origin  # noqa: E402
 
 
 def _init_db(conn: sqlite3.Connection) -> None:
@@ -57,10 +61,13 @@ def _execute_case(case: dict, api_base: str, token: str) -> dict:
     is_valid = case["business_validity"] == "valid"
 
     try:
-        with httpx.Client(base_url=api_base, timeout=30.0) as client:
+        with httpx.Client(base_url=api_base, timeout=30.0, trust_env=False, follow_redirects=False) as client:
             resp = client.post("/api/backtests/btc-atm-straddle/summary", json=payload, headers=headers)
             if not is_valid:
-                ok = resp.status_code == 422
+                ok = resp.status_code == 422 and any(
+                    "exit" in str(error.get("msg", "")).lower()
+                    for error in resp.json().get("detail", [])
+                )
                 return {
                     "status": "passed" if ok else "failed",
                     "http_status": resp.status_code,
@@ -79,33 +86,40 @@ def _execute_case(case: dict, api_base: str, token: str) -> dict:
                     "net_pnl_usd": None,
                     "return_pct": None,
                     "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
-                    "error_detail": resp.text[:300],
+                    "error_detail": "Unexpected submission response",
                 }
 
             job_id = resp.json().get("job_id")
-            if not job_id:
+            if not isinstance(job_id, str) or not job_id or "/" in job_id:
                 return {
-                    "status": "passed",
+                    "status": "failed",
                     "http_status": resp.status_code,
                     "job_id": None,
                     "net_pnl_usd": None,
                     "return_pct": None,
                     "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
-                    "error_detail": "",
+                    "error_detail": "Submission returned no usable job ID",
                 }
 
             # Poll job completion
             for _ in range(180):
                 st = client.get(f"/api/backtests/jobs/{job_id}", headers=headers)
+                st.raise_for_status()
                 data = st.json()
                 if data.get("status") == "SUCCESS":
                     res = data.get("result") or {}
+                    try:
+                        pnl = Decimal(str(res.get("net_pnl_inr") or res["gross_pnl_inr"])) / Decimal("85")
+                        return_pct = Decimal(str(res["capital_return_pct"]))
+                        metrics_present = pnl.is_finite() and return_pct.is_finite() and int(res["traded_sessions"]) > 0
+                    except (InvalidOperation, KeyError, ValueError, TypeError, AttributeError):
+                        pnl, return_pct, metrics_present = None, None, False
                     return {
-                        "status": "passed",
+                        "status": "passed" if metrics_present else "failed",
                         "http_status": 200,
                         "job_id": job_id,
-                        "net_pnl_usd": res.get("net_pnl_usd"),
-                        "return_pct": res.get("return_pct"),
+                        "net_pnl_usd": float(pnl) if metrics_present else None,
+                        "return_pct": float(return_pct) if metrics_present else None,
                         "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
                         "error_detail": "",
                     }
@@ -117,7 +131,7 @@ def _execute_case(case: dict, api_base: str, token: str) -> dict:
                         "net_pnl_usd": None,
                         "return_pct": None,
                         "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
-                        "error_detail": str(data.get("error") or "Job failed"),
+                        "error_detail": "Backtest worker reported failure",
                     }
                 time.sleep(1.0)
             return {
@@ -129,7 +143,7 @@ def _execute_case(case: dict, api_base: str, token: str) -> dict:
                 "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
                 "error_detail": "Job polling timed out",
             }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {
             "status": "blocked",
             "http_status": 0,
@@ -137,7 +151,7 @@ def _execute_case(case: dict, api_base: str, token: str) -> dict:
             "net_pnl_usd": None,
             "return_pct": None,
             "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
-            "error_detail": str(exc)[:300],
+            "error_detail": type(exc).__name__,
         }
 
 
@@ -179,7 +193,7 @@ def _export_reports(conn: sqlite3.Connection, campaign_id: str, cases: list[dict
     (REPORT_DIR / "backtest_matrix_report.html").write_text(
         "<!doctype html><html><head><meta charset='utf-8'><title>Matrix Heatmaps</title>"
         "<style>body{font-family:system-ui;background:#080d16;color:#f1f5f9;padding:24px}table{border-collapse:collapse;margin-bottom:24px}td,th{border:1px solid #1e293b;font-size:10px;padding:1px 3px}</style></head>"
-        f"<body><h1>Campaign {campaign_id} — 7x(24x24) Correctness Heatmaps</h1>{''.join(sections)}</body></html>"
+        f"<body><h1>Campaign {escape(campaign_id)} — 7x(24x24) Correctness Heatmaps</h1>{''.join(sections)}</body></html>"
     )
 
 
@@ -192,7 +206,13 @@ def main():
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--shard-index", type=int, default=0)
     parser.add_argument("--total-shards", type=int, default=1)
+    parser.add_argument("--asset", choices=["btc"], default="btc")
+    parser.add_argument("--priority", choices=["P1", "P2"])
     args = parser.parse_args()
+    if not 1 <= args.workers <= 8 or not 0 <= args.shard_index < args.total_shards:
+        parser.error("Invalid worker or shard configuration")
+    if args.mode == "full_matrix" and os.getenv("CONFIRM") != "1":
+        parser.error("Full historical runs require CONFIRM=1")
 
     cases, manifest = generate_catalog()
     write_outputs(cases, manifest)
@@ -201,6 +221,16 @@ def main():
     if args.mode == "preview":
         print(json.dumps(manifest, indent=2))
         return
+
+    try:
+        api_base = isolated_origin(os.environ["API_BASE_URL"])
+    except (ValueError, KeyError) as exc:
+        parser.error(f"An isolated API_BASE_URL is required ({type(exc).__name__})")
+    token = os.getenv("TEST_OPERATOR_TOKEN", "qa-synthetic-operator")
+    with httpx.Client(base_url=api_base, timeout=5, trust_env=False) as client:
+        probe = client.get("/qa-isolation")
+        if probe.status_code != 200 or probe.text.strip() != "delta-research-isolated-qa":
+            parser.error("Target did not confirm the isolated QA environment")
 
     CHECKPOINT_DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(CHECKPOINT_DB)
@@ -231,17 +261,22 @@ def main():
             }
             selected = [c for c in cases if c["test_case_id"] in failed_ids]
 
+    if args.priority:
+        selected = [case for case in selected if case["priority"] == args.priority]
     if args.total_shards > 1:
         selected = [c for idx, c in enumerate(selected) if idx % args.total_shards == args.shard_index]
 
-    api_base = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
-    token = os.getenv("TEST_OPERATOR_TOKEN", "test-operator-token")
+    if not selected:
+        conn.close()
+        parser.error("No scenarios matched the selection")
+    statuses = []
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futs = {pool.submit(_execute_case, c, api_base, token): c for c in selected}
         for fut in as_completed(futs):
             c = futs[fut]
             res = fut.result()
+            statuses.append(res["status"])
             conn.execute(
                 """
                 INSERT OR REPLACE INTO matrix_runs
@@ -270,7 +305,8 @@ def main():
     _export_reports(conn, campaign_id, cases)
     conn.close()
     print(f"Executed {len(selected)} matrix cases for campaign {campaign_id}. Reports saved to {REPORT_DIR}")
+    return int(any(status != "passed" for status in statuses))
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

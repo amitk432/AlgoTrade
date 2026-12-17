@@ -1,0 +1,86 @@
+<!doctype html><html lang='en'><meta charset='utf-8'><title>API_ENDPOINT_INVENTORY</title><style>body{font:15px system-ui;margin:2rem}table{border-collapse:collapse}th,td{padding:.45rem;text-align:left;border:1px solid #c5d0dd}th{background:#14283c;color:white}</style><h1>Api Endpoint Inventory</h1><table><thead><tr><th scope="col">Method</th><th scope="col">Path</th><th scope="col">Operation</th><th scope="col">Authentication</th><th scope="col">Documented statuses</th></tr></thead><tbody><tr><td>POST</td><td>/api/ai/advise</td><td>advise_api_ai_advise_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/ai/models</td><td>get_models_api_ai_models_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/algos</td><td>list_algos_api_algos_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/algos</td><td>create_algo_api_algos_post</td><td>Bearer</td><td>201, 422</td></tr>
+<tr><td>GET</td><td>/api/algos/cycles/{cycle_id}/timeline</td><td>get_cycle_timeline_api_algos_cycles__cycle_id__timeline_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/algos/emergency-stop</td><td>emergency_stop_all_api_algos_emergency_stop_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/algos/options-preview</td><td>get_options_preview_api_algos_options_preview_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/algos/{algo_id}</td><td>delete_algo_api_algos__algo_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PUT</td><td>/api/algos/{algo_id}</td><td>update_algo_api_algos__algo_id__put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/algos/{algo_id}/evaluate</td><td>evaluate_now_api_algos__algo_id__evaluate_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PATCH</td><td>/api/algos/{algo_id}/mode</td><td>set_algo_mode_api_algos__algo_id__mode_patch</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/algos/{algo_id}/toggle</td><td>toggle_algo_api_algos__algo_id__toggle_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/forgot-password</td><td>forgot_password_api_auth_forgot_password_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/google/callback</td><td>google_callback_api_auth_google_callback_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/auth/google/url</td><td>google_url_api_auth_google_url_get</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/login</td><td>login_api_auth_login_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/logout</td><td>logout_api_auth_logout_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/auth/providers</td><td>providers_api_auth_providers_get</td><td>Public</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/auth/resend-otp</td><td>resend_otp_api_auth_resend_otp_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/reset-password</td><td>reset_password_api_auth_reset_password_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/auth/session</td><td>session_api_auth_session_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/auth/signup</td><td>signup_api_auth_signup_post</td><td>Public</td><td>201, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/supabase/callback</td><td>supabase_callback_api_auth_supabase_callback_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/supabase/pkce</td><td>supabase_pkce_callback_api_auth_supabase_pkce_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/auth/verify-email</td><td>verify_email_api_auth_verify_email_post</td><td>Public</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/backtests/btc-atm-straddle</td><td>enqueue_straddle_api_backtests_btc_atm_straddle_post</td><td>Bearer</td><td>202, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/btc-atm-straddle/dates</td><td>get_straddle_dates_api_backtests_btc_atm_straddle_dates_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/backtests/btc-atm-straddle/day-timeline</td><td>straddle_day_timeline_api_backtests_btc_atm_straddle_day_timeline_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/backtests/btc-atm-straddle/entry-reference</td><td>get_straddle_entry_reference_api_backtests_btc_atm_straddle_entry_reference_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/backtests/btc-atm-straddle/summary</td><td>enqueue_straddle_summary_api_backtests_btc_atm_straddle_summary_post</td><td>Bearer</td><td>202, 422</td></tr>
+<tr><td>POST</td><td>/api/backtests/btc-atm-straddle/sweep</td><td>enqueue_straddle_sweep_api_backtests_btc_atm_straddle_sweep_post</td><td>Bearer</td><td>202, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/completeness</td><td>archive_completeness_api_backtests_completeness_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/backtests/jobs/{job_id}</td><td>status_api_backtests_jobs__job_id__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/jobs/{job_id}/sweep-export</td><td>export_sweep_api_backtests_jobs__job_id__sweep_export_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/saved</td><td>list_saved_backtests_api_backtests_saved_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/backtests/saved/{backtest_id}</td><td>delete_saved_backtest_api_backtests_saved__backtest_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/saved/{backtest_id}</td><td>get_saved_backtest_api_backtests_saved__backtest_id__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/dashboard/ai-insights</td><td>get_ai_insights_api_dashboard_ai_insights_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/dashboard/summary</td><td>get_summary_api_dashboard_summary_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/dashboard/ticker</td><td>get_ticker_api_dashboard_ticker_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/gold/backtest</td><td>run_gold_backtest_endpoint_api_gold_backtest_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/backtest/dates</td><td>backtest_dates_api_gold_backtest_dates_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/backtests</td><td>list_gold_backtests_api_gold_backtests_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>DELETE</td><td>/api/gold/backtests/{backtest_id}</td><td>delete_gold_backtest_api_gold_backtests__backtest_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/backtests/{backtest_id}</td><td>get_gold_backtest_api_gold_backtests__backtest_id__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/options/chain</td><td>gold_options_chain_api_gold_options_chain_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/gold/options/straddle-backtest</td><td>gold_options_straddle_backtest_api_gold_options_straddle_backtest_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/options/straddle-dates</td><td>gold_options_straddle_dates_api_gold_options_straddle_dates_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/gold/options/{backtest_id}/timeline/{day}</td><td>gold_timeline_api_gold_options__backtest_id__timeline__day__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/gold/templates</td><td>templates_api_gold_templates_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/health</td><td>health_api_health_get</td><td>Public</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/portfolio/active</td><td>get_active_api_portfolio_active_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/portfolio/active/send-ai-email</td><td>send_active_ai_email_api_portfolio_active_send_ai_email_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/portfolio/day/{day}</td><td>get_day_detail_api_portfolio_day__day__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/portfolio/history</td><td>get_history_api_portfolio_history_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/portfolio/intraday</td><td>get_intraday_api_portfolio_intraday_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/portfolio/orders</td><td>place_order_api_portfolio_orders_post</td><td>Bearer</td><td>201, 422</td></tr>
+<tr><td>DELETE</td><td>/api/portfolio/orders/{order_id}</td><td>cancel_order_api_portfolio_orders__order_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PUT</td><td>/api/portfolio/orders/{order_id}</td><td>edit_order_api_portfolio_orders__order_id__put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/portfolio/overview</td><td>get_overview_api_portfolio_overview_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/portfolio/positions/close</td><td>close_position_api_portfolio_positions_close_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/portfolio/straddle</td><td>place_straddle_api_portfolio_straddle_post</td><td>Bearer</td><td>201, 422</td></tr>
+<tr><td>POST</td><td>/api/portfolio/track-now</td><td>track_now_api_portfolio_track_now_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/profile</td><td>get_profile_api_profile_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/profile</td><td>update_profile_api_profile_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/profile/delta-key</td><td>delete_delta_key_api_profile_delta_key_delete</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/profile/delta-key</td><td>save_delta_key_api_profile_delta_key_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PUT</td><td>/api/profile/email-alerts</td><td>save_email_alerts_api_profile_email_alerts_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/profile/email-alerts/digest-now</td><td>send_digest_now_api_profile_email_alerts_digest_now_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/profile/email-alerts/test</td><td>send_test_email_api_profile_email_alerts_test_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>DELETE</td><td>/api/profile/google/link</td><td>unlink_google_api_profile_google_link_delete</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/profile/google/link</td><td>link_google_api_profile_google_link_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/profile/margin-mode</td><td>get_account_margin_mode_api_profile_margin_mode_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/profile/margin-mode</td><td>set_account_margin_mode_api_profile_margin_mode_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/profile/nvidia-nim</td><td>delete_nvidia_nim_api_profile_nvidia_nim_delete</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/profile/nvidia-nim</td><td>save_nvidia_nim_api_profile_nvidia_nim_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/profile/operator-token</td><td>delete_operator_token_api_profile_operator_token_delete</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/profile/operator-token</td><td>save_operator_token_api_profile_operator_token_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PUT</td><td>/api/profile/password</td><td>update_password_api_profile_password_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/profile/supabase/link</td><td>link_supabase_google_api_profile_supabase_link_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/profile/supabase/pkce-link</td><td>link_supabase_pkce_google_api_profile_supabase_pkce_link_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>PUT</td><td>/api/profile/trading-mode</td><td>set_trading_mode_api_profile_trading_mode_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/settings/delta</td><td>disconnect_api_settings_delta_delete</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/settings/delta</td><td>status_api_settings_delta_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>PUT</td><td>/api/settings/delta</td><td>connect_api_settings_delta_put</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/health</td><td>health_health_get</td><td>Public</td><td>200</td></tr></tbody></table></html>

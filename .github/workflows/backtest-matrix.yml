@@ -1,62 +1,95 @@
 name: Exhaustive Backtest Matrix (4,032 Cases)
-
 on:
+  schedule:
+    - cron: "20 3 * * 0"
   workflow_dispatch:
     inputs:
       mode:
-        description: Execution mode
-        required: true
-        default: preview
+        description: Historical campaign selection
         type: choice
-        options: [preview, full_matrix, weekday, individual_case, resume, failed_only]
+        default: preview
+        options: [preview, full_matrix, weekday, individual_case]
       weekday:
-        description: Weekday filter (for weekday mode)
-        required: false
+        description: Weekday for the selected campaign
+        type: string
         default: Monday
       case_id:
-        description: Test case ID (for individual_case mode)
-        required: false
+        description: Stable scenario ID for individual execution
+        type: string
         default: BT-MATRIX-MON-E0900-X1700
-      workers:
-        description: Parallel workers
-        required: false
-        default: "2"
-      shard_index:
-        description: Shard index (0-based)
-        required: false
-        default: "0"
-      total_shards:
-        description: Total shards
-        required: false
-        default: "1"
-
+permissions:
+  contents: read
 jobs:
   matrix:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: pip install httpx pyyaml
-      - name: Execute Matrix Runner
-        env:
-          API_BASE_URL: ${{ secrets.QA_API_BASE_URL }}
-          TEST_OPERATOR_TOKEN: ${{ secrets.QA_OPERATOR_TOKEN }}
-        run: |
-          python automation-testing/backtest-matrix/runners/run_matrix.py \
-            --mode "${{ github.event.inputs.mode }}" \
-            --day "${{ github.event.inputs.weekday }}" \
-            --case-id "${{ github.event.inputs.case_id }}" \
-            --workers "${{ github.event.inputs.workers }}" \
-            --shard-index "${{ github.event.inputs.shard_index }}" \
-            --total-shards "${{ github.event.inputs.total_shards }}"
+      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
+      - name: Validate all case classifications against the API schema
+        working-directory: automation-testing/api
+        run: pytest -m backtest_matrix --junitxml=../reports/matrix-schema-junit.xml
+      - name: Preview campaign
+        run: python automation-testing/backtest-matrix/runners/run_matrix.py --mode preview
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: ${{ !cancelled() }}
         with:
-          name: backtest-matrix-reports
+          name: matrix-evidence
           path: |
             automation-testing/backtest-matrix/manifests/
+            automation-testing/reports/matrix-schema-junit.xml
+          retention-days: 14
+
+
+  historical:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode != 'preview' }}
+    needs: matrix
+    runs-on: [self-hosted, delta-qa-archive]
+    environment: qa-archive
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
+      - name: Start archive-equipped isolated stack
+        env:
+          QA_ARCHIVE_DIR: ${{ vars.QA_ARCHIVE_DIR }}
+          COMPOSE_PROJECT_NAME: qa-matrix-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          test -n "$QA_ARCHIVE_DIR"
+          test -f "$QA_ARCHIVE_DIR/btc_archive.duckdb"
+          docker compose -f automation-testing/docker-compose.test.yml -f automation-testing/docker-compose.archive.yml up -d --build --wait --wait-timeout 180
+      - name: Run selected historical matrix cases
+        env:
+          API_BASE_URL: http://127.0.0.1:8010
+          CONFIRM: "1"
+          MODE: ${{ inputs.mode }}
+          DAY: ${{ inputs.weekday }}
+          CASE_ID: ${{ inputs.case_id }}
+        run: |
+          python automation-testing/backtest-matrix/runners/run_matrix.py \
+            --mode "$MODE" --day "$DAY" --case-id "$CASE_ID" --workers 2 \
+            --campaign-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: historical-matrix-evidence
+          path: |
             automation-testing/backtest-matrix/reports/
             automation-testing/backtest-matrix/checkpoints/
+          retention-days: 14
+      - name: Tear down disposable services
+        if: ${{ always() }}
+        env:
+          QA_ARCHIVE_DIR: ${{ vars.QA_ARCHIVE_DIR }}
+          COMPOSE_PROJECT_NAME: qa-matrix-${{ github.run_id }}-${{ github.run_attempt }}
+        run: docker compose -f automation-testing/docker-compose.test.yml -f automation-testing/docker-compose.archive.yml down --volumes

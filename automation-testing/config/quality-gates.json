@@ -1,0 +1,7 @@
+{
+  "release_required": ["backend", "api", "frontend", "financial", "trading-safety", "exchange-safety", "smoke", "ui-1", "ui-2", "reporting"],
+  "minimum_pass_percent": 98,
+  "maximum_flaky_percent_exclusive": 2,
+  "mandatory_suites": ["financial", "trading-safety", "exchange-safety", "smoke"],
+  "coverage_targets": {"backend_line_percent": 80, "critical_financial_branch_percent": 90}
+}

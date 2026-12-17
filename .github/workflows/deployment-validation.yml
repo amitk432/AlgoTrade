@@ -1,0 +1,93 @@
+name: Trusted QA Completion Report
+on:
+  workflow_run:
+    workflows:
+      - Nightly Regression
+      - Exhaustive Backtest Matrix (4,032 Cases)
+      - Production Deployment Gate (Read-Only Verify)
+    types: [completed]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: qa-notify-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}
+  cancel-in-progress: false
+jobs:
+  email:
+    if: ${{ github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: qa-reporting
+    env:
+      QA_RUN_ID: ${{ github.event.workflow_run.id }}
+      QA_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      QA_COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+      QA_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      QA_PARENT_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      QA_PARENT_NAME: ${{ github.event.workflow_run.name }}
+      QA_REPORT_ARTIFACT_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Select protected branch evidence
+        id: evidence
+        if: >-
+          github.event.workflow_run.head_repository.full_name == github.repository &&
+          github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+          (github.event.workflow_run.event == 'workflow_dispatch' ||
+           github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'push')
+        run: |
+          case "$QA_PARENT_NAME" in
+            'Nightly Regression') name="nightly-consolidated-$QA_RUN_ATTEMPT" ;;
+            'Exhaustive Backtest Matrix (4,032 Cases)') name="matrix-evidence" ;;
+            'Production Deployment Gate (Read-Only Verify)') name="production-qa-$QA_RUN_ATTEMPT" ;;
+            *) exit 0 ;;
+          esac
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+      - name: Download protected branch evidence
+        if: ${{ steps.evidence.outputs.name != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: ${{ steps.evidence.outputs.name }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: parent-evidence
+      - name: Collect GitHub job outcomes
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/runs/$QA_RUN_ID/attempts/$QA_RUN_ATTEMPT/jobs?per_page=100" > parent-jobs.json
+      - name: Generate detailed report from run evidence
+        run: python3 automation-testing/reporting/completion_summary.py
+      - name: Generate charts
+        continue-on-error: true
+        run: |
+          python3 -m pip install -r automation-testing/reporting/requirements-charts.txt
+          python3 automation-testing/reporting/generate_charts.py --summary completion/summary.json
+      - name: Email QA report
+        env:
+          QA_REPORT_ENABLED: ${{ vars.QA_REPORT_ENABLED || 'true' }}
+          QA_SMTP_HOST: ${{ vars.QA_SMTP_HOST || 'smtp-relay.brevo.com' }}
+          QA_SMTP_FROM: ${{ vars.QA_SMTP_FROM || 'info@amitkumartech.in' }}
+          QA_SMTP_USER: ${{ secrets.QA_SMTP_USER }}
+          QA_SMTP_PASSWORD: ${{ secrets.QA_SMTP_PASSWORD }}
+          QA_GMAIL_ADDRESS: ${{ secrets.QA_GMAIL_ADDRESS }}
+          QA_GMAIL_APP_PASSWORD: ${{ secrets.QA_GMAIL_APP_PASSWORD }}
+          QA_REPORT_RECIPIENTS: ${{ vars.QA_REPORT_RECIPIENTS || 'amitkumar0432@gmail.com' }}
+          QA_REPORT_CC: ${{ vars.QA_REPORT_CC }}
+          QA_REPORT_BCC: ${{ vars.QA_REPORT_BCC }}
+          QA_REPORT_PAGES_URL: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+        run: python3 automation-testing/reporting/send_email.py --summary completion/summary.json --output delivery --send
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: qa-report-delivery
+          path: |
+            completion/
+            delivery/delivery.json
+          retention-days: 14

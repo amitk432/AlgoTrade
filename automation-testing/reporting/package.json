@@ -1,0 +1,7 @@
+{
+  "name": "delta-qa-reporting",
+  "private": true,
+  "dependencies": {
+    "allure-commandline": "2.46.2"
+  }
+}

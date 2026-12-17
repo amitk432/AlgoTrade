@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delta Research · Live QA Reports Portal</title>
+  <style>
+    :root {
+      --bg: #0b131d;
+      --surface: #121d2b;
+      --surface-2: #182739;
+      --border: #27394f;
+      --text: #edf3f8;
+      --muted: #9eb3c8;
+      --accent: #38bdf8;
+      --go: #10b981;
+      --nogo: #ef4444;
+      --inc: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at top right, #16293d, var(--bg) 52%);
+      color: var(--text);
+      font: 15px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 18px 56px; }
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 5px solid $accent;
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 18px;
+      align-items: center;
+    }
+    .kicker { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+    h1 { margin: 4px 0 8px; font-size: 28px; letter-spacing: -.02em; }
+    .meta { color: var(--muted); font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+    .badge {
+      padding: 8px 18px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 15px;
+      color: #fff;
+      background: $accent;
+      letter-spacing: .03em;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin: 18px 0 26px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi small { color: var(--muted); display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+    .kpi strong { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    h2 { margin: 28px 0 12px; font-size: 19px; letter-spacing: -.01em; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color .15s ease, transform .15s ease;
+    }
+    .card:hover { border-color: var(--accent); transform: translateY(-2px); }
+    .card strong { font-size: 16px; color: var(--text); }
+    .card p { margin: 0; color: var(--muted); font-size: 13.5px; flex: 1; }
+    .card-link {
+      display: inline-block;
+      align-self: flex-start;
+      padding: 6px 12px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 13px;
+    }
+    .card-muted { color: var(--muted); font-size: 13px; font-style: italic; }
+    .charts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 14px;
+    }
+    .chart-box {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 12px;
+      border: 1px solid var(--border);
+    }
+    .chart-box img { width: 100%; height: auto; display: block; border-radius: 6px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { color: var(--muted); font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .pill-pass { background: rgba(16, 185, 129, .18); color: #34d399; }
+    .pill-fail { background: rgba(239, 68, 68, .18); color: #f87171; }
+    .pill-warn { background: rgba(245, 158, 11, .18); color: #fbbf24; }
+    .downloads { display: flex; flex-wrap: wrap; gap: 10px; }
+    .downloads a {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 13px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    footer { margin-top: 34px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--border); padding-top: 14px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div>
+        <div class="kicker">Delta Research · Automated Quality Engineering</div>
+        <h1>Live Mainline CI/CD QA Portal</h1>
+        <div class="meta">
+          <span>Branch: <strong>$branch</strong></span>
+          <span>Commit: $commit_html</span>
+          <span>Build: $run_html (Attempt $attempt)</span>
+          <span>Updated: $timestamp_ist ($timestamp_utc)</span>
+        </div>
+      </div>
+      <div class="badge">$decision · $decision_label</div>
+    </header>
+
+    <section class="kpis" aria-label="Execution KPIs">
+      <div class="kpi"><small>Quality Decision</small><strong>$decision</strong></div>
+      <div class="kpi"><small>Pass Rate</small><strong>$pass_rate</strong></div>
+      <div class="kpi"><small>Executed Cases</small><strong>$executed</strong></div>
+      <div class="kpi"><small>Passed</small><strong>$passed</strong></div>
+      <div class="kpi"><small>Failed</small><strong>$failed</strong></div>
+      <div class="kpi"><small>Flaky / Skipped</small><strong>$flaky / $skipped</strong></div>
+      <div class="kpi"><small>Completion</small><strong>$completion</strong></div>
+    </section>
+
+    <h2>Interactive &amp; Live Reports</h2>
+    <section class="cards">$report_cards</section>
+
+    $charts_section
+
+    <h2>Suite, Browser &amp; Module Breakdown</h2>
+    <section class="grid-2">
+      <div class="panel">
+        <h3>By Browser Engine</h3>
+        $browser_table
+      </div>
+      <div class="panel">
+        <h3>By Suite / Module</h3>
+        $module_table
+      </div>
+    </section>
+
+    <h2>Workflow Jobs &amp; Evidence Sources</h2>
+    <section class="grid-2">
+      <div class="panel">
+        <h3>Evidence Sources</h3>
+        $sources_table
+      </div>
+      <div class="panel">
+        <h3>GitHub Actions Jobs</h3>
+        $jobs_table
+      </div>
+    </section>
+
+    <h2>Downloadable Evidence &amp; Gate Findings</h2>
+    <section class="panel">
+      <p>$findings_html</p>
+      <div class="downloads">$downloads_html</div>
+    </section>
+
+    <footer>
+      Published automatically by GitHub Actions on push to <code>$branch</code>.
+      Generated $timestamp_ist.
+    </footer>
+  </div>
+</body>
+</html>

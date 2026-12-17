@@ -1,10 +1,22 @@
 # Environment
 .env
 
+# OS metadata
+.DS_Store
+**/.DS_Store
+
 # Python
 __pycache__/
 *.pyc
 .venv/
+.hypothesis/
+**/.hypothesis/
+
+# Research runtime caches & local virtualenv (keep tracked research reports/configs/scripts)
+research/**/.venv/
+research/**/state/
+research/**/results/
+research/**/logs/
 
 # Node
 node_modules/
@@ -37,3 +49,9 @@ gold-*.log
 # UI audit screenshots
 docs/ui-ux/screenshots/
 .coverage
+automation-testing/ui/blob-report/
+automation-testing/backtest-matrix/checkpoints/
+automation-testing/backtest-matrix/reports/
+!docs/testing/API_ENDPOINT_INVENTORY.csv
+!docs/testing/MASTER_TEST_CASE_CATALOG.csv
+!docs/testing/REQUIREMENTS_TRACEABILITY_MATRIX.csv

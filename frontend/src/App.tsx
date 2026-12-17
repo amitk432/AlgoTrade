@@ -14,7 +14,7 @@ import { saveAuthToken, storedToken } from "./api/axios";
 import { archiveCompleteness } from "./api/backtestApi";
 import type { ReplaySeed } from "./navigation";
 import { Icon, type IconName } from "./components/ui/Icon";
-import { displayDate } from "./components/forms/backtestDate";
+import { displayDate } from "./utils/date";
 import { ProfileSettingsModal, type ProfileModalSection } from "./components/modals/ProfileModals";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { MarketTicker } from "./components/ui/MarketTicker";

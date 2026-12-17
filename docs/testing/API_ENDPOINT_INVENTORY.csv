@@ -1,0 +1,87 @@
+Method,Path,Operation,Authentication,Documented statuses
+POST,/api/ai/advise,advise_api_ai_advise_post,Bearer,"200, 422"
+GET,/api/ai/models,get_models_api_ai_models_get,Bearer,"200, 422"
+GET,/api/algos,list_algos_api_algos_get,Bearer,200
+POST,/api/algos,create_algo_api_algos_post,Bearer,"201, 422"
+GET,/api/algos/cycles/{cycle_id}/timeline,get_cycle_timeline_api_algos_cycles__cycle_id__timeline_get,Bearer,"200, 422"
+POST,/api/algos/emergency-stop,emergency_stop_all_api_algos_emergency_stop_post,Bearer,"200, 422"
+GET,/api/algos/options-preview,get_options_preview_api_algos_options_preview_get,Bearer,"200, 422"
+DELETE,/api/algos/{algo_id},delete_algo_api_algos__algo_id__delete,Bearer,"200, 422"
+PUT,/api/algos/{algo_id},update_algo_api_algos__algo_id__put,Bearer,"200, 422"
+POST,/api/algos/{algo_id}/evaluate,evaluate_now_api_algos__algo_id__evaluate_post,Bearer,"200, 422"
+PATCH,/api/algos/{algo_id}/mode,set_algo_mode_api_algos__algo_id__mode_patch,Bearer,"200, 422"
+POST,/api/algos/{algo_id}/toggle,toggle_algo_api_algos__algo_id__toggle_post,Bearer,"200, 422"
+POST,/api/auth/forgot-password,forgot_password_api_auth_forgot_password_post,Public,"200, 422"
+POST,/api/auth/google/callback,google_callback_api_auth_google_callback_post,Public,"200, 422"
+GET,/api/auth/google/url,google_url_api_auth_google_url_get,Public,"200, 422"
+POST,/api/auth/login,login_api_auth_login_post,Public,"200, 422"
+POST,/api/auth/logout,logout_api_auth_logout_post,Bearer,200
+GET,/api/auth/providers,providers_api_auth_providers_get,Public,200
+POST,/api/auth/resend-otp,resend_otp_api_auth_resend_otp_post,Public,"200, 422"
+POST,/api/auth/reset-password,reset_password_api_auth_reset_password_post,Public,"200, 422"
+GET,/api/auth/session,session_api_auth_session_get,Bearer,200
+POST,/api/auth/signup,signup_api_auth_signup_post,Public,"201, 422"
+POST,/api/auth/supabase/callback,supabase_callback_api_auth_supabase_callback_post,Public,"200, 422"
+POST,/api/auth/supabase/pkce,supabase_pkce_callback_api_auth_supabase_pkce_post,Public,"200, 422"
+POST,/api/auth/verify-email,verify_email_api_auth_verify_email_post,Public,"200, 422"
+POST,/api/backtests/btc-atm-straddle,enqueue_straddle_api_backtests_btc_atm_straddle_post,Bearer,"202, 422"
+GET,/api/backtests/btc-atm-straddle/dates,get_straddle_dates_api_backtests_btc_atm_straddle_dates_get,Bearer,200
+POST,/api/backtests/btc-atm-straddle/day-timeline,straddle_day_timeline_api_backtests_btc_atm_straddle_day_timeline_post,Bearer,"200, 422"
+POST,/api/backtests/btc-atm-straddle/entry-reference,get_straddle_entry_reference_api_backtests_btc_atm_straddle_entry_reference_post,Bearer,"200, 422"
+POST,/api/backtests/btc-atm-straddle/summary,enqueue_straddle_summary_api_backtests_btc_atm_straddle_summary_post,Bearer,"202, 422"
+POST,/api/backtests/btc-atm-straddle/sweep,enqueue_straddle_sweep_api_backtests_btc_atm_straddle_sweep_post,Bearer,"202, 422"
+GET,/api/backtests/completeness,archive_completeness_api_backtests_completeness_get,Bearer,200
+GET,/api/backtests/jobs/{job_id},status_api_backtests_jobs__job_id__get,Bearer,"200, 422"
+GET,/api/backtests/jobs/{job_id}/sweep-export,export_sweep_api_backtests_jobs__job_id__sweep_export_get,Bearer,"200, 422"
+GET,/api/backtests/saved,list_saved_backtests_api_backtests_saved_get,Bearer,"200, 422"
+DELETE,/api/backtests/saved/{backtest_id},delete_saved_backtest_api_backtests_saved__backtest_id__delete,Bearer,"200, 422"
+GET,/api/backtests/saved/{backtest_id},get_saved_backtest_api_backtests_saved__backtest_id__get,Bearer,"200, 422"
+POST,/api/dashboard/ai-insights,get_ai_insights_api_dashboard_ai_insights_post,Bearer,"200, 422"
+GET,/api/dashboard/summary,get_summary_api_dashboard_summary_get,Bearer,200
+GET,/api/dashboard/ticker,get_ticker_api_dashboard_ticker_get,Bearer,200
+POST,/api/gold/backtest,run_gold_backtest_endpoint_api_gold_backtest_post,Bearer,"200, 422"
+GET,/api/gold/backtest/dates,backtest_dates_api_gold_backtest_dates_get,Bearer,"200, 422"
+GET,/api/gold/backtests,list_gold_backtests_api_gold_backtests_get,Bearer,200
+DELETE,/api/gold/backtests/{backtest_id},delete_gold_backtest_api_gold_backtests__backtest_id__delete,Bearer,"200, 422"
+GET,/api/gold/backtests/{backtest_id},get_gold_backtest_api_gold_backtests__backtest_id__get,Bearer,"200, 422"
+GET,/api/gold/options/chain,gold_options_chain_api_gold_options_chain_get,Bearer,"200, 422"
+POST,/api/gold/options/straddle-backtest,gold_options_straddle_backtest_api_gold_options_straddle_backtest_post,Bearer,"200, 422"
+GET,/api/gold/options/straddle-dates,gold_options_straddle_dates_api_gold_options_straddle_dates_get,Bearer,200
+GET,/api/gold/options/{backtest_id}/timeline/{day},gold_timeline_api_gold_options__backtest_id__timeline__day__get,Bearer,"200, 422"
+GET,/api/gold/templates,templates_api_gold_templates_get,Bearer,200
+GET,/api/health,health_api_health_get,Public,200
+GET,/api/portfolio/active,get_active_api_portfolio_active_get,Bearer,200
+POST,/api/portfolio/active/send-ai-email,send_active_ai_email_api_portfolio_active_send_ai_email_post,Bearer,200
+GET,/api/portfolio/day/{day},get_day_detail_api_portfolio_day__day__get,Bearer,"200, 422"
+GET,/api/portfolio/history,get_history_api_portfolio_history_get,Bearer,"200, 422"
+GET,/api/portfolio/intraday,get_intraday_api_portfolio_intraday_get,Bearer,"200, 422"
+POST,/api/portfolio/orders,place_order_api_portfolio_orders_post,Bearer,"201, 422"
+DELETE,/api/portfolio/orders/{order_id},cancel_order_api_portfolio_orders__order_id__delete,Bearer,"200, 422"
+PUT,/api/portfolio/orders/{order_id},edit_order_api_portfolio_orders__order_id__put,Bearer,"200, 422"
+GET,/api/portfolio/overview,get_overview_api_portfolio_overview_get,Bearer,200
+POST,/api/portfolio/positions/close,close_position_api_portfolio_positions_close_post,Bearer,"200, 422"
+POST,/api/portfolio/straddle,place_straddle_api_portfolio_straddle_post,Bearer,"201, 422"
+POST,/api/portfolio/track-now,track_now_api_portfolio_track_now_post,Bearer,200
+GET,/api/profile,get_profile_api_profile_get,Bearer,200
+PUT,/api/profile,update_profile_api_profile_put,Bearer,"200, 422"
+DELETE,/api/profile/delta-key,delete_delta_key_api_profile_delta_key_delete,Bearer,200
+PUT,/api/profile/delta-key,save_delta_key_api_profile_delta_key_put,Bearer,"200, 422"
+PUT,/api/profile/email-alerts,save_email_alerts_api_profile_email_alerts_put,Bearer,"200, 422"
+POST,/api/profile/email-alerts/digest-now,send_digest_now_api_profile_email_alerts_digest_now_post,Bearer,200
+POST,/api/profile/email-alerts/test,send_test_email_api_profile_email_alerts_test_post,Bearer,200
+DELETE,/api/profile/google/link,unlink_google_api_profile_google_link_delete,Bearer,200
+POST,/api/profile/google/link,link_google_api_profile_google_link_post,Bearer,"200, 422"
+GET,/api/profile/margin-mode,get_account_margin_mode_api_profile_margin_mode_get,Bearer,200
+PUT,/api/profile/margin-mode,set_account_margin_mode_api_profile_margin_mode_put,Bearer,"200, 422"
+DELETE,/api/profile/nvidia-nim,delete_nvidia_nim_api_profile_nvidia_nim_delete,Bearer,200
+PUT,/api/profile/nvidia-nim,save_nvidia_nim_api_profile_nvidia_nim_put,Bearer,"200, 422"
+DELETE,/api/profile/operator-token,delete_operator_token_api_profile_operator_token_delete,Bearer,200
+PUT,/api/profile/operator-token,save_operator_token_api_profile_operator_token_put,Bearer,"200, 422"
+PUT,/api/profile/password,update_password_api_profile_password_put,Bearer,"200, 422"
+POST,/api/profile/supabase/link,link_supabase_google_api_profile_supabase_link_post,Bearer,"200, 422"
+POST,/api/profile/supabase/pkce-link,link_supabase_pkce_google_api_profile_supabase_pkce_link_post,Bearer,"200, 422"
+PUT,/api/profile/trading-mode,set_trading_mode_api_profile_trading_mode_put,Bearer,"200, 422"
+DELETE,/api/settings/delta,disconnect_api_settings_delta_delete,Bearer,200
+GET,/api/settings/delta,status_api_settings_delta_get,Bearer,200
+PUT,/api/settings/delta,connect_api_settings_delta_put,Bearer,"200, 422"
+GET,/health,health_health_get,Public,200

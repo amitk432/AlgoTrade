@@ -34,10 +34,10 @@ import {
 } from "../api/portfolioApi";
 import { listAlgos, type AlgoTradeCycle } from "../api/algoApi";
 import type { UserProfile } from "../api/authApi";
-import { INR_PER_USD } from "../components/forms/BacktestCurrency";
+import { INR_PER_USD } from "../utils/finance";
 import { premiumPointsToUsd, profileThresholds } from "../components/forms/premiumThresholds";
-import { ReplayCalendar } from "../components/forms/Calendar";
-import { displayDate, displayDateTime } from "../components/forms/backtestDate";
+import { ReplayCalendar } from "../components/ui/Calendar";
+import { displayDate, displayDateTime } from "../utils/date";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";

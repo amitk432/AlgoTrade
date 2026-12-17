@@ -14,13 +14,19 @@ REMOTE_DIR="${REMOTE_DIR:-~/algo-trading-platform}"
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 
 SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=accept-new)
+SYNC_EXCLUDES=()
+if [[ "${OCI_USE_REMOTE_DATA:-0}" == "1" ]]; then
+  SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes)
+  SYNC_EXCLUDES=(--exclude '/.env' --exclude '/automation-testing/reports/')
+  ssh "${SSH_OPTS[@]}" "$OCI_HOST" "test -s ${REMOTE_DIR}/.env && test -d ${REMOTE_DIR}/options-data"
+fi
 
 echo "[0/3] Building the frontend locally (the VM only packages dist/)..."
 (cd "$ROOT_DIR/frontend" && npm ci --no-audit --no-fund && npm run build)
 test -f "$ROOT_DIR/frontend/dist/index.html"
 
 echo "[1/3] Syncing application code + .env to ${OCI_HOST}:${REMOTE_DIR}..."
-rsync -azP --delete \
+rsync -azP --delete "${SYNC_EXCLUDES[@]}" \
   --exclude '.git' \
   --exclude '/backups/' \
   --exclude '/trader/' \
@@ -38,9 +44,11 @@ rsync -azP --delete \
   "$ROOT_DIR/" "${OCI_HOST}:${REMOTE_DIR}/"
 
 echo "[2/3] Syncing 2.6 GB options-data/ DuckDB archives (resumable)..."
-rsync -azP --partial \
-  -e "ssh ${SSH_OPTS[*]}" \
-  "$ROOT_DIR/options-data/" "${OCI_HOST}:${REMOTE_DIR}/options-data/"
+if [[ "${OCI_USE_REMOTE_DATA:-0}" != "1" ]]; then
+  rsync -azP --partial \
+    -e "ssh ${SSH_OPTS[*]}" \
+    "$ROOT_DIR/options-data/" "${OCI_HOST}:${REMOTE_DIR}/options-data/"
+fi
 
 COMPOSE_FILE="${COMPOSE_FILE:-deploy/oci/docker-compose.micro.yml}"
 

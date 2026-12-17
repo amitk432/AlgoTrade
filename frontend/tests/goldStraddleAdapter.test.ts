@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { goldSummary, goldTimeline, goldTradeRow } from "../src/components/forms/goldStraddleAdapter.ts";
+import { goldSummary, goldTimeline, goldTradeRow } from "../src/components/backtesting/goldStraddleAdapter.ts";
 
 const bar = (time: string, pnl: number, sl: number | null, status: string) => ({
   time_ist: time, btc_spot: 3770, call_price: 20, put_price: 20, combined_premium: 40 - pnl / 0.1,

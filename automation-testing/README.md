@@ -1,35 +1,11 @@
-# Delta Research — Automation Testing Ecosystem
+# Delta Research automation
 
-Independent UI (Playwright + TypeScript), API (Pytest + HTTPX + Hypothesis), Performance (Locust), Security, and 4,032-Case Backtesting Matrix automation framework for **Delta Research** (`algo-trading-platform`).
+Run `make -C automation-testing test-setup` from the repository root, followed by `make -C automation-testing test-smoke`. See the [execution guide](../docs/testing/TEST_EXECUTION_GUIDE.md) for suite selection, browser projects, archive campaigns and reports.
 
-## Architecture
+- [Project audit](../docs/testing/PROJECT_TEST_AUDIT.md), [requirements discrepancies](../docs/testing/REQUIREMENTS_DISCREPANCIES.md) and [gap analysis](../docs/testing/TEST_GAP_ANALYSIS.md)
+- [Test strategy](../docs/testing/TEST_STRATEGY.md), [architecture](../docs/testing/FRAMEWORK_ARCHITECTURE.md) and [test standards](../docs/testing/AUTOMATION_STANDARDS.md)
+- [Backtest matrix parameter inventory](../docs/testing/BACKTEST_PARAMETER_INVENTORY.md), [test catalog](../docs/testing/MASTER_TEST_CASE_CATALOG.html), [traceability](../docs/testing/REQUIREMENTS_TRACEABILITY_MATRIX.html) and [coverage](../docs/testing/AUTOMATION_COVERAGE_REPORT.md)
+- [CI setup](../docs/testing/CI_CD_SETUP.md), [quality gates](../docs/testing/QUALITY_GATES.md) and [Gmail reporting](../docs/testing/GMAIL_REPORTING_SETUP.md)
+- [Test data](../docs/testing/TEST_DATA_MANAGEMENT.md), [production restrictions](../docs/testing/SECURITY_TESTING.md) and [troubleshooting](../docs/testing/TROUBLESHOOTING.md)
 
-```mermaid
-flowchart LR
-  Make["Makefile / CLI"] --> API["API Suite (Pytest + HTTPX)"]
-  Make --> UI["UI Suite (Playwright + TS)"]
-  Make --> Matrix["4,032-Case Matrix Runner"]
-  Make --> Perf["Locust Performance"]
-  API --> Oracle["Independent Financial Oracle"]
-  Matrix --> Oracle
-  Matrix --> Checkpoint["SQLite Checkpoint Ledger"]
-  API --> Target["FastAPI + Isolated DB / Mocks"]
-  UI --> TargetUI["React + Vite + Nginx"]
-```
-
-## Quick Start
-
-```bash
-cd automation-testing
-make test-setup          # Install API & UI test dependencies
-make test-smoke          # Fast smoke suite (API + UI)
-make test-api            # Full API regression (excludes exhaustive matrix)
-make test-ui             # Full Playwright UI suite
-make backtest-generate   # Generate 4,032-case matrix catalog (CSV/JSON/HTML)
-make backtest-preview    # Preview valid (2,037) vs negative (1,995) counts
-```
-
-## Safety Guarantees
-- **Paper & Mocked by Default:** All ordinary suites run against isolated test databases and mocked exchange/AI services.
-- **No Real Orders:** Outbound live Delta Exchange write requests are blocked by default.
-- **On-Demand Exhaustive Matrix:** `make backtest-exhaustive CONFIRM=1` requires explicit opt-in and never runs on PRs, builds, or deployments.
+[Final implementation report and verification results](../docs/testing/FINAL_IMPLEMENTATION_REPORT.md)

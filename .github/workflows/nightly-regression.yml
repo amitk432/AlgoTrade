@@ -1,25 +1,106 @@
 name: Nightly Regression
-
 on:
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
-
+    inputs:
+      browser:
+        description: Browser project to execute
+        type: choice
+        options: [all, chromium, firefox, webkit, mobile-chromium, mobile-webkit]
+        default: all
+permissions:
+  contents: read
+concurrency:
+  group: nightly-qa-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  nightly:
+  api:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: automation-testing/api/requirements-ci.txt
+      - run: python -m pip install -r automation-testing/api/requirements-ci.txt
+      - run: make -C automation-testing test-api PYTEST=pytest
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: nightly-api
+          path: automation-testing/reports/api-junit.xml
+          retention-days: 14
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit, mobile-chromium, mobile-webkit]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-      - name: Run API Regression & Financial Oracles
+          node-version: "24"
+      - run: npm ci --prefix frontend
+      - working-directory: automation-testing/ui
+        env:
+          BROWSER: ${{ matrix.browser }}
+          REQUESTED: ${{ inputs.browser || 'all' }}
         run: |
-          pip install -r backend/requirements.txt
-          pip install pytest pytest-asyncio aiosqlite hypothesis pyyaml httpx
-          cd automation-testing/api && pytest -m "not backtest_exhaustive and not requires_full_dataset"
-      - name: Install Playwright & Typecheck UI
-        run: cd automation-testing/ui && npm ci && npm run typecheck
+          if [[ "$REQUESTED" != all && "$REQUESTED" != "$BROWSER" ]]; then exit 0; fi
+          npm ci
+          case "$BROWSER" in
+            mobile-chromium) engine=chromium ;;
+            mobile-webkit) engine=webkit ;;
+            *) engine="$BROWSER" ;;
+          esac
+          npx playwright install --with-deps "$engine"
+          npx playwright test --project="$BROWSER"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && (inputs.browser == '' || inputs.browser == 'all' || inputs.browser == matrix.browser) }}
+        with:
+          name: nightly-ui-${{ matrix.browser }}
+          path: automation-testing/reports/
+          retention-days: 14
+
+  consolidate:
+    if: ${{ always() }}
+    needs: [api, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: nightly-*
+          path: evidence
+      - name: Consolidate scheduled evidence
+        if: ${{ always() }}
+        env:
+          QA_ENV: ci
+          BROWSER: ${{ inputs.browser || 'all' }}
+        run: |
+          sources=(--source api=evidence/nightly-api/api-junit.xml)
+          for browser in chromium firefox webkit mobile-chromium mobile-webkit; do
+            if [[ "$BROWSER" == all || "$BROWSER" == "$browser" ]]; then
+              sources+=(--source "$browser=evidence/nightly-ui-$browser/ui-results.json")
+            fi
+          done
+          python3 automation-testing/reporting/aggregate_results.py --output consolidated --enforce "${sources[@]}"
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: nightly-consolidated-${{ github.run_attempt }}
+          path: consolidated/
+          retention-days: 14
+          if-no-files-found: error

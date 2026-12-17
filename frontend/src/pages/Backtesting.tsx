@@ -10,12 +10,12 @@ import { DataState, InfoTip, Notice } from "../components/ui/Workspace";
 import { PageHero, type StripItem } from "../design/Glass";
 import "../design/pages/backtest.css";
 
-const StraddleBacktest = lazy(() => import("../components/forms/StraddleBacktest"));
+const StraddleBacktest = lazy(() => import("../components/backtesting/StraddleBacktest"));
 const GoldOptionsBacktest = lazy(() =>
-  import("../components/forms/GoldOptionsBacktest").then((m) => ({ default: m.GoldOptionsBacktest }))
+  import("../components/backtesting/GoldOptionsBacktest").then((m) => ({ default: m.GoldOptionsBacktest }))
 );
 const GoldBacktest = lazy(() =>
-  import("../components/forms/GoldBacktest").then((m) => ({ default: m.GoldBacktest }))
+  import("../components/backtesting/GoldBacktest").then((m) => ({ default: m.GoldBacktest }))
 );
 
 type BacktestAssetMode = "btc" | "gold-options" | "gold";

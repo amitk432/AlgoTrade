@@ -16,7 +16,14 @@ dependencies = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+junit_family = "xunit1"
+addopts = "--strict-markers"
 markers = [
+  "case(id, requirement, priority): Traceability metadata",
+  "positive: Valid business input",
+  "negative: Rejected business input",
+  "trading_safety: Trading authorization and execution safety",
   "smoke: Fast critical path checks",
   "sanity: Targeted sanity verification",
   "functional: Functional module tests",

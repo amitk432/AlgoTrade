@@ -1,14 +1,92 @@
 name: Production Deployment Gate (Read-Only Verify)
-
 on:
   workflow_dispatch:
+    inputs:
+      deployment_id:
+        description: Deployment correlation ID
+        type: string
+        required: false
+      deploy:
+        description: Deploy this validated main commit to OCI
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: delta-production
+  cancel-in-progress: false
 
 jobs:
-  deploy-and-verify:
+  preflight:
+    if: ${{ inputs.deploy && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require successful quality and defensive checks for the exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in ci-pr.yml security-testing.yml; do
+            result=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$GITHUB_SHA" -f branch=main -f per_page=30 \
+              --jq 'first(.workflow_runs[] | select(.event != "pull_request")) | .conclusion // ""')
+            test "$result" = success || { echo "::error::Required workflow $workflow has no successful current result"; exit 1; }
+          done
+
+  deploy:
+    if: ${{ inputs.deploy }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
     environment: production
     steps:
       - uses: actions/checkout@v7
-      - name: Read-Only Production Health Check
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Deploy validated commit with existing OCI script
+        env:
+          OCI_HOST: ${{ secrets.OCI_HOST }}
+          OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+          OCI_USE_REMOTE_DATA: "1"
         run: |
-          curl -fsS -I https://algotradedelta.duckdns.org | head -n 5
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$OCI_SSH_KEY" > "$RUNNER_TEMP/oci_deploy_key"
+          SSH_KEY="$RUNNER_TEMP/oci_deploy_key" bash deploy/oci/deploy.sh
+
+  verify:
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    needs: [preflight, deploy]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Low-volume anonymous HTTP readiness
+        if: ${{ !inputs.deploy || needs.deploy.result == 'success' }}
+        run: python3 automation-testing/scripts/deployment_check.py --output evidence
+      - name: Record deployment and test outcomes independently
+        if: ${{ always() }}
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id || github.run_id }}
+          ATTEMPTED: ${{ inputs.deploy }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+        run: |
+          mkdir -p evidence
+          python3 automation-testing/reporting/deployment_summary.py evidence
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() }}
+        with:
+          name: production-qa-${{ github.run_attempt }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error
