@@ -20,7 +20,9 @@ export class SqliteInspector {
   constructor(private readonly dbPath: string) {}
 
   private open(readOnly = true): DatabaseSync {
-    return new DatabaseSync(this.dbPath, { readOnly });
+    const db = new DatabaseSync(this.dbPath, { readOnly });
+    db.exec("PRAGMA busy_timeout = 15000;");
+    return db;
   }
 
   getPragmas(): { journalMode: string; foreignKeys: number } {

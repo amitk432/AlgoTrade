@@ -53,11 +53,23 @@ export async function bootstrapVerifiedTrader(
   }
 
   const loginData = await anon.auth.login(trader.email, trader.passphrase);
-  const row = stack.sqlite().getUserByEmail(trader.email.toLowerCase());
+  // Ensure FastAPI's yield-dependency transaction has committed the new session row before returning
+  let sessionReady = false;
+  for (let i = 0; i < 15; i += 1) {
+    const probe = await anon.auth.rawSession();
+    if (probe.status() === 200) {
+      sessionReady = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!sessionReady) {
+    throw new Error(`Session token for ${trader.email} did not become readable in time`);
+  }
   return {
     trader,
     accessToken: loginData.access_token,
-    userId: Number(row?.id ?? 0),
+    userId: Number(loginData.user.id ?? 0),
     client: anon,
   };
 }
