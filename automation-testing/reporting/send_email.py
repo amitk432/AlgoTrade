@@ -79,20 +79,126 @@ def trusted_link(raw: str, *, allow_pages: bool = False) -> str:
     return value if valid else ""
 
 
-def render(summary, attachments, artifact_url, charts, pages_url=""):
+def _pill(state: str) -> str:
+    low = state.lower()
+    cls = "ok" if low in {"available", "passed", "success", "go", "pass"} else "bad" if low in {"failed", "failure", "no-go", "timed_out", "fail"} else "warn"
+    return f'<span class="badge {cls}">{escape(state)}</span>'
+
+
+def _ratio_bar(counts: dict, total: int) -> str:
+    if total <= 0:
+        return ""
+    segs = [
+        ("passed", "#10b981"),
+        ("flaky", "#f59e0b"),
+        ("failed", "#ef4444"),
+        ("skipped", "#64748b"),
+        ("blocked", "#d97706"),
+    ]
+    cells = "".join(
+        f'<td width="{max(1, round(100 * int(counts[k]) / total))}%" style="height:10px;background:{col}"></td>'
+        for k, col in segs
+        if int(counts.get(k, 0)) > 0
+    )
+    if not cells:
+        return ""
+    return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="bar-wrap"><tr>{cells}</tr></table>'
+
+
+def _kpi_infographics(summary: dict, counts: dict, pass_rate: str, completion: str) -> str:
+    executed = int(summary.get("executed", 0))
+    passed = int(counts.get("passed", 0))
+    failed = int(counts.get("failed", 0))
+    flaky = int(counts.get("flaky", 0))
+    skipped = int(counts.get("skipped", 0))
+    blocked = int(counts.get("blocked", 0))
+    retried = int(summary.get("retried", 0))
+    total = max(executed + skipped + blocked, 1)
+    cards = [
+        ("Executed", str(executed), f"{summary.get('discovered_in_reports', executed)} discovered", "#0f172a"),
+        ("Passed", str(passed), f"{pass_rate} pass rate", "#065f46"),
+        ("Failed", str(failed), "0 failures" if failed == 0 else "Action required", "#065f46" if failed == 0 else "#991b1b"),
+        ("Flaky", str(flaky), f"{retried} retried", "#52677a" if flaky == 0 else "#92400e"),
+        ("Skipped / Blocked", f"{skipped} / {blocked}", "Not executed" if executed == 0 else completion + " ran", "#52677a"),
+    ]
+    tds = "".join(
+        f'<td class="kpi" width="20%"><small>{lbl}</small><strong style="color:{col}">{escape(val)}</strong><span>{escape(sub)}</span></td>'
+        for lbl, val, sub, col in cards
+    )
+    return f'<table role="presentation" width="100%" class="kpis"><tr>{tds}</tr></table>{_ratio_bar(counts, total)}'
+
+
+def _insight_cards(summary: dict, security: dict | None) -> str:
+    browsers = summary.get("grouped", {}).get("browser", {})
+    panels = []
+    if browsers:
+        rows = []
+        for name in sorted(browsers):
+            b = browsers[name]
+            p, f = int(b.get("passed", 0)), int(b.get("failed", 0))
+            fl = int(b.get("flaky", 0))
+            tot = max(p + f + fl, 1)
+            pct = round(100 * p / tot)
+            bar_col = "#10b981" if f == 0 else "#ef4444"
+            rows.append(
+                f'<tr><td><strong>{escape(name)}</strong></td>'
+                f'<td width="38%"><table width="100%" cellpadding="0" cellspacing="0" style="background:#e2e8f0;border-radius:999px;overflow:hidden"><tr><td width="{pct}%" style="height:7px;background:{bar_col}"></td><td></td></tr></table></td>'
+                f'<td class="num">{p} pass · {f} fail</td></tr>'
+            )
+        panels.append(f'<div class="card"><h2>Cross-Browser Matrix ({len(browsers)} Projects)</h2><table class="tbl">{"".join(rows)}</table></div>')
+
+    if security:
+        sec_rows = [
+            ("Trivy Secrets", str(security.get("trivy_secrets", 0))),
+            ("Container Misconfigs", str(security.get("trivy_misconfigurations", 0))),
+            ("NPM Critical CVEs", str(security.get("npm_vulnerabilities", {}).get("critical", 0))),
+            ("Package Advisories", str(security.get("advisory_count", 0))),
+        ]
+        sec_html = "".join(f'<tr><td>{k}</td><td class="num"><strong>{escape(v)}</strong></td></tr>' for k, v in sec_rows)
+        panels.append(f'<div class="card"><h2>Security &amp; Packaging Posture {_pill(str(security.get("status", "passed")))}</h2><table class="tbl">{sec_html}</table></div>')
+
+    if not panels:
+        return ""
+    if len(panels) == 2:
+        return f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:4px"><tr><td width="50%" valign="top" style="padding-right:7px">{panels[0]}</td><td width="50%" valign="top" style="padding-left:7px">{panels[1]}</td></tr></table>'
+    return "".join(panels)
+
+
+def render(summary, attachments, artifact_url, charts, pages_url="", security=None):
     decision = summary["decision"]
-    _, accent = STATUS[decision]
+    decision_badge, accent = STATUS[decision]
     counts = summary.get("counts", {})
     sources = summary.get("sources", {})
     findings = summary.get("findings", []) + [
         f"Required evidence missing: {name}" for name in summary.get("missing_required", [])
     ]
     timestamp = datetime.now(ZoneInfo(os.getenv("QA_REPORT_TIMEZONE", "Asia/Kolkata"))).strftime("%Y-%m-%d %H:%M:%S %Z")
-    def html_table(values):
-        return "".join(
-            f'<tr><th scope="row" align="left" bgcolor="#eef4f8">{escape(str(key))}</th><td>{escape(str(value))}</td></tr>'
-            for key, value in values.items()
+    suite_sources = {k: v for k, v in sources.items() if not k.startswith("Job · ")}
+    job_sources = {k[6:]: v for k, v in sources.items() if k.startswith("Job · ")}
+
+    if suite_sources:
+        s_rows = []
+        for name, item in suite_sources.items():
+            sc = item.get("counts", {})
+            s_rows.append(
+                f'<tr><td><strong>{escape(str(name))}</strong></td><td>{_pill(str(item.get("state", "unknown")))}</td>'
+                f'<td class="num">{sc.get("passed", "—")}</td><td class="num">{sc.get("failed", "—")}</td>'
+                f'<td class="num">{sc.get("flaky", "—")}</td><td class="num">{sc.get("skipped", "—")}</td></tr>'
+            )
+        suites_table = (
+            '<table class="tbl"><thead><tr><th>Suite</th><th>State</th><th class="num">Passed</th>'
+            f'<th class="num">Failed</th><th class="num">Flaky</th><th class="num">Skipped</th></tr></thead><tbody>{"".join(s_rows)}</tbody></table>'
         )
+    else:
+        suites_table = "<p style='margin:0;color:#52677a'>No suite evidence records attached.</p>"
+
+    jobs_section = ""
+    if job_sources:
+        j_rows = "".join(
+            f'<tr><td>{escape(name)}</td><td class="num">{_pill(str(item.get("state", "unknown")))}</td></tr>'
+            for name, item in job_sources.items()
+        )
+        jobs_section = f'<div class="card"><h2>GitHub Actions Jobs ({len(job_sources)})</h2><table class="tbl">{j_rows}</table></div>'
 
     link = trusted_link(artifact_url)
     live_base = trusted_link(pages_url, allow_pages=True).rstrip("/")
@@ -115,42 +221,59 @@ def render(summary, attachments, artifact_url, charts, pages_url=""):
         + "\n" + "\n".join(findings) + f"\nAttachments: {attachments}\n"
         + "\n".join(plain_links) + f"\nGenerated {timestamp}"
     )
-    data = {
-        "workflow": summary.get("workflow", "Local verification"),
-        "deployment": summary.get("deployment_status", "unknown"), "decision": decision,
-        "run": summary.get("run_id", ""), "attempt": summary.get("run_attempt", ""),
-        "environment": summary.get("environment", ""), "sha": summary.get("sha", ""),
-        "deployment_id": summary.get("deployment_id") or "—", "executed": summary.get("executed", 0),
-        "pass_rate": percentage(summary.get("pass_percent")), "completion": percentage(summary.get("execution_percent")),
-        "findings": " · ".join(findings), "attachments": attachments, "timestamp": timestamp,
-    }
-    values = {key: escape(str(value)) for key, value in data.items()}
+
+    raw_sha = str(summary.get("sha", ""))
+    short_sha = escape(raw_sha[:7] or "local")
+    pass_rate = percentage(summary.get("pass_percent"))
+    completion = percentage(summary.get("execution_percent"))
+
     if live_base:
-        portal_href = escape(f"{live_base}/", quote=True)
-        allure_href = escape(f"{live_base}/allure/", quote=True)
-        pw_href = escape(f"{live_base}/playwright/", quote=True)
-        exec_href = escape(f"{live_base}/reports/Test_Execution_Summary.html", quote=True)
-        live_reports_html = (
-            '<div style="margin:16px 0;padding:14px 16px;background:#eef6fb;border-left:4px solid #0e7490">'
-            '<strong style="display:block;margin-bottom:6px;color:#0f2b46">Live Interactive Reports (GitHub Pages)</strong>'
-            f'<a href="{portal_href}" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 14px;background:#14283c;color:#fff;text-decoration:none;font-weight:bold">Open QA Portal</a>'
-            f'<a href="{allure_href}" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 14px;background:#0e7490;color:#fff;text-decoration:none;font-weight:bold">Allure Report</a>'
-            f'<a href="{pw_href}" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 14px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:bold">Playwright Cross-Browser</a>'
-            f'<a href="{exec_href}" style="display:inline-block;margin:4px 0;padding:8px 14px;background:#334155;color:#fff;text-decoration:none;font-weight:bold">Executive Summary</a>'
-            '</div>'
-        )
+        btns = [
+            ("Open Live QA Portal", f"{live_base}/", "btn"),
+            ("Allure Report", f"{live_base}/allure/", "btn btn-t"),
+            ("Playwright Cross-Browser", f"{live_base}/playwright/", "btn btn-b"),
+            ("Financial Report", f"{live_base}/reports/Financial_Validation_Report.html", "btn btn-s"),
+            ("Security Audit", f"{live_base}/reports/Security_Audit_Summary.html", "btn btn-s"),
+            ("Traceability Matrix", f"{live_base}/reports/REQUIREMENTS_TRACEABILITY_MATRIX.html", "btn btn-s"),
+        ]
+        if link:
+            btns.append(("Workflow Run", link, "btn btn-s"))
+        btn_html = "".join(f'<a href="{escape(href, quote=True)}" class="{cls}">{escape(label)}</a>' for label, href, cls in btns)
+        live_reports_html = f'<div class="card"><h2>Live Interactive Reports (GitHub Pages)</h2><div>{btn_html}</div></div>'
     else:
         live_reports_html = ""
-    values.update(
-        accent=accent, counts=html_table(counts),
-        charts="".join(
-            f'<p><img src="cid:{name}@qa.delta.invalid" alt="{CHARTS[name]}" width="580" '
-            'style="display:block;width:100%;max-width:580px;height:auto"></p>' for name in charts
-        ),
-        sources=html_table({key: item["state"] for key, item in sources.items()}),
-        live_reports=live_reports_html,
-        link=f'<a href="{escape(link, quote=True)}">Open authorized workflow artifacts</a>' if link else "Workflow artifact link unavailable.",
+
+    charts_html = "".join(
+        f'<div class="card"><h2>{escape(CHARTS[name])}</h2>'
+        f'<img src="cid:{name}@qa.delta.invalid" alt="{escape(CHARTS[name])}" width="100%" style="display:block;width:100%;max-width:100%;height:auto;border-radius:8px"></div>'
+        for name in charts
     )
+    att_pills = "".join(f'<span class="att">{escape(part.strip())}</span>' for part in attachments.split(",") if part.strip())
+
+    values = {
+        "workflow": escape(str(summary.get("workflow", "Delta Research QA"))),
+        "branch": escape(str(summary.get("branch") or "main")),
+        "environment": escape(str(summary.get("environment") or "ci")),
+        "run": escape(str(summary.get("run_id") or "local")),
+        "attempt": escape(str(summary.get("run_attempt") or "1")),
+        "commit_html": short_sha,
+        "deployment": escape(str(summary.get("deployment_status", "unknown"))),
+        "deployment_id": escape(str(summary.get("deployment_id") or "—")),
+        "timestamp": escape(timestamp),
+        "accent": accent,
+        "decision_badge": escape(f"{decision} · {decision_badge}"),
+        "pass_rate": escape(pass_rate),
+        "completion": escape(completion),
+        "kpi_infographics": _kpi_infographics(summary, counts, pass_rate, completion),
+        "live_reports": live_reports_html,
+        "insight_cards": _insight_cards(summary, security),
+        "charts": charts_html,
+        "suites_table": suites_table,
+        "jobs_section": jobs_section,
+        "findings": escape(" · ".join(findings) if findings else "All quality gates and mandatory suites passed cleanly."),
+        "attachments": att_pills,
+        "link": f'<a href="{escape(link, quote=True)}">Open authorized workflow artifacts</a>' if link else "Workflow artifact link unavailable.",
+    }
     template = Path(__file__).with_name("templates") / "deployment_report.html"
     return plain, Template(template.read_text()).substitute(values)
 
@@ -171,17 +294,26 @@ def build_message(summary, directory, sender, to, cc, bcc, budget, artifact_url=
         else:
             included.append((name, kind, subtype, path.read_bytes()))
 
+    security = None
+    for candidate in (directory / "security-summary.json", directory / "security" / "security-summary.json"):
+        if candidate.is_file() and not candidate.is_symlink() and candidate.stat().st_size <= 256_000:
+            try:
+                security = json.loads(candidate.read_text())
+                break
+            except (OSError, ValueError):
+                pass
+
     charts = {}
     for name in CHARTS:
         path = directory / f"{name}.png"
-        if path.is_file() and not path.is_symlink() and path.stat().st_size < min(350_000, budget):
+        if path.is_file() and not path.is_symlink() and path.stat().st_size < min(600_000, budget):
             payload = path.read_bytes()
             if payload.startswith(b"\x89PNG\r\n\x1a\n"):
                 charts[name] = payload
-    omitted.append("Raw reports and browser evidence are available in the live portal and authorized CI artifacts")
+    omitted.append("Raw traces & archives in Live Portal")
     while True:
         label = ", ".join(record[0] for record in included) or "None"
-        plain, html = render(summary, f"{label}. {'; '.join(omitted)}.", artifact_url, charts, pages_url)
+        plain, html = render(summary, f"{label}. {'; '.join(omitted)}.", artifact_url, charts, pages_url, security)
         message = EmailMessage(policy=policy.SMTP)
         icon, _ = STATUS[summary["decision"]]
         if summary.get("deployment_status") in {"failure", "cancelled", "timed_out"}:

@@ -76,6 +76,9 @@ def main():
             file = source / name
             if file.is_file() and not file.is_symlink() and file.stat().st_size <= 10 * 1024 * 1024:
                 copyfile(file, output / name)
+        sec_json = source / "security" / "security-summary.json"
+        if sec_json.is_file() and not sec_json.is_symlink() and sec_json.stat().st_size <= 256_000:
+            copyfile(sec_json, output / "security-summary.json")
     if jobs:
         if not protected_evidence:
             (output / "Test_Execution_Results.csv").unlink(missing_ok=True)

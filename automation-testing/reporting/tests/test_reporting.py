@@ -235,3 +235,43 @@ def test_security_summary_generates_html_and_junit(tmp_path):
     assert (tmp_path / "sec" / "Security_Audit_Summary.html").is_file()
     root = ET.parse(junit_path).getroot()
     assert int(root.attrib["tests"]) == len(root.findall(".//testcase")) == 4
+
+
+def test_glass_email_template_is_full_width_and_renders_infographics(tmp_path):
+    import json
+
+    summary, _ = aggregate({}, [], CONFIG)
+    summary["sha"] = "e3e24c7890"
+    summary["executed"] = 434
+    summary["counts"]["passed"] = 434
+    summary["pass_percent"] = 100.0
+    summary["execution_percent"] = 100.0
+    summary["grouped"] = {
+        "browser": {"chromium": {"passed": 19, "failed": 0}, "webkit": {"passed": 19, "failed": 0}}
+    }
+    summary["sources"] = {
+        "backend": {"state": "available", "counts": {"passed": 204}},
+        "Job · Backend, DB, API & Backtest Matrix": {"state": "success"},
+    }
+    (tmp_path / "Test_Execution_Summary.html").write_text("<h1>Summary</h1>")
+    (tmp_path / "security-summary.json").write_text(json.dumps({
+        "status": "passed", "trivy_secrets": 0, "trivy_misconfigurations": 0,
+        "npm_vulnerabilities": {"critical": 0}, "advisory_count": 2,
+    }))
+    email, _ = mail.build_message(
+        summary,
+        tmp_path,
+        "qa@example.invalid",
+        ["to@example.invalid"],
+        [],
+        [],
+        500_000,
+        artifact_url="https://github.com/amitk432/AlgoTrade/actions/runs/50",
+        pages_url="https://amitk432.github.io/AlgoTrade/",
+    )
+    html = BytesParser(policy=policy.default).parsebytes(email.as_bytes()).get_body(("html",)).get_content()
+    assert "max-width:680px" not in html
+    assert "Cross-Browser Matrix (2 Projects)" in html
+    assert "Security &amp; Packaging Posture" in html
+    assert "GitHub Actions Jobs (1)" in html
+    assert "width=\"100%\"" in html

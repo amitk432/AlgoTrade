@@ -1,20 +1,78 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Delta Research QA</title></head>
-<body style="margin:0;background:#eef4f8;color:#14283c;font:16px Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:680px;background:#fff">
-<tr><td style="padding:24px;background:#14283c;color:#fff"><strong>Delta Research · Quality Engineering</strong>
-<h1 style="font-size:24px;margin:12px 0 0">QA report</h1></td></tr>
-<tr><td style="padding:24px;border-top:4px solid $accent">
-<p><strong>Workflow</strong> $workflow<br><strong>Deployment status</strong> $deployment<br><strong>Quality decision</strong> $decision</p>
-<p>Build $run · Attempt $attempt · $environment<br>Commit $sha<br>Deployment $deployment_id</p>
-<p>Executed $executed · Pass rate $pass_rate · Execution completion $completion</p>
-$live_reports
-<p style="font-size:14px">Pass rate divides passing cases by passing, failed and flaky cases combined. Execution completion uses the cases present in the input reports.</p>
-<h2 style="font-size:18px">Execution results</h2><table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse">$counts</table>
-$charts
-<h2 style="font-size:18px">Release evidence</h2><table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse">$sources</table>
-<p>$findings</p>
-<p><strong>Attachments</strong> $attachments</p>
-<p>$link</p><p style="font-size:13px;color:#405973">Generated $timestamp</p>
-</td></tr></table></td></tr></table></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delta Research QA</title>
+<style>
+body{margin:0;background:#e8f0f3;color:#142433;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+.wrap{width:100%;padding:16px 20px;box-sizing:border-box}
+.glass{width:100%;background:rgba(255,255,255,.92);border:1px solid #d0dde4;border-radius:16px;box-shadow:0 14px 34px -18px rgba(15,35,48,.22);overflow:hidden}
+.hero{padding:22px 26px;background:linear-gradient(135deg,#0d1f26 0%,#13333a 55%,#1a4643 100%);color:#f8fafc;border-bottom:4px solid $accent}
+.kicker{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#8ee3d0;font-weight:700}
+.title{margin:6px 0 4px;font-size:24px;font-weight:800;color:#fff;letter-spacing:-.02em}
+.meta{font-size:12.5px;color:#cbd5e1}
+.chip{display:inline-block;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);color:#f1f5f9;font-size:11.5px;margin:4px 6px 0 0}
+.pill-status{display:inline-block;padding:7px 16px;border-radius:999px;background:$accent;color:#fff;font-weight:800;font-size:13px;letter-spacing:.04em}
+.hero-rate{font-size:28px;font-weight:800;color:#fff;margin-top:6px;line-height:1}
+.sec{padding:18px 24px}
+.kpis{width:100%;border-collapse:separate;border-spacing:8px;margin:-4px -8px 8px}
+.kpi{background:linear-gradient(180deg,#ffffff 0%,#f5f9fb 100%);border:1px solid #d5e3ea;border-radius:12px;padding:12px 14px;text-align:left;vertical-align:top}
+.kpi small{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:#52677a;font-weight:700}
+.kpi strong{display:block;font-size:22px;font-weight:800;color:#0f172a;margin-top:2px}
+.kpi span{font-size:11.5px;color:#52677a}
+.bar-wrap{height:10px;border-radius:999px;overflow:hidden;background:#e2e8f0;margin:8px 0 14px}
+.card{background:#f8fbfd;border:1px solid #d5e3ea;border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.card h2{margin:0 0 10px;font-size:15px;color:#0f2936;font-weight:800}
+.btn{display:inline-block;margin:4px 6px 4px 0;padding:8px 14px;border-radius:10px;background:#13333a;color:#fff !important;text-decoration:none;font-weight:700;font-size:12.5px}
+.btn-t{background:#187866}.btn-b{background:#1d4ed8}.btn-s{background:#334155}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{background:#edf4f7;color:#1e3a4c;padding:8px 10px;text-align:left;border-bottom:2px solid #cbd9e2;font-weight:700}
+.tbl td{padding:7px 10px;border-bottom:1px solid #e2ecf1;color:#1e293b}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;text-transform:uppercase}
+.ok{background:#d1fae5;color:#065f46}.bad{background:#fee2e2;color:#991b1b}.warn{background:#fef3c7;color:#92400e}
+.att{display:inline-block;margin:2px 4px 2px 0;padding:3px 9px;border-radius:999px;background:#edf4f7;border:1px solid #cbd9e2;font-size:11.5px;color:#1e3a4c}
+.foot{padding:12px 24px 18px;font-size:12px;color:#52677a;border-top:1px solid #dce6ec;background:#f4f8fa}
+</style>
+</head>
+<body style="margin:0;background:#e8f0f3">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="wrap" style="background:linear-gradient(135deg,#e2eef3 0%,#f3efe9 50%,#dff0ec 100%)">
+<tr><td>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="glass">
+<tr><td class="hero">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+  <tr>
+    <td valign="top">
+      <div class="kicker">Delta Research · Quality Engineering</div>
+      <div class="title">$workflow QA Report</div>
+      <div class="meta">Branch <strong>$branch</strong> · Env <strong>$environment</strong> · Build #$run (Attempt $attempt)</div>
+      <div>
+        <span class="chip">Commit $commit_html</span>
+        <span class="chip">Deploy: $deployment ($deployment_id)</span>
+        <span class="chip">Generated: $timestamp</span>
+      </div>
+    </td>
+    <td align="right" valign="middle" style="white-space:nowrap;padding-left:16px">
+      <span class="pill-status">$decision_badge</span>
+      <div class="hero-rate">$pass_rate</div>
+      <div class="meta">Pass rate · $completion completion</div>
+    </td>
+  </tr>
+  </table>
+</td></tr>
+<tr><td class="sec">
+  $kpi_infographics
+  $live_reports
+  $insight_cards
+  $charts
+  <div class="card"><h2>Suite Evidence Breakdown</h2>$suites_table</div>
+  $jobs_section
+  <div class="card"><h2>Quality Gate &amp; Findings</h2><p style="margin:0 0 8px">$findings</p><div>$attachments</div></div>
+</td></tr>
+<tr><td class="foot">$link · Automated CI/CD Report · $timestamp</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
