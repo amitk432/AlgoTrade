@@ -168,6 +168,7 @@ export class IsolatedAlgoStack {
       SMTP_FALLBACK_HOST: "",
       REDIS_URL: "redis://127.0.0.1:1/0",
       OPERATOR_TRADING_MODE: opts.operatorTradingMode ?? "disconnected",
+      BACKTEST_DATA_SOURCE: "local",
       BACKTEST_EXPORT_DIR: path.join(this.dataDir, "exports"),
       GOLD_DATA_DIR: path.join(this.dataDir, "gold-data"),
       ...(opts.extraBackendEnv ?? {}),

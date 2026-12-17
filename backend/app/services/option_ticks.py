@@ -75,6 +75,8 @@ def _connect_supabase_memory() -> duckdb.DuckDBPyConnection:
     from app.core.config import normalize_async_db_url, settings
 
     sa_url, _ = normalize_async_db_url(settings.direct_url or settings.database_url)
+    if not sa_url.startswith("postgresql+asyncpg://"):
+        raise InsufficientHistory("Local option archives unavailable and no PostgreSQL archive configured.")
     pg_url = sa_url.replace("postgresql+asyncpg://", "postgresql://")
 
     async def _fetch():
