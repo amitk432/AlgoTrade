@@ -213,21 +213,18 @@ jobs:
       - name: Build security summary and JUnit
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p automation-testing/reports
           python3 automation-testing/reporting/security_summary.py \
             --pip-backend security-evidence/pip-backend.json \
             --pip-qa security-evidence/pip-qa.json \
             --npm-frontend security-evidence/frontend.json \
             --trivy security-evidence/source.json \
             --output security-evidence \
-            --junit automation-testing/reports/security-junit.xml
+            --junit security-evidence/security-junit.xml
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: quality-security
-          path: |
-            security-evidence/
-            automation-testing/reports/security-junit.xml
+          path: security-evidence/
           retention-days: 14
 
   browser:
@@ -401,7 +398,7 @@ jobs:
             fi
           fi
           if test -d evidence/quality-extras; then
-            cp -R evidence/quality-extras/. consolidated/ || true
+            find evidence/quality-extras -type f \( -name '*.html' -o -name '*.csv' \) -exec cp {} consolidated/ \;
           fi
       - name: Merge Playwright cross-browser HTML report
         if: ${{ !cancelled() }}
