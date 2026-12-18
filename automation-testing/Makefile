@@ -183,3 +183,11 @@ test-report:
 
 test-clean:
 	rm -rf reports/* artifacts/* test-results/* playwright-report/* allure-results/* allure-report/* .tmp-runs/*
+
+.PHONY: test-mt5
+test-mt5: check-isolated
+	$(PW) tests/backtesting/mt5-backtesting.spec.ts
+
+.PHONY: test-mt5-connections
+test-mt5-connections: check-isolated
+	$(PW) tests/backtesting/mt5-connections-algo.spec.ts

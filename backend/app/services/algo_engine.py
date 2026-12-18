@@ -629,6 +629,9 @@ async def evaluate_algo_cycle(
     force_check: bool = False,
 ) -> dict[str, Any]:
     """Run one evaluation cycle for an AlgoStrategy: trailing SL on open trades + sideways entry."""
+    if getattr(algo, "strategy_type", None) == "delta_neutral":
+        from app.delta_neutral.service import evaluate
+        return await evaluate(db, algo, account, force_check=force_check)
     now_utc = datetime.now(UTC)
     now_ist = now_utc.astimezone(IST)
     today_ist_str = now_ist.date().isoformat()
@@ -1523,7 +1526,7 @@ async def _precheck_entry_margin(algo_id: int, today_ist_str: str) -> None:
     _ENTRY_MARGIN_CHECKED.add((algo_id, today_ist_str))
     async with sessions.begin() as db:
         algo = await db.get(AlgoStrategy, algo_id)
-        if algo is None or algo.execution_mode != "live" or not algo.is_active:
+        if algo is None or getattr(algo, "strategy_type", None) == "delta_neutral" or algo.execution_mode != "live" or not algo.is_active:
             return
         account = await db.get(User, algo.user_id) if algo.user_id is not None else None
         creds = resolve_user_delta_credentials(account) if account is not None or algo.owner_key == "operator" else None

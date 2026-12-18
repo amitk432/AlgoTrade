@@ -1,7 +1,7 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -40,7 +40,12 @@ def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
 
 
 class Settings(BaseSettings):
-    database_url: str
+    database_url: str = ""
+    postgres_host: str = "postgres"
+    postgres_port: int = 5432
+    postgres_user: str = "postgres"
+    postgres_password: SecretStr | None = None
+    postgres_db: str = "algotrade"
     direct_url: str = ""
     api_token: SecretStr
     auth_secret: SecretStr | None = None
@@ -54,6 +59,12 @@ class Settings(BaseSettings):
     # Gold Options support Paper & Live straddle execution; Gold Futures backtesting is research-only (see docs/architecture/GOLD_WORKSPACE.md).
     gold_data_dir: Path = Path("gold-data")
     gold_enabled: bool = True
+    mt5_enabled: bool = False
+    mt5_data_dir: Path = Path("mt5-data")
+    mt5_live_data_dir: Path = Path("mt5-live-data")
+    mt5_connections_enabled: bool = False
+    mt5_live_execution_enabled: bool = False
+    mt5_max_bars: int = Field(default=100000, ge=1, le=500000)
     operator_trading_mode: str = "close_only"  # env OPERATOR_TRADING_MODE for headless API_TOKEN use of env Delta keys
     backtest_data_source: str = "auto"
     low_memory_mode: bool = False
@@ -87,6 +98,18 @@ class Settings(BaseSettings):
     nvidia_nim_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
     nvidia_nim_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_nim_credentials_path: Path = Path("options-data/delta-settings/nvidia-nim-credentials")
+
+    @model_validator(mode="after")
+    def _resolve_database_url(self) -> "Settings":
+        if not self.database_url.strip():
+            pw = self.postgres_password.get_secret_value() if self.postgres_password else ""
+            if not pw:
+                raise ValueError("Set DATABASE_URL or POSTGRES_PASSWORD.")
+            user = quote(self.postgres_user, safe="")
+            self.database_url = (
+                f"postgresql+asyncpg://{user}:{quote(pw, safe='')}@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+            )
+        return self
 
 
 settings = Settings()

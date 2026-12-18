@@ -364,6 +364,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 title="Delta API" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
                 <Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>
               </Row>
+              <Row to="/backtesting?asset=mt5#mt5-connections" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>
               <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
                 title="NVIDIA NIM" meta={p?.nvidia_nim_model || "AI advisor"}>
                 <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>

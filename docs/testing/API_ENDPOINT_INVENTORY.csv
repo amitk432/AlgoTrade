@@ -33,12 +33,30 @@ POST,/api/backtests/btc-atm-straddle/sweep,enqueue_straddle_sweep_api_backtests_
 GET,/api/backtests/completeness,archive_completeness_api_backtests_completeness_get,Bearer,200
 GET,/api/backtests/jobs/{job_id},status_api_backtests_jobs__job_id__get,Bearer,"200, 422"
 GET,/api/backtests/jobs/{job_id}/sweep-export,export_sweep_api_backtests_jobs__job_id__sweep_export_get,Bearer,"200, 422"
+GET,/api/backtests/mt5/datasets,list_datasets_api_backtests_mt5_datasets_get,Bearer,200
+GET,/api/backtests/mt5/datasets/{dataset_id}/coverage,dataset_coverage_api_backtests_mt5_datasets__dataset_id__coverage_get,Bearer,"200, 422"
+GET,/api/backtests/mt5/jobs/{job_id},job_api_backtests_mt5_jobs__job_id__get,Bearer,"200, 422"
+POST,/api/backtests/mt5/run,run_api_backtests_mt5_run_post,Bearer,"202, 422"
+GET,/api/backtests/mt5/runs,runs_api_backtests_mt5_runs_get,Bearer,200
+DELETE,/api/backtests/mt5/runs/{code},delete_run_api_backtests_mt5_runs__code__delete,Bearer,"200, 422"
+GET,/api/backtests/mt5/runs/{code},open_run_api_backtests_mt5_runs__code__get,Bearer,"200, 422"
+GET,/api/backtests/mt5/runs/{code}/trades,trades_api_backtests_mt5_runs__code__trades_get,Bearer,"200, 422"
+GET,/api/backtests/mt5/status,status_api_backtests_mt5_status_get,Bearer,200
+GET,/api/backtests/mt5/templates,templates_api_backtests_mt5_templates_get,Bearer,200
 GET,/api/backtests/saved,list_saved_backtests_api_backtests_saved_get,Bearer,"200, 422"
 DELETE,/api/backtests/saved/{backtest_id},delete_saved_backtest_api_backtests_saved__backtest_id__delete,Bearer,"200, 422"
 GET,/api/backtests/saved/{backtest_id},get_saved_backtest_api_backtests_saved__backtest_id__get,Bearer,"200, 422"
 POST,/api/dashboard/ai-insights,get_ai_insights_api_dashboard_ai_insights_post,Bearer,"200, 422"
 GET,/api/dashboard/summary,get_summary_api_dashboard_summary_get,Bearer,200
 GET,/api/dashboard/ticker,get_ticker_api_dashboard_ticker_get,Bearer,200
+GET,/api/delta-neutral,list_strategies_api_delta_neutral_get,Bearer,200
+POST,/api/delta-neutral,create_api_delta_neutral_post,Bearer,"200, 422"
+POST,/api/delta-neutral/backtest,backtest_api_delta_neutral_backtest_post,Bearer,"200, 422"
+POST,/api/delta-neutral/historical,historical_api_delta_neutral_historical_post,Bearer,"200, 422"
+DELETE,/api/delta-neutral/historical/{job_id},historical_cancel_api_delta_neutral_historical__job_id__delete,Bearer,"200, 422"
+GET,/api/delta-neutral/historical/{job_id},historical_status_api_delta_neutral_historical__job_id__get,Bearer,"200, 422"
+POST,/api/delta-neutral/{algo_id}/acknowledge-flat,acknowledge_flat_api_delta_neutral__algo_id__acknowledge_flat_post,Bearer,"200, 422"
+POST,/api/delta-neutral/{algo_id}/active,toggle_api_delta_neutral__algo_id__active_post,Bearer,"200, 422"
 POST,/api/gold/backtest,run_gold_backtest_endpoint_api_gold_backtest_post,Bearer,"200, 422"
 GET,/api/gold/backtest/dates,backtest_dates_api_gold_backtest_dates_get,Bearer,"200, 422"
 GET,/api/gold/backtests,list_gold_backtests_api_gold_backtests_get,Bearer,200
@@ -50,6 +68,29 @@ GET,/api/gold/options/straddle-dates,gold_options_straddle_dates_api_gold_option
 GET,/api/gold/options/{backtest_id}/timeline/{day},gold_timeline_api_gold_options__backtest_id__timeline__day__get,Bearer,"200, 422"
 GET,/api/gold/templates,templates_api_gold_templates_get,Bearer,200
 GET,/api/health,health_api_health_get,Public,200
+POST,/api/mt5/agent/algos/{algo_id}/reconcile,reconcile_api_mt5_agent_algos__algo_id__reconcile_post,Bearer,"200, 422"
+GET,/api/mt5/agent/connection,connector_config_api_mt5_agent_connection_get,Bearer,200
+POST,/api/mt5/agent/error,connector_error_api_mt5_agent_error_post,Bearer,"200, 422"
+POST,/api/mt5/agent/intents/{intent_id}/claim,claim_api_mt5_agent_intents__intent_id__claim_post,Bearer,"200, 422"
+POST,/api/mt5/agent/intents/{intent_id}/result,execution_result_api_mt5_agent_intents__intent_id__result_post,Bearer,"200, 422"
+POST,/api/mt5/agent/report,report_market_api_mt5_agent_report_post,Bearer,"200, 422"
+GET,/api/mt5/agent/trading,trading_api_mt5_agent_trading_get,Bearer,200
+GET,/api/mt5/algos,list_algos_api_mt5_algos_get,Bearer,200
+POST,/api/mt5/algos,create_algo_api_mt5_algos_post,Bearer,"201, 422"
+POST,/api/mt5/algos/pause-all,pause_all_api_mt5_algos_pause_all_post,Bearer,200
+GET,/api/mt5/algos/status,status_api_mt5_algos_status_get,Bearer,200
+POST,/api/mt5/algos/{algo_id}/acknowledge,acknowledge_api_mt5_algos__algo_id__acknowledge_post,Bearer,"200, 422"
+POST,/api/mt5/algos/{algo_id}/activate,activate_api_mt5_algos__algo_id__activate_post,Bearer,"200, 422"
+POST,/api/mt5/algos/{algo_id}/close,close_position_api_mt5_algos__algo_id__close_post,Bearer,"200, 422"
+GET,/api/mt5/algos/{algo_id}/events,events_api_mt5_algos__algo_id__events_get,Bearer,"200, 422"
+POST,/api/mt5/algos/{algo_id}/pause,pause_api_mt5_algos__algo_id__pause_post,Bearer,"200, 422"
+GET,/api/mt5/connections,list_connections_api_mt5_connections_get,Bearer,200
+POST,/api/mt5/connections,create_connection_api_mt5_connections_post,Bearer,"201, 422"
+GET,/api/mt5/connections/status,status_api_mt5_connections_status_get,Bearer,200
+GET,/api/mt5/connections/{connection_id}/coverage,stored_coverage_api_mt5_connections__connection_id__coverage_get,Bearer,"200, 422"
+POST,/api/mt5/connections/{connection_id}/disconnect,disconnect_api_mt5_connections__connection_id__disconnect_post,Bearer,"200, 422"
+POST,/api/mt5/connections/{connection_id}/pair,pair_api_mt5_connections__connection_id__pair_post,Bearer,"200, 422"
+POST,/api/mt5/connections/{connection_id}/snapshot,snapshot_api_mt5_connections__connection_id__snapshot_post,Bearer,"201, 422"
 GET,/api/portfolio/active,get_active_api_portfolio_active_get,Bearer,200
 POST,/api/portfolio/active/send-ai-email,send_active_ai_email_api_portfolio_active_send_ai_email_post,Bearer,200
 GET,/api/portfolio/day/{day},get_day_detail_api_portfolio_day__day__get,Bearer,"200, 422"

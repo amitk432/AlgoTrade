@@ -32,12 +32,30 @@
 <tr><td>GET</td><td>/api/backtests/completeness</td><td>archive_completeness_api_backtests_completeness_get</td><td>Bearer</td><td>200</td></tr>
 <tr><td>GET</td><td>/api/backtests/jobs/{job_id}</td><td>status_api_backtests_jobs__job_id__get</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/backtests/jobs/{job_id}/sweep-export</td><td>export_sweep_api_backtests_jobs__job_id__sweep_export_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/datasets</td><td>list_datasets_api_backtests_mt5_datasets_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/datasets/{dataset_id}/coverage</td><td>dataset_coverage_api_backtests_mt5_datasets__dataset_id__coverage_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/jobs/{job_id}</td><td>job_api_backtests_mt5_jobs__job_id__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/backtests/mt5/run</td><td>run_api_backtests_mt5_run_post</td><td>Bearer</td><td>202, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/runs</td><td>runs_api_backtests_mt5_runs_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>DELETE</td><td>/api/backtests/mt5/runs/{code}</td><td>delete_run_api_backtests_mt5_runs__code__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/runs/{code}</td><td>open_run_api_backtests_mt5_runs__code__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/runs/{code}/trades</td><td>trades_api_backtests_mt5_runs__code__trades_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/status</td><td>status_api_backtests_mt5_status_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/backtests/mt5/templates</td><td>templates_api_backtests_mt5_templates_get</td><td>Bearer</td><td>200</td></tr>
 <tr><td>GET</td><td>/api/backtests/saved</td><td>list_saved_backtests_api_backtests_saved_get</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>DELETE</td><td>/api/backtests/saved/{backtest_id}</td><td>delete_saved_backtest_api_backtests_saved__backtest_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/backtests/saved/{backtest_id}</td><td>get_saved_backtest_api_backtests_saved__backtest_id__get</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>POST</td><td>/api/dashboard/ai-insights</td><td>get_ai_insights_api_dashboard_ai_insights_post</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/dashboard/summary</td><td>get_summary_api_dashboard_summary_get</td><td>Bearer</td><td>200</td></tr>
 <tr><td>GET</td><td>/api/dashboard/ticker</td><td>get_ticker_api_dashboard_ticker_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/delta-neutral</td><td>list_strategies_api_delta_neutral_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/delta-neutral</td><td>create_api_delta_neutral_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/delta-neutral/backtest</td><td>backtest_api_delta_neutral_backtest_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/delta-neutral/historical</td><td>historical_api_delta_neutral_historical_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>DELETE</td><td>/api/delta-neutral/historical/{job_id}</td><td>historical_cancel_api_delta_neutral_historical__job_id__delete</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/delta-neutral/historical/{job_id}</td><td>historical_status_api_delta_neutral_historical__job_id__get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/delta-neutral/{algo_id}/acknowledge-flat</td><td>acknowledge_flat_api_delta_neutral__algo_id__acknowledge_flat_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/delta-neutral/{algo_id}/active</td><td>toggle_api_delta_neutral__algo_id__active_post</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>POST</td><td>/api/gold/backtest</td><td>run_gold_backtest_endpoint_api_gold_backtest_post</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/gold/backtest/dates</td><td>backtest_dates_api_gold_backtest_dates_get</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/gold/backtests</td><td>list_gold_backtests_api_gold_backtests_get</td><td>Bearer</td><td>200</td></tr>
@@ -49,6 +67,29 @@
 <tr><td>GET</td><td>/api/gold/options/{backtest_id}/timeline/{day}</td><td>gold_timeline_api_gold_options__backtest_id__timeline__day__get</td><td>Bearer</td><td>200, 422</td></tr>
 <tr><td>GET</td><td>/api/gold/templates</td><td>templates_api_gold_templates_get</td><td>Bearer</td><td>200</td></tr>
 <tr><td>GET</td><td>/api/health</td><td>health_api_health_get</td><td>Public</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/mt5/agent/algos/{algo_id}/reconcile</td><td>reconcile_api_mt5_agent_algos__algo_id__reconcile_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/mt5/agent/connection</td><td>connector_config_api_mt5_agent_connection_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/mt5/agent/error</td><td>connector_error_api_mt5_agent_error_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/agent/intents/{intent_id}/claim</td><td>claim_api_mt5_agent_intents__intent_id__claim_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/agent/intents/{intent_id}/result</td><td>execution_result_api_mt5_agent_intents__intent_id__result_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/agent/report</td><td>report_market_api_mt5_agent_report_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/mt5/agent/trading</td><td>trading_api_mt5_agent_trading_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/mt5/algos</td><td>list_algos_api_mt5_algos_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos</td><td>create_algo_api_mt5_algos_post</td><td>Bearer</td><td>201, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos/pause-all</td><td>pause_all_api_mt5_algos_pause_all_post</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/mt5/algos/status</td><td>status_api_mt5_algos_status_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos/{algo_id}/acknowledge</td><td>acknowledge_api_mt5_algos__algo_id__acknowledge_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos/{algo_id}/activate</td><td>activate_api_mt5_algos__algo_id__activate_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos/{algo_id}/close</td><td>close_position_api_mt5_algos__algo_id__close_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/mt5/algos/{algo_id}/events</td><td>events_api_mt5_algos__algo_id__events_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/algos/{algo_id}/pause</td><td>pause_api_mt5_algos__algo_id__pause_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>GET</td><td>/api/mt5/connections</td><td>list_connections_api_mt5_connections_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>POST</td><td>/api/mt5/connections</td><td>create_connection_api_mt5_connections_post</td><td>Bearer</td><td>201, 422</td></tr>
+<tr><td>GET</td><td>/api/mt5/connections/status</td><td>status_api_mt5_connections_status_get</td><td>Bearer</td><td>200</td></tr>
+<tr><td>GET</td><td>/api/mt5/connections/{connection_id}/coverage</td><td>stored_coverage_api_mt5_connections__connection_id__coverage_get</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/connections/{connection_id}/disconnect</td><td>disconnect_api_mt5_connections__connection_id__disconnect_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/connections/{connection_id}/pair</td><td>pair_api_mt5_connections__connection_id__pair_post</td><td>Bearer</td><td>200, 422</td></tr>
+<tr><td>POST</td><td>/api/mt5/connections/{connection_id}/snapshot</td><td>snapshot_api_mt5_connections__connection_id__snapshot_post</td><td>Bearer</td><td>201, 422</td></tr>
 <tr><td>GET</td><td>/api/portfolio/active</td><td>get_active_api_portfolio_active_get</td><td>Bearer</td><td>200</td></tr>
 <tr><td>POST</td><td>/api/portfolio/active/send-ai-email</td><td>send_active_ai_email_api_portfolio_active_send_ai_email_post</td><td>Bearer</td><td>200</td></tr>
 <tr><td>GET</td><td>/api/portfolio/day/{day}</td><td>get_day_detail_api_portfolio_day__day__get</td><td>Bearer</td><td>200, 422</td></tr>

@@ -18,7 +18,9 @@ const GoldBacktest = lazy(() =>
   import("../components/backtesting/GoldBacktest").then((m) => ({ default: m.GoldBacktest }))
 );
 
-type BacktestAssetMode = "btc" | "gold-options" | "gold";
+const Mt5Backtest = lazy(() => import("../components/backtesting/Mt5Backtest"));
+
+type BacktestAssetMode = "btc" | "gold-options" | "gold" | "mt5";
 
 const MODES: { value: BacktestAssetMode; label: string; title: string; sub: string; tip: string }[] = [
   {
@@ -42,6 +44,7 @@ const MODES: { value: BacktestAssetMode; label: string; title: string; sub: stri
     sub: "Gold linear perpetual · Deterministic candle backtester.",
     tip: "Backtest Gold perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding.",
   },
+  { value: "mt5", label: "XM / MT5", title: "MT5 broker research", sub: "Connect broker accounts, collect market data and run historical replay", tip: "Connect a native MT5 terminal, collect broker-specific market data and replay immutable snapshots." },
 ];
 
 const usd = (v: number | null | undefined, digits?: number) =>
@@ -67,7 +70,7 @@ export default function Backtesting({
   const [searchParams, setSearchParams] = useSearchParams();
   const rawAsset = searchParams.get("asset");
   const mode: BacktestAssetMode =
-    rawAsset === "gold-options" ? "gold-options" : rawAsset === "gold" ? "gold" : "btc";
+    rawAsset === "mt5" ? "mt5" : rawAsset === "gold-options" ? "gold-options" : rawAsset === "gold" ? "gold" : "btc";
   const isBtc = mode === "btc";
   const meta = MODES.find((m) => m.value === mode)!;
   const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
@@ -80,7 +83,7 @@ export default function Backtesting({
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
     retry: 1,
-    enabled: operator && mode !== "gold",
+    enabled: operator && (isBtc || mode === "gold-options"),
   });
 
   function switchAsset(next: BacktestAssetMode) {
@@ -90,7 +93,7 @@ export default function Backtesting({
     setSearchParams(nextParams, { replace: true });
   }
 
-  const feed = mode !== "gold" ? optionsFeed.data : undefined;
+  const feed = (isBtc || mode === "gold-options") ? optionsFeed.data : undefined;
   const strip: StripItem[] | undefined = feed
     ? [
         { icon: "activity", label: isBtc ? "BTC spot" : "Gold spot", value: usd(feed.spot_usd) },
@@ -151,7 +154,9 @@ export default function Backtesting({
       )}
 
       <Suspense fallback={<DataState kind="loading" title="Loading backtesting engine…" />}>
-        {mode === "gold-options" ? (
+        {mode === "mt5" ? (
+          <Mt5Backtest key={user?.id ?? "operator"} authorized={operator} />
+        ) : mode === "gold-options" ? (
           <GoldOptionsBacktest {...preview} operator={operator} user={user} onAiContextChange={(getter) => { aiContextRef.current = getter; }} />
         ) : mode === "gold" ? (
           <GoldBacktest />

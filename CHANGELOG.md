@@ -1,5 +1,18 @@
 # Changelog — Delta Research
 
+## 2026-12-18 — MT5 multi-broker connections and algorithmic trading
+
+- Added account connections for XM, Exness, IC Markets, Pepperstone and custom brokers, with encrypted credentials, per-account Windows connector pairing, incremental PostgreSQL candles and observed quotes.
+- Added MT5 algo workspace with paper EMA execution and gated native live execution intents, reconciliation and mandatory risk controls.
+- Added additive migration 033. Live execution remains disabled until native demo and broker validation.
+
+## 2026-12-18 — XM / MT5 offline research MVP (development)
+
+- Added the fourth Backtesting asset, `/backtesting?asset=mt5`, with fixture/offline data configuration, queued runs, analytics, trade ledger and CSV export.
+- Added a separate native Windows read-only MT5 collector and validated immutable Parquet import. Added a Decimal linear CFD replay engine with explicit cost and margin assumptions.
+- Added a dedicated MT5 Celery queue and private saved `MT5-*` records using the existing database schema. Feature remains disabled by default.
+- Local fixture and regression verification recorded in [the MT5 report](docs/mt5/IMPLEMENTATION_REPORT.md). Authorized HP and Oracle deployments completed with successful synthetic queued replay and PostgreSQL persistence on both. Actual XM connection and broker-specific validation remain pending.
+
 ## 2026-12-16 — Central Email Service, Margin-Mode Sync & Algo UI Fixes (PRs #16–#24)
 ### Added
 - **One app email service** (`app/services/mailer.py`, #20). Every email (sign-up and password-reset OTPs, trade and protection alerts, emergency stops, digests) is sent as `Delta Research <info@amitkumartech.in>` with Reply-To set; the sender is fixed in code. Transport is Brevo SMTP, with an optional Mailjet fallback (`SMTP_FALLBACK_*`) used only when the primary could not be reached or rejected the login, so nothing is sent twice. `SMTP_FROM` is removed.
@@ -109,3 +122,11 @@
 - **SL vs. TP Classification & Approx USD:** Forwarded `stop_order_type` so `take_profit_order` is never mislabeled as Stop Loss, and summed per-position SL/TP USD across heterogeneous lot sizes.
 - **Mobile Responsiveness:** Constrained `.page`, `.stack`, `.panel` CSS grids (`minmax(0, 1fr)`), `.portfolio-toolbar .cselect` width, and 2-column mobile KPI padding.
 - **Concurrency & Code Quality:** Added per-user `asyncio.Lock` + partial-closure state preservation in `evaluate_balance_protection`; resolved all 13 `ruff` lint errors.
+
+### Delta Neutral strategies (2026-12-18)
+
+- Added a separate BTC/Gold same-day Delta Neutral workspace at `/delta-neutral`, with historical replay, paper and permission-gated live execution.
+- Added 0.25 absolute delta entry, explicit observed premium fallback, 3× relative premium single-leg adjustment, fee-adjusted profit checks, and persistent unresolved IOC journals.
+- Reused the existing strategy/cycle tables and real-time worker. No schema migration is required.
+
+- Removed the three-day Delta Neutral historical replay restriction using bounded background jobs with progress and cancellation. Evening entries use the next daily expiry. Added cycle stop loss and profit target as percentages of the initial combined premium, evaluated against fee-adjusted cumulative cycle P&L.

@@ -126,6 +126,12 @@ Detailed architecture specifications live in [`docs/architecture/SYSTEM_ARCHITEC
   - **Gold Options (`/backtesting?asset=gold-options`, `/gold` & `/gold/backtest` redirect cleanly):** Short ATM straddle simulation (`POST /api/gold/options/straddle-backtest`, `21:30 IST` settlement, `1,000` default lots/leg, `5m`/`1m` bars) sharing the unified backtest analytics, daily compressed `backtest_timelines`, AI Advisor, and shared `backtests` library (`XAU-*`).
 - **FR-10.3 Gold Options Paper & Live Algo Execution (`/algo-trade?asset=gold`):** Unified Algo Engine supports **Gold (`XAUT`) Options Straddles** in both **Paper** (default) and **Live** modes (`/gold/paper` redirects cleanly to `/algo-trade?asset=gold`), defaulting to **Cross** margin (Portfolio margin blocked in UI/API) with shared safety guards, cycle isolation, pre-entry margin checks, and email alerts. Live Gold Perpetual Futures execution remains out of scope.
 
+### 4.11 XM / MetaTrader 5 historical research (v2.1 addendum)
+
+The existing Backtesting workspace adds `/backtesting?asset=mt5` as its fourth asset. `MT5_ENABLED=false` remains the release default. The target local hardware is the HP Intel Core i7 with 16 GB RAM and the existing application deployment. The implementation uses a Windows-native read-only collector, immutable Parquet snapshots, offline USD bid-chart CFD replay (fixed lots, buy-and-hold or EMA crossover), explicit historical cost and margin assumptions, an isolated Celery research queue and private saved `MT5-*` results in the existing database. Existing Delta modules retain their existing behavior.
+
+Acceptance is tracked against FR-11.1–11.9 in the [MT5 PRD addendum](docs/mt5/01_PRD_ADDENDUM.md) and the [implementation report](docs/mt5/IMPLEMENTATION_REPORT.md). Fixture behavior and local regression evidence are available, while actual XM account, broker data, HP deployment and live-loop performance validation are release gates. Genuine ticks, automatic sync, advisor integration, sweeps and walk-forward research are later phases. The later multi-broker extension introduces separately gated MT5 paper and live EMA algo capability. Real order execution remains disabled until native demo/broker verification and explicit activation are complete.
+
 ---
 
 ## 5. Non-Functional Requirements
@@ -143,3 +149,7 @@ Detailed architecture specifications live in [`docs/architecture/SYSTEM_ARCHITEC
 - **Protection & Execution Latency:** Portfolio balance protection runs at `200 ms` default (`150 ms` min floor) in an isolated asyncio process alongside `1s` algo ticks and passes Docker heartbeat checks continuously.
 - **Build, Quality & Deployment Health:** Zero ruff/TypeScript/Vite build errors, passing backend unit/integration & frontend test suites, verified Alembic `031->030->031` Postgres migrations, and `HTTP/2 200` `/health` + `/api/health` on `https://algotradedelta.duckdns.org`.
 - **Implemented Terminal Interactions & Docs:** Workspace navigation (`Terminal`, `BTC Backtest`, `Gold Backtest`, `BTC Algo`, `Gold Algo`, `Positions`, `Portfolio`, `History`, `Risk Center`, `Settings`, `Health`) supports `Ctrl/Cmd+K` search, table density settings, CSV/chart downloads, and shared strategy defaults. Comprehensive engineering, design, operations, and QA verification artifacts live in [`docs/`](docs/README.md) (`docs/ui-ux/PROGRESS.md`, `docs/testing/FINAL_IMPLEMENTATION_REPORT.md`, `automation-testing/`).
+
+### Delta Neutral options strategy
+
+The dedicated Delta Neutral workspace supports BTC and XAUT same-day short calls and puts. Select observed absolute delta closest to 0.25, or explicitly use observed premium matching if Greeks are unavailable. When the higher executable buyback premium is at least three times the lower, close the lower only when net profitable and sell the same-side replacement closest to the remaining live absolute delta. Repeat when the ratio rearms below three. Support historical candles or imported snapshots, paper execution and permission-gated live IOC execution. Require a cycle stop loss, preserve exchange-side trading permissions, and surface ambiguous fills for manual reconciliation.

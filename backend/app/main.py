@@ -8,7 +8,11 @@ from app.routes import (
     auth_route,
     backtest_route,
     dashboard_route,
+    delta_neutral_route,
     gold_route,
+    mt5_algo_route,
+    mt5_connection_route,
+    mt5_route,
     portfolio_route,
     profile_route,
     settings_route,
@@ -40,7 +44,15 @@ app.include_router(
 app.include_router(
     settings_route.router, prefix="/api", dependencies=[Depends(authorize)]
 )
+app.include_router(delta_neutral_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)])
 app.include_router(auth_route.router, prefix="/api")
+app.include_router(
+    mt5_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
+)
+app.include_router(mt5_connection_route.router, prefix="/api")
+app.include_router(mt5_connection_route.agent_router, prefix="/api")
+app.include_router(mt5_algo_route.router, prefix="/api")
+app.include_router(mt5_algo_route.agent_router, prefix="/api")
 
 
 @app.get("/health")

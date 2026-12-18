@@ -67,6 +67,7 @@ async def recent(session):
     result = await session.scalars(
         select(Backtest)
         .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
+        .where(Backtest.mode != "mt5")
         .order_by(Backtest.id.desc())
         .limit(100)
     )
@@ -88,7 +89,7 @@ async def find_by_hash(session, mode: str, params_hash: str) -> Backtest | None:
 
 
 async def by_code(session, backtest_code: str, *, include_blobs: bool = True) -> Backtest | None:
-    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code)
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code, Backtest.mode != "mt5")
     if not include_blobs:
         stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
     return await session.scalar(stmt)
@@ -134,11 +135,11 @@ async def shared_by_code(session, backtest_code: str, *, include_blobs: bool = T
     """Saved runs are shared: any signed-in user can open any run by its code."""
     if include_blobs:
         size = await session.scalar(
-            select(func.octet_length(Backtest.result_json)).where(Backtest.backtest_code == backtest_code)
+            select(func.octet_length(Backtest.result_json)).where(Backtest.backtest_code == backtest_code, Backtest.mode != "mt5")
         )
         if size and size > MAX_OPEN_RESULT_BYTES:
             raise RunTooLarge(backtest_code)
-    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code).options(defer(Backtest.runs_gz))
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code, Backtest.mode != "mt5").options(defer(Backtest.runs_gz))
     if include_blobs:
         # Check again in the read itself in case a rerun replaced the result.
         stmt = stmt.where(func.coalesce(func.octet_length(Backtest.result_json), 0) <= MAX_OPEN_RESULT_BYTES)
@@ -150,7 +151,7 @@ async def shared_by_code(session, backtest_code: str, *, include_blobs: bool = T
 async def owned_by_code(
     session, backtest_code: str, account, *, include_blobs: bool = True
 ) -> Backtest | None:
-    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code, owner_clause(account))
+    stmt = select(Backtest).where(Backtest.backtest_code == backtest_code, Backtest.mode != "mt5", owner_clause(account))
     if not include_blobs:
         stmt = stmt.options(defer(Backtest.result_json), defer(Backtest.runs_gz))
     return await session.scalar(stmt)
@@ -162,7 +163,7 @@ async def list_saved(
     stmt = (
         select(Backtest)
         .options(defer(Backtest.result_json), defer(Backtest.runs_gz))
-        .where(Backtest.backtest_code.is_not(None), Backtest.result_json.is_not(None))
+        .where(Backtest.backtest_code.is_not(None), Backtest.result_json.is_not(None), Backtest.mode != "mt5")
         .order_by(Backtest.created_at.desc(), Backtest.id.desc())
         .limit(limit)
     )

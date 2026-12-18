@@ -1196,6 +1196,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   {label}
                 </button>
               ))}
+              <Link role="tab" aria-selected={false} className="button g-btn-glass" to="/algo-trade?asset=mt5">MT5</Link>
             </div>
             <button type="button" className="button g-btn-glass" onClick={openCreateModal}>
               <Icon name="plus" width="15" height="15" />{" "}

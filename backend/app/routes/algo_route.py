@@ -43,7 +43,7 @@ router = APIRouter(prefix="/algos")
 async def _get_owned_algo(db, account: Account, algo_id: int) -> AlgoStrategy:
     owner_key = owner_key_for(account)
     algo = await db.scalar(
-        select(AlgoStrategy).where(AlgoStrategy.id == algo_id, AlgoStrategy.owner_key == owner_key)
+        select(AlgoStrategy).where(AlgoStrategy.id == algo_id, AlgoStrategy.owner_key == owner_key, AlgoStrategy.strategy_type != "delta_neutral")
     )
     if algo is None:
         raise HTTPException(404, "Algo strategy not found.")
@@ -57,7 +57,7 @@ async def list_algos(account: Account, db: Database):
         (
             await db.scalars(
                 select(AlgoStrategy)
-                .where(AlgoStrategy.owner_key == owner_key)
+                .where(AlgoStrategy.owner_key == owner_key, AlgoStrategy.strategy_type != "delta_neutral")
                 .order_by(desc(AlgoStrategy.is_active), desc(AlgoStrategy.updated_at))
             )
         ).all()
@@ -66,7 +66,7 @@ async def list_algos(account: Account, db: Database):
         (
             await db.scalars(
                 select(AlgoExecutionLog)
-                .where(AlgoExecutionLog.owner_key == owner_key)
+                .where(AlgoExecutionLog.owner_key == owner_key, AlgoExecutionLog.algo_id.in_([a.id for a in algos]))
                 .order_by(desc(AlgoExecutionLog.created_at), desc(AlgoExecutionLog.id))
                 .limit(40)
             )
@@ -76,7 +76,7 @@ async def list_algos(account: Account, db: Database):
         (
             await db.scalars(
                 select(AlgoTradeCycle)
-                .where(AlgoTradeCycle.owner_key == owner_key)
+                .where(AlgoTradeCycle.owner_key == owner_key, AlgoTradeCycle.algo_id.in_([a.id for a in algos]))
                 .order_by(desc(AlgoTradeCycle.entry_time_utc), desc(AlgoTradeCycle.id))
             )
         ).all()

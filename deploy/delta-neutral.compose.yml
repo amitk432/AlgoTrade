@@ -1,0 +1,14 @@
+# Append after existing production and MT5 overrides.
+services:
+  backend:
+    build: !reset null
+    image: algotrade-backend:delta-neutral-risk-20261218
+    pull_policy: never
+  frontend:
+    build: !reset null
+    image: algotrade-frontend:delta-neutral-risk-20261218
+    pull_policy: never
+  realtime-worker:
+    build: !reset null
+    image: algotrade-backend:delta-neutral-risk-20261218
+    pull_policy: never
