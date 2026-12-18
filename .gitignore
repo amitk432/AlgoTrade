@@ -55,3 +55,10 @@ automation-testing/backtest-matrix/reports/
 !docs/testing/API_ENDPOINT_INVENTORY.csv
 !docs/testing/MASTER_TEST_CASE_CATALOG.csv
 !docs/testing/REQUIREMENTS_TRACEABILITY_MATRIX.csv
+
+# Private MT5 historical snapshots and exports
+mt5-data/
+mt5-exports/
+
+mt5-live-data/
+tools/mt5_agent/agent.config.json

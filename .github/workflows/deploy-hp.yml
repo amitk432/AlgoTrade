@@ -1,0 +1,74 @@
+name: HP Private Cloud Deploy — Delta Research (Manual Gated)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deploy:
+        description: Type DEPLOY_DELTA_HP to authorize build and private HP deployment
+        required: true
+        default: "DRY_RUN"
+      skip_data_sync:
+        description: Preserve existing /srv/data/delta/options-data on HP host
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-amd64-images:
+    name: Build & Validate Linux/AMD64 Images + Compose Schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Validate HP Compose override schema
+        env:
+          POSTGRES_PASSWORD: validate-only-placeholder
+          API_TOKEN: validate-only-placeholder
+        run: |
+          docker compose -f docker-compose.yml -f deploy/hp/docker-compose.hp.yml config -q
+
+      - name: Build AMD64 backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/amd64
+          push: false
+          tags: algotrade-backend:${{ github.sha }}
+
+      - name: Build AMD64 frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          platforms: linux/amd64
+          push: false
+          tags: algotrade-frontend:${{ github.sha }}
+
+  deploy-to-hp:
+    name: Private SSH / Tailscale Deployment to HP Server
+    needs: [build-amd64-images]
+    if: ${{ inputs.confirm_deploy == 'DEPLOY_DELTA_HP' && vars.HP_SERVER_READY == 'true' }}
+    runs-on: ubuntu-latest
+    environment: hp-production
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Execute pull/sync deployment over authorized Tailscale SSH target
+        env:
+          HP_SSH_HOST: ${{ secrets.HP_SSH_HOST }}
+          HP_SSH_USER: ${{ secrets.HP_SSH_USER }}
+          HP_SSH_KEY: ${{ secrets.HP_SSH_KEY }}
+          HP_KNOWN_HOSTS: ${{ secrets.HP_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$HP_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s\n' "$HP_SSH_KEY" > "$RUNNER_TEMP/hp_key"
+          ssh -i "$RUNNER_TEMP/hp_key" -o BatchMode=yes "${HP_SSH_USER}@${HP_SSH_HOST}" \
+            "cd /srv/apps/algo-trading-platform && git fetch --all --prune && git checkout ${{ github.sha }} && \
+             COMPOSE_PARALLEL_LIMIT=2 BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -p delta-research -f docker-compose.yml -f deploy/hp/docker-compose.hp.yml up -d --build --remove-orphans && \
+             curl -fsS http://127.0.0.1:8080/health"

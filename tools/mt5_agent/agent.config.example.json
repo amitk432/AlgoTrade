@@ -1,0 +1,8 @@
+[
+  {
+    "url": "https://delta.amitkumartech.in",
+    "token": "mt5_REPLACE_WITH_PAIRING_TOKEN",
+    "terminal_path": "C:/Program Files/MetaTrader 5/terminal64.exe",
+    "allow_live_orders": false
+  }
+]

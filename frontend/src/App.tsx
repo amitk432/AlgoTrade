@@ -28,6 +28,8 @@ import { NotificationCenter, type EventNote } from "./design/Notifications";
 const Backtesting = lazy(() => import("./pages/Backtesting"));
 const DashboardPage = lazy(() => import("./pages/DashboardPage"));
 const AlgoTradePage = lazy(() => import("./pages/AlgoTradePage"));
+const DeltaNeutralPage = lazy(() => import("./pages/DeltaNeutralPage"));
+const Mt5AlgoPage = lazy(() => import("./pages/Mt5AlgoPage"));
 const PortfolioPage = lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
@@ -57,7 +59,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
         label: "BTC Backtest",
         icon: "sliders",
         asset: "btc",
-        match: (p, q) => p === "/backtesting" && q.get("asset") !== "gold" && q.get("asset") !== "gold-options",
+        match: (p, q) => p === "/backtesting" && q.get("asset") !== "gold" && q.get("asset") !== "gold-options" && q.get("asset") !== "mt5",
       },
       {
         to: "/backtesting?asset=gold-options",
@@ -69,6 +71,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
           p === "/gold/backtest" ||
           (p === "/backtesting" && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
       },
+      { to: "/backtesting?asset=mt5", label: "XM / MT5 Backtest", icon: "sliders", match: (p, q) => p === "/backtesting" && q.get("asset") === "mt5" },
     ],
   },
   {
@@ -79,7 +82,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
         label: "BTC Algo",
         icon: "zap",
         asset: "btc",
-        match: (p, q) => p === "/algo-trade" && q.get("asset") !== "gold",
+        match: (p, q) => p === "/algo-trade" && q.get("asset") !== "gold" && q.get("asset") !== "mt5",
       },
       {
         to: "/algo-trade?asset=gold",
@@ -88,6 +91,8 @@ const NAV: { title: string; items: NavItem[] }[] = [
         asset: "gold",
         match: (p, q) => p === "/algo-trade" && q.get("asset") === "gold",
       },
+      { to: "/algo-trade?asset=mt5", label: "MT5 Algo", icon: "zap", match: (p, q) => p === "/algo-trade" && q.get("asset") === "mt5" },
+      { to: "/delta-neutral", label: "Delta Neutral", icon: "activity" },
       { to: "/portfolio/active", label: "Positions", icon: "activity" },
     ],
   },
@@ -126,11 +131,14 @@ const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] =
   { label: "Backtest", items: [
     { item: byTo("/backtesting"), detail: "BTC options straddle replay" },
     { item: byTo("/backtesting?asset=gold-options"), detail: "Gold options & futures" },
+    { item: byTo("/backtesting?asset=mt5"), detail: "Offline MetaTrader 5 candle replay" },
   ] },
   { label: "Algos", items: [
     { item: byTo("/algo-trade?asset=btc"), detail: "Live & paper BTC straddles" },
     { item: byTo("/algo-trade?asset=gold"), detail: "Live & paper Gold straddles" },
+    { item: byTo("/algo-trade?asset=mt5"), detail: "Paper & broker-authorized MT5 strategies" },
   ] },
+  { label: "Delta Neutral", items: [{ item: byTo("/delta-neutral"), detail: "" }] },
   { label: "Portfolio", items: [
     { item: byTo("/portfolio"), detail: "Balances & daily performance" },
     { item: byTo("/portfolio/active"), detail: "Open positions & order ticket" },
@@ -157,6 +165,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/gold": "Gold Options Backtest",
   "/gold/backtest": "Gold Options Backtest",
   "/algo-trade": "Algo & Paper Trading",
+  "/delta-neutral": "Delta Neutral",
   "/portfolio": "Account Overview",
   "/portfolio/active": "Open Positions",
   "/portfolio/history": "Trade History",
@@ -702,7 +711,8 @@ export default function App() {
               <Route path="/gold" element={<Navigate to="/gold/backtest" replace />} />
               <Route path="/gold/backtest" element={<GoldPage />} />
               <Route path="/gold/paper" element={<Navigate to="/algo-trade?asset=gold" replace />} />
-              <Route path="/algo-trade" element={<AlgoTradePage onAction={notifyAlgoAction} />} />
+              <Route path="/delta-neutral" element={<DeltaNeutralPage />} />
+              <Route path="/algo-trade" element={searchParams.get("asset") === "mt5" ? <Mt5AlgoPage key={user?.id ?? "operator"} authorized={authenticated} /> : <AlgoTradePage onAction={notifyAlgoAction} />} />
               <Route
                 path="/portfolio"
                 element={<PortfolioPage tab={portfolioTab} user={user} onOpenKeys={() => setProfileModal("delta")} />}

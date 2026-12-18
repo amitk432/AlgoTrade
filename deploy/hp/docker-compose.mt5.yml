@@ -1,0 +1,53 @@
+# Opt-in HP deployment, appended after docker-compose.hp.yml.
+# Use prebuilt versioned release images to keep the previous deployment available.
+services:
+  backend:
+    build: !reset null
+    image: ${MT5_BACKEND_IMAGE:-algotrade-backend:mt5-20261218-brokers}
+    pull_policy: never
+    environment:
+      MT5_ENABLED: "true"
+      MT5_DATA_DIR: /srv/mt5-data
+      MT5_LIVE_DATA_DIR: /srv/mt5-live-data
+      MT5_CONNECTIONS_ENABLED: "true"
+      MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+      MT5_MAX_BARS: "100000"
+    volumes:
+      - ${MT5_HOST_DATA_DIR:-/srv/data/delta/mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-/srv/data/delta/mt5-live-data}:/srv/mt5-live-data
+  worker:
+    image: ${MT5_BACKEND_IMAGE:-algotrade-backend:mt5-20261218-brokers}
+    pull_policy: never
+  frontend:
+    build: !reset null
+    image: ${MT5_FRONTEND_IMAGE:-algotrade-frontend:mt5-20261218-brokers}
+    pull_policy: never
+  mt5-worker:
+    image: ${MT5_BACKEND_IMAGE:-algotrade-backend:mt5-20261218-brokers}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: algotrade
+      API_TOKEN: ${API_TOKEN:?}
+      MT5_ENABLED: "true"
+      MT5_DATA_DIR: /srv/mt5-data
+      MT5_LIVE_DATA_DIR: /srv/mt5-live-data
+      MT5_CONNECTIONS_ENABLED: "true"
+      MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+      MT5_MAX_BARS: "100000"
+      MALLOC_ARENA_MAX: "2"
+    volumes:
+      - ${MT5_HOST_DATA_DIR:-/srv/data/delta/mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-/srv/data/delta/mt5-live-data}:/srv/mt5-live-data:ro
+    command: celery -A app.workers.worker:worker worker -Q mt5 --concurrency=1 --prefetch-multiplier=1 --max-tasks-per-child=5 --without-gossip --without-mingle
+    mem_limit: 768m
+    cpus: 0.75
+    cpu_shares: 128
+    oom_score_adj: 300
+    depends_on:
+      - redis
+      - postgres

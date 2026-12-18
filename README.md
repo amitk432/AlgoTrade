@@ -4,7 +4,7 @@ A full-stack quantitative research, hybrid options & futures backtesting, automa
 
 - **Production:** `https://algotradedelta.duckdns.org` (Oracle Cloud 1 GB Micro VM, Caddy automatic TLS)
 - **Full Documentation Index:** [`docs/README.md`](docs/README.md)
-- **Product Requirements:** [`PRD.md`](PRD.md) (v2.0) · **Release History:** [`CHANGELOG.md`](CHANGELOG.md)
+- **Product Requirements:** [`PRD.md`](PRD.md) (v2.0 with MT5 v2.1 addendum) · **Release History:** [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 
@@ -54,7 +54,7 @@ A full-stack quantitative research, hybrid options & futures backtesting, automa
 ```
 ├── README.md, PRD.md, CHANGELOG.md, vercel.json, docker-compose.yml, docker-compose.prod.yml
 ├── backend/
-│   ├── alembic/versions/             # Linear Alembic schema migrations 001–031 (head: 031)
+│   ├── alembic/versions/             # Linear Alembic schema migrations 001–032 (head: 032)
 │   ├── app/
 │   │   ├── backtesting/              # Hybrid BTC & Gold options straddle simulators, portfolio, reports
 │   │   ├── core/                     # Config, DuckDB memory/thread setup, exceptions, logging, auth security
@@ -108,16 +108,19 @@ Top navigation organizes every screen across **Terminal · BTC Backtest · Gold 
 - Public footer spot ticker (`GET /api/dashboard/ticker`) for **BTC** and **Gold (`XAUT`)**.
 
 ### 2. Backtesting (`/backtesting`)
-Single unified workspace with three asset tabs:
+Single unified workspace with four asset tabs (XM / MT5 research is opt-in):
 
 | Tab | Route / Query | Engine | Defaults |
 |---|---|---|---|
 | **BTC Options** | `/backtesting` | Hybrid tick + 1m causal candle ATM straddle (`btc_straddle.py`) | `$1,000` capital · `100` lots/leg · `50x` lev · `17:30 IST` expiry |
 | **Gold Options** | `/backtesting?asset=gold-options` (`/gold`, `/gold/backtest` redirect cleanly) | XAUT option straddle (`gold_options_straddle.py`) | `$1,000` capital · `1,000` lots/leg · `50x` lev · `21:30 IST` expiry |
 | **Gold Futures** | `/backtesting?asset=gold` | Research-only XAUTUSD perp candle backtester (`gold/engine.py`) | `1m–1d` timeframes · template strategies · spread/slippage/funding |
+| **XM / MT5** | `/backtesting?asset=mt5` | Offline USD CFD candle replay (`mt5_research/engine.py`) | Private imported snapshots · explicit lot, spread, commission, swap and margin assumptions · disabled by default |
 
 - **Fee & Fill Model:** Applies Delta India's option schedule (**`1 bp`** of notional capped at **`3.5%` of premium** + **`18% GST`**), observed-premium stop/breakeven/trailing fills (capturing gap-through risk), `disable_tp_on_trailing`, `% Entry` / `Points` / `USD` thresholds, and optional `3x` premium imbalance rebalancing.
 - **Shared Runs & Safety Limits:** Saved runs (`MAN-*`, `AUTO-*`, `XAU-*`, `GOLD-*`) are shared across workspace users with **`run_by` creator avatars**, owner-only deletion, a **`25 MB` max run guard** (`HTTP 413` on oversized blobs), and compressed daily `backtest_timelines`.
+
+**XM / MT5 research:** Native Windows read-only data collector, validated Parquet import, dedicated Celery queue and automatically saved private `MT5-*` runs. Local rollout targets the HP i7 / 16 GB Windows + WSL2 installation. Synthetic fixture workflow and actual broker verification steps are in the [MT5 local runbook](docs/mt5/LOCAL_RUNBOOK.md). Multi-broker connections, incremental market data and paper/live MT5 algo drafts are described in the [new MT5 extension runbook](docs/mt5/MULTI_BROKER_LIVE_RUNBOOK.md). Actual live orders require separate activation and native broker verification.
 
 ### 3. Algo & Paper Trading (`/algo-trade?asset=btc|gold`)
 Unified execution desk for **BTC Options** and **Gold (`XAUT`) Options** ATM short straddles (`/gold/paper` redirects to `?asset=gold`):
@@ -156,7 +159,7 @@ Unified execution desk for **BTC Options** and **Gold (`XAUT`) Options** ATM sho
 
 ---
 
-## API Reference (`86` OpenAPI Methods + Health)
+## API Reference
 
 Interactive OpenAPI docs at `/docs` (`/openapi.json`, `/redoc`). Protected endpoints accept session cookie, bearer token, or `API_TOKEN`.
 
@@ -168,6 +171,7 @@ Interactive OpenAPI docs at `/docs` (`/openapi.json`, `/redoc`). Protected endpo
 | **Operator Settings** | `/api/settings/delta` | `GET`, `PUT`, `DELETE` (operator token only) |
 | **Dashboard** | `/api/dashboard` | `GET /ticker`, `GET /summary`, `POST /ai-insights` |
 | **BTC Backtests** | `/api/backtests` | `GET /completeness`, `GET /btc-atm-straddle/dates`, `POST /btc-atm-straddle`, `/entry-reference`, `/day-timeline`, `/summary`, `/sweep`, `GET /saved`, `GET\|DELETE /saved/{id}`, `GET /jobs/{job_id}`, `/jobs/{job_id}/sweep-export` |
+| **XM / MT5** | `/api/backtests/mt5` | `GET /status`, `/datasets`, `/datasets/{id}/coverage`, `/templates`, `POST /run`, `GET /jobs/{id}`, `GET /runs`, `GET\|DELETE /runs/{id}`, `GET /runs/{id}/trades` |
 | **Gold** | `/api/gold` | `GET /templates`, `GET /backtest/dates`, `POST /backtest`, `GET /backtests`, `GET\|DELETE /backtests/{id}`, `GET /options/straddle-dates`, `GET /options/chain`, `POST /options/straddle-backtest`, `GET /options/{id}/timeline/{day}` |
 | **Algos** | `/api/algos` | `GET\|POST ""`, `PUT\|DELETE /{id}`, `POST /{id}/toggle`, `/{id}/evaluate`, `PATCH /{id}/mode`, `GET /cycles/{id}/timeline`, `GET /options-preview`, `POST /emergency-stop` |
 | **Portfolio** | `/api/portfolio` | `GET /overview`, `/day/{day}`, `/active`, `/intraday`, `/history`, `POST /active/send-ai-email`, `/track-now`, `/orders`, `/positions/close`, `/straddle`, `PUT\|DELETE /orders/{order_id}` |
@@ -229,6 +233,10 @@ See [`docs/testing/TEST_EXECUTION_GUIDE.md`](docs/testing/TEST_EXECUTION_GUIDE.m
 
 ---
 
+## HP local deployment and MT5
+
+The optional MT5 override is `deploy/mt5.compose.yml`. Follow the [local setup and rollback instructions](docs/mt5/LOCAL_RUNBOOK.md) and [verification report](docs/mt5/IMPLEMENTATION_REPORT.md) for the existing HP and Oracle releases. Both are enabled for private synthetic fixture testing; new installations remain disabled by default.
+
 ## Production Deployment (Oracle Cloud Infrastructure)
 
 Deployment manifests live in `deploy/oci/` (documented in [`deploy/oci/MICRO.md`](deploy/oci/MICRO.md) and [`docs/operations/DEPLOYMENT_AND_ENVIRONMENTS.md`](docs/operations/DEPLOYMENT_AND_ENVIRONMENTS.md)):
@@ -249,3 +257,6 @@ OCI_HOST=ubuntu@<vm-ip> SSH_KEY=~/.ssh/<key> \
 - **Accounts start in `close_only`:** New users cannot open live positions until personal Delta keys are verified and `ENABLE LIVE TRADING` is explicitly confirmed.
 - **New algos default to `Paper` and Inactive:** No strategy enters live trades without explicit activation.
 - **Protection stays active server-side:** `protection` and `realtime-worker` enforce hard loss limits, trailing profit locks, and cycle exits even when browsers are closed.
+
+### Delta Neutral
+Open `/delta-neutral` for BTC or Gold same-day options, historical replay and paper or explicitly authorized live strategies. See [Delta Neutral strategy guide](docs/DELTA_NEUTRAL.md).

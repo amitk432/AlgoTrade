@@ -1,0 +1,38 @@
+# Opt-in MT5 research on the OCI 1 GB micro VM. Reuse the existing research
+# process to avoid another resident worker; realtime and protection stay isolated.
+services:
+  backend:
+    build: !reset null
+    image: ${MT5_BACKEND_IMAGE:-algotrade-backend:mt5-20261218-brokers}
+    pull_policy: never
+    environment:
+      MT5_ENABLED: "true"
+      MT5_DATA_DIR: /srv/mt5-data
+      MT5_LIVE_DATA_DIR: /srv/mt5-live-data
+      MT5_CONNECTIONS_ENABLED: "true"
+      MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+      MT5_MAX_BARS: "25000"
+      MT5_QUERY_MEMORY_LIMIT: "64MB"
+    volumes:
+      - ${MT5_HOST_DATA_DIR:-../mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-../mt5-live-data}:/srv/mt5-live-data
+  worker:
+    build: !reset null
+    image: ${MT5_BACKEND_IMAGE:-algotrade-backend:mt5-20261218-brokers}
+    pull_policy: never
+    environment:
+      MT5_ENABLED: "true"
+      MT5_DATA_DIR: /srv/mt5-data
+      MT5_LIVE_DATA_DIR: /srv/mt5-live-data
+      MT5_CONNECTIONS_ENABLED: "true"
+      MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+      MT5_MAX_BARS: "25000"
+      MT5_QUERY_MEMORY_LIMIT: "64MB"
+    volumes:
+      - ${MT5_HOST_DATA_DIR:-../mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-../mt5-live-data}:/srv/mt5-live-data:ro
+    command: celery -A app.workers.worker:worker worker -Q celery,mt5 --pool=solo --concurrency=1 --without-gossip --without-mingle
+  frontend:
+    build: !reset null
+    image: ${MT5_FRONTEND_IMAGE:-algotrade-frontend:mt5-20261218-brokers}
+    pull_policy: never

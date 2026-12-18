@@ -46,3 +46,16 @@ Organized documentation for **Delta Research** (`algo-trading-platform`). Top-le
 | [Root Operations & Archive Scripts](../scripts/README.md) | Docker bootstrap (`setup.sh`, `migrate.sh`) and offline DuckDB archive tools |
 | [Backend Runtime CLIs](../backend/scripts/README.md) | Containerized Gold sync/recorder (`gold_data`, `gold_recorder`), backtest sweeps, demo seed, sample email CLI |
 | [Automation Framework](../automation-testing/README.md) | Dedicated UI, API, financial oracle, security, Locust performance, and backtest-matrix QA workspace |
+
+
+### XM / MetaTrader 5 research (`docs/mt5/`)
+
+- [Integration specification and phase sequence](mt5/00_START_HERE.md)
+- [Implementation plan](mt5/IMPLEMENTATION_PLAN.md)
+- [Local setup, Windows collector, API contracts and rollback](mt5/LOCAL_RUNBOOK.md)
+- [Implementation and verification report](mt5/IMPLEMENTATION_REPORT.md)
+
+- [Multi-broker MT5 connections, live data, and algo trading](mt5/MULTI_BROKER_LIVE_RUNBOOK.md)
+- [Multi-broker implementation and verification](mt5/MULTI_BROKER_IMPLEMENTATION_REPORT.md)
+
+- [Delta Neutral same-day BTC and Gold options](DELTA_NEUTRAL.md)
