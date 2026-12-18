@@ -1,0 +1,165 @@
+# HP Private Cloud Server Override (Intel Core i7-8665U AMD64 / 12 GB WSL2 RAM)
+# Usage:
+#   COMPOSE_PARALLEL_LIMIT=2 docker compose -p delta-research -f docker-compose.yml -f deploy/hp/docker-compose.hp.yml up -d --build
+
+x-hp-runtime: &hp_runtime
+  LOW_MEMORY_MODE: "false"
+  DUCKDB_THREADS: "2"
+  DUCKDB_MEMORY_LIMIT: "1536MB"
+  MALLOC_ARENA_MAX: "2"
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://delta.amitkumartech.in/auth/google/callback}
+
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    restart: unless-stopped
+    logging: *logs
+    ports: !reset []
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/postgres:/var/lib/postgresql/data
+    mem_limit: 768m
+    cpus: 1.0
+    cpu_shares: 2048
+    oom_score_adj: -600
+    command: postgres -c shared_buffers=192MB -c max_connections=60 -c work_mem=4MB -c maintenance_work_mem=48MB
+
+  redis:
+    restart: unless-stopped
+    logging: *logs
+    mem_limit: 128m
+    cpus: 0.25
+    cpu_shares: 1024
+    command: redis-server --maxmemory 96mb --maxmemory-policy allkeys-lru --save ""
+
+  migrate:
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    logging: *logs
+
+  backend:
+    image: algotrade-backend:hp-local
+    restart: unless-stopped
+    logging: *logs
+    ports: !reset []
+    environment:
+      <<: *hp_runtime
+      DUCKDB_MEMORY_LIMIT: "1GB"
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/options-data:/srv/options-data:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/tick-cache:/srv/tick-cache:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/backtest-exports:/srv/backtest-exports
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+    mem_limit: 1024m
+    cpus: 1.5
+    cpu_shares: 1024
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --proxy-headers --forwarded-allow-ips="*"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 20s
+      timeout: 6s
+      retries: 3
+      start_period: 35s
+
+  worker:
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      <<: *hp_runtime
+      DUCKDB_MEMORY_LIMIT: "1536MB"
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/options-data:/srv/options-data:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/tick-cache:/srv/tick-cache
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/backtest-exports:/srv/backtest-exports
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+    command: celery -A app.workers.worker:worker worker -B -Q celery --concurrency=2 --without-gossip --without-mingle -s /tmp/celerybeat-schedule
+    mem_limit: 2048m
+    cpus: 2.0
+    cpu_shares: 256
+    oom_score_adj: 300
+
+  protection:
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      PROTECTION_INTERVAL_MS: "150"
+      DELTA_TICKER_TTL_SEC: "0.4"
+      WS_MARKET_FEED: "true"
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings:ro
+    mem_limit: 512m
+    cpus: 0.75
+    cpu_shares: 2048
+    oom_score_adj: -500
+
+  realtime-worker:
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      ALGO_LOOP_INTERVAL_MS: "250"
+      ALGO_LOOP_MIN_INTERVAL_MS: "200"
+      DELTA_TICKER_TTL_SEC: "0.4"
+      WS_MARKET_FEED: "true"
+      DB_USE_POOL: "1"
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings:ro
+    mem_limit: 512m
+    cpus: 0.75
+    cpu_shares: 2048
+    oom_score_adj: -500
+
+  portfolio-scheduler:
+    extends:
+      file: docker-compose.yml
+      service: realtime-worker
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings:ro
+    command: python -m app.workers.portfolio_loop
+    mem_limit: 512m
+    cpus: 0.5
+    cpu_shares: 512
+    oom_score_adj: 0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(any(time.time()-os.path.getmtime('/tmp/'+name+'-heartbeat')>limit for name,limit in [('_track_all_accounts',150),('digests',320)]))"]
+      interval: 60s
+      timeout: 8s
+      retries: 2
+      start_period: 180s
+
+  gold-recorder:
+    build: !reset null
+    image: algotrade-backend:hp-local
+    pull_policy: never
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+    mem_limit: 256m
+    cpus: 0.25
+
+  frontend:
+    restart: unless-stopped
+    logging: *logs
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 128m
+    cpus: 0.5

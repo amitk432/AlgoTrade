@@ -19,6 +19,7 @@ from app.integrations.delta_exchange.client import (
     public_option_tickers,
     public_xaut_spot,
 )
+from app.integrations.delta_exchange.ws_feed import subscribe_market_symbols
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
@@ -1430,10 +1431,11 @@ async def evaluate_balance_protection(
                 candidate_floors.append(float(prev_floor))
             new_floor = round(max(candidate_floors), 4)
             trail_wins = trail_active and trailing_floor is not None and (be_floor is None or trailing_floor >= be_floor)
-            if total_upnl <= new_floor:
+            exit_floor_pnl = round(min(total_upnl, realizable), 4)
+            if exit_floor_pnl <= new_floor:
                 trigger_kind = "trailing_sl" if trail_wins else "breakeven_sl"
                 trigger_detail = (
-                    f"{'Trailing SL' if trail_wins else 'Breakeven Lock'} at combined P&L ${total_upnl:.2f} "
+                    f"{'Trailing SL' if trail_wins else 'Breakeven Lock'} at combined P&L ${exit_floor_pnl:.2f} "
                     f"(locked floor +${new_floor:.2f}, peak +${new_peak:.2f}; {', '.join(floor_notes)})"
                 )
             elif prev_peak != new_peak or prev_floor != new_floor:
@@ -1613,6 +1615,11 @@ async def check_account_balance_protection(
     if not has_open:
         await _reset_protection_trail_state(db, account)
         return None
+    subscribe_market_symbols(
+        p.get("product_symbol") or (p.get("product") or {}).get("symbol") or ""
+        for p in positions_raw
+        if _num(p.get("size")) != 0
+    )
     tickers = await _option_tickers_for_positions(positions_raw)
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     positions = _enrich_positions(positions_raw, ticker_by_symbol)

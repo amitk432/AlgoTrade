@@ -103,7 +103,7 @@ def book_exit_price(size: float, book: dict | None) -> float | None:
     cost = 0.0
     price = None
     for level in levels:
-        price = num(level.get("price"))
+        price = num(level.get("price") if level.get("price") is not None else level.get("limit_price"))
         take = min(remaining, num(level.get("size")))
         cost += take * price
         remaining -= take

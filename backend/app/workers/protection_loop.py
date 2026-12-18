@@ -25,7 +25,12 @@ from app.integrations.delta_exchange.client import (
     DELTA_QUOTA_UNITS_PER_SEC,
     DeltaClient,
     RateLimited,
+    close_shared_http_client,
     use_shared_http_client,
+)
+from app.integrations.delta_exchange.ws_feed import (
+    enable_ws_market_feed,
+    stop_ws_market_feed,
 )
 from app.models.user_models import User
 from app.services.delta_credentials import resolve_user_delta_credentials
@@ -148,6 +153,7 @@ async def run_forever() -> None:
     )
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     use_shared_http_client()
+    enable_ws_market_feed()
     interval = loop_interval_seconds(settings.protection_interval_ms)
     logger.warning("Balance protection loop started: every %.0fms (idle poll %.1fs)", interval * 1000, IDLE_POLL_SECONDS)
     sem = asyncio.Semaphore(CONCURRENCY)
@@ -164,29 +170,34 @@ async def run_forever() -> None:
                 TICK_TIMEOUT_SECONDS,
             )
 
-    while True:
-        started = monotonic()
-        if started >= next_refresh:
-            try:
-                accounts = await asyncio.wait_for(_load_protected_accounts(sessions), TICK_TIMEOUT_SECONDS)
-            except Exception:
-                logger.exception("Could not load protected users; keeping previous list")
-            next_refresh = started + USER_REFRESH_SECONDS
-        due = [a for a in accounts if paused_until.get(a.user_id, 0.0) <= started]
-        results = await asyncio.gather(*(guarded(a) for a in due), return_exceptions=True)
-        for acct, res in zip(due, results, strict=True):
-            uid = acct.user_id
-            if isinstance(res, RateLimited):
-                paused_until[uid] = monotonic() + res.reset_seconds
-                logger.warning("Delta 429 for user_id=%s; pausing %.1fs", uid, res.reset_seconds)
-            elif isinstance(res, HTTPException) and res.status_code in (401, 403, 422):
-                paused_until[uid] = monotonic() + AUTH_ERROR_BACKOFF_SECONDS
-                logger.warning("Delta auth/key issue for user_id=%s (%s); pausing %.0fs", uid, res.detail, AUTH_ERROR_BACKOFF_SECONDS)
-            elif isinstance(res, BaseException):
-                paused_until[uid] = monotonic() + ERROR_BACKOFF_SECONDS
-                logger.warning("Protection check failed for user_id=%s: %r", uid, res)
-        HEARTBEAT_PATH.touch()
-        await asyncio.sleep(max(0.0, interval - (monotonic() - started)))
+    try:
+        while True:
+            started = monotonic()
+            if started >= next_refresh:
+                try:
+                    accounts = await asyncio.wait_for(_load_protected_accounts(sessions), TICK_TIMEOUT_SECONDS)
+                except Exception:
+                    logger.exception("Could not load protected users; keeping previous list")
+                next_refresh = started + USER_REFRESH_SECONDS
+            due = [a for a in accounts if paused_until.get(a.user_id, 0.0) <= started]
+            results = await asyncio.gather(*(guarded(a) for a in due), return_exceptions=True)
+            for acct, res in zip(due, results, strict=True):
+                uid = acct.user_id
+                if isinstance(res, RateLimited):
+                    paused_until[uid] = monotonic() + res.reset_seconds
+                    logger.warning("Delta 429 for user_id=%s; pausing %.1fs", uid, res.reset_seconds)
+                elif isinstance(res, HTTPException) and res.status_code in (401, 403, 422):
+                    paused_until[uid] = monotonic() + AUTH_ERROR_BACKOFF_SECONDS
+                    logger.warning("Delta auth/key issue for user_id=%s (%s); pausing %.0fs", uid, res.detail, AUTH_ERROR_BACKOFF_SECONDS)
+                elif isinstance(res, BaseException):
+                    paused_until[uid] = monotonic() + ERROR_BACKOFF_SECONDS
+                    logger.warning("Protection check failed for user_id=%s: %r", uid, res)
+            HEARTBEAT_PATH.touch()
+            await asyncio.sleep(max(0.0, interval - (monotonic() - started)))
+    finally:
+        await stop_ws_market_feed()
+        await close_shared_http_client()
+        await engine.dispose()
 
 
 if __name__ == "__main__":

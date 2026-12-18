@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from time import monotonic
 from urllib.parse import quote
 
@@ -7,6 +8,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.integrations.delta_exchange.authentication import INDIA_API, IndiaApiAuth
+from app.integrations.delta_exchange.ws_feed import market_feed
 from app.services.trading_permissions import (
     CLOSE_ONLY,
     READ_ONLY,
@@ -19,7 +21,7 @@ from app.services.trading_permissions import (
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 _TICKER_CACHE: dict[str, tuple[float, object]] = {}
-_TICKER_TTL_SECONDS = 1.0
+_TICKER_TTL_SECONDS = max(0.25, float(os.getenv("DELTA_TICKER_TTL_SEC", "1.0")))
 # One in-flight chain download per asset: algos ticking together share it instead of each downloading ~800 contracts.
 _TICKER_INFLIGHT: dict[str, asyncio.Task] = {}
 
@@ -50,7 +52,11 @@ class RateLimited(HTTPException):
 
 def use_shared_http_client() -> None:
     global _shared_client
-    _shared_client = httpx.AsyncClient(base_url=INDIA_API, timeout=10)
+    _shared_client = httpx.AsyncClient(
+        base_url=INDIA_API,
+        timeout=httpx.Timeout(10.0, connect=3.0),
+        limits=httpx.Limits(max_connections=32, max_keepalive_connections=16, keepalive_expiry=60.0),
+    )
 
 
 async def close_shared_http_client() -> None:
@@ -143,7 +149,7 @@ async def public_option_tickers(asset: str = "BTC", *, force: bool = False) -> l
     now = monotonic()
     cached = _TICKER_CACHE.get(cache_key)
     if not force and cached and now - cached[0] < _TICKER_TTL_SECONDS:
-        return cached[1]  # type: ignore[return-value]
+        return market_feed().overlay_tickers(cached[1])  # type: ignore[arg-type,return-value]
     task = _TICKER_INFLIGHT.get(cache_key)
     if task is None:
         task = asyncio.ensure_future(_request(
@@ -160,7 +166,7 @@ async def public_option_tickers(asset: str = "BTC", *, force: bool = False) -> l
     data = await asyncio.shield(task)
     rows = data.get("result") or []
     _TICKER_CACHE[cache_key] = (monotonic(), rows)
-    return rows
+    return market_feed().overlay_tickers(rows)
 
 
 async def public_btc_option_tickers(*, force: bool = False) -> list[dict]:
@@ -252,7 +258,10 @@ async def public_max_leverage(symbol: str) -> int | None:
 
 
 async def public_l2_orderbook(symbol: str) -> dict | None:
-    """Cached L2 book shared by all users; refetched at most every 0.2s and only within the public budget."""
+    """Live L2 order book: prefers zero-quota WS stream when fresh, else cached REST (/v2/l2orderbook)."""
+    ws_book = market_feed().fresh_l2_orderbook(symbol, max_age=2.0)
+    if ws_book is not None:
+        return ws_book
     now = monotonic()
     cached = _BOOK_CACHE.get(symbol)
     if cached and now - cached[0] < _BOOK_TTL_SECONDS:
@@ -272,6 +281,9 @@ async def public_l2_orderbook(symbol: str) -> dict | None:
 
 
 async def public_btc_spot() -> float | None:
+    ws_val = market_feed().fresh_spot("BTCUSD", max_age=3.0)
+    if ws_val is not None:
+        return ws_val
     now = monotonic()
     cached = _TICKER_CACHE.get("btc_spot")
     if cached and now - cached[0] < _TICKER_TTL_SECONDS:
@@ -288,6 +300,9 @@ async def public_btc_spot() -> float | None:
 
 
 async def public_xaut_spot() -> float | None:
+    ws_val = market_feed().fresh_spot("XAUTUSD", max_age=3.0)
+    if ws_val is not None:
+        return ws_val
     now = monotonic()
     cached = _TICKER_CACHE.get("xaut_spot")
     if cached and now - cached[0] < _TICKER_TTL_SECONDS:

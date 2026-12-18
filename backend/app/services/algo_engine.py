@@ -26,6 +26,10 @@ from app.integrations.delta_exchange.client import (
     public_tick_size,
     public_xaut_spot,
 )
+from app.integrations.delta_exchange.ws_feed import (
+    market_feed,
+    subscribe_market_symbols,
+)
 from app.models.algo_models import AlgoExecutionLog, AlgoStrategy, AlgoTradeCycle
 from app.models.portfolio_models import ActiveTradeSnapshot
 from app.models.user_models import User
@@ -36,6 +40,8 @@ from app.services.delta_credentials import (
 from app.services.email_notifications import _event_label, fire_action_email
 from app.services.finance_math import (
     DEFAULT_BTC_OPTION_CONTRACT_VALUE,
+    book_exit_price,
+    mark_pnl,
     option_fee_per_btc,
 )
 from app.services.finance_math import option_exit_price as _option_exit_price
@@ -471,7 +477,11 @@ def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None
 def _bid_depth(book: dict | None, limit: str) -> float:
     """Lots bid at or above our sell limit: what an IOC sell at that limit can fill right now."""
     lim = float(limit)
-    return sum(_num(lvl.get("size")) for lvl in (book or {}).get("buy") or [] if _num(lvl.get("price")) >= lim)
+    return sum(
+        _num(lvl.get("size"))
+        for lvl in (book or {}).get("buy") or []
+        if _num(lvl.get("price") if lvl.get("price") is not None else lvl.get("limit_price")) >= lim
+    )
 
 
 def _filled_lots(res: Any, lots: int) -> int | None:
@@ -659,6 +669,8 @@ async def evaluate_algo_cycle(
     asset = (getattr(algo, "symbol", "BTC") or "BTC").upper()
     creds = resolve_user_delta_credentials(account) if active_mode == "live" else None
     client = DeltaClient(*creds, permission=permission_for(account)) if creds is not None else None
+    if open_cycle is not None:
+        subscribe_market_symbols((open_cycle.call_symbol, open_cycle.put_symbol))
 
     tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
@@ -697,6 +709,24 @@ async def evaluate_algo_cycle(
     # 1. If positions are open, enforce portfolio balance trailing SL / hard SL / TP / exit time
     if positions:
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
+        # Walk streamed WS L2 book depth in memory when available so thin asks trigger exits before slippage compounds.
+        realizable_sum = 0.0
+        for p in positions:
+            sym = str(p.get("symbol") or "")
+            pos_pnl = _num(p.get("unrealized_pnl_usd"))
+            ws_book = market_feed().fresh_l2_orderbook(sym, max_age=2.0) if sym else None
+            if ws_book is not None:
+                walked_px = book_exit_price(_num(p.get("size")), ws_book)
+                if walked_px is not None:
+                    walked_pnl = mark_pnl(
+                        _num(p.get("entry_price")),
+                        walked_px,
+                        _num(p.get("size")),
+                        _num(p.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
+                    )
+                    pos_pnl = round(_to_usd(walked_pnl, str(p.get("settlement_asset") or "USD")), 4)
+            realizable_sum += pos_pnl
+        eval_upnl = round(min(total_upnl, realizable_sum), 4)
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
         prev_peak = algo.trailing_peak_pnl_usd
@@ -710,7 +740,7 @@ async def evaluate_algo_cycle(
         tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
         tr_off_raw = float(algo.trailing_sl_offset_usd if algo.trailing_sl_offset_usd is not None else 0.0)
         tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
-        peak_for_off = max(float(algo.trailing_peak_pnl_usd) if algo.trailing_peak_pnl_usd is not None else total_upnl, total_upnl)
+        peak_for_off = max(float(algo.trailing_peak_pnl_usd) if algo.trailing_peak_pnl_usd is not None else eval_upnl, eval_upnl)
         tr_off_usd = (
             round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4)
             if tr_off_unit == "percent"
@@ -724,7 +754,7 @@ async def evaluate_algo_cycle(
             hard_sl_usd=hard_sl_usd,
             hard_tp_usd=hard_tp_usd,
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
-            current_pnl_usd=total_upnl,
+            current_pnl_usd=eval_upnl,
             breakeven_enabled=bool(getattr(algo, "breakeven_enabled", False)),
             breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=float(be_buf_val) if be_buf_val is not None else 1.0,
@@ -1453,6 +1483,13 @@ async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], no
                                 asset=(algo.symbol or "BTC").upper())
     if picked is None:
         return None
+    subscribe_market_symbols((picked[0]["symbol"], picked[1]["symbol"]))
+    # Pre-warm immutable tick size cache in parallel with margin calculation so entry second saves 2 REST round trips.
+    await asyncio.gather(
+        public_tick_size(picked[0]["symbol"]),
+        public_tick_size(picked[1]["symbol"]),
+        return_exceptions=True,
+    )
     need = await estimate_entry_margin(algo, picked[0], picked[1], spot)
     return need, await available_margin_usd(client)
 
