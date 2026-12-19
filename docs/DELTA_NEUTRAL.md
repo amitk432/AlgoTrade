@@ -20,7 +20,7 @@ Live broker execution has only been verified against mocked responses. Verify sm
 
 ## Deployment acceptance (18 December 2026)
 
-Release `delta-neutral-20261218` runs on [HP](https://delta.amitkumartech.in/delta-neutral) and [Oracle](https://algotradedelta.duckdns.org/delta-neutral). Both servers return HTTP 200 for the public page and its JavaScript bundle. Backend, realtime worker, PostgreSQL and existing protection processes report healthy. The original MT5 research workers remain running, and existing MT5 account endpoint smoke passes. No strategy was activated or live order submitted during deployment.
+Release `delta-neutral-20261218` runs on [HP](https://backtest.amitkumartech.in/delta-neutral) and [Oracle](https://algo.amitkumartech.in/delta-neutral). Both servers return HTTP 200 for the public page and its JavaScript bundle. Backend, realtime worker, PostgreSQL and existing protection processes report healthy. The original MT5 research workers remain running, and existing MT5 account endpoint smoke passes. No strategy was activated or live order submitted during deployment.
 
 - Backend suites: 222 passed, 2 PostgreSQL-specific skips in the local suite.
 - Frontend tests: 13 passed; TypeScript/Vite build passed.

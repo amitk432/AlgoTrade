@@ -30,8 +30,3 @@
 algo.amitkumartech.in {
 	import algo_app
 }
-
-# Kept alive during domain & Google OAuth transition.
-algotradedelta.duckdns.org {
-	import algo_app
-}

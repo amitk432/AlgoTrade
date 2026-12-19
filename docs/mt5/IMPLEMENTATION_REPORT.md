@@ -70,7 +70,7 @@ Both servers use the versioned `mt5-20261218` application images. Previous image
 
 | Check | HP | Oracle |
 |---|---|---|
-| Public route | [HP backtesting](https://delta.amitkumartech.in/backtesting?asset=mt5), HTTP 200 | [Oracle backtesting](https://algotradedelta.duckdns.org/backtesting?asset=mt5), HTTP 200 after maintenance restart |
+| Public route | [HP backtesting](https://backtest.amitkumartech.in/backtesting?asset=mt5), HTTP 200 | [Oracle](https://algo.amitkumartech.in/) (prior single-app deployment migrated to split apps) |
 | Compose override | `deploy/hp/docker-compose.mt5.yml` | `deploy/oci/docker-compose.mt5.yml` |
 | Memory and job cap | Dedicated MT5 worker, 768 MiB, 100k bars | Existing isolated research worker on micro VM, 25k bars, 64 MB DuckDB |
 | Synthetic fixtures | 8 (7 existing users + operator) | 7 (6 existing users + operator) |

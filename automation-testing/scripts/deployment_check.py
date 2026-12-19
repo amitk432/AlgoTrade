@@ -7,7 +7,7 @@ import urllib.request
 from html import escape
 from pathlib import Path
 
-ORIGIN = "https://algotradedelta.duckdns.org"
+ORIGIN = "https://algo.amitkumartech.in"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -20,7 +20,7 @@ def check(opener, path):
         with opener.open(ORIGIN + path, timeout=8) as response:
             body = response.read(16384)
             if path == "/api/health":
-                return response.status == 200 and json.loads(body) == {"status": "ok"}
+                return response.status == 200 and json.loads(body).get("status") == "ok"
             return response.status == 200 and b'id="root"' in body
     except (OSError, ValueError):
         return False

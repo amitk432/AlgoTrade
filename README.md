@@ -2,7 +2,7 @@
 
 A full-stack quantitative research, hybrid options & futures backtesting, automated straddle execution, and live portfolio risk-management platform for **Delta Exchange India**. Covers **BTC Options**, **Gold (`XAUT`) Options**, and research-only **Gold (`XAUTUSD`) Perpetual Futures**, backed by **89.99M+ historical option ticks** and **33.66M+ 1-minute candles** in DuckDB, **PostgreSQL (Supabase / self-hosted Postgres 17)** persistence, isolated asyncio execution/protection processes, **Celery** research workers, **NVIDIA NIM** AI coaching, and centralized email notifications.
 
-- **Production:** `https://algotradedelta.duckdns.org` (Oracle Cloud 1 GB Micro VM, Caddy automatic TLS)
+- **Production:** Algo Trading: `https://algo.amitkumartech.in` (OCI 1 GB Micro VM, Caddy TLS) · Backtesting: `https://backtest.amitkumartech.in` (HP Server, Cloudflare Tunnel)
 - **Full Documentation Index:** [`docs/README.md`](docs/README.md)
 - **Product Requirements:** [`PRD.md`](PRD.md) (v2.0 with MT5 v2.1 addendum) · **Release History:** [`CHANGELOG.md`](CHANGELOG.md)
 
