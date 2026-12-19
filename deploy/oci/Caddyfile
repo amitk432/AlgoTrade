@@ -1,4 +1,4 @@
-algotradedelta.duckdns.org {
+(algo_app) {
 	# While the app restarts (deploys), the health check fails and every request gets the maintenance page.
 	reverse_proxy frontend:8080 {
 		health_uri /api/health
@@ -25,4 +25,13 @@ algotradedelta.duckdns.org {
 			}
 		}
 	}
+}
+
+algo.amitkumartech.in {
+	import algo_app
+}
+
+# Kept alive during domain & Google OAuth transition.
+algotradedelta.duckdns.org {
+	import algo_app
 }
