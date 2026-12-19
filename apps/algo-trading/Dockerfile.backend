@@ -37,6 +37,7 @@ RUN rm -rf \
     && mkdir -p /srv/delta-settings \
     && chown 65534:65534 /srv/delta-settings
 
+USER 65534
 ENV APP_MODE=algo
 EXPOSE 8000
 CMD ["uvicorn", "algo_main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
