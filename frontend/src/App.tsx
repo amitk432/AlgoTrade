@@ -1,6 +1,7 @@
 import { APP_BRAND_TITLE, HAS_ALGO, HAS_BACKTEST, IS_BACKTEST_MODE } from "./appMode";
 import { ModalBackdrop } from "./components/ui/ModalBackdrop";
 import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
+import { PageActionProvider } from "./components/ui/PageAction";
 import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useConfirmDialog } from "./components/ui/ConfirmDialog";
 import TradingModeControl from "./components/ui/TradingModeControl";
@@ -736,6 +737,7 @@ export default function App() {
 
         <main id="workspace" className="page terminal-page" tabIndex={-1} ref={main}>
           <Suspense fallback={<DataState kind="loading" title="Loading workspace module…" />}>
+            <PageActionProvider>
             <Routes>
               {HAS_ALGO ? (
                 <>
@@ -782,6 +784,7 @@ export default function App() {
               <Route path="/profile" element={<ProfilePage onProfileUpdated={() => void session.refetch()} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </PageActionProvider>
           </Suspense>
         </main>
 

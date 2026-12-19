@@ -29,7 +29,7 @@ git archive HEAD .dockerignore "apps/$app" backend/app backend/alembic backend/a
 test -s "$stage/frontend/dist/index.html"
 printf '%s\n' "$rev" > "$stage/frontend/dist/revision.txt"
 export COPYFILE_DISABLE=1
-tar -C "$stage" -czf - . | ssh "${ssh_opts[@]}" "$target" "set -e; cd $dir; test -s .env; mkdir -p releases/$rev; tar -xzf - -C releases/$rev"
+tar -C "$stage" -czf - . | ssh "${ssh_opts[@]}" "$target" "set -e; cd $dir; test -s .env; mkdir -p releases/$rev; tar --no-same-owner -xzf - -C releases/$rev"
 ssh "${ssh_opts[@]}" "$target" bash -s -- "$dir" "$rev" "$project" "$app" "$stack" "${BUILD_ONLY:-0}" <<'REMOTE'
 set -euo pipefail
 cd "$1"
@@ -39,19 +39,22 @@ root=$PWD
 cd "releases/$2"
 export COMPOSE_PARALLEL_LIMIT=1
 project=$3; app=$4; platform=$5
-dc() { docker compose --env-file "$root/.env" -p "$project" -f "apps/$app/docker-compose.$platform.yml" "$@"; }
+# Compose must never consume the remaining SSH script as container input.
+dc() { docker compose --env-file "$root/.env" -p "$project" -f "apps/$app/docker-compose.$platform.yml" "$@" </dev/null; }
 dc config -q
 dc build backend frontend
 if [ "$platform" = oci ]; then
   module=algo_main
+  imports="from app.workers import algo_loop, portfolio_loop, protection_loop"
   jobs=(portfolio-scheduler realtime-worker protection)
 else
   module=backtest_main
+  imports="from app.workers import worker, mt5_tasks, backtest_tasks; from scripts import gold_recorder"
   jobs=(worker mt5-worker gold-recorder)
 fi
-dc run --rm --no-deps backend python -c "from $module import app; print(app.title, len(app.openapi()['paths']))"
+dc run --rm --no-deps -T --interactive=false backend python -c "from $module import app; $imports; print(app.title, len(app.openapi()['paths']))"
 if [ "$6" = 1 ]; then exit 0; fi
-dc run --rm --no-deps migrate
+dc run --rm --no-deps -T --interactive=false migrate
 # Leave Postgres, Redis, Caddy and persistent mounts running.
 dc up -d --no-deps --wait --wait-timeout 120 backend
 dc up -d --no-deps frontend
@@ -59,6 +62,7 @@ for job in "${jobs[@]}"; do
   dc up -d --no-deps --wait --wait-timeout 190 "$job"
 done
 dc exec -T backend python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/api/health', timeout=5).read())"
+test "$(dc exec -T frontend cat /usr/share/nginx/html/revision.txt)" = "$2"
 ln -sfn "releases/$2" "$root/current"
 dc ps
 REMOTE

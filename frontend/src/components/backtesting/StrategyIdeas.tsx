@@ -1,3 +1,4 @@
+import { PageAction } from "../ui/PageAction";
 import { useCallback, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -26,10 +27,10 @@ export function StrategyIdeas({ market, context, candidates }: {
   });
   const choices = rank.data ?? options.slice(0, 3).map((_, index) => ({ index, why: "" }));
   return <>
-    <button className="ai-btn pill-btn" type="button" disabled={!candidates.length}
+    <PageAction><button className="ai-btn pill-btn" type="button" disabled={!candidates.length}
       aria-haspopup="dialog" onClick={() => { setOptions(candidates); rank.mutate(); }}>
       <Icon name="sparkles" width="15" height="15" /> AI strategies
-    </button>
+    </button></PageAction>
     {applied && <small role="status">Applied {applied}. Review the form before running.</small>}
     {options.length > 0 && <ModalBackdrop onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <section className="panel modal-dialog stack" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="ideas-title">
@@ -42,7 +43,7 @@ export function StrategyIdeas({ market, context, candidates }: {
           {rank.isError && <Notice kind="info">{requestError(rank.error, "AI unavailable.")} Showing built-in examples. <Link to="/profile?section=ai">AI settings</Link></Notice>}
           {choices.map(({ index, why }) => {
             const option = options[index];
-            return option && <article key={index} className="mt5-account-detail">
+            return option && <article key={index} className="stack strategy-candidate">
               <h3>{option.title}</h3><p>{option.values}</p>
               {why && <p>{why}</p>}
               <button type="button" className="secondary" onClick={() => {

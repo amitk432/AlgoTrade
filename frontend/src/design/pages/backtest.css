@@ -4,8 +4,6 @@
 .bt-asset-tabs { flex-wrap: wrap; max-width: 100%; }
 .bt-asset-tabs button[aria-selected="true"] { background: var(--action-fill); color: var(--on-accent); }
 
-/* AI advisor sits on the photo inside the hero: solid white pill like the other hero actions. */
-.bt-page .g-hero-actions > .ai-btn { min-height: 2.6rem; padding: 0 1.1rem; background: var(--glass-strong); color: var(--text); border: 1px solid var(--glass-edge); }
 
 /* View switch lives on its own glass strip (nothing sits on the backdrop outside the hero). */
 .g-panel.bt-viewbar {
