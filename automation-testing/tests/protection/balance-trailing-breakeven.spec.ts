@@ -82,7 +82,10 @@ test.describe("Balance Protection, 50% Peak Trailing SL & Fee-Adjusted Breakeven
     async ({ createIsolatedStack }) => {
       const stack = await createIsolatedStack({ withWeb: false }, "prot-api");
       const trader = await bootstrapVerifiedTrader(stack, "prot");
-      await trader.client.profile.setDeltaKey("qaMockDeltaKey001", "qaMockDeltaSecret001");
+      const saved = await trader.client.profile.setDeltaKey("qaMockDeltaKey001", "qaMockDeltaSecret001");
+      expect(saved.status()).toBe(200);
+      // The request-scoped transaction may commit just after the save response.
+      await expect.poll(async () => (await (await trader.client.profile.get()).json()).delta_configured).toBe(true);
 
       const putUsd = await trader.client.profile.update({
         balance_protection_enabled: true,

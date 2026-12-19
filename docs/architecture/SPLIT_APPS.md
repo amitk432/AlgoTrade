@@ -23,7 +23,7 @@ HP_HOST=user@hp SSH_KEY=~/.ssh/hp_server_ed25519 bash deploy/release.sh backtest
 OCI_HOST=ubuntu@oracle SSH_KEY=~/.ssh/oci_algo bash deploy/release.sh algo
 ```
 
-For UI-only changes set FRONTEND_ONLY=1 to rotate just nginx after verifying that the backend, dependencies and app manifest match the running release. Set BUILD_ONLY=1 to package and import-check the images without starting services or running migrations. This stages the images with the local latest tag. Run only one release per host. The script sends a tracked source subset and compiled assets, applies migrations and replaces application services individually. It leaves Postgres, Redis and ingress running. Check /revision.txt, /api/health, /openapi.json and container health. Confirm the expected service and the absence of opposite-side APIs. Check the worker logs for feed or permission failures.
+For UI-only changes set FRONTEND_ONLY=1 to rotate just nginx after verifying that the backend, dependencies and app manifest match the running release. For UI and HTTP handler changes only, ROUTES_ONLY=1 requires matching dependencies, schema and worker code and leaves jobs running. Set BUILD_ONLY=1 to package and import-check the images without starting services or running migrations. This stages the images with the local latest tag. Run only one release per host. The script sends a tracked source subset and compiled assets, applies migrations and replaces application services individually. It leaves Postgres, Redis and ingress running. Check /revision.txt, /api/health, /openapi.json and container health. Confirm the expected service and the absence of opposite-side APIs. Check the worker logs for feed or permission failures.
 
 ## Recovery
 

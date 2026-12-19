@@ -1316,8 +1316,6 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 }
 
 .modal-dialog.filter-dialog { width: min(420px, calc(100vw - 28px)); background: var(--glass-strong); }
-.filter-dialog .filter-option { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
-.filter-option input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); }
 .filter-dialog .actions { flex-wrap: wrap; }
 
 .g-hero-top {

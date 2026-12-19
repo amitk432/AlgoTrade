@@ -32,7 +32,7 @@ async def advise(payload: AiAdviseRequest, account: Account):
     if not api_key:
         raise HTTPException(
             400,
-            "Configure your AI API key in Profile & Keys to use AI suggestions.",
+            "Add your AI key in Settings to use AI suggestions.",
         )
     model = (payload.model or saved_model).strip()
     return await advise_module(

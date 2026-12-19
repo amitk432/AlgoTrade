@@ -223,9 +223,9 @@ async def save_nvidia_nim(payload: NvidiaNimRequest, account: Account, db: Datab
     elif account is None:
         cur_key, _ = load_operator_nim()
         if not cur_key and not next_model:
-            raise HTTPException(422, "Enter your NVIDIA NIM API key or select a model.")
+            raise HTTPException(422, "Enter your AI key or select a model.")
     elif not account.nvidia_nim_key_encrypted and not next_model:
-        raise HTTPException(422, "Enter your NVIDIA NIM API key or select a model.")
+        raise HTTPException(422, "Enter your AI key or select a model.")
 
     if account is None:
         save_operator_nim(verified_key, next_model)
