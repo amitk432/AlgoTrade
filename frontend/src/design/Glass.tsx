@@ -3,6 +3,7 @@
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
+import { PageActionSlot } from "../components/ui/PageAction";
 import { Icon, type IconName } from "../components/ui/Icon";
 import { formatMoney } from "../utils/finance";
 
@@ -47,8 +48,11 @@ export function PageHero({ kicker, title, subtitle, actions, strip, aside }: {
 }) {
   return (
     <section className={aside ? "g-hero has-aside" : "g-hero"}>
-      <div className="g-hero-copy">
+      <div className="g-hero-top">
         <p className="g-hero-kicker">{kicker ?? todayLine()}</p>
+        <PageActionSlot />
+      </div>
+      <div className="g-hero-copy">
         <h1>{title}</h1>
         {subtitle && <p className="g-hero-sub">{subtitle}</p>}
         {(actions || strip?.length) && (

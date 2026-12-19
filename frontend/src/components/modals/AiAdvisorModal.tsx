@@ -1,3 +1,4 @@
+import { PageAction } from "../ui/PageAction";
 import { useNavigate } from "react-router-dom";
 import { ModalBackdrop } from "../../components/ui/ModalBackdrop";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -302,7 +303,7 @@ export function AiAdvisorControl({
 
   return (
     <>
-      <button
+      <PageAction><button
         type="button"
         className="ai-btn pill-btn"
         onClick={() => {
@@ -312,7 +313,7 @@ export function AiAdvisorControl({
       >
         <Icon name="sparkles" width="14" height="14" />
         <span>{label}</span>
-      </button>
+      </button></PageAction>
       {open && (
         <AiAdvisorModal
           open={open}

@@ -11,7 +11,10 @@ test("Replay ideas apply only the displayed fields without submitting a run", as
   await page.goto("/backtesting");
   const capital = page.locator('input[name="initial_capital_usd"]');
   await capital.fill("2345");
-  await page.getByRole("button",{name:"AI strategies"}).click();
+  const ideas = page.getByRole("button",{name:"AI strategies"});
+  await expect(ideas).toBeVisible();
+  expect(await ideas.evaluate(el => Math.abs(el.getBoundingClientRect().right - el.closest(".g-hero")!.getBoundingClientRect().right))).toBeLessThan(2);
+  await ideas.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Morning session");
   await dialog.getByRole("button",{name:"Apply to form"}).click();
@@ -31,6 +34,9 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   const changes: string[] = [];
   page.on("request", req => { if (req.method() !== "GET") changes.push(new URL(req.url()).pathname); });
   await page.goto("/algo-trade?asset=btc");
+  const ai = page.getByRole("button",{name:"AI",exact:true});
+  await expect(ai).toBeVisible();
+  expect(await ai.evaluate(el => Math.abs(el.getBoundingClientRect().right - el.closest(".g-hero")!.getBoundingClientRect().right))).toBeLessThan(2);
   await page.getByRole("button",{name:"BTC performance"}).click();
   const filters = page.getByRole("button",{name:/^Filters/});
   await filters.click();

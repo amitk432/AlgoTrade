@@ -309,6 +309,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [chainOpen, setChainOpen] = useState(false);
+  const chainDialog = useRef<HTMLElement>(null);
+  const closeChain = useCallback(() => setChainOpen(false), []);
+  useDialogA11y(chainOpen, closeChain, chainDialog);
+  useEffect(() => { closeChain(); }, [assetTab, closeChain]);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
   const [perfPeriod, setPerfPeriod] = useState<PerfPeriod>("all");
   // Algo ids belong to one asset: clear the choice whenever BTC / Gold / All changes (tabs or nav links).
@@ -1208,11 +1212,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 type="button"
                 className="button g-btn-glass"
                 aria-expanded={chainOpen}
-                onClick={() => setChainOpen((o) => !o)}
-                disabled={!previewQuery.data?.chain.length}
+                aria-haspopup="dialog"
+                onClick={() => setChainOpen(true)}
               >
                 <Icon name="layers" width="15" height="15" />{" "}
-                {chainOpen ? "Hide option chain" : `Option chain (${previewQuery.data?.chain.length ?? 0})`}
+                Option chain{previewQuery.data && ` (${previewQuery.data.chain.length})`}
               </button>
             )}
             <AiAdvisorControl key={assetTab} module="algo_trade" getContext={getAiContext} />
@@ -1238,48 +1242,54 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       {actionError && <Notice kind="error">{actionError}</Notice>}
 
       {assetTab !== "all" && chainOpen && (
-        <Panel
-          id="algo-chain"
-          title={`${activeFeedSymbol === "XAUT" ? "Gold" : "BTC"} option chain`}
-          subtitle={`Live Delta Exchange India daily expiry chain, settling ${activeFeedSymbol === "XAUT" ? "21:30" : "17:30"} IST.`}
-        >
-          {previewQuery.isError ? (
-            <DataError error={previewQuery.error} retry={() => void previewQuery.refetch()} title={`Could not fetch Delta ${activeFeedSymbol} options`} />
-          ) : previewQuery.data ? (
-            previewQuery.data.chain.length > 0 && (
-              <div className="scroll">
-                <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
-                  <thead>
-                    <tr>
-                      <th className="num">CE bid / ask</th>
-                      <th className="num">CE mark</th>
-                      <th className="num">CE IV%</th>
-                      <th className="num">Strike</th>
-                      <th className="num">PE IV%</th>
-                      <th className="num">PE mark</th>
-                      <th className="num">PE bid / ask</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {previewQuery.data.chain.map((row) => (
-                      <tr key={row.strike} className={row.strike === previewQuery.data.atm?.strike ? "is-selected" : undefined}>
-                        <td className="num mono">{row.call?.best_bid != null ? `${row.call.best_bid.toFixed(2)} / ${row.call.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
-                        <td className="num mono"><strong>{row.call ? row.call.mark_price.toFixed(2) : "—"}</strong></td>
-                        <td className="num mono">{row.call?.mark_iv != null ? `${row.call.mark_iv}%` : "—"}</td>
-                        <td className="num mono"><strong>${row.strike}</strong></td>
-                        <td className="num mono">{row.put?.mark_iv != null ? `${row.put.mark_iv}%` : "—"}</td>
-                        <td className="num mono"><strong>{row.put ? row.put.mark_price.toFixed(2) : "—"}</strong></td>
-                        <td className="num mono">{row.put?.best_bid != null ? `${row.put.best_bid.toFixed(2)} / ${row.put.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+        <ModalBackdrop onClick={event => { if (event.target === event.currentTarget) closeChain(); }}>
+          <section ref={chainDialog} className="panel modal-dialog option-chain-dialog" role="dialog"
+            aria-modal="true" aria-labelledby="algo-chain-title" aria-describedby="algo-chain-description">
+            <header className="modal-head">
+              <div>
+                <h2 id="algo-chain-title">{activeFeedSymbol === "XAUT" ? "Gold" : "BTC"} option chain</h2>
+                <p id="algo-chain-description">Delta Exchange India · Daily expiry · Settles {activeFeedSymbol === "XAUT" ? "21:30" : "17:30"} IST</p>
               </div>
-            )
-          ) : (
-            <DataState kind="loading" title={`Fetching live ${activeFeedSymbol} options from Delta Exchange…`} />
-          )}
-        </Panel>
+              <button className="icon-button" type="button" aria-label="Close option chain" onClick={closeChain}><Icon name="close" /></button>
+            </header>
+            {previewQuery.isError ? (
+              <DataError error={previewQuery.error} retry={() => void previewQuery.refetch()} title={`Could not fetch Delta ${activeFeedSymbol} options`} />
+            ) : previewQuery.data ? (
+              previewQuery.data.chain.length === 0 ? <p role="status">No strikes available for this expiry.</p> : (
+                <div className="scroll" tabIndex={0} role="region" aria-label="Option strikes">
+                  <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
+                    <thead>
+                      <tr>
+                        <th className="num">CE bid / ask</th>
+                        <th className="num">CE mark</th>
+                        <th className="num">CE IV%</th>
+                        <th className="num">Strike</th>
+                        <th className="num">PE IV%</th>
+                        <th className="num">PE mark</th>
+                        <th className="num">PE bid / ask</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {previewQuery.data.chain.map((row) => (
+                        <tr key={row.strike} className={row.strike === previewQuery.data.atm?.strike ? "is-selected" : undefined}>
+                          <td className="num mono">{row.call?.best_bid != null ? `${row.call.best_bid.toFixed(2)} / ${row.call.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
+                          <td className="num mono"><strong>{row.call ? row.call.mark_price.toFixed(2) : "—"}</strong></td>
+                          <td className="num mono">{row.call?.mark_iv != null ? `${row.call.mark_iv}%` : "—"}</td>
+                          <td className="num mono"><strong>${row.strike}</strong>{row.strike === previewQuery.data.atm?.strike && <small> ATM</small>}</td>
+                          <td className="num mono">{row.put?.mark_iv != null ? `${row.put.mark_iv}%` : "—"}</td>
+                          <td className="num mono"><strong>{row.put ? row.put.mark_price.toFixed(2) : "—"}</strong></td>
+                          <td className="num mono">{row.put?.best_bid != null ? `${row.put.best_bid.toFixed(2)} / ${row.put.best_ask?.toFixed(2) ?? "—"}` : "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : (
+              <DataState kind="loading" title={`Fetching live ${activeFeedSymbol} options from Delta Exchange…`} />
+            )}
+          </section>
+        </ModalBackdrop>
       )}
 
       <Panel

@@ -143,7 +143,11 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       // Switch to Gold Algo tab & save real XAUT strategy to FastAPI backend!
       await page.goto("/algo-trade?asset=gold", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: /^Option chain/ }).click();
-      await expect(page.getByRole("heading", { name: "Gold option chain" })).toBeVisible();
+      const chain = page.getByRole("dialog", { name: "Gold option chain" });
+      await expect(chain.getByRole("table")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(chain).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Option chain/ })).toBeFocused();
       await page.getByRole("button", { name: /New Gold Options Algo/ }).click();
       await Promise.all([
         page.waitForResponse((res) => res.url().includes("/api/algos") && res.request().method() === "POST"),

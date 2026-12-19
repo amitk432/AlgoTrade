@@ -385,7 +385,7 @@ h2 { letter-spacing: -.025em; }
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: end;
-  gap: clamp(1rem, 3vw, 2.5rem);
+  column-gap: clamp(1rem, 3vw, 2.5rem);
   padding-top: .6rem;
 }
 .g-hero.has-aside { grid-template-columns: minmax(0, 1fr) minmax(19rem, 26rem); }
@@ -867,13 +867,13 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .g-hero { color: var(--on-photo); }
 .g-hero :is(.g-hero-kicker, .g-hero-sub) { color: var(--on-photo-muted); }
 .g-hero h1 { color: var(--on-photo); text-shadow: 0 2px 30px rgb(0 0 0 / .18); }
-.g-hero-actions > .g-btn-glass, .g-hero-actions > a.g-btn-glass, .g-hero-actions .ai-btn {
+.g-hero-actions > .g-btn-glass, .g-hero-actions > a.g-btn-glass, .g-page-action .ai-btn {
   background: #fff !important;
   color: #2a2521 !important;
   border: 0 !important;
   box-shadow: 0 10px 24px -14px rgb(0 0 0 / .5) !important;
 }
-.g-hero-actions > .g-btn-glass:hover, .g-hero-actions .ai-btn:hover { background: #f4efe9 !important; }
+.g-hero-actions > .g-btn-glass:hover, .g-page-action .ai-btn:hover { background: #f4efe9 !important; }
 .g-hero .g-round { background: var(--photo-glass); border-color: var(--photo-edge); color: var(--on-photo); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
 .g-hero .g-strip { background: var(--photo-glass-dark); border-color: var(--photo-edge); box-shadow: inset 0 1px 0 rgb(255 255 255 / .12); }
 .g-hero .g-strip > div + div { border-left-color: var(--photo-edge); }
@@ -1319,3 +1319,37 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 .filter-dialog .filter-option { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .filter-option input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); }
 .filter-dialog .actions { flex-wrap: wrap; }
+
+.g-hero-top {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  margin-bottom: .5rem;
+}
+.g-hero-top .g-hero-kicker { margin: 0; overflow-wrap: anywhere; }
+.g-page-action { margin-inline-start: auto; flex: none; }
+.g-page-action:empty, .g-hero-actions:empty { display: none; }
+.g-page-action .ai-btn { min-height: 44px; padding-inline: 1.1rem; gap: .45rem; white-space: nowrap; }
+.g-page-action .ai-btn svg { color: var(--accent); }
+.g-hero.has-aside .g-hero-card { margin-top: 1.5rem; }
+.strategy-candidate { padding-block: .85rem; border-top: 1px solid var(--glass-edge); }
+.strategy-candidate button { justify-self: start; }
+.modal-dialog.option-chain-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(68rem, calc(100vw - 24px));
+  max-width: none;
+  max-height: min(85dvh, 54rem);
+  gap: 1rem;
+  background: var(--glass-strong);
+  color: var(--text);
+}
+.option-chain-dialog .modal-head { flex: none; align-items: flex-start; }
+.option-chain-dialog .modal-head p { margin: .35rem 0 0; color: var(--muted); }
+.option-chain-dialog .scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; }
+.option-chain-dialog .scroll > table { min-width: 49rem; width: 100%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.option-chain-dialog :is(th, td) { white-space: nowrap; }
+.option-chain-dialog thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.option-chain-dialog tr.is-selected td { background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }

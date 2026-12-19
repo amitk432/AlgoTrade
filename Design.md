@@ -9,7 +9,7 @@ Preserve the warm scene, white page heading, frosted panels and teal selection f
     Metrics and working panels
     Market ticker and service state
 
-Keep data left aligned and numeric columns right aligned. Prefer the page action row to a global AI destination. Keep Settings one click away and place Health within Settings. On phones wrap actions and keep data tables locally scrollable.
+Keep data left aligned and numeric columns right aligned. Place AI at the right edge of the header beside the date. Keep its name and icon visible on phones. Keep Settings one click away and place Health within Settings. On phones wrap actions and keep data tables locally scrollable.
 
 ## Ownership and navigation
 
@@ -43,11 +43,11 @@ Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside 
 
 ### Filters
 
-Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
+Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
 
 ### AI and form changes
 
-The AI action belongs near the page actions. State which asset or module the answer concerns. Provide loading, failure, retry and empty states. On replay forms show named candidates, rationale and proposed fields. Identify built-in alternatives when AI is unavailable. Apply to form changes only the previewed parameters. Preserve dates, account size and costs. The user reviews and runs the backtest separately. Never send credentials or pairing secrets as context. An answer cannot place an order, enable a connector or change a risk limit.
+Use PageAction to put AI or AI strategies at the right of the shared page header. Keep the data and handlers inside the active page or form. State which asset or module the answer concerns. Provide loading, failure, retry and empty states. On replay forms show named candidates, rationale and proposed fields. Identify built-in alternatives when AI is unavailable. Apply to form changes only the previewed parameters. Preserve dates, account size and costs. The user reviews and runs the backtest separately. Never send credentials or pairing secrets as context. An answer cannot place an order, enable a connector or change a risk limit.
 
 ### Confirmation and recovery
 

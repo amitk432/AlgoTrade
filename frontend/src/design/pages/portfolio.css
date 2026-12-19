@@ -2,8 +2,6 @@
 .pf-page .pf-tools { display: contents; }
 .pf-page .pf-tools .cselect { width: auto; }
 .pf-page .pf-tools .cselect-trigger { min-height: 2.6rem; padding-inline: 1rem; border-radius: 999px; background: var(--glass-strong); color: var(--text); border: 1px solid var(--glass-edge); }
-.pf-page .pf-tools .ai-btn { min-height: 2.6rem; padding-inline: 1.1rem; background: var(--glass-strong); color: var(--text); border: 1px solid var(--glass-edge); }
-.pf-page .pf-tools .ai-btn svg { color: var(--accent); }
 .pf-page .pf-refresh { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.6rem; background: var(--glass-strong); color: var(--text); border: 1px solid var(--glass-edge); }
 .pf-sync { width: .5rem; height: .5rem; border-radius: 50%; background: var(--gain); flex: none; }
 .pf-sync.is-busy { box-shadow: 0 0 0 3px var(--gain-soft); }
