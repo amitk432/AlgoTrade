@@ -1,0 +1,42 @@
+FROM python:3.12-slim
+
+WORKDIR /srv
+
+COPY apps/algo-trading/requirements.txt /srv/requirements.txt
+RUN pip install --no-cache-dir -r /srv/requirements.txt
+
+COPY backend/alembic.ini /srv/alembic.ini
+COPY backend/alembic /srv/alembic
+COPY backend/app /srv/app
+COPY apps/algo-trading/backend_main.py /srv/algo_main.py
+
+# Strip Backtesting, MT5, Delta Neutral, Gold research, and Celery code from the lean Algo Trading image.
+RUN rm -rf \
+      /srv/app/backtesting \
+      /srv/app/mt5_research \
+      /srv/app/delta_neutral \
+      /srv/app/gold \
+      /srv/app/routes/backtest_route.py \
+      /srv/app/routes/gold_route.py \
+      /srv/app/routes/mt5_route.py \
+      /srv/app/routes/mt5_algo_route.py \
+      /srv/app/routes/mt5_connection_route.py \
+      /srv/app/routes/delta_neutral_route.py \
+      /srv/app/workers/worker.py \
+      /srv/app/workers/backtest_tasks.py \
+      /srv/app/workers/mt5_tasks.py \
+      /srv/app/services/option_ticks.py \
+      /srv/app/services/tick_import.py \
+      /srv/app/services/tick_preflight.py \
+      /srv/app/services/tick_refresh.py \
+      /srv/app/services/gold_options_runs.py \
+      /srv/app/services/gold_perpetual_runs.py \
+      /srv/app/services/backtest_exports.py \
+      /srv/app/services/backtest_services.py \
+      /srv/app/services/backtest_timelines.py \
+    && mkdir -p /srv/delta-settings \
+    && chown 65534:65534 /srv/delta-settings
+
+ENV APP_MODE=algo
+EXPOSE 8000
+CMD ["uvicorn", "algo_main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

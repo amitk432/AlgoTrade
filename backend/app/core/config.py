@@ -40,6 +40,7 @@ def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
 
 
 class Settings(BaseSettings):
+    app_mode: str = "full"  # "full" | "algo" | "backtesting"
     database_url: str = ""
     postgres_host: str = "postgres"
     postgres_port: int = 5432

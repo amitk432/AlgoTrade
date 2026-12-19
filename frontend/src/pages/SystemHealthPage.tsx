@@ -3,6 +3,7 @@ import { useState } from "react";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
+import { HAS_ALGO, HAS_BACKTEST } from "../appMode";
 import { archiveCompleteness } from "../api/backtestApi";
 import type { UserProfile } from "../api/authApi";
 import { DataError, DataState } from "../components/ui/Workspace";
@@ -11,11 +12,19 @@ import { Bento, HeroCard, KpiCard, PageHero, Panel, Pill, Row, Rows, SegBar, tod
 import "../design/pages/health.css";
 
 const WORKERS = [
-  { name: "protection service", task: "app.workers.protection_loop", cadence: "250 ms", unit: "loop", purpose: "Portfolio hard loss (net exit P&L from the live order book), breakeven & trailing floors" },
-  { name: "run-active-algos-1s", task: "app.workers.portfolio_tasks.run_active_algos", cadence: "1 s", unit: "every second", purpose: "Algo entries in their window and SL / TP / trailing / scheduled exits for open cycles" },
-  { name: "send-scheduled-digests-1m", task: "app.workers.portfolio_tasks.send_scheduled_digests", cadence: "60 s", unit: "every minute", purpose: "AI account digest emails when each user's interval has elapsed" },
-  { name: "track-active-portfolio-1m", task: "app.workers.portfolio_tasks.track_active_portfolios", cadence: "60 s", unit: "every minute", purpose: "Captures 1-minute intraday MTM snapshots for active Delta portfolios" },
-  { name: "On-demand", task: "app.workers.backtest_tasks.*", cadence: "Queued", unit: "on demand", purpose: "Executes Strategy Backtest replays, Parameter Optimization sweeps & .csv.gz exports" },
+  ...(HAS_ALGO
+    ? [
+        { name: "protection service", task: "app.workers.protection_loop", cadence: "200 ms", unit: "loop", purpose: "Portfolio hard loss (net exit P&L from the live order book), breakeven & trailing floors" },
+        { name: "run-active-algos", task: "app.workers.algo_loop", cadence: "250–500 ms", unit: "WS event loop", purpose: "Algo entries in their window and SL / TP / trailing / scheduled exits for open cycles" },
+        { name: "send-scheduled-digests-1m", task: "app.workers.portfolio_loop", cadence: "60 s", unit: "every minute", purpose: "AI account digest emails when each user's interval has elapsed" },
+        { name: "track-active-portfolio-1m", task: "app.workers.portfolio_loop", cadence: "60 s", unit: "every minute", purpose: "Captures 1-minute intraday MTM snapshots for active Delta portfolios" },
+      ]
+    : []),
+  ...(HAS_BACKTEST
+    ? [
+        { name: "On-demand", task: "app.workers.backtest_tasks.*", cadence: "Queued", unit: "on demand", purpose: "Executes Strategy Backtest replays, Parameter Optimization sweeps & .csv.gz exports" },
+      ]
+    : []),
 ];
 
 export default function SystemHealthPage({
@@ -35,6 +44,7 @@ export default function SystemHealthPage({
   const completeness = useQuery({
     queryKey: ["archive-completeness"],
     queryFn: archiveCompleteness,
+    enabled: HAS_BACKTEST,
     staleTime: 300_000,
   });
 
@@ -59,7 +69,11 @@ export default function SystemHealthPage({
         subtitle="Check service availability, exchange credentials, archive coverage, and worker schedules."
         actions={
           <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
-            options={[{ value: "services", label: "Connections" }, { value: "archive", label: "Market archive" }, { value: "workers", label: "Worker schedules" }]} />
+            options={[
+              { value: "services", label: "Connections" },
+              ...(HAS_BACKTEST ? [{ value: "archive" as const, label: "Market archive" }] : []),
+              { value: "workers", label: "Worker schedules" },
+            ]} />
         }
         strip={[
           { ring: ready / 3, label: "Connections ready", value: <>{ready}<small>/3</small></> },

@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Icon, type IconName } from "../components/ui/Icon";
 
 export type TopLink = { to: string; label: string; detail?: string; icon: IconName; active: boolean };
-export type TopEntry = { label: string; to?: string; active: boolean; items?: TopLink[] };
+export type TopEntry = { label: string; to?: string; onClick?: () => void; active: boolean; items?: TopLink[] };
 
 /** Centered glass capsule nav. Single links route directly; groups open a glass menu (click, Escape and outside-click close it).
  *  The sliding active pill (.g-nav-indicator) is placed by MotionLayer. */
@@ -49,6 +49,15 @@ export function TopNav({ entries }: { entries: TopEntry[] }) {
               </div>
             )}
           </div>
+        ) : e.onClick ? (
+          <button
+            key={e.label}
+            type="button"
+            className={e.active ? "g-nav-link is-active" : "g-nav-link"}
+            onClick={e.onClick}
+          >
+            {e.label}
+          </button>
         ) : (
           <Link key={e.label} to={e.to!} className={e.active ? "g-nav-link is-active" : "g-nav-link"} aria-current={e.active ? "page" : undefined}>
             {e.label}

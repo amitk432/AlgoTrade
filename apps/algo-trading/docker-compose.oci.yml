@@ -1,0 +1,206 @@
+# Dedicated, lean Algo Trading stack for OCI Always Free VM.Standard.E2.1.Micro (1 GB RAM + 4 GB swap).
+# Removes Backtesting, DuckDB, Celery worker, Redis, MT5, Delta Neutral, and 4.1 GB options-data mounts.
+#
+# Run from repo root:
+#   docker compose -p algo-trading-platform -f apps/algo-trading/docker-compose.oci.yml up -d --build --remove-orphans
+
+x-algo-env: &algo_env
+  APP_MODE: "algo"
+  DATABASE_URL: ${DATABASE_URL:-}
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: algotrade
+  DIRECT_URL: ${DIRECT_URL:-}
+  API_TOKEN: ${API_TOKEN:?}
+  AUTH_SECRET: ${AUTH_SECRET:-}
+  LOW_MEMORY_MODE: "true"
+  MALLOC_ARENA_MAX: "2"
+  MALLOC_TRIM_THRESHOLD_: "131072"
+  PROTECTION_INTERVAL_MS: ${PROTECTION_INTERVAL_MS:-200}
+  ALGO_LOOP_INTERVAL_MS: ${ALGO_LOOP_INTERVAL_MS:-500}
+  ALGO_LOOP_MIN_INTERVAL_MS: ${ALGO_LOOP_MIN_INTERVAL_MS:-250}
+  DELTA_TICKER_TTL_SEC: ${DELTA_TICKER_TTL_SEC:-0.5}
+  WS_MARKET_FEED: "true"
+  OPERATOR_TRADING_MODE: ${OPERATOR_TRADING_MODE:-close_only}
+  ENTRY_PRICE_BAND_PCT: ${ENTRY_PRICE_BAND_PCT:-5}
+  GOLD_ENABLED: ${GOLD_ENABLED:-true}
+  DELTA_API_KEY: ${DELTA_API_KEY:-}
+  DELTA_API_SECRET: ${DELTA_API_SECRET:-}
+  DELTA_URL: ${NEXT_PUBLIC_DELTA_BASE_URL:-https://api.india.delta.exchange}
+  DELTA_WS_URL: ${NEXT_PUBLIC_DELTA_WS_URL:-wss://socket.india.delta.exchange}
+  DELTA_CREDENTIALS_PATH: /srv/delta-settings/credentials
+  NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+  SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://algotradedelta.duckdns.org/auth/google/callback}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+  SMTP_FALLBACK_HOST: ${SMTP_FALLBACK_HOST:-}
+  SMTP_FALLBACK_PORT: ${SMTP_FALLBACK_PORT:-587}
+  SMTP_FALLBACK_USER: ${SMTP_FALLBACK_USER:-}
+  SMTP_FALLBACK_PASSWORD: ${SMTP_FALLBACK_PASSWORD:-}
+
+x-logs: &logs
+  driver: local
+  options: {max-size: "8m", max-file: "3"}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: algotrade
+    volumes: [pgdata:/var/lib/postgresql/data]
+    command: postgres -c shared_buffers=64MB -c max_connections=35 -c work_mem=2MB -c maintenance_work_mem=24MB -c max_parallel_workers_per_gather=0 -c jit=off
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d algotrade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    image: algotrade-algo-backend:latest
+    pull_policy: never
+    environment: *algo_env
+    command: alembic upgrade head
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: apps/algo-trading/Dockerfile.backend
+    image: algotrade-algo-backend:latest
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      <<: *algo_env
+      DB_USE_POOL: "1"
+    volumes:
+      - delta_settings:/srv/delta-settings
+    mem_limit: 224m
+    memswap_limit: 288m
+    cpu_shares: 1024
+    command: uvicorn algo_main:app --host 0.0.0.0 --port 8000 --workers 1
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4)"]
+      interval: 25s
+      timeout: 6s
+      retries: 3
+      start_period: 35s
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  protection:
+    image: algotrade-algo-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment: *algo_env
+    volumes:
+      - delta_settings:/srv/delta-settings:ro
+    command: python -m app.workers.protection_loop
+    cpu_shares: 2048
+    oom_score_adj: -500
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/protection-heartbeat')<30 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  realtime-worker:
+    image: algotrade-algo-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      <<: *algo_env
+      DB_USE_POOL: "1"
+    volumes:
+      - delta_settings:/srv/delta-settings:ro
+    command: python -m app.workers.algo_loop
+    cpu_shares: 2048
+    oom_score_adj: -500
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/algo-loop-heartbeat')<45 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  portfolio-scheduler:
+    image: algotrade-algo-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      <<: *algo_env
+      DB_USE_POOL: "1"
+    volumes:
+      - delta_settings:/srv/delta-settings:ro
+    command: python -m app.workers.portfolio_loop
+    cpu_shares: 512
+    oom_score_adj: 0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(any(time.time()-os.path.getmtime('/tmp/'+name+'-heartbeat')>limit for name,limit in [('_track_all_accounts',150),('digests',320)]))"]
+      interval: 60s
+      timeout: 8s
+      retries: 2
+      start_period: 180s
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: ../apps/algo-trading/Dockerfile.frontend
+    image: algotrade-algo-frontend:latest
+    restart: unless-stopped
+    logging: *logs
+    depends_on: [backend]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    logging: *logs
+    ports:
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
+    volumes:
+      - ../../deploy/oci/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../../deploy/oci/maintenance:/srv/maintenance:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [frontend]
+
+volumes:
+  pgdata:
+    external: true
+    name: algo-trading-platform_pgdata
+  delta_settings:
+    external: true
+    name: algo-trading-platform_delta_settings
+  caddy_data:
+    external: true
+    name: algo-trading-platform_caddy_data
+  caddy_config:
+    external: true
+    name: algo-trading-platform_caddy_config

@@ -91,21 +91,21 @@ export function NvidiaNimConfig({
       notify({
         kind: "success",
         text: apiKey.trim()
-          ? "NVIDIA NIM API key verified and model selection saved."
-          : "NVIDIA NIM model selection updated.",
+          ? "AI API key verified and model selection saved."
+          : "AI model selection updated.",
       });
       invalidateAll();
     },
-    onError: (err) => notify({ kind: "error", text: requestError(err, "Could not save NVIDIA NIM settings.") }),
+    onError: (err) => notify({ kind: "error", text: requestError(err, "Could not save AI settings.") }),
   });
 
   const removeMut = useMutation({
     mutationFn: removeProfileNvidiaNim,
     onSuccess: () => {
-      notify({ kind: "success", text: "NVIDIA NIM API key removed." });
+      notify({ kind: "success", text: "AI API key removed." });
       invalidateAll();
     },
-    onError: (err) => notify({ kind: "error", text: requestError(err, "Could not remove NVIDIA NIM key.") }),
+    onError: (err) => notify({ kind: "error", text: requestError(err, "Could not remove AI key.") }),
   });
 
   const configured = Boolean(profile?.nvidia_nim_configured || catalog.data?.configured);
@@ -116,7 +116,7 @@ export function NvidiaNimConfig({
         <div className="summary-meta">
           <span className={configured ? "pill pill-gain" : "pill"}>
             {configured
-              ? `NVIDIA NIM · ${profile?.nvidia_nim_key_hint || "Configured"}`
+              ? `AI · ${profile?.nvidia_nim_key_hint || "Configured"}`
               : "NIM Key Missing"}
           </span>
           {catalog.data && (
@@ -151,14 +151,14 @@ export function NvidiaNimConfig({
       {!onMessage && localMsg && <Notice kind={localMsg.kind}>{localMsg.text}</Notice>}
 
       {catalog.isPending ? (
-        <DataState kind="loading" title="Fetching NVIDIA NIM model catalog…" />
+        <DataState kind="loading" title="Fetching AI model catalog…" />
       ) : (
         <form
           className="form"
           onSubmit={(e: FormEvent) => {
             e.preventDefault();
             if (!configured && !apiKey.trim()) {
-              notify({ kind: "error", text: "Paste your NVIDIA NIM API key (nvapi-...) first." });
+              notify({ kind: "error", text: "Paste your AI API key (nvapi-...) first." });
               return;
             }
             if (selectedModel === "__custom__" && !customModel.trim()) {
@@ -174,7 +174,7 @@ export function NvidiaNimConfig({
         >
           <div className={compact ? "fields fields-2" : "fields fields-2"}>
             <label>
-              NVIDIA NIM API Key
+              AI API Key
               <input
                 type="password"
                 autoComplete="off"
@@ -190,7 +190,7 @@ export function NvidiaNimConfig({
             <label>
               AI Model (build.nvidia.com)
               <CustomSelect
-                ariaLabel="Select NVIDIA NIM model"
+                ariaLabel="Select AI model"
                 value={selectedModel}
                 options={modelOptions}
                 onChange={setSelectedModel}
@@ -228,9 +228,9 @@ export function NvidiaNimConfig({
                     tone: "danger",
                     icon: "sparkles",
                     badge: "CREDENTIAL VAULT",
-                    title: "Remove NVIDIA NIM API Key?",
+                    title: "Remove AI API Key?",
                     description: `Delete saved key${profile?.nvidia_nim_key_hint ? ` (${profile.nvidia_nim_key_hint})` : ""} from your profile?`,
-                    note: "Personal AI Advisor suggestions and custom NVIDIA NIM email briefs will fall back to server defaults if available.",
+                    note: "Personal AI Advisor suggestions and custom AI email briefs will fall back to server defaults if available.",
                     confirmLabel: "Remove NIM Key",
                     onConfirm: () => removeMut.mutate(),
                   })
@@ -243,7 +243,7 @@ export function NvidiaNimConfig({
               <Icon name="sparkles" width="15" height="15" />{" "}
               {saveMut.isPending
                 ? apiKey.trim()
-                  ? "Verifying with NVIDIA NIM…"
+                  ? "Verifying AI key…"
                   : "Saving…"
                 : apiKey.trim()
                   ? "Verify & Save NIM Key"
@@ -256,7 +256,7 @@ export function NvidiaNimConfig({
       {catalog.data?.tutorial && (
         <details className="disclosure">
           <summary>
-            NVIDIA NIM Setup Guide &amp; API Details{" "}
+            AI Setup Guide &amp; API Details{" "}
             <span className="hint">(from build.nvidia.com/models)</span>
           </summary>
           <div className="stack nim-tutorial">

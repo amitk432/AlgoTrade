@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import desc, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.core.config import settings
 from app.integrations.delta_exchange.client import (
     DeltaClient,
     public_btc_option_tickers,
@@ -20,7 +21,6 @@ from app.integrations.delta_exchange.client import (
     public_xaut_spot,
 )
 from app.models.algo_models import AlgoStrategy
-from app.models.backtest_models import Backtest
 from app.models.portfolio_models import ActiveTradeSnapshot, DeltaTradeRecord
 from app.services import auth_service
 from app.services.delta_credentials import resolve_user_delta_credentials
@@ -246,10 +246,14 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
     )
     active_algos = [a for a in algos if a.is_active]
 
-    backtest_filter = Backtest.user_id == account.id if account is not None else Backtest.user_id.is_(None)
-    backtests_count = int(
-        await db.scalar(select(func.count(Backtest.id)).where(backtest_filter)) or 0
-    )
+    backtests_count = 0
+    if settings.app_mode != "algo":
+        from app.models.backtest_models import Backtest
+
+        backtest_filter = Backtest.user_id == account.id if account is not None else Backtest.user_id.is_(None)
+        backtests_count = int(
+            await db.scalar(select(func.count(Backtest.id)).where(backtest_filter)) or 0
+        )
 
     sideways = await _compute_sideways_status(db, owner_key, tickers, spot)
     unrealized_pnl_usd = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 2)

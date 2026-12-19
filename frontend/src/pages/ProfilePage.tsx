@@ -366,7 +366,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               </Row>
               <Row to="/backtesting?asset=mt5#mt5-connections" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>
               <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
-                title="NVIDIA NIM" meta={p?.nvidia_nim_model || "AI advisor"}>
+                title="AI" meta={p?.nvidia_nim_model || "AI advisor"}>
                 <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
               </Row>
               <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
@@ -874,7 +874,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
           {activeTab === "ai" && (
             <Panel
-              title="NVIDIA NIM AI key and model"
+              title="AI key and model"
               subtitle="Powers the AI advisor across Manual backtest, Automation, and Portfolio (build.nvidia.com/models)."
               id="st-ai"
               action={<Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>}
