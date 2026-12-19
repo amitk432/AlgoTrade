@@ -1,6 +1,6 @@
 # Backtesting & Research App (`apps/backtesting`)
 
-Dedicated **Backtesting & Research** studio running on **HP Server (`https://delta.amitkumartech.in`)**.
+Dedicated **Backtesting & Research** studio running on **HP Server (`https://backtest.amitkumartech.in`)**.
 
 ## Modules Included
 1. **Backtest** — BTC Options straddle replay, Gold Options & Futures, XM / MT5 candle replay

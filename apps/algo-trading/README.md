@@ -1,6 +1,6 @@
 # Algo Trading App (`apps/algo-trading`)
 
-Lean, dedicated live/paper **Algo Trading** service running on **Oracle Cloud (OCI, `https://algotradedelta.duckdns.org`)**.
+Lean, dedicated live/paper **Algo Trading** service running on **Oracle Cloud (OCI, `https://algo.amitkumartech.in`)**.
 
 ## Modules Included
 1. **Terminal** (`/`) — Live account & market overview
