@@ -23,7 +23,8 @@ export const REPO_ROOT = path.resolve(AUTOMATION_ROOT, "..");
 const FORBIDDEN_HOST_MARKERS = [
   "supabase.com",
   "supabase.co",
-  "algotradedelta.duckdns.org",
+  "algo.amitkumartech.in",
+  "backtest.amitkumartech.in",
   "api.india.delta.exchange",
   "integrate.api.nvidia.com",
 ];

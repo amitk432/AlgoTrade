@@ -4,7 +4,7 @@
 **Version:** 2.0  
 **Date:** December 17, 2026  
 **Repository:** `algo-trading-platform`  
-**Production URL:** `https://algotradedelta.duckdns.org`  
+**Production URLs:** Algo Trading: `https://algo.amitkumartech.in` · Backtesting: `https://backtest.amitkumartech.in`  
 **Documentation Hub:** [docs/README.md](docs/README.md)
 
 ---
@@ -147,7 +147,7 @@ Acceptance is tracked against FR-11.1–11.9 in the [MT5 PRD addendum](docs/mt5/
 
 - **Data Fidelity:** `0` invalid rows in `trades.duckdb` (`64.81M+` ticks), `0` duplicate `trade_id`s in `deribit.duckdb` (`25.17M+` ticks), `100%` branch match on financial oracle Decimal parity tests, and `< 1%` UPNL variance vs Delta Exchange India UI.
 - **Protection & Execution Latency:** Portfolio balance protection runs at `200 ms` default (`150 ms` min floor) in an isolated asyncio process alongside `1s` algo ticks and passes Docker heartbeat checks continuously.
-- **Build, Quality & Deployment Health:** Zero ruff/TypeScript/Vite build errors, passing backend unit/integration & frontend test suites, verified Alembic `031->030->031` Postgres migrations, and `HTTP/2 200` `/health` + `/api/health` on `https://algotradedelta.duckdns.org`.
+- **Build, Quality & Deployment Health:** Zero ruff/TypeScript/Vite build errors, passing backend unit/integration & frontend test suites, verified Alembic `031->030->031` Postgres migrations, and `HTTP/2 200` `/health` + `/api/health` on `https://algo.amitkumartech.in` and `https://backtest.amitkumartech.in`.
 - **Implemented Terminal Interactions & Docs:** Workspace navigation (`Terminal`, `BTC Backtest`, `Gold Backtest`, `BTC Algo`, `Gold Algo`, `Positions`, `Portfolio`, `History`, `Risk Center`, `Settings`, `Health`) supports `Ctrl/Cmd+K` search, table density settings, CSV/chart downloads, and shared strategy defaults. Comprehensive engineering, design, operations, and QA verification artifacts live in [`docs/`](docs/README.md) (`docs/ui-ux/PROGRESS.md`, `docs/testing/FINAL_IMPLEMENTATION_REPORT.md`, `automation-testing/`).
 
 ### Delta Neutral options strategy

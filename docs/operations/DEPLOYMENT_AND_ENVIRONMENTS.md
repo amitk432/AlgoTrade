@@ -19,7 +19,7 @@ Starts the full local stack on `http://localhost:8080`:
 Bootstrap with `./scripts/setup.sh` or `docker compose up -d --build --remove-orphans`.
 
 ### OCI Production (`deploy/oci/`)
-- **`deploy/oci/docker-compose.micro.yml`** (primary prod on 1 GB RAM / 2 vCPU Oracle VM behind Caddy automatic TLS on `https://algotradedelta.duckdns.org`): builds frontend locally via `deploy/oci/deploy.sh`, caps container memory (`backend: 224m`, `worker: 256m`, `DUCKDB_MEMORY_LIMIT=64MB`, `DUCKDB_THREADS=1`), runs Celery `--pool=solo --concurrency=1`, and isolates minute jobs into `portfolio-scheduler`.
+- **`deploy/oci/docker-compose.micro.yml`** (primary prod on 1 GB RAM / 2 vCPU Oracle VM behind Caddy automatic TLS on `https://algo.amitkumartech.in`): builds frontend locally via `deploy/oci/deploy.sh`, caps container memory (`backend: 224m`, `worker: 256m`, `DUCKDB_MEMORY_LIMIT=64MB`, `DUCKDB_THREADS=1`), runs Celery `--pool=solo --concurrency=1`, and isolates minute jobs into `portfolio-scheduler`.
 - **`deploy/oci/docker-compose.prod.yml`**: generic multi-container production override without micro limits or Caddy (or optional Caddy block).
 - **`OCI_USE_REMOTE_DATA=1`**: CI deploys preserve existing remote `.env` and `options-data/` DuckDB archives on the VM instead of overwriting them.
 
