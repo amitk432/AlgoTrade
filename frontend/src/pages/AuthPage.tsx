@@ -1,3 +1,4 @@
+import { HAS_ALGO, HAS_BACKTEST, APP_BRAND_TITLE } from "../appMode";
 import { type FormEvent, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -304,17 +305,17 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
       <div className="au-grid">
         <section className="au-hero" aria-label="Platform overview">
           <p className="au-kicker">BTC and Gold options on Delta Exchange India</p>
-          <h2>Backtest, automate and guard your options desk.</h2>
-          <p className="au-lead">Replay real exchange history, run straddle algos in paper or live mode, and keep a server-side floor under your balance.</p>
+          <h2>{APP_BRAND_TITLE}</h2>
+          <p className="au-lead">{HAS_ALGO ? "Manage strategies, open positions and risk across your trading desk." : "Replay market history, compare strategies and review saved runs."}</p>
         </section>
 
         <ul className="au-tiles" aria-label="What you can do">
-          <li>
+          {HAS_BACKTEST && <li>
             <span className="g-chip-icon"><Icon name="history" width="17" height="17" /></span>
             <h3>Backtest on real history</h3>
             <p>Tick and 1-minute replays of BTC and Gold options. Saved runs are shared with everyone on the desk.</p>
-          </li>
-          <li>
+          </li>}
+          {HAS_ALGO && <><li>
             <span className="g-chip-icon"><Icon name="zap" width="17" height="17" /></span>
             <h3>Automate straddles</h3>
             <p>Scheduled ATM straddles with stop loss, take profit, breakeven and trailing exits.</p>
@@ -323,7 +324,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
             <span className="g-chip-icon"><Icon name="shield" width="17" height="17" /></span>
             <h3>Protect the account</h3>
             <p>A daily loss floor and trailing lock, enforced on the server with encrypted exchange keys.</p>
-          </li>
+          </li></>}
         </ul>
 
         <section className="au-card">

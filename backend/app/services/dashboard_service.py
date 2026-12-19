@@ -1,4 +1,4 @@
-"""Dashboard aggregation, persistent trade history sync, and NVIDIA NIM account AI."""
+"""Dashboard aggregation, persistent trade history sync."""
 
 from __future__ import annotations
 
@@ -24,11 +24,6 @@ from app.models.algo_models import AlgoStrategy
 from app.models.portfolio_models import ActiveTradeSnapshot, DeltaTradeRecord
 from app.services import auth_service
 from app.services.delta_credentials import resolve_user_delta_credentials
-from app.services.nvidia_nim import (
-    call_nim_with_fallback,
-    parse_json_object,
-    resolve_user_nim_credentials,
-)
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
@@ -316,145 +311,4 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
             ],
         },
         "backtests_count": backtests_count,
-    }
-
-
-async def generate_dashboard_ai_insights(
-    db,
-    account,
-    question: str | None = None,
-) -> dict[str, Any]:
-    """Use NVIDIA NIM to analyze saved DB trades, open positions, and account growth steps."""
-    api_key, model = resolve_user_nim_credentials(account)
-    if not api_key:
-        raise HTTPException(
-            400,
-            "Configure your NVIDIA NIM API key in Profile → API Keys to generate Dashboard AI insights.",
-        )
-
-    summary = await get_dashboard_summary(db, account)
-    owner_key = owner_key_for(account)
-    saved_trades = list(
-        (
-            await db.scalars(
-                select(DeltaTradeRecord)
-                .where(DeltaTradeRecord.owner_key == owner_key)
-                .order_by(desc(DeltaTradeRecord.trade_time_utc), desc(DeltaTradeRecord.id))
-            )
-        ).all()
-    )
-
-    by_contract: dict[str, dict[str, float]] = {}
-    win_pnls: list[float] = []
-    loss_pnls: list[float] = []
-    for t in saved_trades:
-        ct = t.contract_type or "options"
-        bucket = by_contract.setdefault(ct, {"count": 0, "net_pnl": 0.0, "fees": 0.0})
-        bucket["count"] += 1
-        bucket["net_pnl"] = round(bucket["net_pnl"] + (t.net_pnl_usd or 0.0), 2)
-        bucket["fees"] = round(bucket["fees"] + (t.fees_usd or 0.0), 2)
-        gross = t.gross_pnl_usd or 0.0
-        if abs(gross) > 1e-6:
-            if gross > 0:
-                win_pnls.append(gross)
-            else:
-                loss_pnls.append(gross)
-
-    sorted_by_pnl = sorted(saved_trades, key=lambda t: t.net_pnl_usd or 0.0)
-    compact_positions = [
-        {
-            "symbol": p.get("symbol"),
-            "side": p.get("side"),
-            "size": p.get("abs_size"),
-            "entry": p.get("entry_price"),
-            "mark": p.get("mark_price"),
-            "upnl": p.get("unrealized_pnl_usd"),
-            "mins_left": p.get("minutes_to_expiry"),
-        }
-        for p in summary["active_positions"][:10]
-    ]
-
-    telemetry = {
-        "user": {
-            "name": summary["profile"].get("name"),
-            "protection_on": summary["profile"].get("balance_protection_enabled"),
-            "protection_limit_usd": summary["profile"].get("balance_protection_max_loss_usd"),
-        },
-        "account": summary["account_snapshot"],
-        "sideways": summary["sideways_market"],
-        "open_positions": compact_positions,
-        "trade_summary": {
-            "total_saved": summary["trade_stats"]["total_saved_trades"],
-            "wins": summary["trade_stats"]["wins"],
-            "losses": summary["trade_stats"]["losses"],
-            "win_rate_pct": summary["trade_stats"]["win_rate_pct"],
-            "gross_pnl_usd": summary["trade_stats"]["gross_pnl_usd"],
-            "fees_usd": summary["trade_stats"]["fees_usd"],
-            "net_pnl_usd": summary["trade_stats"]["net_pnl_usd"],
-            "avg_win_usd": round(sum(win_pnls) / len(win_pnls), 2) if win_pnls else 0.0,
-            "avg_loss_usd": round(sum(loss_pnls) / len(loss_pnls), 2) if loss_pnls else 0.0,
-            "by_contract": by_contract,
-        },
-        "worst_trades": [
-            {"date": t.trade_date_ist.isoformat() if t.trade_date_ist else None, "symbol": t.symbol, "side": t.side, "net_pnl": t.net_pnl_usd, "fees": t.fees_usd}
-            for t in sorted_by_pnl[:4]
-        ],
-        "recent_trades": [
-            {"date": t.trade_date_ist.isoformat() if t.trade_date_ist else None, "symbol": t.symbol, "side": t.side, "net_pnl": t.net_pnl_usd, "fees": t.fees_usd}
-            for t in saved_trades[:8]
-        ],
-        "algos": summary["algo_summary"],
-    }
-
-    system_prompt = (
-        "You are an institutional BTC options & Delta Exchange India portfolio coach. "
-        "The trader primarily sells hedged BTC ATM straddles across IST time windows, seeking sideways BTC periods. "
-        "Analyze ONLY the telemetry provided (saved PostgreSQL trade history, open positions, wallet balance, and sideways indicators). "
-        "Respond strictly with ONE valid JSON object matching this exact schema:\n"
-        "{\n"
-        '  "overall_verdict": "Short 4-7 word headline",\n'
-        '  "confidence": "High | Medium | Low",\n'
-        '  "summary": "2-4 sentence assessment citing exact account balance, win rate, fees, and open P&L.",\n'
-        '  "account_growth_plan": ["3-4 concrete rules to compound this exact balance safely"],\n'
-        '  "trade_mistakes": ["3-4 specific mistakes observed in trade_summary/worst_trades (e.g., fee drag, oversizing, holding losers)"],\n'
-        '  "active_trade_decisions": [\n'
-        '    {"symbol": "SYMBOL_OR_PORTFOLIO", "action": "HOLD | CLOSE | HEDGE", "confidence": "High | Medium | Low", "reason": "1 concise sentence"}\n'
-        "  ],\n"
-        '  "strategy_recommendations": [\n'
-        '    {"name": "Strategy name", "confidence_pct": 78, "confidence_label": "High | Medium | Low", "best_window_ist": "e.g. 21:30-17:20 IST", "rationale": "1-2 sentences"}\n'
-        "  ],\n"
-        '  "next_steps": ["3-5 immediate actionable next steps"]\n'
-        "}"
-    )
-
-    user_msg = f"Account & Saved DB Telemetry:\n{dumps(telemetry, ensure_ascii=False, default=str)}"
-    if question and question.strip():
-        user_msg += f"\n\nUser Question:\n{question.strip()}"
-
-    used_model, _, raw_message, extra_reasoning = await call_nim_with_fallback(
-        api_key=api_key,
-        primary_model=model,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_msg},
-        ],
-        temperature=0.25,
-        max_tokens=4096,
-        require_json=True,
-    )
-    reasoning, parsed_opt = parse_json_object(raw_message)
-    if not reasoning and extra_reasoning and extra_reasoning != raw_message:
-        reasoning = extra_reasoning
-    parsed = parsed_opt or {}
-    return {
-        "model": used_model,
-        "reasoning": reasoning,
-        "overall_verdict": parsed.get("overall_verdict") or parsed.get("verdict") or "Account Telemetry Reviewed",
-        "confidence": parsed.get("confidence") or "Medium",
-        "summary": parsed.get("summary") or raw_message[:900],
-        "account_growth_plan": parsed.get("account_growth_plan") or [],
-        "trade_mistakes": parsed.get("trade_mistakes") or [],
-        "active_trade_decisions": parsed.get("active_trade_decisions") or [],
-        "strategy_recommendations": parsed.get("strategy_recommendations") or [],
-        "next_steps": parsed.get("next_steps") or [],
     }

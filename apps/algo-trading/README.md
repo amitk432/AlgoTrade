@@ -1,16 +1,4 @@
-# Algo Trading App (`apps/algo-trading`)
+# Algo Trading on Oracle
 
-Lean, dedicated live/paper **Algo Trading** service running on **Oracle Cloud (OCI, `https://algo.amitkumartech.in`)**.
-
-## Modules Included
-1. **Terminal** (`/`) — Live account & market overview
-2. **Algos** (`/algo-trade?asset=btc`, `/algo-trade?asset=gold`) — BTC & Gold (XAUT) straddles
-3. **Portfolio** (`/portfolio`, `/portfolio/active`, `/portfolio/history`)
-4. **Risk** (`/risk`)
-5. **System** (`/profile`, `/system-health`)
-6. **AI** (NVIDIA NIM key/model & insights modal)
-
-## Performance Optimizations
-- Zero DuckDB, Celery, Redis, XlsxWriter, MT5, or Backtesting code packaged in the backend container.
-- No Celery `worker`, `redis`, or 4.1 GB `options-data` volumes running on the 1 GB OCI VM.
-- Dedicated `realtime-worker` (`algo_loop`), `protection` (`protection_loop`), and `portfolio-scheduler` (`portfolio_loop`) with real-time Delta WebSocket L2 streaming.
+Use the [release guide](../../docs/architecture/SPLIT_APPS.md) and [UI contract](../../Design.md).
+Terminal, BTC and Gold strategies, MT5 execution, Delta Neutral trading, Portfolio and Risk share the trading workspace. Configure brokers under Settings → MT5 accounts. MT5 live execution defaults off. The runtime excludes DuckDB, Celery and replay jobs.

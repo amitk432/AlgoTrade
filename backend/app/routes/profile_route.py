@@ -47,21 +47,22 @@ from app.services.trading_permissions import (
     normalize_mode,
 )
 
-router = APIRouter(prefix="/profile")
+shared = APIRouter(prefix="/profile")
+trading = APIRouter(prefix="/profile")
 
 
 def _operator_virtual_profile():
     return auth_service.operator_virtual_profile()
 
 
-@router.get("")
+@shared.get("")
 def get_profile(account: Account):
     if account is None:
         return _operator_virtual_profile()
     return auth_service.user_summary(account)
 
 
-@router.put("")
+@shared.put("")
 async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with an email or Google account to edit personal profile fields.")
@@ -145,7 +146,7 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
     return auth_service.user_summary(account)
 
 
-@router.put("/password")
+@shared.put("/password")
 async def update_password(payload: PasswordChangeRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Workspace operator sessions do not use a user password.")
@@ -161,7 +162,7 @@ async def update_password(payload: PasswordChangeRequest, account: Account, db: 
     return {"status": "password_updated"}
 
 
-@router.put("/delta-key")
+@trading.put("/delta-key")
 async def save_delta_key(payload: DeltaKeyRequest, account: Account, db: Database):
     key, secret = await verify_delta_credentials(
         payload.api_key.get_secret_value(),
@@ -177,7 +178,7 @@ async def save_delta_key(payload: DeltaKeyRequest, account: Account, db: Databas
     return auth_service.user_summary(account)
 
 
-@router.delete("/delta-key")
+@trading.delete("/delta-key")
 async def delete_delta_key(account: Account, db: Database):
     if account is None:
         remove_credentials()
@@ -189,7 +190,7 @@ async def delete_delta_key(account: Account, db: Database):
     return auth_service.user_summary(account)
 
 
-@router.put("/operator-token")
+@trading.put("/operator-token")
 async def save_operator_token(payload: OperatorTokenRequest, account: Account, db: Database):
     raw = payload.token.get_secret_value().strip()
     if not is_operator(raw):
@@ -201,7 +202,7 @@ async def save_operator_token(payload: OperatorTokenRequest, account: Account, d
     return auth_service.user_summary(account)
 
 
-@router.delete("/operator-token")
+@trading.delete("/operator-token")
 async def delete_operator_token(account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account to remove an attached operator token.")
@@ -210,7 +211,7 @@ async def delete_operator_token(account: Account, db: Database):
     return auth_service.user_summary(account)
 
 
-@router.put("/nvidia-nim")
+@shared.put("/nvidia-nim")
 async def save_nvidia_nim(payload: NvidiaNimRequest, account: Account, db: Database):
     raw_key = payload.api_key.get_secret_value().strip() if payload.api_key else ""
     next_model = payload.model
@@ -239,7 +240,7 @@ async def save_nvidia_nim(payload: NvidiaNimRequest, account: Account, db: Datab
     return auth_service.user_summary(account)
 
 
-@router.delete("/nvidia-nim")
+@shared.delete("/nvidia-nim")
 async def delete_nvidia_nim(account: Account, db: Database):
     if account is None:
         remove_operator_nim()
@@ -250,7 +251,7 @@ async def delete_nvidia_nim(account: Account, db: Database):
     return auth_service.user_summary(account)
 
 
-@router.post("/google/link")
+@shared.post("/google/link")
 async def link_google(payload: GoogleCallbackRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account first.")
@@ -263,7 +264,7 @@ async def link_google(payload: GoogleCallbackRequest, account: Account, db: Data
     return auth_service.user_summary(account)
 
 
-@router.post("/supabase/link")
+@shared.post("/supabase/link")
 async def link_supabase_google(payload: SupabaseTokenRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account first.")
@@ -275,7 +276,7 @@ async def link_supabase_google(payload: SupabaseTokenRequest, account: Account, 
     return auth_service.user_summary(account)
 
 
-@router.post("/supabase/pkce-link")
+@shared.post("/supabase/pkce-link")
 async def link_supabase_pkce_google(payload: SupabasePkceRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account first.")
@@ -287,7 +288,7 @@ async def link_supabase_pkce_google(payload: SupabasePkceRequest, account: Accou
     return auth_service.user_summary(account)
 
 
-@router.delete("/google/link")
+@shared.delete("/google/link")
 async def unlink_google(account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account first.")
@@ -321,7 +322,7 @@ def _record_manual_mail(account_id: int) -> None:
     _LAST_MANUAL_MAIL[account_id] = monotonic()
 
 
-@router.put("/email-alerts")
+@trading.put("/email-alerts")
 async def save_email_alerts(payload: EmailAlertsRequest, account: Account, db: Database):
     if account is None:
         raise HTTPException(400, "Sign in with a user account to manage email alerts.")
@@ -333,7 +334,7 @@ async def save_email_alerts(payload: EmailAlertsRequest, account: Account, db: D
     return auth_service.user_summary(account)
 
 
-@router.post("/email-alerts/test")
+@trading.post("/email-alerts/test")
 async def send_test_email(account: Account):
     account = _mail_account(account)
     try:
@@ -360,7 +361,7 @@ async def send_test_email(account: Account):
     return {"status": "sent", "to": account.email, "recipient": account.email}
 
 
-@router.post("/email-alerts/digest-now")
+@trading.post("/email-alerts/digest-now")
 async def send_digest_now(account: Account, db: Database):
     account = _mail_account(account)
     try:
@@ -374,7 +375,7 @@ async def send_digest_now(account: Account, db: Database):
     return {"status": "sent", "to": account.email, "recipient": account.email}
 
 
-@router.api_route("/smtp{rest:path}", methods=["GET", "PUT", "POST", "DELETE"], include_in_schema=False)
+@trading.api_route("/smtp{rest:path}", methods=["GET", "PUT", "POST", "DELETE"], include_in_schema=False)
 async def retired_smtp_routes(rest: str):
     raise HTTPException(410, "Per-user SMTP settings were retired; all email now comes from Delta Research. Reload the page.")
 
@@ -384,7 +385,7 @@ class TradingModeRequest(BaseModel):
     confirmation: str | None = None
 
 
-@router.put("/trading-mode")
+@trading.put("/trading-mode")
 async def set_trading_mode(payload: TradingModeRequest, account: Account, db: Database):
     """Change this account's app-side trading permission. Enabling LIVE requires typed confirmation and a working key."""
     if account is None:
@@ -411,3 +412,7 @@ async def set_trading_mode(payload: TradingModeRequest, account: Account, db: Da
         )
     await db.flush()
     return {"trading_mode": payload.mode, "previous": previous}
+
+router = APIRouter()
+router.include_router(shared)
+router.include_router(trading)

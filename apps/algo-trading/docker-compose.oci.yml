@@ -1,5 +1,5 @@
 # Dedicated, lean Algo Trading stack for OCI Always Free VM.Standard.E2.1.Micro (1 GB RAM + 4 GB swap).
-# Removes Backtesting, DuckDB, Celery worker, Redis, MT5, Delta Neutral, and 4.1 GB options-data mounts.
+# Removes Backtesting, DuckDB, Celery worker, Redis, historical replay, and 4.1 GB options-data mounts.
 #
 # Run from repo root:
 #   docker compose -p algo-trading-platform -f apps/algo-trading/docker-compose.oci.yml up -d --build --remove-orphans
@@ -14,6 +14,9 @@ x-algo-env: &algo_env
   DIRECT_URL: ${DIRECT_URL:-}
   API_TOKEN: ${API_TOKEN:?}
   AUTH_SECRET: ${AUTH_SECRET:-}
+  MT5_ENABLED: "true"
+  MT5_CONNECTIONS_ENABLED: "true"
+  MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
   LOW_MEMORY_MODE: "true"
   MALLOC_ARENA_MAX: "2"
   MALLOC_TRIM_THRESHOLD_: "131072"

@@ -1,3 +1,4 @@
+import { StrategyIdeas } from "./StrategyIdeas";
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
@@ -71,7 +72,6 @@ export default function StraddleBacktest({
   completeness,
   seed,
   previewExpiry, setPreviewExpiry,
-  onAiContextChange,
 }: {
   asset?: StraddleAsset;
   operator?: boolean;
@@ -80,7 +80,6 @@ export default function StraddleBacktest({
   seed?: ReplaySeed | null;
   previewExpiry: "daily" | "next_day" | "weekly";
   setPreviewExpiry: (value: "daily" | "next_day" | "weekly") => void;
-  onAiContextChange?: (getter: () => Record<string, unknown>) => void;
 }) {
   const gold = asset.code === "XAUT";
   const symbol = gold ? "XAUT" : "BTCUSD";
@@ -301,8 +300,7 @@ export default function StraddleBacktest({
     }
   }, [jobId, status, queryClient]);
 
-  useEffect(() => {
-    onAiContextChange?.(() => ({
+  const replayContext = {
       settings: {
         symbol: asset.code,
         ...(gold ? { sideways_filter_enabled: sidewaysEnabled, max_spot_move_pct: Number(maxSpotMovePct) } : {}),
@@ -343,8 +341,7 @@ export default function StraddleBacktest({
           }
         : null,
       saved_runs_count: savedList.data?.length ?? 0,
-    }));
-  });
+  };
 
   function changeCurrency(next: Currency) {
     if (next === currency) return;
@@ -559,6 +556,20 @@ export default function StraddleBacktest({
   return (
     <div className="g-page bt-straddle">
       <div className="g-panel bt-viewbar">
+        <StrategyIdeas market={asset.label} context={replayContext} candidates={[
+          { title: "Overnight decay", entry: gold ? "22:00" : "23:00", exit: "09:00", stop: 50, target: 40 },
+          { title: "Morning session", entry: "09:30", exit: "13:30", stop: 25, target: 20 },
+          { title: "Afternoon session", entry: "13:30", exit: "16:30", stop: 30, target: 25 },
+          { title: "Early exit", entry: "08:00", exit: "11:00", stop: 20, target: 15 },
+        ].map(({ title, entry, exit, stop, target }) => ({
+          title, values: `Entry ${entry} IST · Exit ${exit} IST · Stop ${stop}% · Target ${target}%`,
+          apply: () => {
+            setEntryTime(entry); setExitTime(exit);
+            setStopLoss({unit: "percent", value: String(stop)});
+            setTakeProfit({unit: "percent", value: String(target)});
+            setView("configure");
+          },
+        }))} />
         <WorkspaceViews label={`${asset.label} backtest workspace`} value={view} onChange={setView}
           options={[{ value: "configure", label: "Configure run" }, { value: "results", label: "Run results", disabled: !jobId && !result }, { value: "saved", label: "Saved runs" }]} />
         {result && <span className="bt-viewbar-meta">Last run <b className={profitClass(String(netPnl))}>{fromInr(netPnl, true)}</b></span>}

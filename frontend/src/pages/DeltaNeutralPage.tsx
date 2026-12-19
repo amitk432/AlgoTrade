@@ -1,3 +1,6 @@
+import { lazy, type ComponentProps } from "react";
+import { APP_MODE, IS_BACKTEST_MODE } from "../appMode";
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api/axios";
 import { PageHero, Panel, Pill, Money } from "../design/Glass";
@@ -7,6 +10,11 @@ import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import "../design/pages/mt5.css";
 import "../design/pages/algo.css";
+
+
+const StrategyIdeas = import.meta.env.VITE_APP_MODE === "algo"
+  ? (_props: ComponentProps<typeof import("../components/backtesting/StrategyIdeas").StrategyIdeas>) => null
+  : lazy(() => import("../components/backtesting/StrategyIdeas").then(m => ({default: m.StrategyIdeas})));
 
 type Strategy = { id: number; name: string; symbol: string; is_active: boolean; entry_time_ist: string; lots_per_leg: number; last_message: string | null; execution_mode: string; combined_stop_loss_usd: number; combined_sl_unit: string; combined_take_profit_usd: number; combined_tp_unit: string };
 type Trade = { symbol: string; entry: number; exit: number; net: number; reason: string; method: string };
@@ -21,8 +29,10 @@ export default function DeltaNeutralPage() {
   const [mode, setMode] = useState("paper");
   const [liveEnabled, setLiveEnabled] = useState(false);
   const confirm = useConfirmDialog();
-  const [tab, setTab] = useState<"paper" | "history">("paper");
+  const [tab, setTab] = useState<"paper" | "history">(IS_BACKTEST_MODE ? "history" : "paper");
   const [error, setError] = useState("");
+  const [loss, setLoss] = useState("30");
+  const [target, setTarget] = useState("50");
   const [stopUnit, setStopUnit] = useState("percent");
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,12 +46,13 @@ export default function DeltaNeutralPage() {
     setCycles(data.cycles);
   }
   useEffect(() => {
+    if (tab !== "paper") return;
     let mounted = true;
     function poll() { void refresh().catch(e => { if (mounted) setError(requestError(e, "Unable to load strategies.")); }); }
     poll();
     const timer = setInterval(poll, 5000);
     return () => { mounted = false; clearInterval(timer); };
-  }, []);
+  }, [tab]);
   useEffect(() => {
     if (!job || job.status !== "running") return;
     let cancelled = false;
@@ -85,25 +96,43 @@ export default function DeltaNeutralPage() {
       confirm.ask({ title:"Activate live Delta Neutral", tone:"danger", description:"This strategy can submit real short-option orders and repeated adjustments using your Delta Exchange account.", requireText:"ACTIVATE LIVE", confirmLabel:"Activate live", onConfirm:async()=>{await api.post(`/delta-neutral/${item.id}/active?active=true&confirmation=ACTIVATE%20LIVE`); await refresh();} });
       return;
     }
-    setError("");
-    try { await api.post(`/delta-neutral/${item.id}/active?active=${!item.is_active}`); await refresh(); }
-    catch (e) { setError(requestError(e, "Unable to change strategy.")); }
+    confirm.ask({
+      title: item.is_active ? "Pause Delta Neutral strategy?" : "Activate paper strategy?",
+      description: item.name + " · " + item.symbol + " · " + item.execution_mode,
+      tone: "warning", confirmLabel: item.is_active ? "Pause" : "Activate paper",
+      onConfirm: async () => {
+        await api.post("/delta-neutral/" + item.id + "/active?active=" + !item.is_active);
+        await refresh();
+      },
+    });
   }
   function trades(rows: Trade[]) {
     return <div className="mt5-table"><table><thead><tr><th>Contract</th><th>Sell</th><th>Buy</th><th>Net P&L</th><th>Selection</th><th>Reason</th></tr></thead><tbody>{rows.map((row, i) => <tr key={i}><td>{row.symbol}</td><td>{row.entry}</td><td>{row.exit}</td><td><Money value={row.net} masked={hidden}/></td><td>{row.method.replaceAll("_", " ")}</td><td>{row.reason.replaceAll("_", " ")}</td></tr>)}</tbody></table></div>;
   }
   return <div className="g-page algo-page mt5-workspace">
-    <PageHero title="Delta Neutral" subtitle="Same-day BTC and Gold short options with 0.25 delta entry and single-leg premium rebalancing" actions={<div className="mode-tabs" role="tablist"><button role="tab" aria-selected={tab==="paper"} onClick={()=>setTab("paper")}>Algo trading</button><button role="tab" aria-selected={tab==="history"} onClick={()=>setTab("history")}>Historical replay</button></div>}/>
+    <PageHero title="Delta Neutral" subtitle="Same-day BTC and Gold short options with 0.25 delta entry and single-leg premium rebalancing" actions={<>{APP_MODE === "full" && <div className="mode-tabs" role="tablist"><button role="tab" aria-selected={tab==="paper"} onClick={()=>setTab("paper")}>Algo trading</button><button role="tab" aria-selected={tab==="history"} onClick={()=>setTab("history")}>Historical replay</button></div>}
+      {tab === "history" ? <StrategyIdeas key={asset} market={asset + " Delta Neutral"} context={{
+        historySource, sessions: result?.closed_sessions, incomplete: result?.incomplete_sessions,
+        net_usd: result?.net_pnl_usd, rolls: result?.rolls,
+      }} candidates={[[20, 30], [30, 50], [40, 60]].map(([stop, take]) => ({
+        title: "Premium exits " + stop + "/" + take,
+        values: "Stop " + stop + "% · Target " + take + "% of initial premium",
+        apply: () => { setStopUnit("percent"); setLoss(String(stop)); setTarget(String(take)); },
+      }))} /> : <AiAdvisorControl key={asset} module="delta_neutral" getContext={() => ({ asset, tab, liveEnabled, strategies: strategies.filter(row => row.symbol === asset)
+            .map(({execution_mode, is_active, entry_time_ist, lots_per_leg, combined_stop_loss_usd, combined_sl_unit}) =>
+              ({execution_mode, is_active, entry_time_ist, lots_per_leg, combined_stop_loss_usd, combined_sl_unit})),
+            cycles: cycles.filter(row => row.call_symbol.includes(asset)).map(({status, mode, net_pnl_usd}) => ({status, mode, net_pnl_usd})) })} />}
+      </>}/>
     <Panel title="Strategy configuration" subtitle="Sell a call and put; adjust the profitable cheaper leg when the other premium reaches 3×.">
       {error && <Notice kind="error">{error}</Notice>}
       <form className="mt5-account-form" onSubmit={submit}>
         <div className="mt5-fields">
-          <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={setAsset} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
+          <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {setAsset(value); setResult(null);}} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
           {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<input name="entry" type="time" required defaultValue="09:30"/></label></>}
           <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
-          <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required defaultValue={30}/></label>
-          <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required defaultValue={50}/></label>
+          <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required value={loss} onChange={e=>setLoss(e.target.value)}/></label>
+          <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
           {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<input name="start" type="date" required/></label><label>End date<input name="end" type="date" required/></label><label>Entry time (IST)<input name="entry" type="time" defaultValue="09:30" required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
         <Notice kind="info">Stop loss and target percentages are based on the total initial CE + PE premium received, including lots and contract value. The cycle triggers on net P&L after fees and adjustments. Set target to 0 to disable it. Evening entries use the next daily expiry.</Notice>

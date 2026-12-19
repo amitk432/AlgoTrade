@@ -10,8 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-import duckdb
-
 SECONDS = {
     "M1": 60,
     "M5": 300,
@@ -45,6 +43,8 @@ def canonical(value):
 
 
 def connection():
+    import duckdb
+
     return duckdb.connect(
         config={
             "threads": 1,

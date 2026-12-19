@@ -1,6 +1,14 @@
 import { api } from "./axios";
 
 export type AiModule =
+  | "terminal"
+  | "risk"
+  | "mt5_algo"
+  | "mt5_replay"
+  | "gold_futures"
+  | "delta_neutral"
+  | "settings"
+  | "health"
   | "manual_backtest"
   | "algo_trade"
   | "portfolio_overview"

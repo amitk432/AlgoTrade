@@ -10,6 +10,7 @@ from app.routes import (
     dashboard_route,
     delta_neutral_route,
     gold_route,
+    market_route,
     mt5_algo_route,
     mt5_connection_route,
     mt5_route,
@@ -45,11 +46,14 @@ app.include_router(
     settings_route.router, prefix="/api", dependencies=[Depends(authorize)]
 )
 app.include_router(delta_neutral_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)])
+app.include_router(ai_route.research, prefix="/api", dependencies=[Depends(authorize_workspace)])
+app.include_router(market_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)])
 app.include_router(auth_route.router, prefix="/api")
 app.include_router(
     mt5_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )
 app.include_router(mt5_connection_route.router, prefix="/api")
+app.include_router(mt5_connection_route.snapshot_router, prefix="/api")
 app.include_router(mt5_connection_route.agent_router, prefix="/api")
 app.include_router(mt5_algo_route.router, prefix="/api")
 app.include_router(mt5_algo_route.agent_router, prefix="/api")

@@ -85,7 +85,7 @@ class DeltaMarketFeed:
                 await task
             except asyncio.CancelledError:
                 pass
-        self._subscribed.clear()
+        self.clear()
 
     def clear(self) -> None:
         self._tickers.clear()
@@ -128,6 +128,8 @@ class DeltaMarketFeed:
         expired = [s for s, ts in self._wanted_at.items() if now - ts > _SYMBOL_TTL_SEC]
         for s in expired:
             del self._wanted_at[s]
+            self._tickers.pop(s, None)
+            self._books.pop(s, None)
         return set(self._wanted_at.keys())
 
     def ingest_message(self, msg: dict[str, Any], *, now: float | None = None) -> bool:
@@ -245,9 +247,10 @@ class DeltaMarketFeed:
         if not self.enabled or self._market_event is None or self._ws is None:
             await asyncio.sleep(timeout)
             return False
-        self._market_event.clear()
+        # A quote may already have arrived during the minimum tick interval.
         try:
             await asyncio.wait_for(self._market_event.wait(), timeout=timeout)
+            self._market_event.clear()
             return True
         except TimeoutError:
             return False
@@ -261,7 +264,7 @@ class DeltaMarketFeed:
         await ws.send(json.dumps({"type": "subscribe", "payload": {"channels": channels}}))
 
     async def _run_loop(self) -> None:
-        attempt = 0
+        next_sweep = 0.0
         url = settings.delta_ws_url.strip()
         while self.enabled:
             try:
@@ -279,9 +282,10 @@ class DeltaMarketFeed:
                     self._subscribed = set(desired)
                     logger.info("Delta WS feed connected (%s, %d active option symbols)", url, len(desired))
                     while self.enabled:
-                        if self._resub_event is not None and self._resub_event.is_set():
+                        if self._resub_event is not None and (self._resub_event.is_set() or monotonic() >= next_sweep):
                             self._resub_event.clear()
                             now = monotonic()
+                            next_sweep = now + 15.0
                             desired = self._desired_option_symbols(now)
                             removed = self._subscribed - desired
                             added = desired - self._subscribed
@@ -329,7 +333,7 @@ class DeltaMarketFeed:
                 raise
             except (OSError, TimeoutError, websockets.WebSocketException, RuntimeError) as exc:
                 self._ws = None
-                self._subscribed.clear()
+                self.clear()
                 if not self.enabled:
                     break
                 delay = _RECONNECT_BACKOFF_SEC[min(attempt, len(_RECONNECT_BACKOFF_SEC) - 1)]

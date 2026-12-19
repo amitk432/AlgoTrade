@@ -1,4 +1,6 @@
 # Product Requirements Document (PRD)
+
+Production scope follows [the two-host architecture](docs/architecture/SPLIT_APPS.md) and [Design.md](Design.md). HP ranks replay strategies and lets the user apply supported values without starting a run. Trading and broker connections run on Oracle.
 ## Delta Research — BTC & Gold Options Backtesting, Algo Trading & Live Portfolio Platform
 
 **Version:** 2.0  
@@ -123,7 +125,7 @@ Detailed architecture specifications live in [`docs/architecture/SYSTEM_ARCHITEC
 - **FR-10.1 Instrument & Public Market Data:** Verified `XAUTUSD` contract spec and full available 1-minute history (`trade`, `mark`, `funding`, `index` since `2026-04-17`) fetched via `python -m scripts.gold_data sync|snapshot|audit` into immutable SHA-checksummed Parquet snapshots with per-day gap classification (`no_trades` vs `unknown`), plus forward-only public WebSocket tick recording (`python -m scripts.gold_recorder --symbol XAUTUSD`).
 - **FR-10.2 Gold Perpetual Futures & Gold Options Backtesting:**
   - **Gold Futures (`/backtesting?asset=gold`):** Deterministic causal candle simulation (`POST /api/gold/backtest`) over local snapshots with strategy templates, spread, slippage, taker fees + `18%` GST, estimated funding, sizing modes, `100,000`-bar cap in `LOW_MEMORY_MODE`, shared file-backed saved runs (`GOLD-*`), and CSV/chart export. **Futures remain strictly research-only.**
-  - **Gold Options (`/backtesting?asset=gold-options`, `/gold` & `/gold/backtest` redirect cleanly):** Short ATM straddle simulation (`POST /api/gold/options/straddle-backtest`, `21:30 IST` settlement, `1,000` default lots/leg, `5m`/`1m` bars) sharing the unified backtest analytics, daily compressed `backtest_timelines`, AI Advisor, and shared `backtests` library (`XAU-*`).
+  - **Gold Options (`/backtesting?asset=gold-options`, `/gold` & `/gold/backtest` redirect cleanly):** Short ATM straddle simulation (`POST /api/gold/options/straddle-backtest`, `21:30 IST` settlement, `1,000` default lots/leg, `5m`/`1m` bars) sharing the unified backtest analytics, daily compressed `backtest_timelines`, AI strategy selection with reviewed form filling, and shared `backtests` library (`XAU-*`).
 - **FR-10.3 Gold Options Paper & Live Algo Execution (`/algo-trade?asset=gold`):** Unified Algo Engine supports **Gold (`XAUT`) Options Straddles** in both **Paper** (default) and **Live** modes (`/gold/paper` redirects cleanly to `/algo-trade?asset=gold`), defaulting to **Cross** margin (Portfolio margin blocked in UI/API) with shared safety guards, cycle isolation, pre-entry margin checks, and email alerts. Live Gold Perpetual Futures execution remains out of scope.
 
 ### 4.11 XM / MetaTrader 5 historical research (v2.1 addendum)

@@ -1,3 +1,4 @@
+import { FilterDialog } from "../components/ui/FilterDialog";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { defaultLots } from "../components/backtesting/straddleAsset";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -634,7 +635,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   const getAiContext = useCallback(
     () => ({
-      draft_form: form,
+      asset: assetTab, period: perfPeriod, selectedAlgo: chartAlgoFilter,
       performance: perf,
       saved_algos: algos.slice(0, 6).map((a) => ({
         name: a.name,
@@ -660,7 +661,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         reason: c.close_reason,
       })),
     }),
-    [algos, cycles, form, perf],
+    [algos, cycles, assetTab, perf, perfPeriod, chartAlgoFilter],
   );
 
   const builderForm = (
@@ -1202,9 +1203,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <Icon name="plus" width="15" height="15" />{" "}
               {assetTab === "gold" ? "New Gold Options Algo" : assetTab === "btc" ? "New BTC Options Algo" : "New Options Algo"}
             </button>
-            <Link className="button g-btn-glass" to={assetTab === "gold" ? "/backtesting?asset=gold-options" : "/backtesting"}>
-              <Icon name="sliders" width="15" height="15" /> {assetTab === "all" ? "Test straddle" : `Test ${activeFeedSymbol === "XAUT" ? "Gold" : activeFeedSymbol} straddle`}
-            </Link>
             {assetTab !== "all" && (
               <button
                 type="button"
@@ -1217,7 +1215,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 {chainOpen ? "Hide option chain" : `Option chain (${previewQuery.data?.chain.length ?? 0})`}
               </button>
             )}
-            <AiAdvisorControl module="algo_trade" getContext={getAiContext} />
+            <AiAdvisorControl key={assetTab} module="algo_trade" getContext={getAiContext} />
           </>
         }
         strip={[
@@ -1307,13 +1305,15 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   ]}
                 />
               )}
-              <div className="mode-tabs" role="tablist" aria-label="Performance period">
-                {PERF_PERIODS.map((p) => (
-                  <button key={p.value} type="button" role="tab" aria-selected={perfPeriod === p.value} onClick={() => setPerfPeriod(p.value)}>
-                    {p.label}
-                  </button>
-                ))}
-              </div>
+              <FilterDialog<PerfPeriod> title="Performance filters" value={perfPeriod} defaults="all" apply={setPerfPeriod}
+                summary={perfPeriod !== "all" ? PERF_PERIODS.find(p => p.value === perfPeriod)?.label : undefined}>
+                {(draft, change) => <fieldset>
+                  <legend>Performance period</legend>
+                  {PERF_PERIODS.map(p => <label key={p.value} className="filter-option">
+                    <input type="radio" name="period" checked={draft === p.value} onChange={() => change(p.value)} /> {p.label}
+                  </label>)}
+                </fieldset>}
+              </FilterDialog>
             </div>
         ) : undefined}
       >

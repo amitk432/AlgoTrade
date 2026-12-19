@@ -7,11 +7,6 @@ on:
         description: Type DEPLOY_DELTA_HP to authorize build and private HP deployment
         required: true
         default: "DRY_RUN"
-      skip_data_sync:
-        description: Preserve existing /srv/data/delta/options-data on HP host
-        type: boolean
-        default: true
-
 permissions:
   contents: read
   packages: write
@@ -30,20 +25,26 @@ jobs:
           POSTGRES_PASSWORD: validate-only-placeholder
           API_TOKEN: validate-only-placeholder
         run: |
-          docker compose -f docker-compose.yml -f deploy/hp/docker-compose.hp.yml config -q
+          docker compose -f apps/backtesting/docker-compose.hp.yml config -q
 
       - name: Build AMD64 backend image
         uses: docker/build-push-action@v6
         with:
-          context: ./backend
+          context: .
+          file: apps/backtesting/Dockerfile.backend
           platforms: linux/amd64
           push: false
           tags: algotrade-backend:${{ github.sha }}
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --prefix frontend && VITE_APP_MODE=backtesting npm run build --prefix frontend
       - name: Build AMD64 frontend image
         uses: docker/build-push-action@v6
         with:
           context: ./frontend
+          file: apps/backtesting/Dockerfile.frontend
           platforms: linux/amd64
           push: false
           tags: algotrade-frontend:${{ github.sha }}
@@ -57,7 +58,11 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Execute pull/sync deployment over authorized Tailscale SSH target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --prefix frontend
+      - name: Deploy research release over SSH
         env:
           HP_SSH_HOST: ${{ secrets.HP_SSH_HOST }}
           HP_SSH_USER: ${{ secrets.HP_SSH_USER }}
@@ -68,7 +73,4 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$HP_KNOWN_HOSTS" > ~/.ssh/known_hosts
           printf '%s\n' "$HP_SSH_KEY" > "$RUNNER_TEMP/hp_key"
-          ssh -i "$RUNNER_TEMP/hp_key" -o BatchMode=yes "${HP_SSH_USER}@${HP_SSH_HOST}" \
-            "cd /srv/apps/algo-trading-platform && git fetch --all --prune && git checkout ${{ github.sha }} && \
-             COMPOSE_PARALLEL_LIMIT=2 BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker compose -p delta-research -f docker-compose.yml -f deploy/hp/docker-compose.hp.yml up -d --build --remove-orphans && \
-             curl -fsS http://127.0.0.1:8080/health"
+          HP_HOST="${HP_SSH_USER}@${HP_SSH_HOST}" SSH_KEY="$RUNNER_TEMP/hp_key" bash deploy/release.sh backtesting

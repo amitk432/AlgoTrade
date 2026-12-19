@@ -7,6 +7,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import HTTPException
 
+from app.core.config import settings
 from app.integrations.delta_exchange.authentication import INDIA_API, IndiaApiAuth
 from app.integrations.delta_exchange.ws_feed import market_feed
 from app.services.trading_permissions import (
@@ -33,6 +34,7 @@ _BOOK_COST = 3
 _BOOK_TTL_SECONDS = 0.2
 _BOOK_MAX_AGE_SECONDS = 2.0  # older than this is not used for stop decisions at all
 _BOOK_CACHE: dict[str, tuple[float, dict]] = {}
+_BOOK_INFLIGHT: dict[str, asyncio.Task] = {}
 _public_tokens = [_PUBLIC_BOOK_UNITS_PER_SEC, monotonic()]
 # Paginated history (orders/fills/txns, 10 units a page) is polled by several pages; one fetch per user per minute.
 _HISTORY_TTL_SECONDS = 60.0
@@ -266,6 +268,25 @@ async def public_l2_orderbook(symbol: str) -> dict | None:
     cached = _BOOK_CACHE.get(symbol)
     if cached and now - cached[0] < _BOOK_TTL_SECONDS:
         return cached[1]
+    # Share only public reads. One cancelled caller must not cancel a protection check.
+    task = _BOOK_INFLIGHT.get(symbol)
+    if task is None:
+        task = asyncio.create_task(_fetch_book(symbol))
+        _BOOK_INFLIGHT[symbol] = task
+
+        def finished(done):
+            if _BOOK_INFLIGHT.get(symbol) is done:
+                _BOOK_INFLIGHT.pop(symbol, None)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(finished)
+    return await asyncio.shield(task)
+
+
+async def _fetch_book(symbol: str) -> dict | None:
+    now = monotonic()
+    cached = _BOOK_CACHE.get(symbol)
     if not _spend_public(_BOOK_COST):
         # Out of per-IP budget: reuse only a recent book; otherwise None -> caller falls back to quoted P&L.
         return cached[1] if cached and now - cached[0] <= _BOOK_MAX_AGE_SECONDS else None
@@ -325,6 +346,8 @@ class DeltaClient:
         self._permission = permission
 
     async def _authorize(self, action: str, *, reduce_only: bool = False, protective: bool = False) -> None:
+        if settings.app_mode == "backtesting":
+            raise TradingBlocked(READ_ONLY, action)
         try:
             mode = await self._permission() if self._permission is not None else READ_ONLY
         except Exception:

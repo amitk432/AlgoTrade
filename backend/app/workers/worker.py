@@ -23,7 +23,8 @@ worker = Celery(
     broker=settings.redis_url,
     backend=settings.redis_url,
     task_cls=_LocalAwareTask,
-    include=["app.workers.backtest_tasks", "app.workers.portfolio_tasks", "app.workers.mt5_tasks"],
+    include=["app.workers.backtest_tasks", "app.workers.mt5_tasks"]
+    + ([] if settings.app_mode == "backtesting" else ["app.workers.portfolio_tasks"]),
 )
 if settings.low_memory_mode:
     worker.conf.broker_transport_options = {"visibility_timeout": 6 * 3600}
@@ -49,4 +50,7 @@ worker.conf.beat_schedule = {
         "options": {"expires": 50.0},
     },
 }
+if settings.app_mode == "backtesting":
+    worker.conf.beat_schedule = {}
+    worker.conf.task_routes = {"mt5.replay": {"queue": "mt5"}}
 worker.set_default()

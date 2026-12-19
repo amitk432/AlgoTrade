@@ -1293,3 +1293,29 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 
 /* Saved algos: filter sits on the left, above the rows. */
 .algo-search { display: flex; width: min(280px, 100%); }
+
+/* Page-specific analysis remains reachable when the action row wraps. */
+.g-page .ai-btn, .mt5-workspace .ai-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  gap: 6px;
+  min-height: 40px;
+  padding-inline: 16px;
+  white-space: nowrap;
+}
+.mt5-workspace > *, .st-layout > *, .mt5-fields > * { min-width: 0; }
+.mt5-workspace .mode-tabs { max-width: 100%; overflow-x: auto; }
+.mt5-workspace .mode-tabs > * { white-space: nowrap; flex-shrink: 0; }
+.mt5-quote-values dd { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .g-page .ai-btn, .mt5-workspace .ai-btn { min-height: 44px; }
+  .ai-modal .ai-ask-form { flex-wrap: wrap; }
+  .ai-modal .ai-ask-form input { min-width: 0; flex: 1 1 180px; }
+}
+
+.modal-dialog.filter-dialog { width: min(420px, calc(100vw - 28px)); background: var(--glass-strong); }
+.filter-dialog .filter-option { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.filter-option input[type=radio] { width: 18px; height: 18px; accent-color: var(--accent); }
+.filter-dialog .actions { flex-wrap: wrap; }

@@ -1,11 +1,10 @@
-import { Suspense, lazy, useRef, useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { UserProfile } from "../api/authApi";
 import type { CompletenessReport } from "../api/backtestApi";
 import { getOptionsPreview } from "../api/algoApi";
 import type { ReplaySeed } from "../navigation";
-import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { DataState, InfoTip, Notice } from "../components/ui/Workspace";
 import { PageHero, type StripItem } from "../design/Glass";
 import "../design/pages/backtest.css";
@@ -44,7 +43,7 @@ const MODES: { value: BacktestAssetMode; label: string; title: string; sub: stri
     sub: "Gold linear perpetual · Deterministic candle backtester.",
     tip: "Backtest Gold perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding.",
   },
-  { value: "mt5", label: "XM / MT5", title: "MT5 broker research", sub: "Connect broker accounts, collect market data and run historical replay", tip: "Connect a native MT5 terminal, collect broker-specific market data and replay immutable snapshots." },
+  { value: "mt5", label: "XM / MT5", title: "MT5 broker research", sub: "Replay historical snapshots with broker-specific costs.", tip: "Use validated offline snapshots. Broker connections are managed in Algo Trading settings." },
 ];
 
 const usd = (v: number | null | undefined, digits?: number) =>
@@ -73,7 +72,6 @@ export default function Backtesting({
     rawAsset === "mt5" ? "mt5" : rawAsset === "gold-options" ? "gold-options" : rawAsset === "gold" ? "gold" : "btc";
   const isBtc = mode === "btc";
   const meta = MODES.find((m) => m.value === mode)!;
-  const aiContextRef = useRef<() => Record<string, unknown>>(() => ({}));
   const [previewExpiry, setPreviewExpiry] = useState<"daily" | "next_day" | "weekly">(user?.default_expiry_mode ?? "daily");
   const preview = { previewExpiry, setPreviewExpiry };
   // Same query StraddleBacktest polls (shared cache, no extra requests): read here for the hero strip.
@@ -123,9 +121,6 @@ export default function Backtesting({
                 </button>
               ))}
             </div>
-            {(isBtc || mode === "gold-options") && (
-              <AiAdvisorControl module="manual_backtest" getContext={() => aiContextRef.current()} />
-            )}
           </>
         }
         strip={strip}
@@ -157,7 +152,7 @@ export default function Backtesting({
         {mode === "mt5" ? (
           <Mt5Backtest key={user?.id ?? "operator"} authorized={operator} />
         ) : mode === "gold-options" ? (
-          <GoldOptionsBacktest {...preview} operator={operator} user={user} onAiContextChange={(getter) => { aiContextRef.current = getter; }} />
+          <GoldOptionsBacktest {...preview} operator={operator} user={user} />
         ) : mode === "gold" ? (
           <GoldBacktest />
         ) : (
@@ -167,9 +162,6 @@ export default function Backtesting({
             user={user}
             completeness={completeness}
             seed={replaySeed}
-            onAiContextChange={(fn) => {
-              aiContextRef.current = fn;
-            }}
           />
         )}
       </Suspense>

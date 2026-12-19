@@ -1,19 +1,17 @@
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { cycleExitLabel } from "../design/statusReasons";
-import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
-import { useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
-  fetchDashboardAiInsights,
   getDashboardSummary,
-  type DashboardAiInsights,
 } from "../api/dashboardApi";
 import { getGoldOptionsChain } from "../api/goldApi";
 import { listAlgos } from "../api/algoApi";
 import { Icon } from "../components/ui/Icon";
-import { DataState, Notice, requestError, useDialogA11y } from "../components/ui/Workspace";
+import { DataState, Notice, requestError } from "../components/ui/Workspace";
 import { formatMoney } from "../utils/finance";
 import {
   Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, Money, PageHero, Panel, Pill, Row, Rows,
@@ -49,16 +47,10 @@ function logIcon(event: string) {
 }
 type Basis = "net" | "gross";
 
-export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?: () => void }) {
+export default function DashboardPage() {
   const [market, setMarket] = useState<Market>("btc");
   const [basis, setBasis] = useState<Basis>("net");
   const [pickedDay, setPickedDay] = useState<number | null>(null);
-  const [question, setQuestion] = useState("");
-  const [insights, setInsights] = useState<DashboardAiInsights | null>(null);
-  const [aiModalOpen, setAiModalOpen] = useState(false);
-  const aiDialogRef = useRef<HTMLElement>(null);
-  const closeAiModal = useCallback(() => setAiModalOpen(false), []);
-  useDialogA11y(aiModalOpen && Boolean(insights), closeAiModal, aiDialogRef);
   const [hideBalances] = useBalanceVisibility();
   const summary = useQuery({
     queryKey: ["dashboard-summary"],
@@ -80,14 +72,6 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
     queryFn: listAlgos,
     staleTime: 30_000,
     retry: false,
-  });
-
-  const aiMut = useMutation({
-    mutationFn: (q?: string) => fetchDashboardAiInsights(q),
-    onSuccess: (data) => {
-      setInsights(data);
-      setAiModalOpen(true);
-    },
   });
 
   // Oldest -> newest closed trades that carry a P&L figure.
@@ -191,8 +175,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
     { done: d.delta_active, label: "Connect Delta Exchange", meta: d.delta_active ? `Key ${p.delta_key_hint ?? "active"}` : "Wallet, positions and fills", to: "/profile?section=delta" },
     { done: p.balance_protection_enabled, label: "Arm portfolio protection", meta: "Daily loss floor & trailing lock", to: "/risk" },
     { done: algos.active_algos > 0, label: "Run a strategy", meta: `${algos.active_algos} of ${algos.total_algos} algos running`, to: "/algo-trade?asset=btc" },
-    { done: d.backtests_count > 0, label: "Save a backtest", meta: `${d.backtests_count} saved runs`, to: "/backtesting" },
-    { done: Boolean(p.nvidia_nim_configured), label: "Set up the AI advisor", meta: "NVIDIA NIM key", to: "/profile" },
+    { done: Boolean(p.nvidia_nim_configured), label: "Set up the AI advisor", meta: "AI key", to: "/profile?section=ai" },
   ];
   const doneCount = checklist.filter((c) => c.done).length;
 
@@ -211,9 +194,11 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
             <Link className="button g-btn-glass" to="/algo-trade?asset=btc">
               <Icon name="plus" width="15" height="15" /> New algo
             </Link>
-            <Link className="button g-btn-glass" to="/backtesting">
-              <Icon name="sliders" width="15" height="15" /> Run backtest
-            </Link>
+            <AiAdvisorControl key={market} module="terminal" getContext={() => ({
+              market, synced, closed, winRate, fees_usd: stats.fees_usd, gross_pnl_usd: stats.gross_pnl_usd,
+              strategies: strategies.length, active: strategies.filter(a => a.is_active).length,
+              market_data: market === "btc" ? sideways : { spot: goldChain.data?.spot_usd, atm: goldChain.data?.atm },
+            })} />
             <button type="button" className="g-round" disabled={summary.isFetching} onClick={() => void summary.refetch()}
               aria-label={summary.isFetching ? "Syncing" : "Sync dashboard"} title="Sync dashboard">
               <Icon name="refresh" width="16" height="16" />
@@ -274,7 +259,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
           icon="history"
           viz={<Sparkline data={cumulative.length > 1 ? cumulative : [0, 0]} label="Cumulative P&L" />}
           value={stats.sampled_trades.toLocaleString()}
-          foot={`${stats.total_saved_trades} saved · ${d.backtests_count} backtests`}
+          foot={`${stats.total_saved_trades} saved`}
         />
         <KpiCard
           title="Last 7 trades"
@@ -507,7 +492,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
                 <div><dt>ATM straddle</dt><dd>{fmtUsd(sideways.atm_straddle_mark_usd)}</dd></div>
                 <div><dt>Samples</dt><dd>{sideways.samples}</dd></div>
               </dl>
-              <div className="g-links"><Link to="/backtesting">BTC backtest <Icon name="arrowRight" width="13" height="13" /></Link><Link to="/algo-trade?asset=btc">BTC algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
+              <div className="g-links"><Link to="/algo-trade?asset=btc">BTC algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
             </>
           ) : (
             <>
@@ -521,7 +506,7 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
                 <div><dt>Expiries</dt><dd>{goldChain.data?.expiries.length ?? "—"}</dd></div>
                 <div><dt>Settlement</dt><dd>{goldChain.data?.settlement_ist ?? "—"}</dd></div>
               </dl>
-              <div className="g-links"><Link to="/backtesting?asset=gold-options">Gold backtest <Icon name="arrowRight" width="13" height="13" /></Link><Link to="/algo-trade?asset=gold">Gold algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
+              <div className="g-links"><Link to="/algo-trade?asset=gold">Gold algos <Icon name="arrowRight" width="13" height="13" /></Link></div>
             </>
           )}
         </Panel>
@@ -552,158 +537,6 @@ export default function DashboardPage({ onOpenAiSettings }: { onOpenAiSettings?:
 
       {market === "gold" && goldChain.data && (
         <OptionChainScene key={goldChain.data.active_expiry} asset="Gold" feed={goldChain.data} />
-      )}
-
-      <Panel
-        id="ai-advisor"
-        title={<><Icon name="sparkles" width="17" height="17" /> AI trade advisor</>}
-        subtitle="Reviews your saved trades, mistakes, open positions and strategy confidence. Advisory only: it never places orders."
-        action={!p.nvidia_nim_configured && onOpenAiSettings ? (
-          <button type="button" className="secondary" onClick={onOpenAiSettings}><Icon name="key" width="14" height="14" /> Configure NIM key</button>
-        ) : undefined}
-      >
-        <form className="g-ask" onSubmit={(e) => { e.preventDefault(); aiMut.mutate(question); }}>
-          <input
-            type="text"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            aria-label="Question for the trade advisor"
-            placeholder="Ask about your straddles, sideways timing, or recent mistakes…"
-          />
-          <button type="submit" disabled={aiMut.isPending}>
-            <Icon name="sparkles" width="15" height="15" /> {aiMut.isPending ? "Analyzing…" : "Run audit"}
-          </button>
-          {insights && <button type="button" className="secondary" onClick={() => setAiModalOpen(true)}>Last report</button>}
-        </form>
-        {aiMut.isError && <Notice kind="error">{requestError(aiMut.error, "Could not generate AI insights.")}</Notice>}
-      </Panel>
-
-      {aiModalOpen && insights && (
-        <ModalBackdrop>
-          <button type="button" className="modal-dismiss" tabIndex={-1} aria-label="Dismiss report" onClick={closeAiModal} />
-          <section ref={aiDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="dash-ai-title">
-            <header className="modal-head">
-              <div>
-                <h2 id="dash-ai-title" className="ai-modal-title">
-                  <Icon name="sparkles" width="20" height="20" />
-                  <span>{insights.overall_verdict}</span>
-                </h2>
-                <p className="hint">
-                  Model: {insights.model} · Confidence: <strong>{insights.confidence}</strong> · Advisory only (never executes trades)
-                </p>
-              </div>
-              <button type="button" className="icon-button" aria-label="Close AI report" onClick={() => setAiModalOpen(false)}>
-                <Icon name="close" width="18" height="18" />
-              </button>
-            </header>
-
-            <div className="stack">
-              {insights.summary && <Notice kind="info">{insights.summary}</Notice>}
-
-              {insights.active_trade_decisions.length > 0 && (
-                <div className="ai-section">
-                  <h3>Active Trade Decisions (Hold / Close)</h3>
-                  <div className="scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Symbol / Scope</th>
-                          <th>Action</th>
-                          <th>Confidence</th>
-                          <th>Reason</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {insights.active_trade_decisions.map((dec, i) => (
-                          <tr key={`${dec.symbol}-${i}`}>
-                            <td><strong>{dec.symbol}</strong></td>
-                            <td>
-                              <span className={dec.action === "CLOSE" ? "pill pill-loss" : dec.action === "HOLD" ? "pill pill-gain" : "pill"}>
-                                {dec.action}
-                              </span>
-                            </td>
-                            <td>{dec.confidence}</td>
-                            <td style={{ whiteSpace: "normal" }}>{dec.reason}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              <div className="ai-two-col">
-                <div className="panel ai-section" style={{ padding: "14px" }}>
-                  <h3>How to Grow This Account</h3>
-                  <ul className="ai-list">
-                    {insights.account_growth_plan.map((item, i) => <li key={i}>{item}</li>)}
-                  </ul>
-                </div>
-                <div className="panel ai-section" style={{ padding: "14px" }}>
-                  <h3>Mistakes in Previous Trades (DB)</h3>
-                  <ul className="ai-list">
-                    {insights.trade_mistakes.map((item, i) => <li key={i}>{item}</li>)}
-                  </ul>
-                </div>
-              </div>
-
-              {insights.strategy_recommendations.length > 0 && (
-                <div className="ai-section">
-                  <h3>AI Recommended Strategies &amp; Confidence</h3>
-                  <div className="scroll">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Strategy</th>
-                          <th>Confidence</th>
-                          <th>Best Window (IST)</th>
-                          <th>Rationale</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {insights.strategy_recommendations.map((s, i) => (
-                          <tr key={`${s.name}-${i}`}>
-                            <td><strong>{s.name}</strong></td>
-                            <td>
-                              <span className={s.confidence_pct >= 70 ? "pill pill-gain" : "pill"}>
-                                {s.confidence_pct}% ({s.confidence_label})
-                              </span>
-                            </td>
-                            <td>{s.best_window_ist}</td>
-                            <td style={{ whiteSpace: "normal" }}>{s.rationale}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {insights.next_steps.length > 0 && (
-                <div className="panel ai-section" style={{ padding: "14px" }}>
-                  <h3>Recommended Next Steps</h3>
-                  <ul className="ai-list">
-                    {insights.next_steps.map((step, i) => <li key={i}>{step}</li>)}
-                  </ul>
-                </div>
-              )}
-
-              <div className="actions end" style={{ borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={aiMut.isPending}
-                  onClick={() => aiMut.mutate(question)}
-                >
-                  <Icon name="refresh" width="14" height="14" /> {aiMut.isPending ? "Refreshing…" : "Re-run Audit"}
-                </button>
-                <button type="button" onClick={() => setAiModalOpen(false)}>
-                  Close
-                </button>
-              </div>
-            </div>
-          </section>
-        </ModalBackdrop>
       )}
 
     </div>

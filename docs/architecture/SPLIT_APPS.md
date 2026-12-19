@@ -1,15 +1,34 @@
-# Split Architecture: Algo Trading (OCI) & Backtesting (HP)
+# Production boundaries and releases
 
-## Overview
-The platform is split into two focused applications sharing a single source of truth (`packages/shared` / `backend/app` + `frontend/src`):
+| Responsibility | Oracle · algo.amitkumartech.in | HP · backtest.amitkumartech.in |
+| --- | --- | --- |
+| Manifest | apps/algo-trading/docker-compose.oci.yml | apps/backtesting/docker-compose.hp.yml |
+| UI mode | algo | backtesting |
+| Routes | Terminal, Algos, Portfolio, Risk, Settings | Backtest, Delta Neutral, Settings |
+| Delta Neutral | Paper and permission-gated execution | Historical candles and quote replay |
+| MT5 | Account setup in Settings, connector protocol, EMA trading | Offline candles, immutable datasets, saved simulations |
+| Storage | Local Postgres for strategies, cycles, execution, portfolio and private credentials | Local Postgres for saved runs and timelines, options archive, Gold, exports and MT5 snapshots |
+| Workers | Protection, realtime, portfolio scheduler | Celery, isolated MT5 replay, Gold recorder, Redis |
+| AI | Page-specific analysis | Ranked replay candidates, plus Settings and Health diagnostics |
 
-| Concern | **Algo Trading (`apps/algo-trading`)** | **Backtesting (`apps/backtesting`)** |
-|---|---|---|
-| **Server** | Oracle Cloud (OCI) — `129.225.68.21` | HP Server — `100.111.203.64` |
-| **Domain** | `https://algo.amitkumartech.in` | `https://backtest.amitkumartech.in` |
-| **Backend Entry** | `apps/algo-trading/backend_main.py` (`53` OpenAPI paths) | `apps/backtesting/backend_main.py` (`86` OpenAPI paths) |
-| **Backend Runtime** | Lean (`fastapi`, `uvicorn`, `sqlalchemy`, `asyncpg`, `alembic`, `httpx`, `websockets`, `cryptography`) — **no DuckDB/Celery/Redis** | Full (`duckdb`, `XlsxWriter`, `celery[redis]`, MT5, Delta Neutral) |
-| **Frontend Mode** | `VITE_APP_MODE=algo` (**11 JS chunks**) | `VITE_APP_MODE=backtesting` (**17 JS chunks**) |
-| **Top Menus** | `Terminal`, `Algos` (BTC/Gold), `Portfolio`, `Risk`, `System`, `AI` | `Backtest` (BTC/Gold/MT5), `Delta Neutral`, `MT5`, `System`, `AI` |
-| **Workers** | `realtime-worker`, `protection`, `portfolio-scheduler` | `worker` (Celery), `mt5-worker`, `gold-recorder` |
-| **Heavy Data** | None (live WS + Postgres only) | `options-data` (`4.1 GB`), `gold-data`, `mt5-data` |
+The two databases share Alembic lineage. Empty compatibility tables may remain. Never copy a production database wholesale between hosts. Back up before migrations. Preserve user ownership, verify counts, and archive divergent historical records separately. Never replay orders or restore an old active flag to reconcile history. Each origin owns its own sessions and AI configuration. Public ticker and option previews share the read-only market router. Research rejects exchange mutations even when given a live permission loader.
+
+## Existing installations
+
+Use a clean checkout of the intended commit with Node 24, Git, SSH and pinned host keys. The root .env stays on each host. Docker Compose uses the existing project, database and network. HP requires private connectivity. Caddy and the tunnel are managed independently. Check that no research job is running or queued on HP and that execution workers can safely rotate on Oracle.
+
+```sh
+npm ci --prefix frontend
+HP_HOST=user@hp SSH_KEY=~/.ssh/hp_server_ed25519 bash deploy/release.sh backtesting
+OCI_HOST=ubuntu@oracle SSH_KEY=~/.ssh/oci_algo bash deploy/release.sh algo
+```
+
+Set BUILD_ONLY=1 to package and import-check the images without starting services or running migrations. This stages the images with the local latest tag. Run only one release per host. The script sends a tracked source subset and compiled assets, applies migrations and replaces application services individually. It leaves Postgres, Redis and ingress running. Check /revision.txt, /api/health, /openapi.json and container health. Confirm the expected service and the absence of opposite-side APIs. Check the worker logs for feed or permission failures.
+
+## Recovery
+
+Before rollout record the previous revision and back up local Postgres in custom format. Save old image IDs until all checks pass. For a code rollback with a compatible schema, check out the previous split revision and run the same deployment command. For a schema problem, restore a backup to a separate database and reconcile newer writes first. Keep execution disabled in any recovery copy. Never start duplicate schedulers.
+
+## Execution limits
+
+The realtime loop consumes WebSocket events subject to pacing. Public book misses share an in-flight read per symbol within each process. Disconnects invalidate stream caches and inactive symbols expire. Protection has a separate loop and database pool. The system cannot guarantee fill price or zero slippage. Review market depth, partial fills, rejections, fees and reconciliation events. No live order is required to run the regression suite.

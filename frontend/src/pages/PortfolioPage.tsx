@@ -1,3 +1,4 @@
+import { FilterDialog } from "../components/ui/FilterDialog";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
@@ -729,7 +730,7 @@ export default function PortfolioPage({
                 <span aria-hidden="true" className={`pf-sync ${hasSyncError ? "is-error" : isRefreshing ? "is-busy" : ""}`} />
                 <Icon name="refresh" width="14" height="14" /> Refresh
               </button>
-              <AiAdvisorControl module={aiModule} getContext={getAiContext} />
+              <AiAdvisorControl key={aiModule} module={aiModule} getContext={getAiContext} />
             </div>
           </>
         }
@@ -1016,7 +1017,7 @@ export default function PortfolioPage({
                             icon: "sparkles",
                             badge: "AI BRIEF EMAIL",
                             title: "Send Active Position AI Brief",
-                            description: "Run NVIDIA NIM analysis on your open Delta Exchange position(s) and email the HTML report now?",
+                            description: "Run AI analysis on your open Delta Exchange position(s) and email the HTML report now?",
                             details: [
                               { label: "Open Positions", value: `${posCount} position${posCount === 1 ? "" : "s"}` },
                               {
@@ -1538,36 +1539,24 @@ export default function PortfolioPage({
               <div className="pf-filters">
                 <WorkspaceViews label="History records" value={histTab} onChange={setHistTab}
                   options={[{ value: "orders", label: "Trades & orders" }, { value: "fills", label: "Execution fills" }]} />
-                <Segmented label="Filter history by side" value={histSide} onChange={setHistSide}
-                  options={[{ value: "", label: "All sides" }, { value: "sell", label: "Sell" }, { value: "buy", label: "Buy" }]} />
-                <Segmented label="Filter by contract type" value={histContractType} onChange={setHistContractType}
-                  options={[{ value: "", label: "All" }, { value: "call_options", label: "Calls" }, { value: "put_options", label: "Puts" }, { value: "perpetual_futures", label: "Perps" }]} />
+                <FilterDialog title="History filters"
+                  value={{ side: histSide, contract: histContractType, start: histStart, end: histEnd, symbol: histSymbol }}
+                  summary={String([histSide, histContractType, histStart || histEnd, histSymbol].filter(Boolean).length || "")}
+                  defaults={{side: "", contract: "", start: "", end: "", symbol: ""}}
+                  apply={v => {
+                    setHistSide(v.side); setHistContractType(v.contract); setHistStart(v.start);
+                    setHistEnd(v.end); setHistSymbol(v.symbol.trim());
+                  }}>
+                  {(v, change) => <>
+                    <Segmented label="Filter history by side" value={v.side} onChange={side => change({...v, side})}
+                      options={[{value: "", label: "All sides"}, {value: "sell", label: "Sell"}, {value: "buy", label: "Buy"}]} />
+                    <Segmented label="Filter by contract type" value={v.contract} onChange={contract => change({...v, contract})}
+                      options={[{value: "", label: "All"}, {value: "call_options", label: "Calls"}, {value: "put_options", label: "Puts"}, {value: "perpetual_futures", label: "Perps"}]} />
+                    <ReplayCalendar valueStart={v.start} valueEnd={v.end} onRangeChange={(start, end) => change({...v, start, end})} />
+                    <label>Symbol contains<input value={v.symbol} onChange={e => change({...v, symbol: e.target.value})} placeholder="C-BTC-..." /></label>
+                  </>}
+                </FilterDialog>
               </div>
-              <details className="filter-disclosure">
-                <summary>Date range &amp; symbol{[histStart || histEnd, histSymbol, histSide, histContractType].filter(Boolean).length > 0 ? " · filters applied" : ""}</summary>
-                <div className="filter-bar">
-                  <div className="filter-cal">
-                    <ReplayCalendar
-                      valueStart={histStart}
-                      valueEnd={histEnd}
-                      onRangeChange={(s, e) => { setHistStart(s); setHistEnd(e); }}
-                    />
-                  </div>
-                  <label>
-                    Symbol contains
-                    <input type="text" value={histSymbol} onChange={(e) => setHistSymbol(e.target.value)} placeholder="C-BTC-..." />
-                  </label>
-                  {(histStart || histEnd || histSymbol || histSide || histContractType) && (
-                    <button
-                      type="button"
-                      className="ghost"
-                      onClick={() => { setHistStart(""); setHistEnd(""); setHistSymbol(""); setHistSide(""); setHistContractType(""); }}
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </details>
               {history.isPending ? (
                 <DataState kind="loading" title="Loading Delta Exchange trade history…" />
               ) : history.isError ? (

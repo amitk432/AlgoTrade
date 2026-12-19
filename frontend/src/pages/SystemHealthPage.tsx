@@ -1,3 +1,4 @@
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -22,6 +23,7 @@ const WORKERS = [
     : []),
   ...(HAS_BACKTEST
     ? [
+        { name: "MT5 replay", task: "app.workers.mt5_tasks", cadence: "Queued", unit: "on demand", purpose: "Offline historical candle simulations" },
         { name: "On-demand", task: "app.workers.backtest_tasks.*", cadence: "Queued", unit: "on demand", purpose: "Executes Strategy Backtest replays, Parameter Optimization sweeps & .csv.gz exports" },
       ]
     : []),
@@ -37,7 +39,7 @@ export default function SystemHealthPage({
   const [view, setView] = useState<"services" | "archive" | "workers">("services");
   const health = useQuery({
     queryKey: ["system-health"],
-    queryFn: async () => (await axios.get<{ status: string }>("/health")).data,
+    queryFn: async () => (await axios.get<{ status: string }>("/api/health")).data,
     refetchInterval: 30_000,
   });
 
@@ -51,7 +53,8 @@ export default function SystemHealthPage({
   const apiOk = health.data?.status === "ok";
   const apiTone: Tone = health.isPending ? "warn" : apiOk ? "gain" : "loss";
   const apiLabel = health.isPending ? "Checking…" : apiOk ? "Healthy" : "Unreachable";
-  const ready = [apiOk, Boolean(user?.delta_configured), Boolean(user?.nvidia_nim_configured)].filter(Boolean).length;
+  const ready = [apiOk, HAS_ALGO && Boolean(user?.delta_configured), Boolean(user?.nvidia_nim_configured)].filter(Boolean).length;
+  const total = HAS_ALGO ? 3 : 2;
   const probed = health.dataUpdatedAt || health.errorUpdatedAt;
   const lastProbe = probed ? new Date(probed).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const isLive = execution === "live";
@@ -64,21 +67,29 @@ export default function SystemHealthPage({
   return (
     <div className="g-page health-page">
       <PageHero
-        kicker={<>{todayLine()} · Services, credentials, archives and workers</>}
+        kicker={<>{todayLine()} · Services and workers</>}
         title="System health"
-        subtitle="Check service availability, exchange credentials, archive coverage, and worker schedules."
+        subtitle={HAS_ALGO ? "Check service availability, exchange settings and worker schedules." : "Check archive coverage, service availability and research workers."}
         actions={
+          <>
+          <Link className="button g-btn-glass" to="/profile">Settings</Link>
+          <AiAdvisorControl module="health" getContext={() => ({
+            view, apiLabel, lastProbe, ready, total, schedules: WORKERS.map(w => [w.name, w.cadence]),
+            archive_start: c?.start_date, archive_end: c?.end_date,
+          })} />
           <WorkspaceViews label="System diagnostics" value={view} onChange={setView}
             options={[
               { value: "services", label: "Connections" },
               ...(HAS_BACKTEST ? [{ value: "archive" as const, label: "Market archive" }] : []),
               { value: "workers", label: "Worker schedules" },
-            ]} />
+            ]} /></>
         }
         strip={[
-          { ring: ready / 3, label: "Connections ready", value: <>{ready}<small>/3</small></> },
-          { icon: "zap", label: "Execution", value: execLabel },
-          { icon: "shield", label: "Protection", value: user?.balance_protection_enabled ? "Armed" : "Off" },
+          { ring: ready / total, label: "Connections ready", value: <>{ready}<small>/{total}</small></> },
+          ...(HAS_ALGO ? [
+          { icon: "zap" as const, label: "Execution", value: execLabel },
+          { icon: "shield" as const, label: "Protection", value: user?.balance_protection_enabled ? "Armed" : "Off" },
+          ] : []),
         ]}
         aside={
           <HeroCard
@@ -100,7 +111,7 @@ export default function SystemHealthPage({
               title="FastAPI backend" meta={`/health probe · last seen ${lastProbe} IST`}>
               <Pill tone={apiTone}>{apiLabel}</Pill>
             </Row>
-            <Row lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="zap" width="15" height="15" /></span>}
+            {HAS_ALGO && <><Row lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="zap" width="15" height="15" /></span>}
               title="Execution mode" meta="Global workspace context">
               <Pill tone={isLive ? "warn" : "gain"}>{isLive ? "Live orders on" : execLabel}</Pill>
             </Row>
@@ -108,8 +119,9 @@ export default function SystemHealthPage({
               title="Delta Exchange API" meta={user?.delta_key_hint ?? "Configure exchange"}>
               {keyPill(user?.delta_configured)}
             </Row>
+            </>}
             <Row to="/profile?section=ai" lead={<span className="g-chip-icon" aria-hidden="true"><Icon name="sparkles" width="15" height="15" /></span>}
-              title="NVIDIA NIM AI" meta={user?.nvidia_nim_model ?? "Configure AI"}>
+              title="AI" meta={user?.nvidia_nim_model ?? "Configure AI"}>
               {keyPill(user?.nvidia_nim_configured)}
             </Row>
           </Rows>
@@ -144,15 +156,7 @@ export default function SystemHealthPage({
               value={c.total_covered_days.toLocaleString()}
               foot={c.days_full_ticks != null ? `${c.days_full_ticks.toLocaleString()} with full ticks` : "Unified daily expiry coverage"}
             />
-            <KpiCard
-              title="Portfolio protection"
-              icon="shield"
-              tone={user?.balance_protection_enabled ? "gain" : "neutral"}
-              value={user?.balance_protection_enabled ? "Armed" : "Off"}
-              foot={user?.balance_protection_enabled
-                ? `Max ${user.balance_protection_max_loss_unit === "percent" ? `-${user.balance_protection_max_loss_usd || "10"}% Day` : `-$${user.balance_protection_max_loss_usd || "50"}`}${user.balance_protection_trailing_enabled ? ` · Trail +$${user.balance_protection_trail_activation_usd || "15"}` : ""}`
-                : <Link to="/profile?section=protection">Enable in Settings</Link>}
-            />
+            <KpiCard title="Archive span" icon="calendar" value={c.start_date} foot={"Through " + c.end_date} />
           </Bento>
         ) : null
       )}
