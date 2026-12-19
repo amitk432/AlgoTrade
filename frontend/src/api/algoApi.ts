@@ -64,6 +64,7 @@ export interface AlgoStrategy {
 }
 
 export interface AlgoChartPoint {
+  mode: string;
   cycle_id: number;
   algo_id: number;
   algo_name: string;

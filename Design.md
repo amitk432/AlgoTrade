@@ -43,7 +43,7 @@ Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside 
 
 ### Filters
 
-Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
+Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Use the theme’s rounded selection tracks and inset date controls. Start and end dates are inclusive calendar days in IST. Quick ranges include today. Execution mode uses the recorded cycle, even when a strategy later switches modes. Wins and losses count closed cycles only. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
 
 ### AI and form changes
 

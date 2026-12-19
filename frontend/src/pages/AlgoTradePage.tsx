@@ -1,4 +1,5 @@
-import { FilterDialog } from "../components/ui/FilterDialog";
+import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
+import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS } from "../utils/performanceFilters";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { defaultLots } from "../components/backtesting/straddleAsset";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -224,37 +225,6 @@ function formatTimeUntilNextEntry(entryTimeIst: string, activeDays: number[], no
 const readNumber = (e: { target: { value: string } }) => (e.target.value === "" ? Number.NaN : Number(e.target.value));
 const shownNumber = (v: number) => (Number.isNaN(v) ? "" : v);
 
-type PerfPeriod = "all" | "7d" | "30d" | "year";
-const PERF_PERIODS: Array<{ value: PerfPeriod; label: string }> = [
-  { value: "all", label: "All time" },
-  { value: "year", label: "This year" },
-  { value: "30d", label: "Last 30 days" },
-  { value: "7d", label: "Last 7 days" },
-];
-const IST_OFFSET_MS = 330 * 60_000;
-const DAY_MS = 86_400_000;
-
-/** Period start as a UTC timestamp: rolling 7/30 days back from now, or 1 Jan IST for "This year"; null = all time. */
-function periodStartMs(period: PerfPeriod, nowMs = Date.now()): number | null {
-  if (period === "all") return null;
-  if (period === "7d") return nowMs - 7 * DAY_MS;
-  if (period === "30d") return nowMs - 30 * DAY_MS;
-  const ist = new Date(nowMs + IST_OFFSET_MS); // read with getUTC* to get IST wall-clock fields
-  return Date.UTC(ist.getUTCFullYear(), 0, 1) - IST_OFFSET_MS;
-}
-
-/** Keep points inside the period and restart the cumulative P&L at its start. */
-function withinPeriod<T extends { time: string; pnl_usd: number; cumulative_pnl_usd: number }>(pts: T[], start: number | null): T[] {
-  if (start == null) return pts;
-  let running = 0;
-  return pts
-    .filter((pt) => (Date.parse(pt.time) || 0) >= start)
-    .map((pt) => {
-      running = Number((running + (pt.pnl_usd || 0)).toFixed(2));
-      return { ...pt, cumulative_pnl_usd: running };
-    });
-}
-
 /** Sort picker for row lists (replaces the old sortable table headers): pick a column, flip the direction. */
 function SortControl<K extends string>({ label, sort, onSort, options }: {
   label: string; sort: SortState<K> | null; onSort: (key: K) => void; options: { value: K; label: string }[];
@@ -314,10 +284,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   useDialogA11y(chainOpen, closeChain, chainDialog);
   useEffect(() => { closeChain(); }, [assetTab, closeChain]);
   const [chartAlgoFilter, setChartAlgoFilter] = useState<string>("");
-  const [perfPeriod, setPerfPeriod] = useState<PerfPeriod>("all");
+  const [filters, setFilters] = useState(allPerformance);
+  const summary = filterSummary(filters);
   // Algo ids belong to one asset: clear the choice whenever BTC / Gold / All changes (tabs or nav links).
   useEffect(() => setChartAlgoFilter(""), [assetTab]);
-  const perfStart = periodStartMs(perfPeriod);
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
@@ -538,12 +508,12 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
     [algosQuery.data?.logs, matchAsset],
   );
-  // Every cycle (main_chart is uncapped, unlike the 50-row cycle table), filtered by asset, algo and period.
+  // Use the complete cycle history, including the historical execution mode, for every metric.
+  const today = istDate(nowTick);
+  const mainChartFiltered = useMemo(() => filterPerformance(mainChartRaw, chartAlgoFilter, filters, today),
+    [mainChartRaw, chartAlgoFilter, filters, today]);
   const perf = useMemo(() => {
-    const algoId = chartAlgoFilter ? Number(chartAlgoFilter) : null;
-    const pts = mainChartRaw.filter(
-      (pt) => (algoId == null || pt.algo_id === algoId) && (perfStart == null || (Date.parse(pt.time) || 0) >= perfStart),
-    );
+    const pts = mainChartFiltered;
     const closed = pts.filter((pt) => pt.status === "closed");
     const winPts = closed.filter((pt) => pt.pnl_usd > 0);
     const lossPts = closed.filter((pt) => pt.pnl_usd < 0);
@@ -570,7 +540,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           .toFixed(2),
       ),
     };
-  }, [chartAlgoFilter, mainChartRaw, perfStart]);
+  }, [mainChartFiltered]);
 
   const [algoSearch, setAlgoSearch] = useState("");
   const matchingAlgos = algos.filter(algo => [algo.name, algo.symbol, algo.execution_mode, algo.last_status].join(" ").toLowerCase().includes(algoSearch.trim().toLowerCase()));
@@ -612,19 +582,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     [algos, selectedAlgo],
   );
 
-  const mainChartFiltered = useMemo(() => {
-    if (!chartAlgoFilter) return withinPeriod(mainChartRaw, perfStart);
-    const id = Number(chartAlgoFilter);
-    const chosen = algos.find((a) => a.id === id);
-    if (chosen?.stats?.equity_curve?.length) {
-      return withinPeriod(
-        chosen.stats.equity_curve.map((pt) => ({ ...pt, algo_id: chosen.id, algo_name: chosen.name })),
-        perfStart,
-      );
-    }
-    return withinPeriod(mainChartRaw.filter((pt) => pt.algo_id === id), perfStart);
-  }, [algos, chartAlgoFilter, mainChartRaw, perfStart]);
-
   const mainChartTitleName = useMemo(() => {
     if (chartAlgoFilter) {
       return algos.find((a) => a.id === Number(chartAlgoFilter))?.name || "Selected Algo";
@@ -639,7 +596,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   const getAiContext = useCallback(
     () => ({
-      asset: assetTab, period: perfPeriod, selectedAlgo: chartAlgoFilter,
+      asset: assetTab, filters: { ...filters, timezone: "Asia/Kolkata" }, selectedAlgo: chartAlgoFilter,
       performance: perf,
       saved_algos: algos.slice(0, 6).map((a) => ({
         name: a.name,
@@ -665,7 +622,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         reason: c.close_reason,
       })),
     }),
-    [algos, cycles, assetTab, perf, perfPeriod, chartAlgoFilter],
+    [algos, cycles, assetTab, perf, filters, chartAlgoFilter],
   );
 
   const builderForm = (
@@ -1186,6 +1143,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const recentPnls = mainChartFiltered.slice(-7).map((pt) => pt.pnl_usd || 0);
   const wonShare = perf.gross_win_usd + perf.gross_loss_usd > 0 ? perf.gross_win_usd / (perf.gross_win_usd + perf.gross_loss_usd) : 0;
   const winRate = perf.win_rate_pct;
+  const overallWinRate = useMemo(() => {
+    const closed = mainChartRaw.filter(pt => pt.status === "closed" && pt.pnl_usd !== 0);
+    return closed.length ? Number((closed.filter(pt => pt.pnl_usd > 0).length * 100 / closed.length).toFixed(1)) : null;
+  }, [mainChartRaw]);
 
   return (
     <div className="g-page algo-page">
@@ -1234,7 +1195,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             tag={assetTab === "gold" ? "Gold" : assetTab === "btc" ? "BTC" : "USD"}
             value={<Money value={algosNet} signed masked={hideBalances} />}
             delta={<Delta value={hideBalances ? null : todayNet} suffix="today">{fmtSignedUsd(todayNet, true)}</Delta>}
-            foot={<>{algos.length} saved · {activeCount} active · {winRate != null ? `${winRate}% win rate` : "No closed cycles"}</>}
+            foot={<>{algos.length} saved · {activeCount} active · {overallWinRate != null ? `${overallWinRate}% win rate` : "No closed cycles"}</>}
           />
         }
       />
@@ -1297,9 +1258,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         id="algo-workspace"
         title={workspace === "performance" ? `Performance · ${mainChartTitleName}` : undefined}
         subtitle={workspace === "performance" ? (
-                perfPeriod === "all"
-                  ? "All recorded cycles for the selected algo."
-                  : `Cycles closed since ${new Date(perfStart ?? 0).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", year: "numeric" })} (IST).`
+          summary ? summary + " · IST" : "All recorded cycles for the selected algo."
         ) : undefined}
         action={workspace === "performance" ? (
             <div className="perf-controls">
@@ -1315,15 +1274,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   ]}
                 />
               )}
-              <FilterDialog<PerfPeriod> title="Performance filters" value={perfPeriod} defaults="all" apply={setPerfPeriod}
-                summary={perfPeriod !== "all" ? PERF_PERIODS.find(p => p.value === perfPeriod)?.label : undefined}>
-                {(draft, change) => <fieldset>
-                  <legend>Performance period</legend>
-                  {PERF_PERIODS.map(p => <label key={p.value} className="filter-option">
-                    <input type="radio" name="period" checked={draft === p.value} onChange={() => change(p.value)} /> {p.label}
-                  </label>)}
-                </fieldset>}
-              </FilterDialog>
+              <PerformanceFilterDialog value={filters} apply={setFilters} today={today} />
             </div>
         ) : undefined}
       >
@@ -1376,7 +1327,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               viz={<Sparkline data={mainChartFiltered.length > 1 ? mainChartFiltered.map((pt) => pt.cumulative_pnl_usd) : [0, 0]} label="Cumulative P&L" />}
               value={<Money value={perf.total_net_pnl_usd} signed masked={hideBalances} />}
               tone={hideBalances ? "neutral" : toneOf(perf.total_net_pnl_usd)}
-              foot={perfPeriod === "all" ? "Across closed algo cycles" : PERF_PERIODS.find((p) => p.value === perfPeriod)?.label}
+              foot={summary || "Across recorded cycles"}
             />
             <KpiCard
               title="Profit factor"
@@ -1688,7 +1639,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         <Panel
           id="algo-curve"
           title={`Performance curve · ${mainChartTitleName}`}
-          subtitle={`Cumulative P&L across executed algo trade cycles${perfPeriod === "all" ? "" : `, ${PERF_PERIODS.find((p) => p.value === perfPeriod)?.label.toLowerCase()}`}. Change the algo or period above.`}
+          subtitle={summary ? "Cumulative P&L · " + summary : "Cumulative P&L across executed algo trade cycles."}
         >
           {mainChartFiltered.length > 0 ? (
             <div className="chart-frame" aria-label="Algo performance cumulative P&L chart">
@@ -1725,8 +1676,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           ) : (
             <Empty
               icon="activity"
-              title={`Awaiting completed cycles for ${mainChartTitleName}`}
-              detail="Once your active algo enters and closes a straddle cycle (or logs P&L samples), its cumulative equity curve appears here."
+              title={summary ? "No cycles match these filters" : `Awaiting cycles for ${mainChartTitleName}`}
+              detail={summary ? "Try another date range or reset the filters." : "The curve appears when the algo records its first cycle."}
             />
           )}
         </Panel>

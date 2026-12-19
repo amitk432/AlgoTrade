@@ -3011,7 +3011,7 @@ body:has(> .modal-backdrop) {
       }
     }
 
-    /* NVIDIA NIM AI Advisor & Configuration */
+    /* AI suggestions and settings */
     .ai-btn {
       background: var(--accent-soft);
       color: var(--accent);
