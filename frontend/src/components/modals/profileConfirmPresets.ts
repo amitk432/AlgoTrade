@@ -128,9 +128,9 @@ export function buildReplaceAiKeyConfirm(onConfirm: () => unknown | Promise<unkn
     tone: "warning",
     icon: "key",
     badge: "AI PROVIDER",
-    title: "Replace NVIDIA NIM API Key?",
+    title: "Replace AI key?",
     description: "The saved key is overwritten with the one you entered.",
-    note: "AI Advisor and dashboard insights use the new key from the next request. The old key cannot be recovered here.",
+    note: "The next AI request will use the new key. The old key cannot be recovered here.",
     confirmLabel: "Replace Key",
     onConfirm,
   };

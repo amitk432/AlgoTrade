@@ -117,7 +117,7 @@ export function NvidiaNimConfig({
           <span className={configured ? "pill pill-gain" : "pill"}>
             {configured
               ? `AI · ${profile?.nvidia_nim_key_hint || "Configured"}`
-              : "AI key Missing"}
+              : "AI key missing"}
           </span>
           {catalog.data && (
             <span className="pill">
@@ -230,7 +230,7 @@ export function NvidiaNimConfig({
                     badge: "CREDENTIAL VAULT",
                     title: "Remove AI API key?",
                     description: `Delete saved key${profile?.nvidia_nim_key_hint ? ` (${profile.nvidia_nim_key_hint})` : ""} from your profile?`,
-                    note: "Personal AI Advisor suggestions and custom AI email briefs will fall back to server defaults if available.",
+                    note: "Personal suggestions will be unavailable until you save a new AI key.",
                     confirmLabel: "Remove AI key",
                     onConfirm: () => removeMut.mutate(),
                   })

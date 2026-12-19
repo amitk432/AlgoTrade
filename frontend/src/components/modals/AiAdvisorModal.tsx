@@ -138,7 +138,7 @@ export function AiAdvisorModal({
             </h2>
             <p>{advice?.module_title || "Advisory analysis of module metrics. AI output never places or triggers orders."}</p>
           </div>
-          <button type="button" className="icon-button" aria-label="Close AI Advisor" onClick={onClose}>
+          <button type="button" className="icon-button" aria-label="Close AI suggestions" onClick={onClose}>
             <Icon name="close" width="18" height="18" />
           </button>
         </header>

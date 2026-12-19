@@ -175,7 +175,7 @@ export default function DashboardPage() {
     { done: d.delta_active, label: "Connect Delta Exchange", meta: d.delta_active ? `Key ${p.delta_key_hint ?? "active"}` : "Wallet, positions and fills", to: "/profile?section=delta" },
     { done: p.balance_protection_enabled, label: "Arm portfolio protection", meta: "Daily loss floor & trailing lock", to: "/risk" },
     { done: algos.active_algos > 0, label: "Run a strategy", meta: `${algos.active_algos} of ${algos.total_algos} algos running`, to: "/algo-trade?asset=btc" },
-    { done: Boolean(p.nvidia_nim_configured), label: "Set up the AI advisor", meta: "AI key", to: "/profile?section=ai" },
+    { done: Boolean(p.nvidia_nim_configured), label: "Set up AI", meta: "AI key", to: "/profile?section=ai" },
   ];
   const doneCount = checklist.filter((c) => c.done).length;
 

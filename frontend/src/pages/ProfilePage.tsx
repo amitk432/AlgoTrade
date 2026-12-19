@@ -325,7 +325,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           { icon: "key" as const, value: p?.delta_configured ? "Connected" : "Not connected", label: "Delta exchange" },
           { icon: "shield" as const, value: p?.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
           ] : []),
-          { icon: "sparkles", value: p?.nvidia_nim_configured ? "Ready" : "Off", label: "AI advisor" },
+          { icon: "sparkles", value: p?.nvidia_nim_configured ? "Ready" : "Off", label: "AI" },
         ]}
         aside={
           <aside className="g-hero-card st-account" aria-label="Account">
@@ -376,7 +376,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               </Row>}
               {HAS_ALGO && <Row to="/profile?section=mt5" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>}
               <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
-                title="AI" meta={p?.nvidia_nim_model || "AI advisor"}>
+                title="AI" meta={p?.nvidia_nim_model || "Model and API key"}>
                 <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
               </Row>
               {HAS_ALGO && <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}

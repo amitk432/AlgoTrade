@@ -30,7 +30,7 @@ test -s "$stage/frontend/dist/index.html"
 printf '%s\n' "$rev" > "$stage/frontend/dist/revision.txt"
 export COPYFILE_DISABLE=1
 tar -C "$stage" -czf - . | ssh "${ssh_opts[@]}" "$target" "set -e; cd $dir; test -s .env; mkdir -p releases/$rev; tar --no-same-owner -xzf - -C releases/$rev"
-ssh "${ssh_opts[@]}" "$target" bash -s -- "$dir" "$rev" "$project" "$app" "$stack" "${BUILD_ONLY:-0}" <<'REMOTE'
+ssh "${ssh_opts[@]}" "$target" bash -s -- "$dir" "$rev" "$project" "$app" "$stack" "${BUILD_ONLY:-0}" "${FRONTEND_ONLY:-0}" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 exec 9>.release.lock
@@ -42,6 +42,19 @@ project=$3; app=$4; platform=$5
 # Compose must never consume the remaining SSH script as container input.
 dc() { docker compose --env-file "$root/.env" -p "$project" -f "apps/$app/docker-compose.$platform.yml" "$@" </dev/null; }
 dc config -q
+if [ "$7" = 1 ]; then
+  # Reject partial rollouts if server code, dependencies or the deployment manifest changed.
+  for part in backend "apps/$app"; do
+    diff -qr "$root/current/$part" "$part"
+  done
+  dc build frontend
+  if [ "$6" = 1 ]; then exit 0; fi
+  dc up -d --no-deps frontend
+  test "$(dc exec -T frontend cat /usr/share/nginx/html/revision.txt)" = "$2"
+  ln -sfn "releases/$2" "$root/current"
+  dc ps
+  exit 0
+fi
 dc build backend frontend
 if [ "$platform" = oci ]; then
   module=algo_main
