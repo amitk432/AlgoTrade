@@ -17,7 +17,15 @@ from app.services.email_notifications import (
 from app.services.portfolio_services import (
     capture_active_snapshot,
 )
-from app.workers.worker import worker
+
+try:
+    from app.workers.worker import worker
+except ModuleNotFoundError:
+    class _NoopWorker:
+        def task(self, *args, **kwargs):
+            return lambda fn: fn
+
+    worker = _NoopWorker()
 
 logger = logging.getLogger(__name__)
 

@@ -48,8 +48,8 @@ const MODAL_META: Record<ProfileModalSection, { title: string; subtitle: string 
     subtitle: "Encrypted credential vault powering Portfolio Overview, Active Trades, History & Live Execution.",
   },
   ai: {
-    title: "AI configuration (NVIDIA NIM)",
-    subtitle: "Connect your NVIDIA NIM API key and select any model from build.nvidia.com/models.",
+    title: "AI",
+    subtitle: "Connect your AI API key (NVIDIA NIM) and select a model from build.nvidia.com/models.",
   },
   smtp: {
     title: "Email alerts",

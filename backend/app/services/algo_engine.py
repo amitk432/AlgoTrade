@@ -630,6 +630,8 @@ async def evaluate_algo_cycle(
 ) -> dict[str, Any]:
     """Run one evaluation cycle for an AlgoStrategy: trailing SL on open trades + sideways entry."""
     if getattr(algo, "strategy_type", None) == "delta_neutral":
+        if settings.app_mode == "algo":
+            return {"status": "disabled", "message": "Delta Neutral runs on the Backtesting server."}
         from app.delta_neutral.service import evaluate
         return await evaluate(db, algo, account, force_check=force_check)
     now_utc = datetime.now(UTC)

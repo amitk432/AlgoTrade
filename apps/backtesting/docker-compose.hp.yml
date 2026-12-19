@@ -1,0 +1,192 @@
+# Dedicated Backtesting & Research Studio stack for HP Private Cloud Server (11 GiB RAM / 8 cores).
+# Live Delta Exchange execution workers (protection, realtime-worker, portfolio-scheduler) are intentionally excluded.
+#
+# Run from repo root:
+#   COMPOSE_PARALLEL_LIMIT=2 docker compose -p delta-research -f apps/backtesting/docker-compose.hp.yml up -d --build --remove-orphans
+
+x-bt-env: &bt_env
+  APP_MODE: "backtesting"
+  DATABASE_URL: ${DATABASE_URL:-}
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: algotrade
+  DIRECT_URL: ${DIRECT_URL:-}
+  API_TOKEN: ${API_TOKEN:?}
+  AUTH_SECRET: ${AUTH_SECRET:-}
+  LOW_MEMORY_MODE: "false"
+  DUCKDB_THREADS: "2"
+  DUCKDB_MEMORY_LIMIT: "1536MB"
+  MALLOC_ARENA_MAX: "2"
+  BACKTEST_DATA_SOURCE: ${BACKTEST_DATA_SOURCE:-auto}
+  GOLD_ENABLED: ${GOLD_ENABLED:-true}
+  GOLD_DATA_DIR: /srv/gold-data
+  MT5_ENABLED: "true"
+  MT5_DATA_DIR: /srv/mt5-data
+  MT5_LIVE_DATA_DIR: /srv/mt5-live-data
+  MT5_CONNECTIONS_ENABLED: "true"
+  MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+  MT5_MAX_BARS: "100000"
+  OPTIONS_CACHE_DIR: /srv/tick-cache
+  DELTA_CREDENTIALS_PATH: /srv/delta-settings/credentials
+  DELTA_URL: ${NEXT_PUBLIC_DELTA_BASE_URL:-https://api.india.delta.exchange}
+  DELTA_WS_URL: ${NEXT_PUBLIC_DELTA_WS_URL:-wss://socket.india.delta.exchange}
+  NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:-}
+  NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:-}
+  SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://delta.amitkumartech.in/auth/google/callback}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+  SMTP_FALLBACK_HOST: ${SMTP_FALLBACK_HOST:-}
+  SMTP_FALLBACK_PORT: ${SMTP_FALLBACK_PORT:-587}
+  SMTP_FALLBACK_USER: ${SMTP_FALLBACK_USER:-}
+  SMTP_FALLBACK_PASSWORD: ${SMTP_FALLBACK_PASSWORD:-}
+
+x-logs: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: algotrade
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/postgres:/var/lib/postgresql/data
+    mem_limit: 768m
+    cpus: 1.0
+    cpu_shares: 2048
+    oom_score_adj: -600
+    command: postgres -c shared_buffers=192MB -c max_connections=60 -c work_mem=4MB -c maintenance_work_mem=48MB
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d algotrade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    logging: *logs
+    mem_limit: 128m
+    cpus: 0.25
+    cpu_shares: 1024
+    command: redis-server --maxmemory 96mb --maxmemory-policy allkeys-lru --save ""
+
+  migrate:
+    image: algotrade-backtest-backend:latest
+    pull_policy: never
+    logging: *logs
+    environment: *bt_env
+    command: alembic upgrade head
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: apps/backtesting/Dockerfile.backend
+    image: algotrade-backtest-backend:latest
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      <<: *bt_env
+      DUCKDB_MEMORY_LIMIT: "1GB"
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/options-data:/srv/options-data:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/tick-cache:/srv/tick-cache:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/backtest-exports:/srv/backtest-exports
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+      - ${MT5_HOST_DATA_DIR:-/srv/data/delta/mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-/srv/data/delta/mt5-live-data}:/srv/mt5-live-data
+    mem_limit: 1024m
+    cpus: 1.5
+    cpu_shares: 1024
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 20s
+      timeout: 6s
+      retries: 3
+      start_period: 35s
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+
+  worker:
+    image: algotrade-backtest-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment: *bt_env
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/options-data:/srv/options-data:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/tick-cache:/srv/tick-cache
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/delta-settings:/srv/delta-settings:ro
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/backtest-exports:/srv/backtest-exports
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+    command: celery -A app.workers.worker:worker worker -Q celery --concurrency=2 --without-gossip --without-mingle
+    mem_limit: 2048m
+    cpus: 2.0
+    cpu_shares: 256
+    oom_score_adj: 300
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+
+  mt5-worker:
+    image: algotrade-backtest-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment: *bt_env
+    volumes:
+      - ${MT5_HOST_DATA_DIR:-/srv/data/delta/mt5-data}:/srv/mt5-data:ro
+      - ${MT5_LIVE_HOST_DATA_DIR:-/srv/data/delta/mt5-live-data}:/srv/mt5-live-data:ro
+    command: celery -A app.workers.worker:worker worker -Q mt5 --concurrency=1 --prefetch-multiplier=1 --max-tasks-per-child=5 --without-gossip --without-mingle
+    mem_limit: 768m
+    cpus: 0.75
+    cpu_shares: 128
+    oom_score_adj: 300
+    depends_on:
+      postgres: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+
+  gold-recorder:
+    image: algotrade-backtest-backend:latest
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    environment: *bt_env
+    volumes:
+      - ${DELTA_DATA_DIR:-/srv/data/delta}/gold-data:/srv/gold-data
+    command: python -m scripts.gold_recorder --symbol XAUTUSD
+    mem_limit: 256m
+    cpus: 0.25
+
+  frontend:
+    build:
+      context: ../../frontend
+      dockerfile: ../apps/backtesting/Dockerfile.frontend
+    image: algotrade-backtest-frontend:latest
+    restart: unless-stopped
+    logging: *logs
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 128m
+    cpus: 0.5
+    depends_on: [backend]
