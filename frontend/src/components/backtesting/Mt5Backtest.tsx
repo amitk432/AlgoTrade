@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { api } from '../../api/axios';
 import { Money, Panel, StatStrip } from '../../design/Glass';
 import { Notice } from '../ui/Workspace';
-import Mt5Connections from './Mt5Connections';
+import { StrategyIdeas } from './StrategyIdeas';
 import { useBalanceVisibility } from '../ui/BalanceVisibility';
 import { downloadCsv } from '../../utils/csv';
 import { Area, AreaChart, ResponsiveContainer, XAxis, YAxis, Tooltip } from 'recharts';
@@ -24,6 +23,7 @@ const errorMessage = (error: unknown) => {
 };
 
 export default function Mt5Backtest({ authorized }: { authorized: boolean }) {
+  const [ema, setEma] = useState({strategy: "hold", fast: "10", slow: "30"});
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [selected, setSelected] = useState('');
@@ -104,13 +104,15 @@ export default function Mt5Backtest({ authorized }: { authorized: boolean }) {
   const field = (name: string, label: string, min = '0', optional = false) => <label key={name}>{label}<input name={name} type="number" step="any" min={min} required={!optional} /></label>;
   return <div className="mt5-workspace">
     {error && <Notice kind="error">{error}</Notice>}
-    {enabled && <div className="mt5-actions"><Link className="button g-btn-glass" to="/algo-trade?asset=mt5">MT5 Algo Trade</Link></div>}
-    {enabled && <Mt5Connections onSnapshot={async (id) => {
-      const response = await api.get<Dataset[]>(`${base}/datasets`);
-      setDatasets(response.data);
-      setSelected(id);
-      setResult(null);
-    }} />}
+    {dataset && <StrategyIdeas key={selected} market="MT5 replay" context={{
+      symbol: dataset.spec.symbol, timeframe: dataset.timeframe, bars: dataset.rows, gaps: dataset.gaps,
+      source: dataset.source, metrics: result?.metrics, costs: result?.costs,
+    }} candidates={[[5, 15], [10, 30], [20, 50], [50, 100]].filter(([,slow]) => slow < dataset.rows)
+      .map(([fast, slow]) => ({
+        title: "EMA crossover " + fast + "/" + slow,
+        values: "Fast EMA " + fast + " · Slow EMA " + slow,
+        apply: () => setEma({strategy: "ema_cross", fast: String(fast), slow: String(slow)}),
+      }))} />}
     <Panel title="Historical snapshots" subtitle="Validated immutable candles for historical replay">
       {enabled === null ? <p>Checking availability…</p> : !datasets.length ? <p>No authorized snapshots. Import a validated snapshot using the local operator CLI.</p> : <>
         <label>Dataset<select value={selected} onChange={e => { setSelected(e.target.value); setResult(null); }} disabled={!!job}>{datasets.map(d => <option key={d.dataset_id} value={d.dataset_id}>{d.broker} · {d.spec.symbol} · {d.timeframe} · {date(d.first)} UTC</option>)}</select></label>
@@ -124,10 +126,10 @@ export default function Mt5Backtest({ authorized }: { authorized: boolean }) {
           <label>Date timezone<select value={timezone} onChange={e => changeTimezone(e.target.value as DisplayTimezone)}><option value="Asia/Kolkata">India (IST)</option><option value="UTC">UTC</option></select></label>
           <label>Start ({timezone === 'UTC' ? 'UTC' : 'IST'})<input type="datetime-local" name="start" value={start} onChange={e => setStart(e.target.value)} required /></label>
           <label>End ({timezone === 'UTC' ? 'UTC' : 'IST'}, exclusive)<input type="datetime-local" name="end" value={end} onChange={e => setEnd(e.target.value)} required /></label>
-          <label>Strategy<select name="strategy"><option value="hold">Buy and hold</option><option value="ema_cross">EMA crossover (long / short)</option></select></label>
+          <label>Strategy<select name="strategy" value={ema.strategy} onChange={e => setEma({...ema, strategy: e.target.value})}><option value="hold">Buy and hold</option><option value="ema_cross">EMA crossover (long / short)</option></select></label>
           <label>EMA direction<select name="direction"><option value="both">Long & short</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
-          <label>Fast EMA<input type="number" name="fast" defaultValue={10} min={2} required /></label>
-          <label>Slow EMA<input type="number" name="slow" defaultValue={30} min={3} required /></label>
+          <label>Fast EMA<input type="number" name="fast" value={ema.fast} onChange={e => setEma({...ema, fast: e.target.value})} min={2} required /></label>
+          <label>Slow EMA<input type="number" name="slow" value={ema.slow} onChange={e => setEma({...ema, slow: e.target.value})} min={3} required /></label>
           {field('balance', 'Virtual balance (USD)', '0.01')}{field('lots', 'Volume (lots)', dataset.spec.volume_min)}
           <label>Spread model<select name="spread_mode"><option value="fixed">Fixed points</option><option value="prior_bar">Prior closed bar</option></select></label>{field('spread', 'Fixed / first-bar spread (points)')}{field('slippage', 'Slippage (points)')}{field('commission', 'Commission (USD/lot/side)')}
           {field('swap_long', 'Long swap (signed USD/lot)', '-100000')}{field('swap_short', 'Short swap (signed USD/lot)', '-100000')}

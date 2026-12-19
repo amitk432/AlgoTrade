@@ -1,4 +1,4 @@
-import { APP_BRAND_TITLE, HAS_ALGO, HAS_BACKTEST, IS_ALGO_MODE, IS_BACKTEST_MODE } from "./appMode";
+import { APP_BRAND_TITLE, HAS_ALGO, HAS_BACKTEST, IS_BACKTEST_MODE } from "./appMode";
 import { ModalBackdrop } from "./components/ui/ModalBackdrop";
 import { useBalanceVisibility } from "./components/ui/BalanceVisibility";
 import { useCallback, lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import EmergencyStopControl from "./components/ui/EmergencyStopControl";
 import { ThemeSwitch } from "./components/ui/ThemeSwitch";
 import { THEME_MODES, setThemeMode } from "./theme";
 import { isAxiosError } from "axios";
-import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getSession, logoutSession } from "./api/authApi";
 import { saveAuthToken, storedToken } from "./api/axios";
@@ -16,7 +16,6 @@ import { archiveCompleteness } from "./api/backtestApi";
 import type { ReplaySeed } from "./navigation";
 import { Icon, type IconName } from "./components/ui/Icon";
 import { displayDate } from "./utils/date";
-import { ProfileSettingsModal, type ProfileModalSection } from "./components/modals/ProfileModals";
 import { CommandPalette } from "./components/ui/CommandPalette";
 import { MarketTicker } from "./components/ui/MarketTicker";
 import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
@@ -30,8 +29,8 @@ const EmptyView = () => null;
 const Backtesting = import.meta.env.VITE_APP_MODE === "algo" ? EmptyView : lazy(() => import("./pages/Backtesting"));
 const DashboardPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/DashboardPage"));
 const AlgoTradePage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/AlgoTradePage"));
-const DeltaNeutralPage = import.meta.env.VITE_APP_MODE === "algo" ? EmptyView : lazy(() => import("./pages/DeltaNeutralPage"));
-const Mt5AlgoPage = import.meta.env.VITE_APP_MODE === "algo" ? EmptyView : lazy(() => import("./pages/Mt5AlgoPage"));
+const DeltaNeutralPage = lazy(() => import("./pages/DeltaNeutralPage"));
+const Mt5AlgoPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/Mt5AlgoPage"));
 const PortfolioPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SystemHealthPage = lazy(() => import("./pages/SystemHealthPage"));
@@ -67,7 +66,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
               label: "BTC Backtest",
               icon: "sliders" as IconName,
               asset: "btc" as const,
-              match: (p: string, q: URLSearchParams) => p === "/backtesting" && q.get("asset") !== "gold" && q.get("asset") !== "gold-options" && q.get("asset") !== "mt5",
+              match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && q.get("asset") !== "gold" && q.get("asset") !== "gold-options" && q.get("asset") !== "mt5",
             },
             {
               to: "/backtesting?asset=gold-options",
@@ -77,15 +76,15 @@ const NAV: { title: string; items: NavItem[] }[] = [
               match: (p: string, q: URLSearchParams) =>
                 p === "/gold" ||
                 p === "/gold/backtest" ||
-                (p === "/backtesting" && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
+                ((p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
             },
-            { to: "/backtesting?asset=mt5", label: "XM / MT5 Backtest", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => p === "/backtesting" && q.get("asset") === "mt5" },
+            { to: "/backtesting?asset=mt5", label: "XM / MT5 Backtest", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && q.get("asset") === "mt5" },
           ],
         },
       ]
     : []),
   {
-    title: "Trading",
+    title: HAS_ALGO ? "Trading" : "Research",
     items: [
       ...(HAS_ALGO
         ? [
@@ -103,14 +102,10 @@ const NAV: { title: string; items: NavItem[] }[] = [
               asset: "gold" as const,
               match: (p: string, q: URLSearchParams) => p === "/algo-trade" && q.get("asset") === "gold",
             },
-          ]
-        : []),
-      ...(HAS_BACKTEST
-        ? [
             { to: "/algo-trade?asset=mt5", label: "MT5 Algo", icon: "zap" as IconName, match: (p: string, q: URLSearchParams) => p === "/algo-trade" && q.get("asset") === "mt5" },
-            { to: "/delta-neutral", label: "Delta Neutral", icon: "activity" as IconName },
           ]
         : []),
+      { to: "/delta-neutral", label: "Delta Neutral", icon: "activity" as IconName },
       ...(HAS_ALGO ? [{ to: "/portfolio/active", label: "Positions", icon: "activity" as IconName }] : []),
     ],
   },
@@ -127,10 +122,9 @@ const NAV: { title: string; items: NavItem[] }[] = [
       ]
     : []),
   {
-    title: "System",
+    title: "Settings",
     items: [
       { to: "/profile", label: "Settings", icon: "key" },
-      { to: "/system-health", label: "Health", icon: "server" },
     ],
   },
 ];
@@ -144,7 +138,7 @@ const byTo = (to: string) => NAV_ITEMS.find((i) => i.to === to);
 
 const BOTTOM_NAV: NavItem[] = [
   ...(byTo("/") ? [{ ...byTo("/")!, label: "Home" }] : []),
-  ...(byTo("/backtesting") ? [{ ...byTo("/backtesting")!, label: "Backtest", match: (p: string) => p === "/backtesting" || p.startsWith("/gold") }] : []),
+  ...(byTo("/backtesting") ? [{ ...byTo("/backtesting")!, label: "Backtest", match: (p: string) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) || p.startsWith("/gold") }] : []),
   ...(byTo("/algo-trade?asset=btc") ? [{ ...byTo("/algo-trade?asset=btc")!, label: "Trade", match: (p: string) => p === "/algo-trade" }] : []),
   ...(byTo("/portfolio") ? [{ ...byTo("/portfolio")!, label: "Portfolio", match: (p: string) => p.startsWith("/portfolio") || p === "/risk" }] : []),
   ...(IS_BACKTEST_MODE && byTo("/delta-neutral") ? [{ ...byTo("/delta-neutral")!, label: "Neutral" }] : []),
@@ -169,12 +163,10 @@ const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] =
         items: [
           { item: byTo("/algo-trade?asset=btc")!, detail: "Live & paper BTC straddles" },
           { item: byTo("/algo-trade?asset=gold")!, detail: "Live & paper Gold straddles" },
-          ...(HAS_BACKTEST && byTo("/algo-trade?asset=mt5") ? [{ item: byTo("/algo-trade?asset=mt5")!, detail: "Paper & broker-authorized MT5 strategies" }] : []),
+          { item: byTo("/algo-trade?asset=mt5")!, detail: "Paper & broker-authorized MT5 strategies" },
+          { item: byTo("/delta-neutral")!, detail: "Delta Neutral strategies" },
         ],
       }]
-    : []),
-  ...(IS_BACKTEST_MODE && byTo("/algo-trade?asset=mt5")
-    ? [{ label: "MT5", items: [{ item: byTo("/algo-trade?asset=mt5")!, detail: "" }] }]
     : []),
   ...(HAS_BACKTEST && byTo("/delta-neutral") ? [{ label: "Delta Neutral", items: [{ item: byTo("/delta-neutral")!, detail: "" }] }] : []),
   ...(HAS_ALGO && byTo("/portfolio")
@@ -188,22 +180,15 @@ const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] =
       }]
     : []),
   ...(HAS_ALGO && byTo("/risk") ? [{ label: "Risk", items: [{ item: byTo("/risk")!, detail: "" }] }] : []),
-  {
-    label: "System",
-    items: [
-      { item: byTo("/profile")!, detail: "Account, exchange & alerts" },
-      { item: byTo("/system-health")!, detail: "Workers, feeds & storage" },
-    ],
-  },
+  { label: "Settings", items: [{ item: byTo("/profile")!, detail: "" }] },
 ];
 
-function topNav(path: string, search: URLSearchParams, onOpenAi: () => void): TopEntry[] {
+function topNav(path: string, search: URLSearchParams): TopEntry[] {
   const entries: TopEntry[] = TOP_NAV.map(({ label, items }) => {
-    const links = items.map(({ item, detail }) => ({ to: item.to, label: item.label, detail, icon: item.icon, active: navActive(item, path, search) }));
+    const links = items.map(({ item, detail }) => ({ to: item.to, label: item.label, detail, icon: item.icon, active: navActive(item, path, search) || (item.to === "/profile" && path === "/system-health") }));
     const active = links.some((l) => l.active);
     return links.length === 1 ? { label, to: links[0].to, active } : { label, active, items: links };
   });
-  entries.push({ label: "AI", onClick: onOpenAi, active: false });
   return entries;
 }
 
@@ -219,7 +204,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/portfolio/history": "Trade History",
   "/risk": "Risk Center",
   "/system-health": "System Health",
-  "/profile": "Settings & Protection",
+  "/profile": "Settings",
 };
 
 export default function App() {
@@ -259,14 +244,8 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [profileModal, setProfileModal] = useState<ProfileModalSection | null>(null);
+  const navigate = useNavigate();
   const confirm = useConfirmDialog();
-  useEffect(() => {
-    const open = (e: Event) => setProfileModal((e as CustomEvent<ProfileModalSection>).detail);
-    window.addEventListener("open-profile-modal", open);
-    return () => window.removeEventListener("open-profile-modal", open);
-  }, []);
-
   const [actionEvents, setActionEvents] = useState<EventNote[]>([]);
   const [sessionVersion, setSessionVersion] = useState(0);
   const [hasToken, setHasToken] = useState(() => Boolean(storedToken()));
@@ -325,7 +304,7 @@ export default function App() {
 
   useEffect(() => {
     const path = location.pathname;
-    const title = PAGE_TITLES[path] ?? (IS_BACKTEST_MODE ? "Backtesting" : "Dashboard");
+    const title = (IS_BACKTEST_MODE && path === "/" ? "Backtesting" : PAGE_TITLES[path]) ?? (IS_BACKTEST_MODE ? "Backtesting" : "Dashboard");
     document.title = `${title} · ${APP_BRAND_TITLE}`;
   }, [location.pathname]);
 
@@ -372,7 +351,6 @@ export default function App() {
   function refreshAuth() {
     setActionEvents([]);
     setReplaySeed(null);
-    setProfileModal(null);
     setProfileMenuOpen(false);
     setPaletteOpen(false);
     setMobileNavOpen(false);
@@ -407,7 +385,7 @@ export default function App() {
       badge: "SESSION",
       title: "Sign Out of Delta Research",
       description: `End your active session${user?.email ? ` for ${user.email}` : ""}?`,
-      note: "Server-side Balance Protection and active scheduled algos continue running independently of your browser session.",
+      note: HAS_ALGO ? "Server-side Balance Protection and active scheduled algos continue running independently of your browser session." : "Saved runs will remain available.",
       confirmLabel: "Sign Out",
       busyLabel: "Signing out…",
       onConfirm: handleSignOut,
@@ -645,7 +623,7 @@ export default function App() {
             <Link to="/" className="g-logo-link" aria-label="Delta Research home">
               <Logo />
             </Link>
-            <TopNav entries={topNav(location.pathname, searchParams, () => setProfileModal("ai"))} />
+            <TopNav entries={topNav(location.pathname, searchParams)} />
             <div className="g-top-end">
               {!narrow && (
                 <button
@@ -680,7 +658,7 @@ export default function App() {
                   <EmergencyStopControl connected={Boolean(user?.delta_configured)} />
                 </>
               )}
-            <NotificationCenter
+            {HAS_ALGO && <NotificationCenter
               enabled={Boolean(session.data)}
               actionEvents={actionEvents}
               hideDetails={hideBalances}
@@ -694,7 +672,7 @@ export default function App() {
                   to: id === "delta-conn" ? "/profile?section=delta" : "/profile?section=protection",
                   tone: /Not Connected|Off$/.test(title) ? "warn" as const : "gain" as const,
                 }))}
-            />
+            />}
 
             {!narrow && <ThemeSwitch />}
 
@@ -728,7 +706,7 @@ export default function App() {
                   </div>
                   {([
                     ["/profile", "Workspace settings", "user"],
-                    ["/profile?section=delta", "Exchange connection", "key"],
+                    ...(HAS_ALGO ? [["/profile?section=delta", "Exchange connection", "key"] as const] : []),
                     ["/profile?section=security", "Account security", "lock"],
                   ] as const).map(([to, label, icon]) => (
                     <Link key={to} to={to} className="profile-drop-item" role="menuitem"
@@ -761,20 +739,20 @@ export default function App() {
             <Routes>
               {HAS_ALGO ? (
                 <>
-                  <Route path="/" element={<DashboardPage onOpenAiSettings={() => setProfileModal("ai")} />} />
-                  <Route path="/dashboard" element={<DashboardPage onOpenAiSettings={() => setProfileModal("ai")} />} />
+                  <Route path="/" element={<DashboardPage />} />
+                  <Route path="/dashboard" element={<DashboardPage />} />
                   <Route path="/gold/paper" element={<Navigate to="/algo-trade?asset=gold" replace />} />
                   <Route
                     path="/portfolio"
-                    element={<PortfolioPage tab={portfolioTab} user={user} onOpenKeys={() => setProfileModal("delta")} />}
+                    element={<PortfolioPage tab={portfolioTab} user={user} onOpenKeys={() => navigate("/profile?section=delta")} />}
                   />
                   <Route
                     path="/portfolio/active"
-                    element={<PortfolioPage tab="active" user={user} onOpenKeys={() => setProfileModal("delta")} />}
+                    element={<PortfolioPage tab="active" user={user} onOpenKeys={() => navigate("/profile?section=delta")} />}
                   />
                   <Route
                     path="/portfolio/history"
-                    element={<PortfolioPage tab="history" user={user} onOpenKeys={() => setProfileModal("delta")} />}
+                    element={<PortfolioPage tab="history" user={user} onOpenKeys={() => navigate("/profile?section=delta")} />}
                   />
                   <Route path="/risk" element={<PortfolioRiskPage user={user} />} />
                 </>
@@ -786,17 +764,17 @@ export default function App() {
                   <Route path="/backtesting" element={<Backtesting {...workspaceProps} />} />
                   <Route path="/gold" element={<Navigate to="/gold/backtest" replace />} />
                   <Route path="/gold/backtest" element={<GoldPage />} />
-                  <Route path="/delta-neutral" element={<DeltaNeutralPage />} />
                 </>
               )}
-              <Route
+              <Route path="/delta-neutral" element={<DeltaNeutralPage />} />
+              {HAS_ALGO && <Route
                 path="/algo-trade"
                 element={
-                  HAS_BACKTEST && (IS_BACKTEST_MODE || searchParams.get("asset") === "mt5")
+                  searchParams.get("asset") === "mt5"
                     ? <Mt5AlgoPage key={user?.id ?? "operator"} authorized={authenticated} />
                     : <AlgoTradePage onAction={notifyAlgoAction} />
                 }
-              />
+              />}
               <Route
                 path="/system-health"
                 element={<SystemHealthPage user={user} execution={session.data?.execution ?? "paper"} />}
@@ -810,7 +788,7 @@ export default function App() {
         <footer className="g-foot">
           <span>{APP_BRAND_TITLE} · © {new Date().getFullYear()}</span>
           <MarketTicker />
-          <span><i className={user?.delta_configured ? "g-dot is-live" : "g-dot"} />{user?.delta_configured ? "Exchange connected" : "Exchange not connected"}</span>
+          {HAS_ALGO && <span><i className={user?.delta_configured ? "g-dot is-live" : "g-dot"} />{user?.delta_configured ? "Exchange key saved" : "Exchange not connected"}</span>}
           {HAS_ALGO && <span>{session.data?.execution === "live" ? "Live execution" : "Paper execution"}</span>}
           {HAS_BACKTEST && (
             <button type="button" className="g-foot-btn" onClick={() => setShowCoverage(true)} aria-label="Inspect archive coverage" title="Historical archive coverage">
@@ -842,15 +820,6 @@ export default function App() {
           </button>
         </nav>
       </div>
-
-      {profileModal && (
-        <ProfileSettingsModal
-          section={profileModal}
-          onChangeSection={setProfileModal}
-          onClose={() => setProfileModal(null)}
-          onProfileUpdated={() => void session.refetch()}
-        />
-      )}
 
       {showCoverage && (
         <ModalBackdrop
@@ -955,7 +924,7 @@ export default function App() {
                 { id: "protection", label: "Configure balance protection", group: "Account", icon: "shield" as IconName, to: "/profile?section=protection" },
               ]
             : []),
-          { id: "act-ai", label: "Open AI Settings", group: "AI", icon: "sparkles" as IconName, action: () => setProfileModal("ai") },
+          { id: "act-ai", label: "Open AI Settings", group: "AI", icon: "sparkles" as IconName, action: () => navigate("/profile?section=ai") },
           ...THEME_MODES.map((m) => ({
             id: `act-theme-${m}`,
             label: `Theme: ${m[0].toUpperCase() + m.slice(1)}`,
@@ -970,13 +939,13 @@ export default function App() {
             icon: sidebarCollapsed ? "chevronRight" : "chevronLeft",
             action: toggleSidebar,
           },
-          {
+          ...(HAS_ALGO ? [{
             id: "act-keys",
             label: "Manage API Keys",
             group: "Settings",
-            icon: "key",
-            action: () => setProfileModal("delta"),
-          },
+            icon: "key" as IconName,
+            action: () => navigate("/profile?section=delta"),
+          }] : []),
         ]}
       />
       {confirm.dialog}

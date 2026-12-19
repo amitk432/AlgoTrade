@@ -18,15 +18,12 @@ Starts the full local stack on `http://localhost:8080`:
 
 Bootstrap with `./scripts/setup.sh` or `docker compose up -d --build --remove-orphans`.
 
-### OCI Production (`deploy/oci/`)
-- **`deploy/oci/docker-compose.micro.yml`** (primary prod on 1 GB RAM / 2 vCPU Oracle VM behind Caddy automatic TLS on `https://algo.amitkumartech.in`): builds frontend locally via `deploy/oci/deploy.sh`, caps container memory (`backend: 224m`, `worker: 256m`, `DUCKDB_MEMORY_LIMIT=64MB`, `DUCKDB_THREADS=1`), runs Celery `--pool=solo --concurrency=1`, and isolates minute jobs into `portfolio-scheduler`.
-- **`deploy/oci/docker-compose.prod.yml`**: generic multi-container production override without micro limits or Caddy (or optional Caddy block).
-- **`OCI_USE_REMOTE_DATA=1`**: CI deploys preserve existing remote `.env` and `options-data/` DuckDB archives on the VM instead of overwriting them.
+### Production
 
----
+Use the [split deployment runbook](../architecture/SPLIT_APPS.md) for both servers. Never layer the combined local Compose project onto a split deployment.
 
 ## 2. Database Migration Safety
-- Alembic source head is **`031`** (`backend/alembic/versions/031_drop_user_smtp_columns.py`).
+- Alembic source head is **`033`**.
 - Every deploy runs `migrate` (`alembic upgrade head`) before `backend`, `worker`, `realtime-worker`, `protection`, and `portfolio-scheduler` start.
 - **Never run migrations locally while `.env` points `DATABASE_URL` at production Supabase.** Test schema changes against an ephemeral local Postgres container (`postgres:17-alpine`).
 

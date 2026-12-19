@@ -50,13 +50,13 @@ export function NvidiaNimConfig({
       base.unshift({
         value: selectedModel,
         label: selectedModel,
-        description: "Custom build.nvidia.com model ID",
+        description: "Custom AI model ID",
       });
     }
     base.push({
       value: "__custom__",
-      label: "Custom Model ID (paste from build.nvidia.com)…",
-      description: "Use any model string from NVIDIA Build catalog",
+      label: "Custom model ID…",
+      description: "Use a model ID from the catalog",
     });
     return base;
   }, [catalog.data?.models, selectedModel]);
@@ -117,7 +117,7 @@ export function NvidiaNimConfig({
           <span className={configured ? "pill pill-gain" : "pill"}>
             {configured
               ? `AI · ${profile?.nvidia_nim_key_hint || "Configured"}`
-              : "NIM Key Missing"}
+              : "AI key Missing"}
           </span>
           {catalog.data && (
             <span className="pill">
@@ -132,7 +132,7 @@ export function NvidiaNimConfig({
             rel="noreferrer"
             className="button secondary row-action"
           >
-            build.nvidia.com/models ↗
+            AI model catalog ↗
           </a>
           <button
             type="button"
@@ -162,7 +162,7 @@ export function NvidiaNimConfig({
               return;
             }
             if (selectedModel === "__custom__" && !customModel.trim()) {
-              notify({ kind: "error", text: "Enter a model identifier from build.nvidia.com/models." });
+              notify({ kind: "error", text: "Enter a model ID from the AI catalog." });
               return;
             }
             if (configured && apiKey.trim()) {
@@ -174,7 +174,7 @@ export function NvidiaNimConfig({
         >
           <div className={compact ? "fields fields-2" : "fields fields-2"}>
             <label>
-              AI API Key
+              AI API key
               <input
                 type="password"
                 autoComplete="off"
@@ -188,7 +188,7 @@ export function NvidiaNimConfig({
               />
             </label>
             <label>
-              AI Model (build.nvidia.com)
+              AI model
               <CustomSelect
                 ariaLabel="Select AI model"
                 value={selectedModel}
@@ -228,15 +228,15 @@ export function NvidiaNimConfig({
                     tone: "danger",
                     icon: "sparkles",
                     badge: "CREDENTIAL VAULT",
-                    title: "Remove AI API Key?",
+                    title: "Remove AI API key?",
                     description: `Delete saved key${profile?.nvidia_nim_key_hint ? ` (${profile.nvidia_nim_key_hint})` : ""} from your profile?`,
                     note: "Personal AI Advisor suggestions and custom AI email briefs will fall back to server defaults if available.",
-                    confirmLabel: "Remove NIM Key",
+                    confirmLabel: "Remove AI key",
                     onConfirm: () => removeMut.mutate(),
                   })
                 }
               >
-                Remove NIM Key
+                Remove AI key
               </button>
             )}
             <button type="submit" disabled={saveMut.isPending}>
@@ -246,7 +246,7 @@ export function NvidiaNimConfig({
                   ? "Verifying AI key…"
                   : "Saving…"
                 : apiKey.trim()
-                  ? "Verify & Save NIM Key"
+                  ? "Verify & Save AI key"
                   : "Save Model Selection"}
             </button>
           </div>
@@ -257,7 +257,7 @@ export function NvidiaNimConfig({
         <details className="disclosure">
           <summary>
             AI Setup Guide &amp; API Details{" "}
-            <span className="hint">(from build.nvidia.com/models)</span>
+            <span className="hint">(from the model catalog)</span>
           </summary>
           <div className="stack nim-tutorial">
             <ol className="nim-steps">

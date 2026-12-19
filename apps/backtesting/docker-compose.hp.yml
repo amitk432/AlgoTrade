@@ -24,8 +24,9 @@ x-bt-env: &bt_env
   MT5_ENABLED: "true"
   MT5_DATA_DIR: /srv/mt5-data
   MT5_LIVE_DATA_DIR: /srv/mt5-live-data
-  MT5_CONNECTIONS_ENABLED: "true"
-  MT5_LIVE_EXECUTION_ENABLED: ${MT5_LIVE_EXECUTION_ENABLED:-false}
+  MT5_CONNECTIONS_ENABLED: "false"
+  OPERATOR_TRADING_MODE: "read_only"
+  MT5_LIVE_EXECUTION_ENABLED: "false"
   MT5_MAX_BARS: "100000"
   OPTIONS_CACHE_DIR: /srv/tick-cache
   DELTA_CREDENTIALS_PATH: /srv/delta-settings/credentials

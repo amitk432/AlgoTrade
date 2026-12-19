@@ -1,0 +1,54 @@
+import { expect, test } from "../../src/fixtures/tradingFixture";
+
+test("Replay ideas apply only the displayed fields without submitting a run", async ({browser, createIsolatedStack}) => {
+  const stack = await createIsolatedStack({withWeb:true});
+  const ctx = await stack.openUiContext(browser, {width:390,height:844});
+  const page = await ctx.newPage();
+  await page.addInitScript(token => localStorage.setItem("auth_token", token), stack.operatorToken);
+  const posts: string[] = [];
+  page.on("request", req => { if (req.method() === "POST") posts.push(new URL(req.url()).pathname); });
+  await page.route("**/api/ai/strategies", route => route.fulfill({json:[{index:1,why:"Compare morning volatility."}]}));
+  await page.goto("/backtesting");
+  const capital = page.locator('input[name="initial_capital_usd"]');
+  await capital.fill("2345");
+  await page.getByRole("button",{name:"AI strategies"}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Morning session");
+  await dialog.getByRole("button",{name:"Apply to form"}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(capital).toHaveValue("2345");
+  await expect(page.locator('input[name="entry_time"]')).toHaveValue("09:30");
+  expect(posts.filter(path => path.includes("backtest") && !path.endsWith("/entry-reference"))).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2)).toBeTruthy();
+  await ctx.close();
+});
+
+test("Performance period uses draft filters and dangerous actions can be cancelled", async ({browser, createIsolatedStack}) => {
+  const stack = await createIsolatedStack({withWeb:true,extraBackendEnv:{MT5_ENABLED:"true", MT5_CONNECTIONS_ENABLED:"true"}});
+  const ctx = await stack.openUiContext(browser, {width:1280,height:900});
+  const page = await ctx.newPage();
+  await page.addInitScript(token => localStorage.setItem("auth_token", token), stack.operatorToken);
+  const changes: string[] = [];
+  page.on("request", req => { if (req.method() !== "GET") changes.push(new URL(req.url()).pathname); });
+  await page.goto("/algo-trade?asset=btc");
+  await page.getByRole("button",{name:"BTC performance"}).click();
+  const filters = page.getByRole("button",{name:/^Filters/});
+  await filters.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Last 7 days").check();
+  await page.keyboard.press("Escape");
+  await filters.click();
+  await expect(dialog.getByLabel("All time")).toBeChecked();
+  await dialog.getByLabel("Last 7 days").check();
+  await dialog.getByRole("button",{name:"Apply filters"}).click();
+  await expect(filters).toContainText("Last 7 days");
+  await page.getByTitle("Emergency stop",{exact:true}).click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await page.goto("/algo-trade?asset=mt5");
+  await page.getByRole("button",{name:"Pause all MT5 algos"}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Cancel"}).click();
+  expect(changes.filter(p => p.includes("stop") || p.includes("pause"))).toEqual([]);
+  await ctx.close();
+});

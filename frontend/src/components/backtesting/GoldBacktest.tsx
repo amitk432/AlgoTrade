@@ -1,3 +1,4 @@
+import { StrategyIdeas } from "./StrategyIdeas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -414,6 +415,12 @@ export function GoldBacktest() {
   return (
     <div className="stack gold-workbench gold-bt">
       <div className="g-panel bt-viewbar">
+      <StrategyIdeas market="Gold futures" context={{ template, direction, params, startDate, endDate, summary }}
+        candidates={templates.slice(0, 10).map(t => ({
+          title: t.title,
+          values: Object.entries(defaultParamsFor(t)).map(([key, value]) => key + " " + value).join(" · "),
+          apply: () => { handleTemplateChange(t.name); setView("configure"); },
+        }))} />
       <nav className="gold-views" aria-label="Gold backtest workspace">
         {(["configure", "results", "saved"] as const).map(item => (
           <button key={item} type="button" aria-pressed={view === item}

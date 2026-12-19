@@ -1,3 +1,4 @@
+import { useNavigate } from "react-router-dom";
 import { ModalBackdrop } from "../../components/ui/ModalBackdrop";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -7,13 +8,21 @@ import { Icon } from "../ui/Icon";
 import { DataState, Notice, requestError, useDialogA11y } from "../ui/Workspace";
 
 const QUICK_PROMPTS: Record<AiModule, string[]> = {
+  terminal: ["Which desk metrics need attention?"],
+  risk: ["What are the largest risk concentrations?"],
+  mt5_algo: ["Which execution checks are missing?"],
+  mt5_replay: ["How reliable is this replay?"],
+  gold_futures: ["Which assumptions should I stress test?"],
+  delta_neutral: ["How should I evaluate the rebalancing risk?"],
+  settings: ["What should I check in this section?"],
+  health: ["What can I verify from these checks?"],
   manual_backtest: [
     "Is this backtest robust enough or curve-fit?",
     "Suggest SL/TP or entry-time tweaks to cut drawdown.",
     "What alternative strategy variations should I test next?",
   ],
   algo_trade: [
-    "Are my entry/exit IST times and sideways % optimal for BTC?",
+    "Are my entry/exit IST times and sideways % appropriate for this asset?",
     "Suggest safer leverage, trailing SL offset & breakeven lock.",
     "Review my saved algo cycles and how to improve win rate.",
   ],
@@ -50,6 +59,7 @@ export function AiAdvisorModal({
   module: AiModule;
   context: Record<string, unknown>;
 }) {
+  const navigate = useNavigate();
   const [question, setQuestion] = useState("");
   const [modelOverride, setModelOverride] = useState("");
   const [advice, setAdvice] = useState<AiAdviceResponse | null>(null);
@@ -102,7 +112,7 @@ export function AiAdvisorModal({
       description: `${m.category} · ${m.id}`,
     }));
     if (activeDefault && !opts.some((o) => o.value === activeDefault)) {
-      opts.unshift({ value: activeDefault, label: activeDefault, description: "Saved NIM model" });
+      opts.unshift({ value: activeDefault, label: activeDefault, description: "Saved AI model" });
     }
     return opts;
   }, [catalog.data]);
@@ -123,7 +133,7 @@ export function AiAdvisorModal({
           <div>
             <h2 id="ai-modal-title" className="ai-modal-title">
               <Icon name="sparkles" width="18" height="18" />
-              <span>NVIDIA NIM AI Advisor</span>
+              <span>AI suggestions</span>
             </h2>
             <p>{advice?.module_title || "Advisory analysis of module metrics. AI output never places or triggers orders."}</p>
           </div>
@@ -133,19 +143,20 @@ export function AiAdvisorModal({
         </header>
 
         {catalog.isPending ? (
-          <DataState kind="loading" title="Checking NVIDIA NIM configuration…" />
+          <DataState kind="loading" title="Checking AI configuration…" />
+        ) : catalog.isError ? (
+          <DataState title="Could not check AI settings" action={<button onClick={() => void catalog.refetch()}>Retry</button>} />
         ) : !catalog.data?.configured ? (
           <DataState
-            title="Connect your NVIDIA NIM API Key"
-            detail="Add your nvapi-... key and pick a model from build.nvidia.com/models in Profile & Keys to unlock tailored buy/sell/hold and strategy reviews across every module."
+            title="Connect your AI API key"
+            detail="Choose a model and save your API key in Settings to get suggestions for this page."
             action={
               <button
                 type="button"
                 className="button"
                 onClick={() => {
                   onClose();
-                  // The AI tab, not the Delta keys tab that pages pass as onOpenKeys.
-                  window.dispatchEvent(new CustomEvent("open-profile-modal", { detail: "ai" }));
+                  navigate("/profile?section=ai");
                 }}
               >
                 <Icon name="key" width="16" height="16" /> Open AI Keys &amp; Models
@@ -179,12 +190,12 @@ export function AiAdvisorModal({
 
             {adviseMut.isError && (
               <Notice kind="error">
-                {requestError(adviseMut.error, "NVIDIA NIM could not generate suggestions right now.")}
+                {requestError(adviseMut.error, "AI could not generate suggestions right now.")}
               </Notice>
             )}
 
             {adviseMut.isPending && !advice && (
-              <DataState kind="loading" title="Generating NVIDIA NIM analysis for current module data…" />
+              <DataState kind="loading" title="Generating AI analysis for current module data…" />
             )}
 
             {advice && (
@@ -280,7 +291,7 @@ export function AiAdvisorModal({
 export function AiAdvisorControl({
   module,
   getContext,
-  label = "AI Advisor",
+  label = "AI",
 }: {
   module: AiModule;
   getContext: () => Record<string, unknown>;

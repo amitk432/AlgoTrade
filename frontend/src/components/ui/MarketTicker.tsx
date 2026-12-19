@@ -1,3 +1,4 @@
+import { HAS_ALGO } from "../../appMode";
 import { useQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 import { Link } from "react-router-dom";
@@ -31,8 +32,8 @@ export function MarketTicker() {
   const at = q.data?.at ? Date.parse(q.data.at) : NaN;
   const stale = q.isError || (Number.isFinite(at) && Date.now() - at > STALE_MS);
   const rows = [
-    { key: "btc" as const, sym: "BTC", name: "Bitcoin spot", to: "/backtesting", ...quote("btc", q.data?.btc_spot_usd) },
-    { key: "xaut" as const, sym: "Gold", name: "Tether Gold perpetual", to: "/gold/backtest", ...quote("xaut", q.data?.xaut_spot_usd) },
+    { key: "btc" as const, sym: "BTC", name: "Bitcoin spot", to: HAS_ALGO ? "/algo-trade?asset=btc" : "/backtesting", ...quote("btc", q.data?.btc_spot_usd) },
+    { key: "xaut" as const, sym: "Gold", name: "Tether Gold perpetual", to: HAS_ALGO ? "/algo-trade?asset=gold" : "/gold/backtest", ...quote("xaut", q.data?.xaut_spot_usd) },
   ];
 
   return (

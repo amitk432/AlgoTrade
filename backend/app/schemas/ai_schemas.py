@@ -3,6 +3,14 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 AiModule = Literal[
+    "terminal",
+    "risk",
+    "mt5_algo",
+    "mt5_replay",
+    "gold_futures",
+    "delta_neutral",
+    "settings",
+    "health",
     "manual_backtest",
     "algo_trade",
     "portfolio_overview",

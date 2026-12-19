@@ -63,36 +63,8 @@ export interface DashboardSummary {
   backtests_count: number;
 }
 
-export interface DashboardAiInsights {
-  model: string;
-  reasoning?: string | null;
-  overall_verdict: string;
-  confidence: string;
-  summary: string;
-  account_growth_plan: string[];
-  trade_mistakes: string[];
-  active_trade_decisions: Array<{
-    symbol: string;
-    action: "HOLD" | "CLOSE" | "HEDGE" | string;
-    confidence: string;
-    reason: string;
-  }>;
-  strategy_recommendations: Array<{
-    name: string;
-    confidence_pct: number;
-    confidence_label: string;
-    best_window_ist: string;
-    rationale: string;
-  }>;
-  next_steps: string[];
-}
-
 export async function getDashboardSummary(): Promise<DashboardSummary> {
   return (await api.get<DashboardSummary>("/dashboard/summary")).data;
-}
-
-export async function fetchDashboardAiInsights(question?: string): Promise<DashboardAiInsights> {
-  return (await api.post<DashboardAiInsights>("/dashboard/ai-insights", { question: question || null })).data;
 }
 
 export interface MarketTicker {

@@ -16,7 +16,7 @@
 .mt5-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2, 8px); }
 .mt5-empty { display: grid; justify-items: start; gap: var(--s2, 8px); padding: var(--s3, 12px) 0; }
 .mt5-connection-list { display: grid; gap: var(--s2, 8px); margin: var(--s3, 12px) 0; }
-.mt5-connection-choice { display: flex; align-items: center; text-align: left; gap: var(--s3, 12px); width: 100%; min-width: 0; border: 1px solid var(--glass-edge); border-radius: 12px; background: var(--glass-strong); color: var(--text); padding: var(--s3, 12px); }
+.mt5-connection-choice { display: flex; flex-wrap: wrap; align-items: center; text-align: left; gap: var(--s3, 12px); width: 100%; min-width: 0; border: 1px solid var(--glass-edge); border-radius: 12px; background: var(--glass-strong); color: var(--text); padding: var(--s3, 12px); }
 .mt5-connection-choice.is-selected { border-color: var(--accent); }
 .mt5-account-name { display: grid; gap: 3px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mt5-account-name small, .mt5-instrument small { color: var(--muted); }
@@ -25,7 +25,7 @@
 .mt5-instrument-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--s3, 12px); }
 .mt5-instrument { display: grid; min-width: 0; align-content: start; gap: var(--s2, 8px); padding: var(--s3, 12px); border: 1px solid var(--glass-edge); border-radius: 12px; background: var(--glass-strong); }
 .mt5-instrument-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2, 8px); }
-.mt5-quote-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2, 8px); margin: var(--s2, 8px) 0; }
+.mt5-quote-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 78px), 1fr)); gap: var(--s2, 8px); margin: var(--s2, 8px) 0; }
 .mt5-quote-values dt { color: var(--muted); font-size: 12px; }
 .mt5-quote-values dd { margin: 0; font-size: 15px; font-variant-numeric: tabular-nums; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .mt5-connection-choice { flex-wrap: wrap; } }

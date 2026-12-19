@@ -27,7 +27,7 @@ from app.gold.strategy import (
     TEMPLATES,
 )
 from app.repositories import backtest_repository
-from app.routes.algo_route import get_options_preview
+from app.routes.market_route import get_options_preview
 from app.services.backtest_timelines import read_day
 from app.services.gold_options_runs import GoldOptionsStraddleRequest, run_options
 from app.services.gold_perpetual_runs import GoldBacktestRequest, _bt_dir, run_perpetual

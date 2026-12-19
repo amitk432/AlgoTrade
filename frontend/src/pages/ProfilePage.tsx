@@ -1,3 +1,6 @@
+import { lazy } from "react";
+import { HAS_ALGO } from "../appMode";
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { ThemeSwitch } from "../components/ui/ThemeSwitch";
 import { Link, useSearchParams } from "react-router-dom";
 import { type FormEvent, useEffect, useState } from "react";
@@ -51,15 +54,20 @@ const EXPIRY_MODE_OPTS = [
   { value: "weekly", label: "Weekly" },
 ];
 
-const settingsSections = [
-  ["account", "Trading defaults", "user"],
+const Mt5Connections = import.meta.env.VITE_APP_MODE === "backtesting"
+  ? () => null : lazy(() => import("../components/forms/Mt5Connections"));
+
+const sections = [
+  ["account", HAS_ALGO ? "Trading defaults" : "Replay defaults", "user"],
   ["appearance", "Appearance", "screen"],
   ["delta", "Delta Exchange API", "key"],
+  ["mt5", "MT5 accounts", "activity"],
   ["protection", "Balance protection", "shield"],
   ["ai", "AI configuration", "sparkles"],
   ["smtp", "Email delivery", "bell"],
-  ["security", "Security and operator", "lock"],
+  ["security", HAS_ALGO ? "Security and operator" : "Security", "lock"],
 ] as const;
+const settingsSections = sections.filter(([key]) => HAS_ALGO || !["mt5", "delta", "protection", "smtp"].includes(key));
 type SectionKey = (typeof settingsSections)[number][0];
 
 export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: () => void }) {
@@ -76,12 +84,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [currency, setCurrency] = useState<"INR" | "USD">("USD");
   const [lotSize, setLotSize] = useState("100");
-  const [capitalUsd, setCapitalUsd] = useState("100");
-  const [leverage, setLeverage] = useState("50");
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
-  const [feeBps, setFeeBps] = useState("1");
   const [stopLoss, setStopLoss] = useState(() => profileThresholds().stop_loss);
   const [takeProfit, setTakeProfit] = useState(() => profileThresholds().take_profit);
   const [protectionEnabled, setProtectionEnabled] = useState(false);
@@ -113,12 +118,9 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTimezone(profile.data.timezone || "Asia/Kolkata");
     setCurrency(profile.data.preferred_currency || "USD");
     setLotSize(String(profile.data.default_lot_size ?? 100));
-    setCapitalUsd(profile.data.default_capital_usd || "100");
-    setLeverage(String(profile.data.default_leverage ?? 50));
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
-    setFeeBps(profile.data.default_fee_bps || "1.5");
     const defaults = profileThresholds(profile.data);
     setStopLoss(defaults.stop_loss);
     setTakeProfit(defaults.take_profit);
@@ -150,13 +152,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         avatar_url: avatarUrl.trim() || null,
         timezone,
         preferred_currency: currency,
-        default_lot_size: Number(lotSize) || 100,
-        default_capital_usd: capitalUsd,
-        default_leverage: Math.min(200, Math.max(1, Number(leverage) || 50)),
+        default_lot_size: HAS_ALGO ? Number(lotSize) || 100 : undefined,
         default_expiry_mode: expiryMode,
         default_entry_time_ist: entryTimeIst || "23:00",
         default_exit_time_ist: exitTimeIst || "09:00",
-        default_fee_bps: feeBps || "1.5",
         default_stop_loss: stopLoss,
         default_take_profit: takeProfit,
       }),
@@ -313,12 +312,19 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   return (
     <div className="g-page st-page">
       <PageHero
-        kicker={<>{todayLine()} · Account, exchange and alerts</>}
+        kicker={todayLine()}
+        actions={<AiAdvisorControl key={activeTab} module="settings" getContext={() => ({
+          section: activeTab, ai_configured: !!p?.nvidia_nim_configured, timezone, currency,
+          exchange_configured: HAS_ALGO ? !!p?.delta_configured : undefined,
+          protection: HAS_ALGO ? p?.balance_protection_enabled : undefined,
+        })} />}
         title="Settings"
-        subtitle="Personal trading defaults, encrypted exchange keys, portfolio protection and alert delivery."
+        subtitle={HAS_ALGO ? "Trading defaults, exchange and MT5 connections, protection and alerts." : "Research defaults, appearance and account security."}
         strip={[
-          { icon: "key", value: p?.delta_configured ? "Connected" : "Not connected", label: "Delta exchange" },
-          { icon: "shield", value: p?.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
+          ...(HAS_ALGO ? [
+          { icon: "key" as const, value: p?.delta_configured ? "Connected" : "Not connected", label: "Delta exchange" },
+          { icon: "shield" as const, value: p?.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
+          ] : []),
           { icon: "sparkles", value: p?.nvidia_nim_configured ? "Ready" : "Off", label: "AI advisor" },
         ]}
         aside={
@@ -333,10 +339,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               <small>{p?.email ?? "Headless operator session"}</small>
             </div>
             <div className="st-account-pills">
-              <Pill tone={p?.delta_configured ? "gain" : "warn"}>
+              {HAS_ALGO && <Pill tone={p?.delta_configured ? "gain" : "warn"}>
                 {p?.delta_configured ? `Delta key saved · ${p.delta_key_hint}` : "Delta key missing"}
-              </Pill>
-              <Pill tone={p?.operator_valid ? "accent" : "neutral"}>{p?.operator_valid ? "Operator active" : "Standard user"}</Pill>
+              </Pill>}
+              {HAS_ALGO && <Pill tone={p?.operator_valid ? "accent" : "neutral"}>{p?.operator_valid ? "Operator active" : "Standard user"}</Pill>}
             </div>
           </aside>
         }
@@ -356,23 +362,27 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 {status[key] && <i className={`st-nav-dot is-${status[key]!.tone}`} title={status[key]!.text} aria-hidden="true" />}
               </Link>
             ))}
+            <Link to="/system-health" className="st-nav-item">
+              <span className="st-nav-icon"><Icon name="server" width="15" height="15" /></span>
+              <span className="st-nav-label">System health</span>
+            </Link>
           </nav>
 
           <Panel title="Connections" subtitle="Live status of every integration" id="st-connections" className="st-connections">
             <Rows label="Integrations">
-              <Row to="/profile?section=delta" lead={<span className="g-chip-icon"><Icon name="key" width="15" height="15" /></span>}
+              {HAS_ALGO && <Row to="/profile?section=delta" lead={<span className="g-chip-icon"><Icon name="key" width="15" height="15" /></span>}
                 title="Delta API" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
                 <Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>
-              </Row>
-              <Row to="/backtesting?asset=mt5#mt5-connections" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>
+              </Row>}
+              {HAS_ALGO && <Row to="/profile?section=mt5" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>}
               <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
                 title="AI" meta={p?.nvidia_nim_model || "AI advisor"}>
                 <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
               </Row>
-              <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
+              {HAS_ALGO && <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
                 title="Email alerts" meta={p?.email || "Delta Research mail"}>
                 <Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>
-              </Row>
+              </Row>}
               {!isVirtualOperator && (
                 <Row to="/profile?section=security" lead={<span className="g-chip-icon"><Icon name="user" width="15" height="15" /></span>}
                   title="Google sign-in" meta={p?.google_linked ? "One-click sign-in" : "Not linked"}>
@@ -384,6 +394,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         </div>
 
         <div className="st-content">
+          {activeTab === "mt5" && <div className="mt5-workspace">
+            <Link className="button secondary" to="/algo-trade?asset=mt5">MT5 Algo Trade</Link>
+            <Mt5Connections />
+          </div>}
           {activeTab === "appearance" && (
             <Panel title="Appearance" subtitle="How the workspace looks on this device." id="st-appearance">
               <div className="st-prefs">
@@ -412,8 +426,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
           {activeTab === "account" && (
             <Panel
-              title="Account and trading defaults"
-              subtitle={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Pre-fills backtesting currency, position size, and contact info."}
+              title={HAS_ALGO ? "Account and trading defaults" : "Account and replay defaults"}
+              subtitle={isVirtualOperator ? "Sign up with email or Google to customize personal profile details." : "Manage your display currency, schedule and default exits."}
               id="st-account"
             >
               <form
@@ -446,7 +460,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                 </fieldset>
 
                 <fieldset className="st-group">
-                  <legend>Trading defaults</legend>
+                  <legend>{HAS_ALGO ? "Trading defaults" : "Replay defaults"}</legend>
                   <div className="fields fields-2">
                     <label>
                       Timezone
@@ -456,25 +470,13 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       Preferred display currency
                       <CustomSelect ariaLabel="Preferred Currency" value={currency} options={CURRENCY_OPTS} onChange={(v) => setCurrency(v as "INR" | "USD")} />
                     </label>
-                    <label>
+                    {HAS_ALGO && <label>
                       Default lot size
                       <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
-                    </label>
-                    <label>
-                      Default capital (USD)
-                      <input type="number" min="1" step="0.01" value={capitalUsd} disabled={isVirtualOperator} onChange={(e) => setCapitalUsd(e.target.value)} />
-                    </label>
-                    <label>
-                      Default leverage (x)
-                      <input type="number" min="1" max="200" step="1" value={leverage} disabled={isVirtualOperator} onChange={(e) => setLeverage(e.target.value)} />
-                    </label>
+                    </label>}
                     <label>
                       Default expiry mode
                       <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />
-                    </label>
-                    <label>
-                      Default fee (bps)
-                      <input type="number" min="0" max="100" step="0.1" value={feeBps} disabled={isVirtualOperator} onChange={(e) => setFeeBps(e.target.value)} />
                     </label>
                     <label>
                       Default entry time (IST)
@@ -875,7 +877,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           {activeTab === "ai" && (
             <Panel
               title="AI key and model"
-              subtitle="Powers the AI advisor across Manual backtest, Automation, and Portfolio (build.nvidia.com/models)."
+              subtitle="Choose the model used for page suggestions."
               id="st-ai"
               action={<Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>}
             >
@@ -896,7 +898,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
           {activeTab === "security" && (
             <>
-              <Panel
+              {HAS_ALGO && <Panel
                 title="Workspace operator token"
                 subtitle="Optional admin token (API_TOKEN in .env) stored encrypted in your profile for elevated operator access."
                 id="st-operator"
@@ -940,7 +942,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                     </div>
                   </form>
                 )}
-              </Panel>
+              </Panel>}
 
               {!isVirtualOperator && (
                 <Panel title="Sign-in methods and password" subtitle="Manage your email password and Google account connection." id="st-signin">

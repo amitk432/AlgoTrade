@@ -210,3 +210,33 @@ def test_algo_loop_respects_hp_min_interval_override(monkeypatch):
     monkeypatch.setenv("ALGO_LOOP_INTERVAL_MS", "250")
     assert algo_loop.loop_interval_seconds() == pytest.approx(0.25)
     assert algo_loop.loop_interval_seconds(100) == pytest.approx(0.2)
+
+
+def test_public_book_coalesces_concurrent_checks(monkeypatch):
+    request = AsyncMock(return_value={"result": {"sell": [{"size": 1, "price": "12"}]}})
+    monkeypatch.setattr(delta_client, "_request", request)
+    monkeypatch.setattr(delta_client, "_spend_public", lambda cost: True)
+
+    async def read():
+        books = await asyncio.gather(*(delta_client.public_l2_orderbook("C-BTC") for _ in range(6)))
+        assert all(book == books[0] for book in books)
+        request.assert_awaited_once()
+        assert not delta_client._BOOK_INFLIGHT
+
+    asyncio.run(read())
+
+
+def test_market_wakeup_survives_pacing_and_expired_symbols_are_removed():
+    async def check():
+        feed = DeltaMarketFeed()
+        feed.enabled = True
+        feed._ws = object()
+        feed._market_event = asyncio.Event()
+        feed._wanted_at["C-BTC"] = 1
+        feed.ingest_message({"symbol": "C-BTC", "type": "l2_orderbook"})
+        assert await feed.wait_for_update(0.01)
+        assert not feed._market_event.is_set()
+        assert not feed._desired_option_symbols(200)
+        assert feed.fresh_l2_orderbook("C-BTC") is None
+
+    asyncio.run(check())

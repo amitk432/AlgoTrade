@@ -48,12 +48,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+      - run: npm ci --prefix frontend
       - name: Deploy validated commit with existing OCI script
         env:
           OCI_HOST: ${{ secrets.OCI_HOST }}
           OCI_SSH_KEY: ${{ secrets.OCI_SSH_KEY }}
           OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
-          OCI_USE_REMOTE_DATA: "1"
         run: |
           umask 077
           mkdir -p ~/.ssh

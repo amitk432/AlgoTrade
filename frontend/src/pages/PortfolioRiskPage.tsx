@@ -1,3 +1,4 @@
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { useMemo, useState } from "react";
@@ -109,7 +110,7 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
   if (!hasDelta) {
     return (
       <div className="g-page">
-        <PageHero kicker={kicker} title="Portfolio risk center" subtitle="Live Greeks, margin utilization, expiry concentration, and portfolio protection guardrails." />
+        <PageHero actions={<AiAdvisorControl module="risk" getContext={() => ({exchange_configured: false})} />} kicker={kicker} title="Portfolio risk center" subtitle="Live Greeks, margin utilization, expiry concentration, and portfolio protection guardrails." />
         <Panel>
           <Empty
             icon="key"
@@ -134,6 +135,10 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
         title="Portfolio risk center"
         subtitle="Centralized live Greeks, margin utilization, expiry concentration, spot shock scenarios, and Balance Protection guardrails."
         actions={<>
+          <AiAdvisorControl module="risk" getContext={() => ({
+            view, loaded, complete_greeks: allGreeks, margin_used_pct: util, positions: positions.length,
+            protection: user?.balance_protection_enabled, exposure: loaded ? riskSummary : undefined, spotShocks,
+          })} />
           {configure}
           {loaded && (
             <WorkspaceViews label="Risk analysis" value={view} onChange={setView}

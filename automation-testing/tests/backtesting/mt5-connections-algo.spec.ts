@@ -9,7 +9,7 @@ test('MT5 broker connections, live quote and strategy workspace', async ({browse
   const context = await stack.openUiContext(browser,{width:1280,height:900});
   const page=await context.newPage();
   await page.addInitScript(token=>localStorage.setItem('auth_token',token),stack.operatorToken);
-  await page.goto('/backtesting?asset=mt5');
+  await page.goto('/profile?section=mt5');
   await page.getByRole('button',{name:'Connect an account'}).click();
   await page.getByRole('button',{name:'Broker',exact:true}).click();
   await expect(page.getByRole('option',{name:'Exness',exact:true})).toBeVisible();
@@ -36,8 +36,7 @@ test('MT5 broker connections, live quote and strategy workspace', async ({browse
   await expect(page.getByText('Live quote',{exact:true})).toBeVisible({timeout:20000});
   await expect(page.getByText('2 stored M15 bars')).toBeVisible({timeout:20000});
   await page.getByRole('button',{name:'Done',exact:true}).click();
-  await page.getByRole('button',{name:'Create backtest snapshot'}).click();
-  await expect(page.getByText('research snapshot created from stored broker candles',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Create backtest snapshot'})).toHaveCount(0);
   await page.getByRole('link',{name:'MT5 Algo Trade',exact:true}).click();
   await expect(page).toHaveURL(/algo-trade\?asset=mt5/);
   await expect(page.getByRole('heading',{name:'MT5 algo trading',exact:true})).toBeVisible();

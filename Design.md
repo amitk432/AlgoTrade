@@ -1,0 +1,69 @@
+# Delta Warm Glass
+
+Preserve the warm scene, white page heading, frosted panels and teal selection from the existing workspace. Use Inter for headings and controls. The scene base is #5b4130, the opaque surface #f8f4ef, ink #2a2521, accent #187866, gain #13805a and loss #cc3b2c.
+
+    Delta     workspace navigation     search · controls · account
+    Date
+    Page title                                        Summary
+    Context and actions · AI
+    Metrics and working panels
+    Market ticker and service state
+
+Keep data left aligned and numeric columns right aligned. Prefer the page action row to a global AI destination. Keep Settings one click away and place Health within Settings. On phones wrap actions and keep data tables locally scrollable.
+
+## Ownership and navigation
+
+| Surface | Backtesting on HP | Algo Trading on Oracle |
+| --- | --- | --- |
+| Primary tasks | Research BTC, Gold, historical MT5 and Delta Neutral strategies. Inspect results and data coverage | Monitor the terminal, operate strategies, check portfolio and risk, pair brokers |
+| Settings | Identity, research preferences, AI and service health | Identity, execution defaults, exchange access, protection, alerts, MT5 connections, AI and service health |
+| Strategy assistance | AI strategies with a preview and explicit form fill | AI with an explanation of the current page, without order actions |
+| Critical indicators | Archive availability, simulation progress, date coverage | Live, paper or restricted mode, protection, open exposure and emergency stop |
+
+Use the same product boundary in desktop navigation, mobile navigation, keyboard search, saved links, profile shortcuts and the API. Never imply a live broker connection based on a public quote. Keep the selected asset visible across strategy, performance and execution history. Label archived MT5 data as historical. Open broker pairing from Algo Settings. Keep Health discoverable without a separate System menu.
+
+## Visual foundations
+
+Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside the relevant styles under `frontend/src/design/pages`. Reuse the existing scene, icons, panels and buttons before adding variants.
+
+| Role | Light | Dark |
+| --- | --- | --- |
+| Scene base | #5b4130 | #120c08 |
+| Solid panel | #f8f4ef | #1e1813 |
+| Primary text | #2a2521 | #f6efe8 |
+| Supporting text | #645d56 | #b3a394 |
+
+- Use the theme variables for foregrounds and state colors. In light mode, use #a8650a for warnings. Reserve saturated red controls for consequential actions. Distinguish losses, gains, warnings and disabled states with words, signs or icons as well as color.
+- Use light glass at 62% opacity over the scene (246, 242, 237). Use strong glass at 92% (248, 244, 239) for overlays. Check contrast over both the darkest and brightest parts of the scene. Preserve the fine border and soft shadow. Give dense text a stable background.
+- Keep large panels at 26px radius, smaller controls at 12px and segmented controls pill-shaped. Maintain the existing vertical rhythm from hero to metrics to detail. Use white for primary hero actions, teal for active navigation and a contrasting inset pill for the local selection.
+- Inter headings use a single H1 with clamp(2.5rem, 4.4vw, 4rem), 0.98 line height and −0.05em tracking. Let long labels wrap. Use sentence case and tabular numbers for changing figures. Give each card a clear heading, value and short description.
+- Keep motion brief using cubic-bezier(.22, 1, .36, 1). Respect reduced motion. Price updates must not move controls, steal focus or repeatedly announce an entire table.
+
+## Interaction contracts
+
+### Filters
+
+Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
+
+### AI and form changes
+
+The AI action belongs near the page actions. State which asset or module the answer concerns. Provide loading, failure, retry and empty states. On replay forms show named candidates, rationale and proposed fields. Identify built-in alternatives when AI is unavailable. Apply to form changes only the previewed parameters. Preserve dates, account size and costs. The user reviews and runs the backtest separately. Never send credentials or pairing secrets as context. An answer cannot place an order, enable a connector or change a risk limit.
+
+### Confirmation and recovery
+
+Use a labelled alert dialog for consequential changes. Name the action, account or asset and scope. State whether existing positions remain open. Require the existing live acknowledgement before enabling trading. Do not submit on open, dismissal or an incorrect phrase. Keep the safe action reachable, prevent repeated submissions and reconcile uncertain exchange results before retrying. Never hide emergency stop behind filters. Keep the execution permission independent of the market connection indicator.
+
+Use the shared modal backdrop and focus helper. Give icon-only controls an accessible name, show keyboard focus, constrain Tab within the overlay and restore focus on close. Keep fields labelled even when filled. Explain disabled actions beside the relevant control. Confidential values stay masked in summaries, charts, popovers and error messages when privacy mode is active.
+
+### Financial data and latency
+
+Include units, time zone and period wherever ambiguous. A zero is an observation. Use a dash for unavailable values. Differentiate realized and open P&L, live and simulated activity, and current and stale prices. Keep the zero line visible on signed charts and leave space for both end labels. Surface connection loss without synthesizing fills or showing expired prices as current. Load heavy graphs and AI on demand. Keep quote processing independent of research jobs.
+
+## Responsive review and maintenance
+
+1. Check both production modes at 1440px, 1180px, 1100px, 960px, 640px, 390px and 360px. Verify the compact header, card grid, stacking hero and phone controls at the transitions. Check both themes and browser zoom at 200%.
+2. Open every changed view by URL and through navigation. Check the selected state, back navigation, sign-out and restricted routes. Verify no unrelated Settings, search entries or stale links remain.
+3. Test keyboard and touch. Prefer targets of at least 44px on phones. Keep dialog actions reachable above the keyboard, allow internal scrolling and prevent document overflow. Verify long account names, negative amounts, missing data, slow responses and a disconnected feed.
+4. In an isolated workspace, exercise Escape, Cancel, Reset and Apply. Assert that cancelled safety dialogs make no mutation request. Test incorrect live acknowledgement, pending requests and failed order reconciliation. Never perform destructive UI tests on a funded account.
+5. Run frontend unit tests, build with VITE_APP_MODE set separately to backtesting and algo, and run the Playwright scenarios in automation-testing/tests/backtesting/split-workspaces.spec.ts alongside the affected feature suites. Review the production bundle and API surface for cross-workspace regressions.
+6. When adding a feature, update this guide, the relevant shared tokens and the scenario covering the interaction in the same change. Record the mode, theme, viewport, inputs and expected result with any visual defect. Recheck the other application after shared styling changes.

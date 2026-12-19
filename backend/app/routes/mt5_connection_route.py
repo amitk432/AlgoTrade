@@ -422,7 +422,10 @@ def publish_market_snapshot(rows, row_id, owner, broker, server, timeframe, spec
         return publish(folder, settings.mt5_live_data_dir, owner)
 
 
-@router.post("/{connection_id}/snapshot", status_code=201)
+snapshot_router = APIRouter(prefix="/mt5/connections", dependencies=[Depends(authorize_workspace)])
+
+
+@snapshot_router.post("/{connection_id}/snapshot", status_code=201)
 async def snapshot(
     connection_id: UUID,
     account: Account,

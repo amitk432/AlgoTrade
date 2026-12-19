@@ -15,7 +15,8 @@ from app.services.algo_engine import serialize_algo, serialize_cycle
 from app.services.portfolio_services import owner_key_for, require_delta_client
 from app.services.trading_permissions import LIVE, permission_for
 
-router = APIRouter(prefix="/delta-neutral")
+research = APIRouter(prefix="/delta-neutral")
+trading = APIRouter(prefix="/delta-neutral")
 
 
 class RiskSettings(BaseModel):
@@ -53,7 +54,7 @@ class ReplayRequest(RiskSettings):
     snapshots: list[Snapshot] = Field(min_length=1, max_length=2000)
 
 
-@router.post("/backtest")
+@research.post("/backtest")
 async def backtest(payload: ReplayRequest, account: Account):
     if any(a.at >= b.at for a, b in zip(payload.snapshots, payload.snapshots[1:])):
         raise HTTPException(422, "Snapshots must be strictly chronological.")
@@ -71,7 +72,7 @@ class DateReplay(RiskSettings):
     entry_time_ist: time
 
 
-@router.post("/historical")
+@research.post("/historical")
 async def historical(payload: DateReplay, account: Account):
     from app.delta_neutral import jobs
     from app.delta_neutral.history import historical_range
@@ -87,19 +88,19 @@ async def historical(payload: DateReplay, account: Account):
                                   target_unit=payload.combined_tp_unit)
 
 
-@router.get("/historical/{job_id}")
+@research.get("/historical/{job_id}")
 async def historical_status(job_id: str, account: Account):
     from app.delta_neutral import jobs
     return jobs.get(owner_key_for(account), job_id)
 
 
-@router.delete("/historical/{job_id}")
+@research.delete("/historical/{job_id}")
 async def historical_cancel(job_id: str, account: Account):
     from app.delta_neutral import jobs
     return jobs.cancel(owner_key_for(account), job_id)
 
 
-@router.get("")
+@trading.get("")
 async def list_strategies(account: Account, db: Database):
     owner = owner_key_for(account)
     algos = (await db.scalars(select(AlgoStrategy).where(
@@ -112,7 +113,7 @@ async def list_strategies(account: Account, db: Database):
             "live_enabled": await permission_for(account)() == LIVE}
 
 
-@router.post("")
+@trading.post("")
 async def create(payload: Settings, account: Account, db: Database):
     if payload.execution_mode == "live":
         if await permission_for(account)() != LIVE or payload.confirmation != "ENABLE DELTA NEUTRAL LIVE":
@@ -128,7 +129,7 @@ async def create(payload: Settings, account: Account, db: Database):
     return serialize_algo(algo)
 
 
-@router.post("/{algo_id}/active")
+@trading.post("/{algo_id}/active")
 async def toggle(algo_id: int, active: bool, account: Account, db: Database, confirmation: str = ""):
     if not await try_xact_lock(db, LOCK_ALGO, algo_id):
         raise HTTPException(409, "Strategy is being evaluated. Retry shortly.")
@@ -148,7 +149,7 @@ async def toggle(algo_id: int, active: bool, account: Account, db: Database, con
     return serialize_algo(algo)
 
 
-@router.post("/{algo_id}/acknowledge-flat")
+@trading.post("/{algo_id}/acknowledge-flat")
 async def acknowledge_flat(algo_id: int, account: Account, db: Database, confirmation: str):
     """After manual exchange reconciliation, archive an uncertain cycle without claiming P&L."""
     if confirmation != "VERIFIED FLAT":
@@ -185,3 +186,7 @@ async def acknowledge_flat(algo_id: int, account: Account, db: Database, confirm
     algo.last_message = cycle.close_reason
     await db.flush()
     return serialize_cycle(cycle)
+
+router = APIRouter()
+router.include_router(research)
+router.include_router(trading)

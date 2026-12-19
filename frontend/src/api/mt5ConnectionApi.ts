@@ -34,4 +34,3 @@ export const createMt5Connection = async (input: Mt5ConnectionInput) => (await a
 export const pairMt5Connection = async (id: string) => (await api.post<{ token: string; connection_id: string }>(`${base}/${id}/pair`)).data;
 export const disconnectMt5Connection = async (id: string) => (await api.post<Mt5Connection>(`${base}/${id}/disconnect`)).data;
 export const getMt5Coverage = async (id: string) => (await api.get<Mt5Coverage[]>(`${base}/${id}/coverage`)).data;
-export const createMt5Snapshot = async (id: string, symbol: string) => (await api.post<{ dataset_id: string }>(`${base}/${id}/snapshot`, null, { params: { symbol } })).data;

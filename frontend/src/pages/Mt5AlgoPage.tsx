@@ -1,3 +1,4 @@
+import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHero, Panel, Pill, Money, StatStrip } from '../design/Glass';
@@ -114,8 +115,13 @@ export default function Mt5AlgoPage({ authorized }: { authorized: boolean }) {
   return <div className="g-page algo-page mt5-workspace">
     <PageHero title="MT5 algo trading" subtitle="Broker-specific EMA strategies, simulated execution and explicitly authorized native live orders" actions={<>
       <div className="mode-tabs" role="tablist" aria-label="Algo asset filter"><Link role="tab" aria-selected={false} to="/algo-trade">All assets</Link><Link role="tab" aria-selected={false} to="/algo-trade?asset=btc">BTC options</Link><Link role="tab" aria-selected={false} to="/algo-trade?asset=gold">Gold options</Link><button role="tab" aria-selected="true" type="button">MT5</button></div>
-      <Link className="button g-btn-glass" to="/backtesting?asset=mt5">Manage MT5 accounts</Link>
-      <button className="button g-btn-glass" type="button" disabled={!enabled || !connections.some(item=>item.credential_configured)} onClick={openCreate}>New MT5 algo</button>
+      <AiAdvisorControl module="mt5_algo" getContext={() => ({
+        enabled, liveEnabled, accounts: connections.length,
+        strategies: algos.map(({symbol, active, mode, config, reconcile_state, error_code}) =>
+          ({symbol, active, mode, config, reconcile_state, error_code})),
+      })} />
+      <Link className="button g-btn-glass" to="/profile?section=mt5">Manage MT5 accounts</Link>
+      <button className="button g-btn-glass" type="button" title={connections.some(item=>item.credential_configured) ? "Create strategy" : "Connect an MT5 account first"} disabled={!enabled || !connections.some(item=>item.credential_configured)} onClick={openCreate}>New MT5 algo</button>
     </>} />
     {!authorized ? <Notice kind="info">Sign in to configure private MT5 algorithms.</Notice> : enabled === false ? <Notice kind="info">MT5 connection service is disabled.</Notice> : <>
       {error && <Notice kind="error">{error}</Notice>}
@@ -142,10 +148,10 @@ export default function Mt5AlgoPage({ authorized }: { authorized: boolean }) {
         </form>
       </Panel>}
       <Panel title="MT5 strategies" subtitle="Private to the connected account owner">
-        {algos.length===0?<p>No MT5 algos configured.</p>:<div className="mt5-connection-list">{algos.map(algo=><div key={algo.id} className={`mt5-connection-choice ${selected===algo.id?'is-selected':''}`}>
+        {algos.length===0?<p>No MT5 strategies yet. Connect an account in Settings to create one.</p>:<div className="mt5-connection-list">{algos.map(algo=><div key={algo.id} className={`mt5-connection-choice ${selected===algo.id?'is-selected':''}`}>
           <button type="button" className="secondary" onClick={()=>setSelected(algo.id)}>{algo.name}</button><span className="mt5-account-name"><small>{algo.symbol} · {connections.find(c=>c.id===algo.connection_id)?.broker ?? 'Account'} · {algo.config.lots} lots</small></span>
           <Pill tone={algo.mode==='live'?'warn':'info'}>{algo.mode==='live'?'Live':'Paper'}</Pill><Pill tone={algo.active?'gain':'neutral'}>{algo.active?'Active':'Paused'}</Pill>
-          {algo.active?<button type="button" className="secondary" onClick={()=>void pause(algo)}>Pause</button>:<button type="button" className="primary" disabled={algo.mode==='live'&&!liveEnabled} onClick={()=>activate(algo)}>Activate</button>}
+          {algo.active?<button type="button" className="secondary" onClick={()=>confirm.ask({title:"Pause MT5 strategy?",description:algo.name+" · "+algo.symbol+" · "+algo.mode,tone:"warning",confirmLabel:"Pause",onConfirm:()=>pause(algo)})}>Pause</button>:<button type="button" className="primary" disabled={algo.mode==='live'&&!liveEnabled} onClick={()=>activate(algo)}>Activate</button>}
         </div>)}</div>}
       </Panel>
       {current&&<Panel title={current.name} subtitle={`${current.mode==='paper'?'Simulated':'Broker-reconciled'} position and execution history`}>

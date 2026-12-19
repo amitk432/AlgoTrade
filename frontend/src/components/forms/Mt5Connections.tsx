@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import '../../design/pages/mt5.css';
 import { Panel, Pill, StatStrip, type Tone } from '../../design/Glass';
 import { Notice } from '../ui/Workspace';
 import { CustomSelect } from '../ui/CustomSelect';
@@ -6,7 +7,7 @@ import { Icon } from '../ui/Icon';
 import { useConfirmDialog } from '../ui/ConfirmDialog';
 import { downloadFile } from '../../utils/csv';
 import {
-  createMt5Connection, createMt5Snapshot, disconnectMt5Connection, getMt5Connections,
+  createMt5Connection, disconnectMt5Connection, getMt5Connections,
   getMt5ConnectionStatus, getMt5Coverage, pairMt5Connection,
   type Mt5Connection, type Mt5Coverage, type Mt5ConnectionState,
 } from '../../api/mt5ConnectionApi';
@@ -33,7 +34,7 @@ function message(error: unknown) {
   return typeof detail === 'string' ? detail : 'The MT5 connection request failed. Try again.';
 }
 
-export default function Mt5Connections({ onSnapshot }: { onSnapshot: (id: string) => Promise<void> }) {
+export default function Mt5Connections() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [connections, setConnections] = useState<Mt5Connection[]>([]);
   const [selected, setSelected] = useState('');
@@ -135,16 +136,6 @@ export default function Mt5Connections({ onSnapshot }: { onSnapshot: (id: string
     finally { setBusy(false); }
   }
 
-  async function publish(connection: Mt5Connection, symbol: string) {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const result = await createMt5Snapshot(connection.id, symbol);
-      await onSnapshot(result.dataset_id);
-      setNotice(`${symbol} · ${connection.timeframe} research snapshot created from stored broker candles.`);
-    } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
-  }
-
   if (available === false) return (
     <Panel title="MT5 account connections" subtitle="Multi-broker market data">
       <Notice kind="info">Account connections are disabled on this server. Enable the connection service and pair a Windows connector to collect live market data.</Notice>
@@ -229,7 +220,6 @@ export default function Mt5Connections({ onSnapshot }: { onSnapshot: (id: string
               <p>{bars ? `${bars.count.toLocaleString()} stored ${current.timeframe} bars` : 'No closed candles stored yet'}</p>
               {bars && <small>{formatTime(bars.first)} → {formatTime(bars.last)}</small>}
               {market?.history_error && <p className="mt5-help">History request unavailable. Retrying.</p>}
-              <button type="button" className="secondary" disabled={busy || !bars?.count || !market?.spec} onClick={() => void publish(current, symbol)}>Create backtest snapshot</button>
             </section>;
           })}
         </div>

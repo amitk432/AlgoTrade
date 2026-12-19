@@ -8,7 +8,7 @@ A full-stack quantitative research, hybrid options & futures backtesting, automa
 
 ---
 
-## Architecture Overview
+## Local architecture overview
 
 ```
                                   ┌────────────────────────┐
@@ -76,7 +76,7 @@ A full-stack quantitative research, hybrid options & futures backtesting, automa
 │       ├── components/
 │       │   ├── backtesting/          # BTC & Gold backtest engines, RunAnalytics, TradeLog, TradeProcessModal, adapters
 │       │   ├── forms/                # Reusable settings/param fields (EmailAlertsForm, MarginField, NvidiaNimConfig, PremiumField)
-│       │   ├── modals/               # AiAdvisorModal, ProfileModals, confirmation presets
+│       │   ├── modals/               # AiAdvisorModal, confirmation dialogs, confirmation presets
 │       │   ├── ui/                   # Calendar, CommandPalette, ConfirmDialog, CustomSelect, EmergencyStop, TradingMode, ThemeSwitch
 │       │   └── visuals/              # OptionChainScene strike chart
 │       ├── design/                   # Warm Glass UI (Glass.tsx, glass.css, TopNav, Notifications, statusReasons, pages/*.css)
@@ -159,7 +159,7 @@ Unified execution desk for **BTC Options** and **Gold (`XAUT`) Options** ATM sho
 
 ---
 
-## API Reference
+## Combined API reference for local development
 
 Interactive OpenAPI docs at `/docs` (`/openapi.json`, `/redoc`). Protected endpoints accept session cookie, bearer token, or `API_TOKEN`.
 
@@ -169,13 +169,13 @@ Interactive OpenAPI docs at `/docs` (`/openapi.json`, `/redoc`). Protected endpo
 | **Auth** | `/api/auth` | `GET /session`, `GET /providers`, `POST /signup`, `/verify-email`, `/resend-otp`, `/login`, `/logout`, `/forgot-password`, `/reset-password`, `GET /google/url`, `POST /google/callback`, `/supabase/callback`, `/supabase/pkce` |
 | **Profile** | `/api/profile` | `GET\|PUT ""`, `PUT /password`, `/trading-mode`, `GET\|PUT /margin-mode`, `PUT\|DELETE /delta-key`, `/operator-token`, `/nvidia-nim`, `POST\|DELETE /google/link`, `POST /supabase/link`, `/supabase/pkce-link`, `PUT /email-alerts`, `POST /email-alerts/test`, `/email-alerts/digest-now` |
 | **Operator Settings** | `/api/settings/delta` | `GET`, `PUT`, `DELETE` (operator token only) |
-| **Dashboard** | `/api/dashboard` | `GET /ticker`, `GET /summary`, `POST /ai-insights` |
+| **Dashboard** | `/api/dashboard` | `GET /ticker`, `GET /summary` |
 | **BTC Backtests** | `/api/backtests` | `GET /completeness`, `GET /btc-atm-straddle/dates`, `POST /btc-atm-straddle`, `/entry-reference`, `/day-timeline`, `/summary`, `/sweep`, `GET /saved`, `GET\|DELETE /saved/{id}`, `GET /jobs/{job_id}`, `/jobs/{job_id}/sweep-export` |
 | **XM / MT5** | `/api/backtests/mt5` | `GET /status`, `/datasets`, `/datasets/{id}/coverage`, `/templates`, `POST /run`, `GET /jobs/{id}`, `GET /runs`, `GET\|DELETE /runs/{id}`, `GET /runs/{id}/trades` |
 | **Gold** | `/api/gold` | `GET /templates`, `GET /backtest/dates`, `POST /backtest`, `GET /backtests`, `GET\|DELETE /backtests/{id}`, `GET /options/straddle-dates`, `GET /options/chain`, `POST /options/straddle-backtest`, `GET /options/{id}/timeline/{day}` |
 | **Algos** | `/api/algos` | `GET\|POST ""`, `PUT\|DELETE /{id}`, `POST /{id}/toggle`, `/{id}/evaluate`, `PATCH /{id}/mode`, `GET /cycles/{id}/timeline`, `GET /options-preview`, `POST /emergency-stop` |
 | **Portfolio** | `/api/portfolio` | `GET /overview`, `/day/{day}`, `/active`, `/intraday`, `/history`, `POST /active/send-ai-email`, `/track-now`, `/orders`, `/positions/close`, `/straddle`, `PUT\|DELETE /orders/{order_id}` |
-| **AI Advisor** | `/api/ai` | `GET /models`, `POST /advise` |
+| **AI** | `/api/ai` | `GET /models`, `POST /advise`, HP strategy ranking via `POST /strategies` |
 
 ---
 
@@ -233,24 +233,10 @@ See [`docs/testing/TEST_EXECUTION_GUIDE.md`](docs/testing/TEST_EXECUTION_GUIDE.m
 
 ---
 
-## HP local deployment and MT5
+## Split production deployment
 
-The optional MT5 override is `deploy/mt5.compose.yml`. Follow the [local setup and rollback instructions](docs/mt5/LOCAL_RUNBOOK.md) and [verification report](docs/mt5/IMPLEMENTATION_REPORT.md) for the existing HP and Oracle releases. Both are enabled for private synthetic fixture testing; new installations remain disabled by default.
-
-## Production Deployment (Oracle Cloud Infrastructure)
-
-Deployment manifests live in `deploy/oci/` (documented in [`deploy/oci/MICRO.md`](deploy/oci/MICRO.md) and [`docs/operations/DEPLOYMENT_AND_ENVIRONMENTS.md`](docs/operations/DEPLOYMENT_AND_ENVIRONMENTS.md)):
-
-```bash
-OCI_HOST=ubuntu@<vm-ip> SSH_KEY=~/.ssh/<key> \
-  COMPOSE_FILE=deploy/oci/docker-compose.micro.yml \
-  bash deploy/oci/deploy.sh
-```
-- Builds `frontend/dist` locally on the workstation/runner before syncing (`Dockerfile.prebuilt` avoids OOM building Vite on the 1 GB VM).
-- Set `OCI_USE_REMOTE_DATA=1` in CI to preserve server-side `.env` and `options-data/` DuckDB archives.
-- Production deploys from GitHub Actions (`deploy-oci.yml`) are manual `workflow_dispatch` gated on green `ci-pr.yml` and `security-testing.yml` runs for the exact `HEAD` commit.
-
----
+See [production architecture](docs/architecture/SPLIT_APPS.md) and [Warm Glass design and regression guide](Design.md).
+The combined workspace is for local development and integration testing. Use the dedicated release script and the host-specific manifests in production.
 
 ## Safety Defaults
 
@@ -259,4 +245,4 @@ OCI_HOST=ubuntu@<vm-ip> SSH_KEY=~/.ssh/<key> \
 - **Protection stays active server-side:** `protection` and `realtime-worker` enforce hard loss limits, trailing profit locks, and cycle exits even when browsers are closed.
 
 ### Delta Neutral
-Open `/delta-neutral` for BTC or Gold same-day options, historical replay and paper or explicitly authorized live strategies. See [Delta Neutral strategy guide](docs/DELTA_NEUTRAL.md).
+Open `/delta-neutral` on HP for historical replay or on Oracle for paper and explicitly authorized live strategies. See [Delta Neutral strategy guide](docs/DELTA_NEUTRAL.md).
