@@ -1,3 +1,4 @@
+import type { RunProgress } from "./backtestApi";
 import { api } from "./axios";
 import type { OptionsPreviewResponse } from "./algoApi";
 
@@ -298,8 +299,8 @@ export interface GoldOptionsStraddleDates {
 
 export const goldBacktestMeta = async (symbol = "XAUTUSD") =>
   (await api.get<GoldBacktestMeta>("/gold/backtest/dates", { params: { symbol } })).data;
-export const runGoldBacktest = async (payload: GoldBacktestRequest) =>
-  runGoldJob<GoldBacktestResponse>("/gold/backtest", payload);
+export const runGoldBacktest = async (payload: GoldBacktestRequest, onProgress: (progress: RunProgress) => void) =>
+  runGoldJob<GoldBacktestResponse>("/gold/backtest", payload, onProgress);
 export const listGoldBacktests = async () =>
   (await api.get<SavedGoldBacktestSummary[]>("/gold/backtests")).data;
 export const getGoldBacktest = async (backtestId: string) =>
@@ -313,27 +314,28 @@ export const getGoldOptionsChain = async (expiry_mode: "daily" | "next_day" | "w
   (await api.get<OptionsPreviewResponse>("/gold/options/chain", { params: { expiry_mode } })).data;
 export async function submitGoldOptions(payload: GoldOptionsStraddleRequest) {
   const { data } = await api.post<GoldOptionsStraddleResponse | { job_id: string }>(
-    "/gold/options/straddle-backtest", payload,
+    "/gold/options/straddle-backtest", payload, {headers:{Prefer:"respond-async"}},
   );
   if ("job_id" in data) return { job_id: data.job_id, backtest_id: undefined, result: undefined, cached: false };
   return { job_id: "", backtest_id: data.backtest_id, result: data, cached: false };
 }
 
 export async function goldOptionsJob(jobId: string) {
-  return (await api.get<{ status: string; progress?: string; error?: string; result?: GoldOptionsStraddleResponse }>(
+  return (await api.get<{ status: string; progress?: RunProgress; error?: string; result?: GoldOptionsStraddleResponse }>(
     `/backtests/jobs/${encodeURIComponent(jobId)}`,
   )).data;
 }
 
-async function runGoldJob<T extends object>(path: string, payload: unknown): Promise<T> {
-  const { data } = await api.post<T | { job_id: string }>(path, payload);
+async function runGoldJob<T extends object>(path: string, payload: unknown, onProgress: (progress: RunProgress) => void): Promise<T> {
+  const { data } = await api.post<T | { job_id: string }>(path, payload, {headers:{Prefer:"respond-async"}});
   if (!("job_id" in data)) return data;
   const deadline = Date.now() + 60 * 60 * 1000;
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    const { data: job } = await api.get<{ status: string; error?: string; result?: T }>(
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const { data: job } = await api.get<{ status: string; progress?: RunProgress; error?: string; result?: T }>(
       `/backtests/jobs/${encodeURIComponent(data.job_id)}`,
     );
+    if (job.progress) onProgress(job.progress);
     if (job.status === "SUCCESS" && job.result) return job.result;
     if (job.status === "FAILURE" || job.status === "REVOKED") {
       throw new Error(job.error || "Gold backtest failed. Try a shorter period.");

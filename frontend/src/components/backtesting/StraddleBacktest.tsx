@@ -1,3 +1,4 @@
+import { BacktestProgress } from "./BacktestProgress";
 import { StrategyIdeas } from "./StrategyIdeas";
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
@@ -269,7 +270,7 @@ export default function StraddleBacktest({
     queryKey: ["straddle-backtest", symbol, jobId],
     queryFn: async () => gold ? goldOptionsJob(jobId!) : straddleJob(jobId!),
     enabled: Boolean(jobId),
-    refetchInterval: ({ state }) => terminalStates.includes(state.data?.status ?? "") ? false : 2000,
+    refetchInterval: ({ state }) => terminalStates.includes(state.data?.status ?? "") ? false : 1000,
   });
 
   const status = cachedRun ? "SUCCESS" : job.data?.status;
@@ -575,6 +576,8 @@ export default function StraddleBacktest({
         {result && <span className="bt-viewbar-meta">Last run <b className={profitClass(String(netPnl))}>{fromInr(netPnl, true)}</b></span>}
       </div>
 
+      <BacktestProgress busy={busy} complete={status === "SUCCESS" && !!jobId} progress={job.data?.progress}
+        label={status === "STARTED" ? "Processing options data…" : "Waiting for the backtest worker…"}/>
       <form hidden={view !== "configure"} ref={form} className="bt-config btc-config" onSubmit={onSubmit} aria-label="Straddle replay settings">
         <div className="bt-config-main">
           <Panel id="bt-schedule-heading" className="replay-group" title="Entry schedule" subtitle="When each daily straddle opens and closes">
@@ -761,11 +764,6 @@ export default function StraddleBacktest({
         {savedError && <Notice kind="error">{savedError}</Notice>}
         {run.isError && <Notice kind="error">{requestError(run.error, "Could not queue the backtest. Try again.")}</Notice>}
         {job.isError && <Notice kind="info">Could not check status. Retrying…</Notice>}
-        {running && !job.isError && (
-          <Notice kind="info">
-            {job.data?.progress || (status === "STARTED" ? "Backtest running…" : "Waiting for a backtest worker…")}
-          </Notice>
-        )}
         {(status === "FAILURE" || status === "REVOKED") && (
           <Notice kind="error">{job.data?.error ?? "The backtest did not complete. Try again."}</Notice>
         )}

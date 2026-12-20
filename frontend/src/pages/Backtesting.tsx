@@ -43,7 +43,7 @@ const MODES: { value: BacktestAssetMode; label: string; title: string; sub: stri
     sub: "Gold linear perpetual · Deterministic candle backtester.",
     tip: "Backtest Gold perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding.",
   },
-  { value: "mt5", label: "XM / MT5", title: "MT5 broker research", sub: "Replay historical snapshots with broker-specific costs.", tip: "Use validated offline snapshots. Broker connections are managed in Algo Trading settings." },
+  { value: "mt5", label: "MT5", title: "MT5", sub: "Test three-candle entries on historical broker data.", tip: "Use validated offline snapshots. Broker connections are managed in Algo Trading settings." },
 ];
 
 const usd = (v: number | null | undefined, digits?: number) =>

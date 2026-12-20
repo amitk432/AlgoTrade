@@ -1,6 +1,6 @@
 export const periods = [
   ["all", "All time"], ["today", "Today"], ["7d", "Last 7 days"],
-  ["30d", "Last 30 days"], ["month", "This month"], ["year", "This year"],
+  ["10d", "Last 10 days"], ["month", "This month"],
 ] as const;
 
 export type PerformanceFilters = {
@@ -21,15 +21,20 @@ export function rangeFor(filters: PerformanceFilters, today: string) {
   const { period, start, end } = filters;
   if (period === "custom") return { start, end };
   if (period === "all") return { start: "", end: "" };
-  const first = period === "year" ? today.slice(0, 4) + "-01-01"
-    : period === "month" ? today.slice(0, 7) + "-01"
-    : istDate(midnight(today) - (period === "30d" ? 29 : period === "7d" ? 6 : 0) * DAY);
+  const first = period === "month" ? today.slice(0, 7) + "-01"
+    : istDate(midnight(today) - (period === "10d" ? 9 : period === "7d" ? 6 : 0) * DAY);
   return { start: first, end: today };
+}
+
+export function validDay(day: string) {
+  const stamp = Date.parse(day+"T00:00:00Z");
+  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0,10) === day;
 }
 
 export function rangeError(filters: PerformanceFilters, today: string) {
   if (filters.period !== "custom") return "";
   if (!filters.start || !filters.end) return "Choose both a start date and an end date.";
+  if (!validDay(filters.start) || !validDay(filters.end)) return "Use valid dates in YYYY-MM-DD format.";
   if (filters.start > filters.end) return "End date must be on or after the start date.";
   if (filters.end > today) return "Select dates up to today in IST.";
   return "";

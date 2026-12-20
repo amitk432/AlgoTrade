@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse, Response
 
 from app.backtesting.gold_options_straddle import (
@@ -99,19 +99,19 @@ def backtest_dates(symbol: str = "XAUTUSD"):
 
 
 @router.post("/backtest")
-def run_gold_backtest_endpoint(account: Account, body: GoldBacktestRequest):
+def run_gold_backtest_endpoint(account: Account, body: GoldBacktestRequest, prefer: str = Header("")):
     _enabled()
     if body.symbol not in GOLD_SYMBOLS:
         raise HTTPException(400, "unknown gold symbol")
     if body.end_date < body.start_date:
         raise HTTPException(422, "End date must be on or after start date.")
-    if settings.low_memory_mode:
+    if settings.low_memory_mode or prefer == "respond-async":
         from app.routes.backtest_route import _enqueue_or_local
         from app.workers.backtest_tasks import backtest_gold_perpetual
 
         # Indicators require full bar arrays. Minute candles stream separately.
         minutes = ((body.end_date - body.start_date).days + 11) * 1440
-        if minutes / body.signal_tf_min > 100_000:
+        if settings.low_memory_mode and minutes / body.signal_tf_min > 100_000:
             raise HTTPException(422, "Over 100,000 signal bars including warmup. Shorten the range or increase the timeframe.")
         job_id = _enqueue_or_local(backtest_gold_perpetual, args=[body.model_dump(mode="json"), _owner(account)])
         return JSONResponse({"job_id": job_id}, status_code=202)
@@ -202,9 +202,9 @@ async def gold_options_chain(
 
 
 @router.post("/options/straddle-backtest")
-async def gold_options_straddle_backtest(account: Account, db: Database, body: GoldOptionsStraddleRequest):
+async def gold_options_straddle_backtest(account: Account, db: Database, body: GoldOptionsStraddleRequest, prefer: str = Header("")):
     _enabled()
-    if settings.low_memory_mode:
+    if settings.low_memory_mode or prefer == "respond-async":
         from app.routes.backtest_route import _enqueue_or_local
         from app.workers.backtest_tasks import backtest_gold_options
 

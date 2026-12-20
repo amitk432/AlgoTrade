@@ -1,3 +1,4 @@
+import { CustomTimePicker } from "../ui/TimePicker";
 import { type FormEvent, useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import type { UserProfile } from "../../api/authApi";
@@ -121,7 +122,7 @@ export function EmailAlertsForm({ profile, onUpdated, onMessage }: Props) {
           </label>
           <label>
             Digest time (IST)
-            <input type="time" value={digestTime} onChange={(e) => setDigestTime(e.target.value)} />
+            <CustomTimePicker ariaLabel="Digest time (IST)" value={digestTime} onChange={setDigestTime}/>
           </label>
         </div>
         <span className="hint" style={{ margin: 0 }}>

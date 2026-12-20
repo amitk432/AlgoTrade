@@ -5,7 +5,7 @@ import { buildSyntheticAlgoStrategy } from "../../src/factories/dataFactory";
 
 test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail & Validation", () => {
   test(
-    "TC-ALGO-CRUD-001 | Create, update, toggle, duplicate & delete BTC/XAUT Algos with percent/USD units",
+    "TC-ALGO-CRUD-001 | Create, toggle, rename and protect BTC/XAUT Algos with percent/USD units",
     tagCase({
       tcId: "TC-ALGO-CRUD-001",
       reqId: "FR-4.1",
@@ -42,21 +42,14 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
       expect(toggled.status()).toBe(200);
       expect((await toggled.json()).is_active).toBe(true);
 
-      // Update threshold + verify persistence
-      const upd = await trader.client.algo.update(btc.id, {
-        ...buildSyntheticAlgoStrategy({
-          name: "QA BTC Straddle Updated",
-          symbol: "BTC",
-          combined_stop_loss_usd: 45,
-          disable_tp_on_trailing: false,
-        }),
-      });
-      expect(upd.status()).toBe(200);
-      expect((await upd.json()).combined_stop_loss_usd).toBe(45);
-
-      // Cleanup
-      expect((await trader.client.algo.delete(btc.id)).status()).toBe(200);
-      expect((await trader.client.algo.delete(gold.id)).status()).toBe(200);
+      const renamed = await trader.client.algo.rename(btc.id, {name:"  New label  "});
+      expect(renamed.status()).toBe(200);
+      expect(await renamed.json()).toMatchObject({name:"New label",is_active:true,lots_per_leg:100,disable_tp_on_trailing:true});
+      for (const payload of [{name:" "},{name:"New label",lots_per_leg:20}]) {
+        expect((await trader.client.algo.rename(btc.id,payload)).status()).toBe(422);
+      }
+      expect([404,405]).toContain((await trader.client.algo.update(btc.id,buildSyntheticAlgoStrategy({}))).status());
+      expect([404,405]).toContain((await trader.client.algo.delete(btc.id)).status());
       await trader.client.raw.dispose();
     },
   );
@@ -87,4 +80,25 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
       await trader.client.raw.dispose();
     },
   );
+});
+
+test("Strategy name is edited inline without opening the detail panel", async ({browser,createIsolatedStack})=>{
+  const stack = await createIsolatedStack({withWeb:true});
+  const trader = await bootstrapVerifiedTrader(stack,"rename");
+  await trader.client.algo.create(buildSyntheticAlgoStrategy({name:"Original BTC",symbol:"BTC"}));
+  const context = await stack.openUiContext(browser,{width:1280,height:900});
+  const page = await context.newPage();
+  await page.addInitScript(token=>localStorage.setItem("auth_token",token),trader.accessToken);
+  await page.goto("/algo-trade?asset=btc");
+  await page.getByRole("button",{name:"Original BTC",exact:true}).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTitle(/^(Edit|Delete) Algo Strategy$/)).toHaveCount(0);
+  const name = page.getByRole("textbox",{name:"Strategy name",exact:true});
+  await name.fill("New BTC");
+  await name.press("Enter");
+  await expect(page.getByRole("button",{name:"New BTC",exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button",{name:"New BTC",exact:true})).toBeVisible();
+  await trader.client.raw.dispose();
+  await context.close();
 });

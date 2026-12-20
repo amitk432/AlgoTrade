@@ -97,7 +97,7 @@ def test_inr_summary_includes_intraday_drawdown_and_scales_by_lots(monkeypatch):
             Decimal(65000), Decimal(65000), "call", "put", premium
         )
 
-    async def replay(*args, weekdays, excluded_dates, rebalance_on_imbalance, cutoff):
+    async def replay(*args, weekdays, excluded_dates, rebalance_on_imbalance, cutoff, progress=None):
         assert weekdays == {1, 6}
         assert not excluded_dates
         assert not rebalance_on_imbalance

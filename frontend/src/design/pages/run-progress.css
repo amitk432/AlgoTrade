@@ -1,0 +1,21 @@
+.run-progress {
+  position:fixed; bottom:max(24px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  width:min(390px,calc(100vw - 28px)); z-index:100; pointer-events:none;
+  box-shadow:0 14px 36px -10px rgb(28 14 4 / .38); backdrop-filter:blur(22px);
+  min-width:0; display:grid; gap:10px; margin:0; padding:14px 18px;
+  border-radius:var(--radius-lg); background:var(--glass-strong); color:var(--text);
+  border:1px solid var(--glass-edge); font:500 14px/1.4 var(--sans);
+}
+.run-progress-head { display:flex; align-items:center; gap:12px; font-variant-numeric:tabular-nums; }
+.run-progress-head strong { margin-left:auto; color:var(--accent); font-size:16px; }
+.run-track { height:7px; background:var(--accent-soft); border-radius:20px; overflow:hidden; }
+.run-track span { display:block; height:100%; border-radius:inherit; background:var(--accent); }
+.run-bars { display:flex; align-items:center; gap:3px; height:20px; }
+.run-bars i { width:3px; height:16px; border-radius:8px; background:var(--accent); transform:scaleY(.4); }
+.run-bars i:nth-child(2n) { transform:scaleY(.75); animation-delay:-.35s; }
+.run-bars i:nth-child(3) { transform:scaleY(1); animation-delay:-.55s; }
+@media (prefers-reduced-motion:no-preference) {
+  .run-bars i { animation:run-pulse .85s ease-in-out infinite alternate; }
+  .run-track span { transition:width .35s ease-out; }
+  @keyframes run-pulse { to { transform:scaleY(.15); opacity:.55; } }
+}

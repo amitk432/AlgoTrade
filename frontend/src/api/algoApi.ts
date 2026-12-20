@@ -221,8 +221,8 @@ export async function createAlgo(payload: AlgoPayload): Promise<AlgoStrategy> {
   return (await api.post<AlgoStrategy>("/algos", payload)).data;
 }
 
-export async function updateAlgo(id: number, payload: AlgoPayload): Promise<AlgoStrategy> {
-  return (await api.put<AlgoStrategy>(`/algos/${id}`, payload)).data;
+export async function renameAlgo(id: number, name: string): Promise<AlgoStrategy> {
+  return (await api.patch<AlgoStrategy>(`/algos/${id}/name`, { name })).data;
 }
 
 export async function toggleAlgo(id: number): Promise<AlgoStrategy> {
@@ -235,10 +235,6 @@ export async function setAlgoMode(id: number, execution_mode: "paper" | "live"):
 
 export async function evaluateAlgoNow(id: number): Promise<{ algo: AlgoStrategy; evaluation: { status: string; message: string } }> {
   return (await api.post<{ algo: AlgoStrategy; evaluation: { status: string; message: string } }>(`/algos/${id}/evaluate`)).data;
-}
-
-export async function deleteAlgo(id: number): Promise<{ deleted: number }> {
-  return (await api.delete<{ deleted: number }>(`/algos/${id}`)).data;
 }
 
 export type EmergencyStopResult = {

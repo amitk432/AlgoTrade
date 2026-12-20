@@ -23,7 +23,14 @@ class RunConfig(BaseModel):
     start: int = Field(ge=0, le=4102444800)
     end: int = Field(ge=0, le=4102444800)
     display_timezone: Literal["UTC", "Asia/Kolkata"] = "Asia/Kolkata"
-    strategy: Literal["hold", "ema_cross"]
+    strategy: Literal["hold", "ema_cross", "three_candle"]
+    timeframe: Literal["M1", "M5", "M15", "M30", "H1", "H4", "D1"] | None = None
+    entry_ticks: int = Field(default=1, ge=1, le=10000)
+    reward_r: Decimal = Field(default=D(2), gt=0, le=100)
+    trail_r: Decimal | None = Field(default=None, gt=0, le=100)
+    disable_tp_on_trailing: bool = False
+    ema_period: int | None = Field(default=None, ge=2, le=500)
+    rsi_period: int | None = Field(default=None, ge=2, le=500)
     fast: int = Field(default=10, ge=2, le=1000)
     slow: int = Field(default=30, ge=3, le=2000)
     balance: Decimal = Field(gt=0, le=100000000)
@@ -46,6 +53,15 @@ class RunConfig(BaseModel):
 
     @model_validator(mode="after")
     def check(self):
+        if self.strategy == "three_candle":
+            if self.target is not None:
+                raise ValueError("Use reward_r for the breakout target")
+            if self.disable_tp_on_trailing and (
+                not self.trail_r or self.trail_r >= self.reward_r
+            ):
+                raise ValueError(
+                    "Trailing must activate before the target to cancel it"
+                )
         if self.start >= self.end or self.fast >= self.slow:
             raise ValueError("Invalid interval or EMA periods")
         try:
@@ -91,10 +107,109 @@ def validate_contract(manifest, config):
     return point, contract
 
 
-def simulate(rows, manifest, config):
+def replay_interval(manifest, config):
+    native = SECONDS[manifest["timeframe"]]
+    interval = SECONDS[config.timeframe] if config.timeframe else native
+    if interval != native and (config.strategy != "three_candle" or interval % native):
+        raise ValueError("Select the native interval or a whole multiple of it")
+    return interval
+
+
+def aggregate(rows, native, seconds):
+    """Only complete, contiguous UTC buckets. Preserve last completed spread."""
+    if native == seconds:
+        return rows
+    output = []
+    for bucket, group in itertools.groupby(
+        rows, key=lambda row: row[0] // seconds * seconds
+    ):
+        bars = list(group)
+        if len(bars) != seconds // native or any(
+            bar[0] != bucket + i * native for i, bar in enumerate(bars)
+        ):
+            continue
+        output.append(
+            (
+                bucket,
+                bars[0][1],
+                max(b[2] for b in bars),
+                min(b[3] for b in bars),
+                bars[-1][4],
+                0,
+                bars[-1][6] if len(bars[-1]) > 6 else 0,
+            )
+        )
+    return output
+
+
+class Confirmation:
+    """Incremental EMA and Wilder RSI. Only closed bars enter this state."""
+
+    def __init__(self, config):
+        self.config = config
+        self.count = 0
+        self.gain = self.loss = self.ema = self.last = D(0)
+
+    def add(self, close):
+        self.count += 1
+        ema, rsi = self.config.ema_period, self.config.rsi_period
+        if ema:
+            self.ema = (
+                close
+                if self.count == 1
+                else self.ema + (close - self.ema) * 2 / (ema + 1)
+            )
+        if rsi and self.count > 1:
+            delta = close - self.last
+            n = min(self.count - 1, rsi)
+            self.gain += (max(delta, 0) - self.gain) / n
+            self.loss += (max(-delta, 0) - self.loss) / n
+        self.last = close
+
+    def allows(self, side):
+        ema, rsi = self.config.ema_period, self.config.rsi_period
+        return (
+            not ema or (self.count >= ema and side * (self.last - self.ema) > 0)
+        ) and (not rsi or (self.count > rsi and side * (self.gain - self.loss) > 0))
+
+
+def breakout(older, previous, row, buffer, indicators, direction):
+    high, low = map(D, previous[2:4])
+    if not low <= D(row[1]) <= high:
+        return []
+    signals = []
+    for side, label, level, opposite, column in (
+        (1, "long", high, low, 2),
+        (-1, "short", low, high, 3),
+    ):
+        trigger = level + side * buffer
+        if (
+            direction in ("both", label)
+            and side * (level - D(older[column])) > 0
+            and side * (D(row[column]) - trigger) >= 0
+            and indicators.allows(side)
+        ):
+            signals.append((side, trigger, opposite))
+    return signals
+
+
+def simulate(rows, manifest, config, *, progress=None):
     spec = manifest["spec"]
     point, contract = validate_contract(manifest, config)
-    seconds = SECONDS[manifest["timeframe"]]
+    native = SECONDS[manifest["timeframe"]]
+    seconds = replay_interval(manifest, config)
+    three = config.strategy == "three_candle"
+    rows = aggregate(rows, native, seconds)
+    tick = D(spec.get("tick_size") or point) if three else point
+    if not tick.is_finite() or tick <= 0:
+        raise ValueError("Invalid tick size")
+    if three and len(rows) < max(
+        3, (config.ema_period or 0) + 1, (config.rsi_period or 0) + 2
+    ):
+        raise ValueError("Insufficient complete candles for the setup and indicators")
+    indicators = Confirmation(config)
+    trailing = False
+    stop = target = risk = initial_stop = initial_target = None
     if not rows or rows[0][0] < config.start or rows[-1][0] + seconds > config.end:
         raise ValueError("Bars outside requested closed interval")
     gaps = sum(b[0] - a[0] != seconds for a, b in itertools.pairwise(rows))
@@ -148,6 +263,16 @@ def simulate(rows, manifest, config):
                 "swap": float(swap),
                 "net": float(net),
                 "reason": reason,
+                **(
+                    {
+                        "initial_stop": float(initial_stop),
+                        "initial_target": float(initial_target),
+                        "final_stop": float(stop),
+                        "trailed": trailing,
+                    }
+                    if three
+                    else {}
+                ),
             }
         )
         position = None
@@ -161,6 +286,25 @@ def simulate(rows, manifest, config):
             spread = D(rows[index - 1][6]) * point
         # First bar uses explicit fixed spread; thereafter only prior completed bar's spread.
 
+        entry_price = op
+        setup_stop = None
+        if three:
+            if index and stamp - rows[index - 1][0] != seconds:
+                indicators = Confirmation(config)
+            if not position and indicators.count >= 2:
+                signals = breakout(
+                    rows[index - 2],
+                    rows[index - 1],
+                    row,
+                    config.entry_ticks * tick,
+                    indicators,
+                    config.direction,
+                )
+                if len(signals) == 1:
+                    pending, entry_price, setup_stop = signals[0]
+                elif signals:
+                    ambiguous += 1  # Unknown first side in a two-sided breakout.
+            indicators.add(cl)
         if position:
             side, entry, opened, swap = position
             # Enumerate local calendar rollovers between observed bar opens (including gaps).
@@ -184,10 +328,8 @@ def simulate(rows, manifest, config):
         if position:
             side, entry, _, _ = position
             quote = op + (spread if side == -1 else 0)
-            stop = entry - side * config.stop * point if config.stop else None
-            target = entry + side * config.target * point if config.target else None
             if stop is not None and side * (quote - stop) <= 0:
-                close(quote, stamp, "stop")
+                close(quote, stamp, "trailing_stop" if trailing else "stop")
                 pending = 0
             elif target is not None and side * (quote - target) >= 0:
                 close(target, stamp, "target")
@@ -203,9 +345,25 @@ def simulate(rows, manifest, config):
                 or config.direction == ("long" if pending == 1 else "short")
             )
         ):
-            entry = op + (spread if pending == 1 else 0) + pending * slip
+            entry = entry_price + (spread if pending == 1 else 0) + pending * slip
+            stop = entry - pending * config.stop * point if config.stop else setup_stop
+            target = entry + pending * config.target * point if config.target else None
+            if three:
+                risk = pending * (entry - stop)
+                target = entry + pending * risk * config.reward_r
+                initial_stop, initial_target, trailing = stop, target, False
             if (
                 entry > 0
+                and (
+                    not three
+                    or (
+                        risk > 0
+                        and stop > 0
+                        and target > 0
+                        and pending * (entry_price - stop)
+                        > (spread if pending == -1 else 0)
+                    )
+                )
                 and cash >= entry * size * config.margin_rate / config.leverage + fee
             ):
                 cash -= fee
@@ -219,19 +377,35 @@ def simulate(rows, manifest, config):
             side, entry, opened, swap = position
             offset = spread if side == -1 else D(0)
             start, high, low = op + offset, hi + offset, lo + offset
-            stop = entry - side * config.stop * point if config.stop else None
-            target = entry + side * config.target * point if config.target else None
             hit_stop = stop is not None and (low <= stop if side == 1 else high >= stop)
             hit_target = target is not None and (
                 high >= target if side == 1 else low <= target
             )
+            best = high if side == 1 else low
+            arm = (
+                three
+                and config.trail_r
+                and side * (best - entry) >= risk * config.trail_r
+            )
             if hit_stop:
-                ambiguous += int(hit_target)
+                ambiguous += int(bool(hit_target or arm or (three and opened == stamp)))
+                if three and opened == stamp:
+                    start = entry_price + offset  # Entry occurred after the open.
                 close(
-                    min(start, stop) if side == 1 else max(start, stop), stamp, "stop"
+                    min(start, stop) if side == 1 else max(start, stop),
+                    stamp,
+                    "trailing_stop" if trailing else "stop",
                 )
-            elif hit_target:
+            elif hit_target and not (arm and config.disable_tp_on_trailing):
                 close(target, stamp, "target")
+            elif arm:
+                # A watermark observed inside this bar can tighten only the next bar's stop.
+                trailing = True
+                candidate = best - side * risk
+                if side * (candidate - stop) > 0:
+                    stop = candidate
+                if config.disable_tp_on_trailing:
+                    target = None
         if index == len(rows) - 1 and position:
             close(cl + (spread if position[0] == -1 else 0), stamp + seconds, "end")
         mark = cash
@@ -241,9 +415,13 @@ def simulate(rows, manifest, config):
         peak = max(peak, mark)
         drawdown = max(drawdown, (peak - mark) / peak * 100)
         equity.append([stamp + seconds, float(mark)])
+        if progress and (index + 1) * 100 // len(rows) > index * 100 // len(rows):
+            progress((index + 1) * 100 // len(rows))
         day_key = datetime.fromtimestamp(stamp, UTC).date().isoformat()
         daily[day_key] = float(mark)
         monthly[day_key[:7]] = float(mark)
+        if config.strategy != "ema_cross":
+            continue
         fast = cl if fast is None else fast + (cl - fast) * 2 / (config.fast + 1)
         slow = cl if slow is None else slow + (cl - slow) * 2 / (config.slow + 1)
         direction = 1 if fast > slow else -1 if fast < slow else 0
@@ -286,10 +464,15 @@ def simulate(rows, manifest, config):
         "asset": "mt5",
         "source": manifest.get("source", "synthetic"),
         "symbol": spec["symbol"],
-        "timeframe": manifest["timeframe"],
+        "timeframe": config.timeframe or manifest["timeframe"],
+        **(
+            {"candles": [[r[0], *map(float, r[1:5])] for r in rows[-120:]]}
+            if three
+            else {}
+        ),
         "contract_spec": spec,
         "coverage": {"first": rows[0][0], "end_exclusive": rows[-1][0] + seconds},
-        "engine_version": "1",
+        "engine_version": "2" if three else "1",
         "dataset_id": str(config.dataset_id),
         "dataset_sha256": manifest["dataset_sha256"],
         "config": config.model_dump(mode="json"),

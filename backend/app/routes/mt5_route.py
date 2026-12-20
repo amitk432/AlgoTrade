@@ -23,7 +23,7 @@ from app.mt5_research.catalog import (
     find_dataset,
     list_catalogs,
 )
-from app.mt5_research.engine import RunConfig, validate_contract
+from app.mt5_research.engine import RunConfig, replay_interval, validate_contract
 from app.repositories import backtest_repository as repo
 from app.workers.mt5_tasks import LOCK, release, replay
 
@@ -64,6 +64,7 @@ def dataset_coverage(dataset_id: UUID, account: Account):
 def templates(account: Account):
     enabled()
     return [
+        {"id": "three_candle", "label": "Three-candle breakout"},
         {"id": "hold", "label": "Buy and hold"},
         {"id": "ema_cross", "label": "EMA crossover"},
     ]
@@ -94,6 +95,11 @@ def run(
             or last + SECONDS[manifest["timeframe"]] != config.end
         ):
             raise ValueError("Incomplete coverage")
+        interval = replay_interval(manifest, config)
+        if config.strategy == "three_candle":
+            required = max(3, (config.ema_period or 0) + 1, (config.rsi_period or 0) + 2)
+            if count * SECONDS[manifest["timeframe"]] < interval * required:
+                raise ValueError("Insufficient candles for this interval and indicators")
         if config.strategy == "ema_cross" and count <= config.slow:
             raise ValueError("Insufficient warmup")
     except (ValueError, KeyError, ArithmeticError, OSError, DuckDBError) as exc:

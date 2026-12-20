@@ -429,3 +429,99 @@ def test_stop_first_and_prior_spread(snapshot):
     assert (
         result["trades"][0]["exit"] == 99.03
     )  # last bar's aggregate spread of 99 points is unavailable at its open.
+
+
+def replay_three(snapshot, candles, **settings):
+    manifest = snapshot[2]
+    manifest["spec"].update(tick_size=1, point=1)
+    start = manifest["start"]
+    bars = [(start + i * 900, *candle) for i, candle in enumerate(candles)]
+    return simulate(
+        bars,
+        manifest,
+        config(
+            manifest,
+            end=start + len(bars) * 900,
+            strategy="three_candle",
+            slippage=0,
+            spread=0,
+            commission=0,
+            **settings,
+        ),
+    )
+
+
+BREAK = [(15, 20, 10, 18), (18, 21, 12, 15), (15, 22, 14, 21)]
+
+
+def test_wick_entry_and_previous_low_target(snapshot):
+    trade = replay_three(snapshot, BREAK + [(21, 43, 18, 41)])["trades"][0]
+    assert (trade["entry"], trade["initial_stop"], trade["exit"], trade["reason"]) == (
+        22,
+        12,
+        42,
+        "target",
+    )
+    assert not replay_three(snapshot, BREAK, entry_ticks=2)["trades"]
+    assert not replay_three(snapshot, BREAK[:2] + [(22, 24, 20, 23)])["trades"]
+    assert not replay_three(snapshot, BREAK, ema_period=2)["trades"]
+    assert (
+        replay_three(snapshot, BREAK[:2] + [(15, 43, 10, 39)])["trades"][0]["reason"]
+        == "stop"
+    )
+
+
+def test_mirrored_break_and_two_sided_ambiguity(snapshot):
+    sell = [(50 - o, 50 - lo, 50 - hi, 50 - c) for o, hi, lo, c in BREAK]
+    t = replay_three(snapshot, sell)["trades"][0]
+    assert (t["side"], t["entry"], t["initial_stop"], t["initial_target"]) == (
+        "short",
+        28,
+        38,
+        8,
+    )
+    both = replay_three(snapshot, [BREAK[0], (18, 21, 9, 15), (15, 22, 8, 20)])
+    assert both["quality"]["ambiguous_bars"] == 1 and both["trades"] == []
+
+
+def test_trail_protects_next_bar_and_may_cancel_target(snapshot):
+    bars = BREAK + [(21, 35, 19, 33), (33, 46, 30, 43), (43, 44, 34, 36)]
+    assert replay_three(snapshot, bars, trail_r=1)["trades"][0]["exit"] == 42
+    t = replay_three(snapshot, bars, trail_r=1, disable_tp_on_trailing=True)["trades"][
+        0
+    ]
+    assert (t["reason"], t["exit"], t["final_stop"]) == ("trailing_stop", 36, 36)
+    with pytest.raises(ValueError):
+        replay_three(snapshot, bars, trail_r=2, disable_tp_on_trailing=True)
+
+
+def test_complete_timeframe_groups_and_closed_indicators(snapshot):
+    bars = [bar for bar in BREAK for _ in range(2)]
+    assert replay_three(snapshot, bars, timeframe="M30")["trades"][0]["entry"] == 22
+    with pytest.raises(ValueError):
+        replay_three(snapshot, bars, timeframe="M5")
+    # Very bullish current close cannot retroactively qualify the prior RSI.
+    assert not replay_three(snapshot, [(18, 21, 12, 19), *BREAK], rsi_period=2)[
+        "trades"
+    ]
+    t = replay_three(snapshot, [(12, 20, 10, 11), *BREAK], rsi_period=2, stop=9)[
+        "trades"
+    ][0]
+    assert t["initial_stop"] == 13
+
+
+def test_replay_progress_counts_aggregated_candles(snapshot):
+    _, root, manifest = snapshot
+    folder, pinned = get_dataset(root, manifest["dataset_id"], 7)
+    rows = read_bars(folder, pinned, manifest["start"], manifest["end"], 100)
+    progress = []
+    result = simulate(
+        rows,
+        pinned,
+        config(
+            manifest, strategy="three_candle", timeframe="H1", spread_mode="prior_bar"
+        ),
+        progress=progress.append,
+    )
+    assert len(result["candles"]) == 24
+    assert progress == [n * 100 // 24 for n in range(1, 25)]

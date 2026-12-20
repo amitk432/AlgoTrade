@@ -1,3 +1,5 @@
+import { validDay } from "../../utils/performanceFilters";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { useEffect, useRef, useState } from "react";
 import { CustomSelect } from "./CustomSelect";
 import { Icon } from "./Icon";
@@ -91,24 +93,6 @@ export function ReplayCalendar({
       setViewMonth(parts[1] - 1);
     }
   }, [end, start, today]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (target?.closest?.(".cselect-portal")) return;
-      if (!rootRef.current?.contains(target)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   function commitRange(nextStart: string, nextEnd: string) {
     setStart(nextStart);
@@ -205,7 +189,7 @@ export function ReplayCalendar({
         </div>
       </div>
       {open && (
-        <div className="popover ccal-popover" role="dialog" aria-label="Select date range">
+        <AnchoredPopover anchor={rootRef} label="Select date range" align="left" className="ccal-popover date-calendar" dismiss={()=>setOpen(false)}>
           <div className="ccal-presets" role="group" aria-label="Quick date presets">
             {presets.map((p) => {
               const s = p.start < floor ? floor : p.start;
@@ -289,8 +273,60 @@ export function ReplayCalendar({
               <span className="ccal-pick-state">{picking === "start" ? "Pick start" : "Pick end"}</span>
             </div>
           )}
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );
+}
+
+export function DateField({id, name, ariaLabel, min, max, required, value, onChange}: {
+  id?: string; name?: string; ariaLabel: string; min?: string; max?: string;
+  required?: boolean; value?: string; onChange?: (date: string) => void;
+}) {
+  const [local, setLocal] = useState("");
+  const [month, setMonth] = useState<Date | null>(null);
+  const anchor = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const text = value ?? local;
+  const update = (next:string) => { setLocal(next); onChange?.(next); };
+  useEffect(() => {
+    const error = text && (!validDay(text) || (min && text < min) || (max && text > max));
+    input.current?.setCustomValidity(error ? "Choose a valid date within the available range." : "");
+  }, [text,min,max]);
+  const year = month?.getFullYear() ?? 0;
+  const index = month?.getMonth() ?? 0;
+  const jump = (step:number) => setMonth(new Date(year,index+step,1));
+  const close = () => { setMonth(null); anchor.current?.focus({preventScroll:true}); };
+  return <span className="date-field">
+    <input type="text" id={id} name={name} ref={input} aria-label={ariaLabel} placeholder="YYYY-MM-DD"
+      maxLength={10} required={required} autoComplete="off" value={text} onChange={e=>update(e.target.value)}/>
+    <button type="button" ref={anchor} className="icon-button" aria-expanded={!!month}
+      aria-label={ariaLabel.startsWith("Start") ? "Open start calendar" : "Open end calendar"} aria-haspopup="dialog"
+      onClick={()=>{
+        let day = validDay(text) ? text : todayIst();
+        if (max && day > max) day=max;
+        if (min && day < min) day=min;
+        setMonth(month ? null : new Date(day.slice(0,7)+"-01T12:00:00"));
+      }}><Icon name="calendar" width="16" height="16"/></button>
+    {month && <AnchoredPopover anchor={anchor} className="date-calendar" label={ariaLabel+" calendar"} dismiss={()=>setMonth(null)}>
+      <div className="ccal-nav">
+        <button type="button" className="icon-button" aria-label="Previous year" onClick={()=>jump(-12)}>«</button>
+        <button type="button" className="icon-button" aria-label="Previous month" onClick={()=>jump(-1)}><Icon name="chevronLeft"/></button>
+        <strong aria-live="polite">{MONTH_NAMES[index]} {year}</strong>
+        <button type="button" className="icon-button" aria-label="Next month" onClick={()=>jump(1)}><Icon name="chevronRight"/></button>
+        <button type="button" className="icon-button" aria-label="Next year" onClick={()=>jump(12)}>»</button>
+      </div>
+      <div className="ccal-grid">
+        {WEEKDAY_HDR.map(d=><span className="ccal-dow" key={d}>{d}</span>)}
+        {buildMonthCells(year,index).map((day,i)=>day ? <button type="button" key={day.iso}
+          className={"ccal-day"+(day.iso===text?" is-start":"")} aria-label={day.iso} aria-pressed={day.iso===text}
+          disabled={!!((max && day.iso>max)||(min && day.iso<min))}
+          onClick={()=>{update(day.iso); close();}}>{day.day}</button> : <span key={i}/>)}
+      </div>
+      <div className="actions spread">
+        <button type="button" className="ghost" onClick={()=>{update("");close();}}>Clear</button>
+        <button type="button" className="secondary" onClick={close}>Close</button>
+      </div>
+    </AnchoredPopover>}
+  </span>;
 }

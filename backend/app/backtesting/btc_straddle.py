@@ -323,7 +323,7 @@ def find_rebalanced_trades(
 
 async def replay_sessions(
     start, end, clock, rules, *, archive_root=None, weekdays=range(7),
-    excluded_dates=frozenset(), rebalance_on_imbalance=False, cutoff=None,
+    excluded_dates=frozenset(), rebalance_on_imbalance=False, cutoff=None, progress=None,
 ):
     with closing(option_ticks.connect(archive_root)) as store:
         data_end = option_ticks.replay_end(store, cutoff=cutoff)
@@ -336,7 +336,10 @@ async def replay_sessions(
                 option_ticks.utc_time(span_start.timestamp()),
                 min(data_end, datetime.combine(end + timedelta(days=2), time.min)),
             )
-        for offset in range((end - start).days + 1):
+        total = (end - start).days + 1
+        for offset in range(total):
+            if progress and offset % max(1, total // 100) == 0:
+                progress({"processed": offset, "total": total, "unit": "days"})
             day = start + timedelta(days=offset)
             if day.weekday() not in weekdays or day in excluded_dates:
                 continue
@@ -377,6 +380,7 @@ async def summarize_inr(
     rebalance_on_imbalance=False,
     fee_bps=Decimal(0),
     slippage_points=Decimal(0),
+    progress=None,
 ):
     btc_quantity = lot_size * BTC_PER_LOT
     inr_per_point = btc_quantity * INR_PER_USD
@@ -404,6 +408,7 @@ async def summarize_inr(
         start, end, clock, rules, weekdays=weekdays, excluded_dates=excluded_dates,
         rebalance_on_imbalance=rebalance_on_imbalance,
         cutoff=option_ticks.utc_time(datetime.now(UTC).timestamp()),
+        progress=progress,
     ):
         requested_dates.add(entry.date())
         if trade is None:
@@ -614,7 +619,7 @@ async def summarize_inr(
 
 async def simulate(
     start, end, rules=strategy.DEFAULT_RULES, *, weekdays=range(7),
-    excluded_dates=frozenset(), cutoff=None,
+    excluded_dates=frozenset(), cutoff=None, progress=None,
 ):
     portfolio = Portfolio()
     completed = 0
@@ -629,7 +634,9 @@ async def simulate(
                 min(data_end, option_ticks.utc_time(end)),
             )
         kwargs = {"covered_buckets": covered_buckets} if covered_buckets is not None else {}
-        for day, entry, exit_at in sessions:
+        for index, (day, entry, exit_at) in enumerate(sessions):
+            if progress and index % max(1, len(sessions) // 100) == 0:
+                progress({"processed": index, "total": len(sessions), "unit": "sessions"})
             if datetime.fromtimestamp(entry, strategy.IST).date() in excluded_dates:
                 continue
             trade = await find_trade(

@@ -123,13 +123,22 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       };
 
       await page.route("**/api/gold/options/straddle-backtest", async (route) => {
-        await route.fulfill({ json: goldStraddleRun });
+        expect(route.request().headers().prefer).toBe("respond-async");
+        await route.fulfill({ status:202, json: {job_id:"qa-gold"} });
+      });
+      let finished = false;
+      await page.route("**/api/backtests/jobs/qa-gold", async route => {
+        await route.fulfill({json: finished ? {status:"SUCCESS",result:goldStraddleRun} :
+          {status:"STARTED",progress:{processed:3,total:4,unit:"sessions"}}});
       });
 
       const bt = new BacktestingPage(page);
       await bt.goto("/backtesting?asset=gold-options");
       await expect(page.getByRole("definition").filter({ hasText: /\$3,760/ }).first()).toBeVisible();
       await bt.runBacktest();
+      await expect(page.getByRole("progressbar")).toHaveAttribute("aria-valuenow","75");
+      await expect(page.getByText("3 of 4 sessions")).toBeVisible();
+      finished = true;
 
       await expect(page.getByRole("heading", { name: "Backtest summary" })).toBeVisible();
       await bt.replayModal.expectClosed();

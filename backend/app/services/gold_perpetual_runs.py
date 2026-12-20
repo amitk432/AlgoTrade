@@ -65,7 +65,7 @@ class GoldBacktestRequest(BaseModel):
     save_run: bool = True
 
 
-def run_perpetual(owner: str, body: GoldBacktestRequest):
+def run_perpetual(owner: str, body: GoldBacktestRequest, *, progress=None):
     try:
         spec = StrategySpec(
             name=body.title or f"Gold {body.template} ({body.signal_tf_min}m)",
@@ -116,7 +116,7 @@ def run_perpetual(owner: str, body: GoldBacktestRequest):
         raise HTTPException(422, f"No 1-minute candle bars available between {body.start_date} and {body.end_date}.")
     mark_map = data.ReplayMarks(data.ReplaySeries(snap, "mark", start_s, end_s))
     funding_rows = data.ReplaySeries(snap, "funding", warmup_start_s, end_s)
-    res = run_backtest(spec, inst, trade_rows, mark_map, funding_rows, start_s, end_s)
+    res = run_backtest(spec, inst, trade_rows, mark_map, funding_rows, start_s, end_s, progress=progress)
     summary = summarize(res)
     now_iso = datetime.now(UTC).isoformat()
     run_id = "GOLD-" + hashlib.sha256(f"{owner}|{spec.hash}|{body.start_date}|{body.end_date}|{now_iso}".encode()).hexdigest()[:10].upper()

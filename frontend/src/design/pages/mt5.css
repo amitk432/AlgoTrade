@@ -38,3 +38,13 @@
 @media (max-width: 480px) { .mt5-connection-choice { flex-wrap: wrap; } }
 .mt5-workspace .mode-tabs a[role="tab"] { display: inline-flex; align-items: center; padding: 8px 12px; color: var(--text); text-decoration: none; border-radius: var(--radius); background: var(--glass-strong); }
 .mt5-workspace .mode-tabs { flex-wrap: wrap; }
+.mt5-replay { display:grid; gap:14px; min-width:0; }
+.mt5-replay .mt5-fields { grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; }
+.mt5-replay label { min-width:0; }
+.mt5-replay .mt5-check { margin:0; gap:8px; padding:9px 14px; background:var(--glass-strong); border:1px solid var(--glass-edge); border-radius:24px; cursor:pointer; }
+.mt5-replay .mt5-fields .mt5-check { margin-top:8px; }
+.mt5-replay .mt5-check:has(:checked) { border-color:var(--accent); }
+.mt5-chart { margin:16px 0; overflow:auto; }
+.mt5-chart figcaption { color:var(--muted); font-size:13px; }
+.mt5-chart svg { width:100%; min-width:580px; }
+@media (max-width:760px) { .mt5-replay .mt5-fields { grid-template-columns:minmax(0,1fr); } }

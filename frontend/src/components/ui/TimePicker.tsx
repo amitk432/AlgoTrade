@@ -1,3 +1,4 @@
+import { AnchoredPopover } from "./AnchoredPopover";
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 
@@ -21,6 +22,7 @@ export function CustomTimePicker({
   placeholder = "17:30 expiry",
   allowClear = false,
   required = false,
+  disabled = false,
   contextBadge,
   align = "left",
 }: {
@@ -31,34 +33,17 @@ export function CustomTimePicker({
   placeholder?: string;
   allowClear?: boolean;
   required?: boolean;
+  disabled?: boolean;
   contextBadge?: string;
   align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
   const [manual, setManual] = useState(value);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) setManual(value);
   }, [open, value]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Element | null;
-      if (target?.closest?.(".cselect-portal")) return;
-      if (!rootRef.current?.contains(target)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const [hh, mm] = /^\d{2}:\d{2}$/.test(value) ? value.split(":") : ["17", "30"];
 
@@ -83,11 +68,11 @@ export function CustomTimePicker({
   }
 
   return (
-    <div ref={rootRef} className={`ctime${open ? " is-open" : ""}`}>
+    <div className={`ctime${open ? " is-open" : ""}`}>
       {name && <input type="hidden" name={name} value={value} required={required} />}
       <button
         type="button"
-        className="ctime-trigger secondary"
+        className="ctime-trigger secondary" ref={trigger} disabled={disabled}
         aria-label={ariaLabel}
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -100,7 +85,7 @@ export function CustomTimePicker({
         <Icon name="chevronDown" width="14" height="14" className="cselect-chevron" />
       </button>
       {open && (
-        <div className={`popover ctime-popover${align === "right" ? " is-right" : ""}`} role="dialog" aria-label={ariaLabel ?? "Select IST time"}>
+        <AnchoredPopover anchor={trigger} className="ctime-popover" align={align} label={ariaLabel ?? "Select IST time"} dismiss={()=>setOpen(false)}>
           <div className="ctime-top">
             <input
               type="text"
@@ -184,7 +169,7 @@ export function CustomTimePicker({
               </div>
             </div>
           </div>
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );

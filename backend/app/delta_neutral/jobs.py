@@ -22,8 +22,10 @@ def start(owner, payload):
         if _jobs[key]["status"] != "running":
             _jobs.pop(key)
     job_id = str(uuid4())
+    snapshots = getattr(payload, "snapshots", None)
+    total = len(snapshots) if snapshots is not None else (payload.end_date - payload.start_date).days + 1
     job = {"owner": owner, "job_id": job_id, "status": "running", "processed": 0,
-           "total": (payload.end_date - payload.start_date).days + 1, "date": None}
+           "total": total, "unit": "snapshots" if snapshots is not None else "sessions", "date": None}
     _jobs[job_id] = job
 
     def progress(processed, total, day):
@@ -31,6 +33,23 @@ def start(owner, payload):
 
     async def run():
         try:
+            if snapshots is not None:
+                from app.delta_neutral.service import replay
+
+                def tracked():
+                    for index, snapshot in enumerate(snapshots):
+                        if job["status"] == "cancelled":
+                            return
+                        yield snapshot
+                        job["processed"] = index + 1
+
+                job["result"] = await asyncio.to_thread(
+                    replay, tracked(), payload.symbol, payload.lots_per_leg, payload.combined_stop_loss_usd,
+                    target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
+                    target_unit=payload.combined_tp_unit,
+                )
+                job["status"] = "completed"
+                return
             job["result"] = await historical_range(
                 payload.symbol, payload.start_date, payload.end_date, payload.entry_time_ist,
                 payload.lots_per_leg, payload.combined_stop_loss_usd,

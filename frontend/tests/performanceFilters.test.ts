@@ -19,6 +19,8 @@ test("IST start and end are inclusive, curve rebases at first matching trade", (
 });
 
 test("quick dates count IST calendar days and custom dates require a valid range", () => {
+  assert.deepEqual(rangeFor({...allPerformance, period:"10d"}, "2027-01-01"), {start:"2026-12-23",end:"2027-01-01"});
+  assert.ok(rangeError({...custom, start:"2026-02-30"}, today));
   assert.deepEqual(rangeFor({...allPerformance, period:"7d"}, "2027-01-01"), {start:"2026-12-26",end:"2027-01-01"});
   assert.equal(rangeFor({...allPerformance, period:"month"}, today).start, "2026-12-01");
   assert.equal(rangeError(custom, today), "");

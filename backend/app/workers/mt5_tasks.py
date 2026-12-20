@@ -45,7 +45,7 @@ def replay(self, config, owner, pin):
             return
         if not redis.set(f"mt5:started:{job_id}", "1", nx=True, ex=86400):
             return
-        redis.hset(key, mapping={"state": "running", "progress": "10"})
+        redis.hset(key, mapping={"state": "running", "progress": "0"})
         try:
             if not settings.mt5_enabled:
                 raise ValueError("MT5 disabled")
@@ -61,10 +61,10 @@ def replay(self, config, owner, pin):
                 ),
                 manifest,
                 request,
+                progress=lambda pct: redis.hset(key, "progress", str(pct)),
             )
-            redis.hset(key, "progress", "90")
             result["config_sha256"] = hashlib.sha256(
-                canonical([config, pin, "1"]).encode()
+                canonical([config, pin, result["engine_version"]]).encode()
             ).hexdigest()
             code = "MT5-" + job_id
             result["run_id"] = code
@@ -81,7 +81,7 @@ def replay(self, config, owner, pin):
                             mode="mt5",
                             user_id=owner,
                             symbol=manifest["spec"]["symbol"],
-                            title=f"{manifest['spec']['symbol']} · {request.strategy}",
+                            title=f"{manifest['spec']['symbol']} · {result['timeframe']} · {request.strategy.replace('_', ' ')}",
                             params_json=json.dumps(config),
                             result_json=payload,
                             params_hash=result["config_sha256"],
