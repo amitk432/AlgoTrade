@@ -28,6 +28,7 @@ import {
   listAlgos,
   toggleAlgo,
   renameAlgo,
+  updateAlgoProtection,
   type AlgoPayload,
   type AlgoStrategy,
   type AlgoTradeCycle,
@@ -325,7 +326,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
   useDialogA11y(builderOpen && !selectedAlgo && !viewCycle && !confirm.isOpen, closeBuilder, builderDialogRef);
-  useDialogA11y(Boolean(selectedAlgo) && !viewCycle, closeSelectedAlgo, detailDialogRef);
+  useDialogA11y(Boolean(selectedAlgo) && !viewCycle && !confirm.isOpen, closeSelectedAlgo, detailDialogRef);
   useDialogA11y(Boolean(viewCycle), closeViewCycle, cycleDialogRef);
 
   useEffect(() => {
@@ -384,6 +385,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     onError: (err) => setActionError(requestError(err, "Could not toggle algo.")),
   });
 
+  const protectionMut = useMutation({
+    mutationFn: ({id, trailing, breakeven}: {id:number; trailing:boolean; breakeven:boolean}) => updateAlgoProtection(id, trailing, breakeven),
+    onSuccess: () => { setActionError(null); invalidate(); },
+    onError: err => setActionError(requestError(err, "Could not save protection settings.")),
+  });
   const evalMut = useMutation({
     mutationFn: (id: number) => evaluateAlgoNow(id),
     onSuccess: (res) => {
@@ -1355,7 +1361,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     `Sizing: ${a.lots_per_leg} lots/leg · auto (max) leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
                     `Hard SL / TP: -${formatAlgoThreshold(a.combined_stop_loss_usd, a.combined_sl_unit)} / +${formatAlgoThreshold(a.combined_take_profit_usd, a.combined_tp_unit)}`,
-                    `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, B/E +$${a.move_sl_to_breakeven_usd ?? 0}, Trail -$${a.trailing_sl_offset_usd}` : "Off"}`,
+                    `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, Trail -$${a.trailing_sl_offset_usd}` : "Off"} · Breakeven: ${a.breakeven_enabled ? "On" : "Off"}`,
                     `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
                   ].join("\n");
                   return (
@@ -1595,9 +1601,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <tbody>
                 {cyclesTable.pagedRows.map((c) => (
                   <tr key={c.id}>
-                    <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc)}</td>
+                    <td data-label="Entry (IST)">{fmtIstDateTime(c.entry_time_utc).split(", ").map((part,i)=><div key={i}>{part}</div>)}</td>
                     <td data-label="Exit (IST)">
-                      {c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc) : <span className="muted">Active (open)</span>}
+                      {c.exit_time_utc ? fmtIstDateTime(c.exit_time_utc).split(", ").map((part,i)=><div key={i}>{part}</div>) : <span className="muted">Active (open)</span>}
                       {c.entry_time_utc && (() => {
                         const sMs = Date.parse(c.entry_time_utc);
                         const eMs = c.exit_time_utc ? Date.parse(c.exit_time_utc) : Date.now();
@@ -1612,7 +1618,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     <td data-label="Lots / leg" className="num">{c.lots_per_leg.toLocaleString("en-IN")}</td>
                     <td data-label="Status">
                       <Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"}
-                        reason={hideBalances ? undefined : <>{c.close_reason && <b>{cycleExitLabel(c)}. </b>}{cycleReason(c)}</>}>{c.status}</Pill>
+                        reason={hideBalances ? undefined : <>{cycleExitLabel(c) && <b>{cycleExitLabel(c)}. </b>}{cycleReason(c)}</>}>{c.status !== "closed" && c.close_reason?.startsWith("Manual leg intervention") ? "Review leg" : c.status}</Pill>
                     </td>
                     <td data-label="Straddle legs" className="mobile-span-2">
                       <div style={{ fontSize: "0.82rem" }}>{c.call_symbol}</div>
@@ -1766,6 +1772,27 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 </div>
               </dl>
 
+              <div className="algo-subcard">
+                <h3>Protection settings</h3>
+                <div className="actions">
+                  {(["trailing", "breakeven"] as const).map(rule => <label key={rule} className="algo-toggle-field">
+                    <input type="checkbox" disabled={protectionMut.isPending}
+                      checked={rule === "trailing" ? activeModalAlgo.trailing_sl_enabled : activeModalAlgo.breakeven_enabled}
+                      onChange={e => {
+                        const enabled = e.target.checked;
+                        confirm.ask({
+                          title: `${enabled ? "Enable" : "Disable"} ${rule === "trailing" ? "trailing stop" : "breakeven"}?`,
+                          description: "This changes protection for this strategy, including any open cycle. Hard SL and TP remain configured.",
+                          confirmLabel: "Save protection",
+                          onConfirm: () => protectionMut.mutateAsync({id:activeModalAlgo.id,
+                            trailing:rule === "trailing" ? enabled : activeModalAlgo.trailing_sl_enabled,
+                            breakeven:rule === "breakeven" ? enabled : activeModalAlgo.breakeven_enabled}),
+                        });
+                      }}/>
+                    {rule === "trailing" ? "Trailing stop" : "Breakeven"}
+                  </label>)}
+                </div>
+              </div>
               <div className="ai-section">
                 <h3>{activeModalAlgo.name} · Performance Graph</h3>
                 {modalAlgoCurve.length > 0 ? (
@@ -1910,6 +1937,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <dd className={viewCycle.net_pnl_usd > 0 ? "gain" : viewCycle.net_pnl_usd < 0 ? "loss" : ""}>
                   {fmtSignedUsd(viewCycle.net_pnl_usd, true)}
                   <small>Gross {fmtSignedUsd(viewCycle.gross_pnl_usd, true)} · Fees {fmtUsd(viewCycle.fees_usd)}</small>
+                  <small>{viewCycle.pnl_basis === "actual_fills" ? "Reconciled exchange fills" : viewCycle.mode === "paper" ? "Simulated fills and estimated fees" : viewCycle.close_reason?.startsWith("Manual leg intervention") ? "Last complete-pair estimate · manual leg intervention" : "Estimated until exchange fills are reconciled"}</small>
                 </dd>
               </div>
               <div>
@@ -1939,7 +1967,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <dt>{viewCycle.status === "closed" ? "Exit Combined Prem" : "Current Combined Prem"}</dt>
                 <dd className="mono">
                   {fmtUsd(exitPrem)}
-                  <small>{viewCycle.status === "closed" ? "At exit mark/fill" : "Live mark"}</small>
+                  <small>{viewCycle.status === "closed" ? "Actual exit fill / simulation" : "Current exit quote"}</small>
                 </dd>
               </div>
               <div>
@@ -1959,7 +1987,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     {cycleTimelineQuery.data
                       ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}`
                       : "Loading intraday option mark & spot trajectory…"}
-                  </p><p className="hint">Historical mark candle closes approximate monitored P&amp;L. The actual exit uses live observations and recorded fills. Stops shown between samples are estimates.</p>
+                  </p><p className="hint">Recorded monitoring samples show the P&amp;L used for exit decisions. Older cycles use historical mark candles and show only recorded hard SL and TP levels.</p>
                 </div>
               </div>
 
@@ -1997,18 +2025,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                             sl_usd?: number | null;
                             sl_rule?: string | null;
                             recorded_exit?: boolean;
+                            recorded_monitor?: boolean;
                             tp_usd?: number | null;
                           };
                           const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
                           const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "recorded" ? "Recorded exit SL" : "Hard SL";
                           return (
                             <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
-                              <div><strong>{pt.time_ist} IST · {pt.recorded_exit ? "Recorded close" : "Candle close"}</strong></div>
+                              <div><strong>{pt.time_ist} IST · {pt.recorded_exit ? "Recorded close" : pt.recorded_monitor ? "Recorded monitoring" : "Historical mark"}</strong></div>
                               <div>{cycleSym} Spot: {pt.spot != null ? `$${pt.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"} · Prem: <strong>${pt.combined_premium.toFixed(2)}</strong></div>
                               <div>Gross P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong> · Net P&amp;L: <strong>${netVal.toFixed(2)}</strong>{pt.fees_usd != null ? ` (Fee $${pt.fees_usd.toFixed(2)})` : ""}</div>
                               {pt.tp_usd != null && <div>Take profit: {fmtUsd(pt.tp_usd)}</div>}
                               {pt.sl_usd != null && (
-                                <div>{pt.recorded_exit ? "Recorded SL" : "Estimated SL"} ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
+                                <div>{pt.recorded_exit || pt.recorded_monitor ? "Recorded SL" : "Hard SL"} ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
                               )}
                             </div>
                           );
