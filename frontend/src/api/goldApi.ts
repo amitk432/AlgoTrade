@@ -349,3 +349,7 @@ export async function getGoldTimeline(code: string, day: string, signal: AbortSi
     `/gold/options/${encodeURIComponent(code)}/timeline/${encodeURIComponent(day)}`, { signal },
   )).data;
 }
+
+
+export const refreshGoldArchive = (onProgress: (progress: RunProgress) => void) =>
+  runGoldJob<{snapshot_id:string}>("/gold/backtest/refresh", {}, onProgress);

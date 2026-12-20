@@ -176,7 +176,7 @@ export default function Mt5Connections() {
             </div>
             {pairing?.id === current.id && <div className="mt5-pairing" role="status">
               <strong>Connector pairing token</strong>
-              <p>Copy this token to your Windows connector configuration. It is shown once and can access this account only.</p>
+              <p>Download the config to the Windows connector folder. Set terminal_path to the broker terminal64.exe, run Setup-MT5Connector.ps1, then Start-MT5Connector.ps1 in Windows PowerShell. Select instruments on Algos → MT5 after the connector reports Connected. Keep the token private.</p>
               <code className="mt5-token">{pairing.token}</code>
               <div className="mt5-actions"><button className="secondary" type="button" onClick={async () => { try { await navigator.clipboard.writeText(pairing.token); setNotice('Connector token copied.'); } catch { setError('Copy the displayed token manually.'); } }}>Copy token</button><button className="secondary" type="button" onClick={() => downloadFile(new Blob([JSON.stringify([{url:window.location.origin,token:pairing.token,terminal_path:'',allow_live_orders:false}],null,2)],{type:'application/json'}),'agent.config.json')}>Download connector config</button><button className="secondary" type="button" onClick={() => setPairing(null)}>Done</button></div>
             </div>}

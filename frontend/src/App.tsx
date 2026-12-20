@@ -79,7 +79,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
                 p === "/gold/backtest" ||
                 ((p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
             },
-            { to: "/backtesting?asset=mt5", label: "MT5", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && q.get("asset") === "mt5" },
+            { to: "/backtesting?asset=gold", label: "Futures", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && (q.get("asset") === "mt5" || q.get("asset") === "gold") },
           ],
         },
       ]
@@ -103,7 +103,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
               asset: "gold" as const,
               match: (p: string, q: URLSearchParams) => p === "/algo-trade" && q.get("asset") === "gold",
             },
-            { to: "/algo-trade?asset=mt5", label: "MT5 Algo", icon: "zap" as IconName, match: (p: string, q: URLSearchParams) => p === "/algo-trade" && q.get("asset") === "mt5" },
+            { to: "/algo-trade?asset=mt5", label: "MT5 Algo", icon: "zap" as IconName, match: (p: string, q: URLSearchParams) => p === "/algo-trade" && (q.get("asset") === "mt5" || q.get("asset") === "gold") },
           ]
         : []),
       { to: "/delta-neutral", label: "Delta Neutral", icon: "activity" as IconName },
@@ -153,8 +153,8 @@ const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] =
         label: "Backtest",
         items: [
           { item: byTo("/backtesting")!, detail: "BTC options straddle replay" },
-          { item: byTo("/backtesting?asset=gold-options")!, detail: "Gold options & futures" },
-          { item: byTo("/backtesting?asset=mt5")!, detail: "Offline MetaTrader 5 candle replay" },
+          { item: byTo("/backtesting?asset=gold-options")!, detail: "Gold options" },
+          { item: byTo("/backtesting?asset=gold")!, detail: "Delta Gold futures & MT5 broker replay" },
         ],
       }]
     : []),

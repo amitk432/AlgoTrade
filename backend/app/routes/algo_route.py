@@ -81,8 +81,8 @@ async def list_algos(account: Account, db: Database):
             )
         ).all()
     )
-    # Stats and curves use every cycle; only the cycle table is capped.
-    recent_cycles = cycles[:50]
+    # Use the same complete history for performance and the filterable history table.
+    recent_cycles = cycles
     closed_cycles = [c for c in cycles if c.status == "closed"]
     wins = sum(1 for c in closed_cycles if c.net_pnl_usd > 0)
     losses = sum(1 for c in closed_cycles if c.net_pnl_usd < 0)
@@ -249,7 +249,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
     pe_map = {int(b["time"]): float(b["close"]) for b in pe_bars if b.get("close") is not None}
     sp_map = {int(b["time"]): float(b["close"]) for b in sp_bars if b.get("close") is not None}
 
-    all_ts = sorted({t for t in (set(ce_map) | set(pe_map) | set(sp_map)) if start_ts - step <= t <= end_ts + step})
+    all_ts = sorted(t for t in set(ce_map) & set(pe_map) if t >= start_ts and t + step <= int(end_dt.timestamp()))
     entry_comb = float(cycle.entry_combined_premium_usd or 0.0)
     scale = float(cycle.lots_per_leg or 1) * 0.001
     fees_usd = float(cycle.fees_usd or 0.0)
@@ -325,12 +325,14 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
             disable_tp_on_trailing=disable_tp_on_trailing,
         )
         peak_gross = decision["peak_pnl_usd"]
-        floor_gross = decision["floor_pnl_usd"]
+        # A TP decision returns the target price in the engine's floor slot.
+        # Keep the last estimated stop for the plotted stop series.
+        floor_gross = decision["floor_pnl_usd"] if decision["active_rule"] != "take_profit" else (bars[-1]["sl_usd"] if bars else None)
         sl_gross = round(float(floor_gross) if floor_gross is not None else -hard_sl_usd, 2)
 
         bars.append(
             {
-                "time_ist": datetime.fromtimestamp(t, IST).strftime("%d %b %H:%M"),
+                "time_ist": datetime.fromtimestamp(t + step, IST).strftime("%d %b %H:%M"),
                 "spot": round(last_sp, 2) if last_sp is not None else None,
                 "call_price": round(last_ce, 4),
                 "put_price": round(last_pe, 4),
@@ -339,10 +341,25 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
                 "net_pnl_usd": net,
                 "fees_usd": round(fees_usd, 2),
                 "sl_usd": sl_gross,
-                "sl_rule": decision.get("active_rule") or ("hard_sl" if hard_sl_usd > 0 else None),
+                "sl_rule": (bars[-1]["sl_rule"] if bars and decision.get("active_rule") == "take_profit" else decision.get("active_rule") if decision.get("active_rule") in ("trailing", "breakeven") else "hard_sl"),
+                "tp_usd": hard_tp_usd if decision["tp_enabled"] else None,
                 "breakeven_superseded": bool(decision.get("breakeven_superseded", False)),
             }
         )
+
+    if cycle.exit_time_utc is not None:
+        bars.append({
+            "time_ist": end_dt.astimezone(IST).strftime("%d %b %H:%M:%S"),
+            "spot": cycle.exit_spot_usd,
+            "combined_premium": float(cycle.exit_combined_premium_usd or 0),
+            "pnl_usd": cycle.gross_pnl_usd,
+            "net_pnl_usd": cycle.net_pnl_usd,
+            "fees_usd": fees_usd,
+            "sl_usd": ((recorded_thresholds.get("protected_stop_usd") if recorded_thresholds.get("protected_stop_usd") is not None else recorded_thresholds.get("stop_loss_usd")) if recorded_thresholds else None),
+            "sl_rule": "recorded",
+            "tp_usd": recorded_thresholds.get("take_profit_usd") if recorded_thresholds and recorded_thresholds.get("tp_enabled") else None,
+            "recorded_exit": True,
+        })
 
     initial_sl_usd = (
         recorded_thresholds["stop_loss_usd"] if recorded_thresholds
@@ -370,6 +387,8 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         execution_mode=payload.execution_mode,
         symbol=payload.symbol,
         expiry_mode=payload.expiry_mode,
+        call_moneyness=payload.call_moneyness,
+        put_moneyness=payload.put_moneyness,
         entry_time_ist=payload.entry_time_ist,
         exit_time_ist=payload.exit_time_ist,
         exit_next_day=payload.exit_next_day,

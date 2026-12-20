@@ -8,11 +8,11 @@ test('MT5 tab, disabled feature, fixture replay, saved run and masking', async (
   const page = await context.newPage();
   await page.addInitScript(token => localStorage.setItem('auth_token', token), stack.operatorToken);
   await page.goto('/backtesting?asset=mt5');
-  await expect(page.getByRole('tab', { name: 'MT5' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Futures' })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('MT5 is disabled.', { exact: false })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'BTC Options' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Gold Options' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Gold Futures' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'MT5 broker' })).toHaveAttribute('aria-pressed','true');
   const result = { run_id: 'MT5-fixture', dataset_sha256: 'fixture', metrics: { net_pnl: 9.2, return_pct: 0.92, max_drawdown_pct: 0, trade_count: 1 }, equity: [[1735689600, 1000], [1735691400, 1009.2]], trades: [{symbol:'MOCK',side:'long',lots:0.1,opened:1735689600,closed:1735691400,entry:100.03,exit:100.99,gross:9.6,commission:0.4,swap:0,net:9.2,reason:'end'}], quality:{warnings:['Synthetic fixture'],partial:false,gaps:0,ambiguous_bars:0,rejected_entries:0} };
   let submitted = false;
   let finished = false;
@@ -48,7 +48,7 @@ test('MT5 tab, disabled feature, fixture replay, saved run and masking', async (
   await expect(page.getByRole('cell', {name:'9.20',exact:true})).toHaveCount(0);
   await page.getByRole('button', {name:'Mask account balances'}).click();
   await page.setViewportSize({width:360,height:800});
-  await expect(page.getByRole('tab', {name:'MT5'})).toBeVisible();
+  await expect(page.getByRole('tab', {name:'Futures'})).toBeVisible();
   await page.getByRole('tab', {name:'BTC Options'}).click();
   await expect(page).toHaveURL(/\/backtesting$/);
   await context.close();

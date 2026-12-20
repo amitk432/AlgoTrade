@@ -98,6 +98,16 @@ def backtest_dates(symbol: str = "XAUTUSD"):
     }
 
 
+@router.post("/backtest/refresh", status_code=202)
+def refresh_gold(account: Account, symbol: str = "XAUTUSD"):
+    _enabled()
+    if symbol not in GOLD_SYMBOLS:
+        raise HTTPException(400, "Unknown Gold symbol")
+    from app.routes.backtest_route import _enqueue_or_local
+    from app.workers.backtest_tasks import refresh_gold_archive
+    return {"job_id": _enqueue_or_local(refresh_gold_archive, args=[symbol])}
+
+
 @router.post("/backtest")
 def run_gold_backtest_endpoint(account: Account, body: GoldBacktestRequest, prefer: str = Header("")):
     _enabled()
