@@ -7,7 +7,7 @@ x-hp-runtime: &hp_runtime
   DUCKDB_THREADS: "2"
   DUCKDB_MEMORY_LIMIT: "1536MB"
   MALLOC_ARENA_MAX: "2"
-  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://delta.amitkumartech.in/auth/google/callback}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://backtest.amitkumartech.in/auth/google/callback}
 
 x-logs: &logs
   driver: json-file

@@ -13,6 +13,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -27,6 +28,8 @@ from app.schemas.mt5_connection_schemas import (
     AgentError,
     ConnectionCreate,
     MarketReport,
+    Symbol,
+    Timeframe,
 )
 from app.services.delta_credentials import decrypt_secret, encrypt_secret
 
@@ -139,8 +142,27 @@ async def list_connections(account: Account, db: Database):
     return [summary(row) for row in rows]
 
 
+class BrokerConnectionCreate(ConnectionCreate):
+    # Omitted for sign-in. Older clients may still request initial instruments.
+    symbols: list[Symbol] = Field(default_factory=list, min_length=1, max_length=5)
+
+
+class MarketDataSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbols: list[Symbol] = Field(min_length=1, max_length=5)
+    timeframe: Timeframe
+    history_days: int = Field(ge=1, le=90)
+
+
+def history_start(now, payload):
+    seconds = SECONDS[payload.timeframe]
+    return ((now - payload.history_days * 86400) // seconds) * seconds
+
+
 @router.post("", status_code=201)
-async def create_connection(payload: ConnectionCreate, account: Account, db: Database):
+async def create_connection(
+    payload: BrokerConnectionCreate, account: Account, db: Database
+):
     enabled()
     login = payload.username.get_secret_value().strip()
     password = payload.password.get_secret_value()
@@ -161,8 +183,7 @@ async def create_connection(payload: ConnectionCreate, account: Account, db: Dat
     if count >= 16:
         raise HTTPException(429, "Connection limit reached (16)")
     now = int(time.time())
-    seconds = SECONDS[payload.timeframe]
-    start = ((now - payload.history_days * 86400) // seconds) * seconds
+    start = history_start(now, payload)
     row = Mt5Connection(
         id=str(uuid4()),
         user_id=owner_id(account),
@@ -181,6 +202,42 @@ async def create_connection(payload: ConnectionCreate, account: Account, db: Dat
         created_at=now,
     )
     db.add(row)
+    await db.flush()
+    return summary(row)
+
+
+@router.put("/{connection_id}/market-data")
+async def configure_market_data(
+    connection_id: UUID, payload: MarketDataSettings, account: Account, db: Database
+):
+    enabled()
+    row = await owned(connection_id, db, account, lock=True)
+    if not row.enabled or not row.credentials_encrypted:
+        raise HTTPException(409, "Connect the broker account first")
+    if len(set(payload.symbols)) != len(payload.symbols):
+        raise HTTPException(422, "Select distinct exact symbols")
+
+    # Strategy signals depend on the current bar series, even for paused algos.
+    reset = row.timeframe != payload.timeframe or row.history_days != payload.history_days
+    used = set(
+        await db.scalars(select(Mt5Algo.symbol).where(Mt5Algo.connection_id == row.id))
+    )
+    if used and (reset or used.difference(payload.symbols)):
+        raise HTTPException(
+            409, "Keep the timeframe, history and symbols used by saved strategies."
+        )
+    start = history_start(int(time.time()), payload)
+    row.cursor = {
+        symbol: start if reset else row.cursor.get(symbol, start)
+        for symbol in payload.symbols
+    }
+    row.market = {
+        symbol: value for symbol, value in row.market.items()
+        if not reset and symbol in payload.symbols
+    }
+    row.symbols = payload.symbols
+    row.timeframe = payload.timeframe
+    row.history_days = payload.history_days
     await db.flush()
     return summary(row)
 
@@ -265,7 +322,11 @@ async def stored_coverage(connection_id: UUID, account: Account, db: Database):
                 func.min(Mt5MarketBar.time),
                 func.max(Mt5MarketBar.time),
             )
-            .where(Mt5MarketBar.connection_id == row.id)
+            .where(
+                Mt5MarketBar.connection_id == row.id,
+                Mt5MarketBar.timeframe == row.timeframe,
+                Mt5MarketBar.symbol.in_(row.symbols),
+            )
             .group_by(Mt5MarketBar.symbol)
         )
     ).all()
@@ -300,6 +361,17 @@ async def connector_config(token: Token, db: Database, response: Response):
         "timeframe": row.timeframe,
         "jobs": jobs,
     }
+
+
+@agent_router.post("/connected")
+async def connected(token: Token, db: Database):
+    """Confirm terminal identity when there are no quote jobs to report yet."""
+    row = await agent_connection(token, db, lock=True)
+    if not row.symbols:
+        row.status = "connected"
+        row.error_code = None
+        row.last_seen = int(time.time())
+    return {"status": "ok"}
 
 
 @agent_router.post("/error")

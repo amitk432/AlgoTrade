@@ -11,10 +11,17 @@
 /* Account and market-data controls use the existing Warm Glass semantic tokens. */
 .mt5-connections { display: grid; gap: var(--s4, 16px); min-width: 0; }
 .mt5-account-form, .mt5-account-detail { display: grid; gap: var(--s3, 12px); }
-.mt5-account-form { padding-bottom: var(--s4, 16px); border-bottom: 1px solid var(--glass-edge); }
+.mt5-account-form { margin-top: .5rem; }
+.mt5-account-form .mt5-actions { justify-content: flex-end; }
+.mt5-account-form .mt5-fields { grid-template-columns: repeat(auto-fit,minmax(min(100%, 15rem),1fr)); }
+.mt5-account-form label { min-width: 0; }
+.mt5-connections .mt5-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  .mt5-connections .mt5-fields { grid-template-columns: minmax(0, 1fr); }
+  .mt5-account-form :is(input, button) { min-height: 44px; scroll-margin-bottom: 6rem; }
+}
 .mt5-help { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0; }
 .mt5-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2, 8px); }
-.mt5-empty { display: grid; justify-items: start; gap: var(--s2, 8px); padding: var(--s3, 12px) 0; }
 .mt5-connection-list { display: grid; gap: var(--s2, 8px); margin: var(--s3, 12px) 0; }
 .mt5-connection-choice { display: flex; flex-wrap: wrap; align-items: center; text-align: left; gap: var(--s3, 12px); width: 100%; min-width: 0; border: 1px solid var(--glass-edge); border-radius: 12px; background: var(--glass-strong); color: var(--text); padding: var(--s3, 12px); }
 .mt5-connection-choice.is-selected { border-color: var(--accent); }

@@ -6,7 +6,7 @@
 | UI mode | algo | backtesting |
 | Routes | Terminal, Algos, Portfolio, Risk, Settings | Backtest, Delta Neutral, Settings |
 | Delta Neutral | Paper and permission-gated execution | Historical candles and quote replay |
-| MT5 | Account setup in Settings, connector protocol, EMA trading | Offline candles, immutable datasets, saved simulations |
+| MT5 | Broker login and pairing in Settings, market data and EMA strategies in Algos → MT5 | Offline candles, immutable datasets, saved simulations |
 | Storage | Local Postgres for strategies, cycles, execution, portfolio and private credentials | Local Postgres for saved runs and timelines, options archive, Gold, exports and MT5 snapshots |
 | Workers | Protection, realtime, portfolio scheduler | Celery, isolated MT5 replay, Gold recorder, Redis |
 | AI | Page-specific analysis | Ranked replay candidates, plus Settings and Health diagnostics |
