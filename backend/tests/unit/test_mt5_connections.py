@@ -119,6 +119,44 @@ def isolated(tmp_path, monkeypatch):
         asyncio.run(engine.dispose())
 
 
+def test_login_without_jobs_and_separate_market_preferences(isolated):
+    client, identity, _ = isolated
+    credentials = create_input()
+    prefs = {k: credentials.pop(k) for k in ("symbols", "timeframe", "history_days")}
+    result = client.post("/api/mt5/connections", json=credentials)
+    assert result.status_code == 201 and result.json()["symbols"] == []
+    ident = result.json()["id"]
+    base = f"/api/mt5/connections/{ident}"
+    token = client.post(base + "/pair").json()["token"]
+    headers = {"Authorization": "Bearer " + token}
+    agent = "/api/mt5/agent/connection"
+    assert client.get(agent, headers=headers).json()["jobs"] == []
+    assert client.post("/api/mt5/agent/connected", headers=headers).is_success
+    assert client.get("/api/mt5/connections").json()[0]["status"] == "connected"
+    url = base + "/market-data"
+    identity[0] = SimpleNamespace(id=5)
+    assert client.put(url, json=prefs).status_code == 404
+    identity[0] = None
+    for invalid in ({"symbols": []}, {"symbols": ["X", "X"]}, {"history_days": 91},
+                    {"password": "invalid"}, {"timeframe": "M2"}):
+        assert client.put(url, json=prefs | invalid).status_code == 422
+    assert client.put(url, json=prefs).status_code == 200
+    job = client.get(agent, headers=headers).json()["jobs"][0]
+    assert job["symbol"] == "MOCK.suffix"
+    report = report_input(job)
+    assert client.post("/api/mt5/agent/report", json=report, headers=headers).status_code == 200
+    assert client.put(url, json=prefs | {"timeframe": "H1"}).status_code == 200
+    assert client.get(base + "/coverage").json() == []
+    assert client.put(url, json=prefs).status_code == 200
+    assert client.get(base + "/coverage").json()[0]["count"] == 2
+    assert client.post("/api/mt5/algos", json=algo_input(ident)).is_success
+    assert client.put(url, json=prefs | {"symbols": ["OTHER"]}).status_code == 409
+    assert client.put(url, json=prefs | {"timeframe": "H1"}).status_code == 409
+    assert client.put(url, json=prefs | {"symbols": ["MOCK.suffix", "OTHER"]}).is_success
+    assert client.post(base + "/disconnect").is_success
+    assert client.put(url, json=prefs).status_code == 409
+
+
 def test_private_multi_broker_connection_and_ingestion(isolated):
     client, identity, sessions = isolated
     first = client.post("/api/mt5/connections", json=create_input())
@@ -278,6 +316,12 @@ def test_native_live_sync_mock():
     assert module.synchronize(mt5, client)
     assert len(client.request.call_args.args[1]["bars"]) == 2
     mt5.shutdown.assert_called_once()
+    client.request.side_effect = [
+        {"login": 123, "password": qa_sample("mock", "cred"), "server": "Mock", "jobs": []},
+        {},
+    ]
+    assert module.synchronize(mt5, client)
+    client.request.assert_called_with("/connected", {})
     mt5.order_send.assert_not_called()
 
 

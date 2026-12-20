@@ -1,22 +1,29 @@
 /* Settings (/profile) and the profile settings modal. Warm Glass. */
 
-/* Account card in the hero */
-.st-account { gap: .7rem; }
-.st-account .g-avatar { font-size: 1.5rem; box-shadow: 0 0 0 4px var(--glass-2), 0 14px 30px -14px rgb(0 0 0 / .5); }
-.st-account-id { display: grid; gap: .2rem; min-width: 0; max-width: 100%; }
-.st-account-id strong { font: 650 1.5rem/1.15 var(--display); letter-spacing: -.03em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-account-id small { color: var(--muted); font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-account-pills { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem; }
-.st-account .st-account-pills .g-pill[class] { color: var(--on-photo, #fff); background: rgb(255 255 255 / .14); border: 1px solid rgb(255 255 255 / .26); }
-.st-account .g-pill.is-gain i { background: var(--gain); }
-.st-account .g-pill.is-warn i { background: var(--warn); }
-.st-account .g-pill.is-accent i { background: var(--accent); }
+/* Keep the account visible without pushing the working panel below the fold. */
+.st-page .g-hero { align-items: center; row-gap: .6rem; padding-block: 0; }
+.st-page .g-hero h1 { font-size: clamp(2.25rem, 3.4vw, 3.2rem); }
+.st-account {
+  display: flex; align-items: center; gap: .75rem; justify-self: end;
+  min-width: 0; max-width: 100%; padding: .45rem 1rem .45rem .5rem;
+  border-radius: 999px; color: var(--on-photo);
+  background: var(--photo-glass-dark); border: 1px solid var(--photo-edge);
+}
+.st-account-id { display: grid; gap: .15rem; min-width: 0; }
+.st-account-id strong { font: 650 1rem/1.2 var(--display); }
+.st-account-id small { color: var(--on-photo-muted); font-size: .8rem; }
+.st-account-id > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 900px) {
+  .st-page .g-hero.has-aside { grid-template-columns: minmax(0, 1fr); }
+  .st-account { justify-self: start; }
+}
 
 /* Layout: section menu + content */
 .st-layout { display: grid; grid-template-columns: minmax(17rem, 19.5rem) minmax(0, 1fr); gap: clamp(.9rem, 1.4vw, 1.25rem); align-items: start; }
 .st-side { display: grid; gap: clamp(.9rem, 1.4vw, 1.25rem); position: sticky; top: 6.5rem; }
 .st-content { display: grid; gap: clamp(.9rem, 1.4vw, 1.25rem); min-width: 0; }
 
+.st-mobile-nav { display: none; }
 .st-nav {
   display: grid; gap: .2rem; padding: .45rem; border-radius: var(--radius-lg);
   background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: var(--surface-depth);
@@ -38,23 +45,6 @@
 .st-nav-dot.is-accent { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .st-nav-item.is-active .st-nav-dot { background: currentColor; box-shadow: none; }
 
-/* Connections: title and status share the top line, detail runs full width underneath, so every row aligns. */
-.st-connections .g-row {
-  display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto;
-  grid-template-areas: "lead title end" "lead meta meta";
-  column-gap: .65rem;
-  row-gap: .1rem;
-  align-items: center;
-  min-height: 3.2rem;
-  padding: .55rem .75rem;
-}
-.st-connections .g-row > .g-chip-icon { grid-area: lead; }
-.st-connections .g-row-main { display: contents; }
-.st-connections .g-row-main strong { grid-area: title; }
-.st-connections .g-row-main small { grid-area: meta; }
-.st-connections .g-row-end { grid-area: end; }
-.st-connections .g-chip-icon { width: 2rem; height: 2rem; }
 .st-chip-accent { color: var(--accent); background: var(--accent-soft); }
 
 /* Panel content */
@@ -127,12 +117,20 @@
   .st-layout { grid-template-columns: minmax(0, 1fr); }
   .st-side { position: static; }
   .st-nav { grid-template-columns: repeat(auto-fill, minmax(min(100%, 10.5rem), 1fr)); }
-  .st-side .st-connections { display: none; }
 }
 @media (max-width: 640px) {
-  .st-nav { display: flex; flex-wrap: wrap; gap: .3rem; border-radius: 22px; }
-  .st-nav-item { flex: 1 1 auto; min-height: 2.4rem; padding: .3rem .85rem; font-size: .875rem; gap: .4rem; }
-  .st-nav-icon { display: none; }
+  .st-nav { display: none; }
+  .st-mobile-nav { display: grid; min-width: 0; }
+  .st-mobile-nav .cselect-trigger { width: 100%; min-height: 44px; background: var(--glass-strong); }
+  .st-account { display: none; }
+  .st-page .g-hero.has-aside { grid-template-columns: minmax(0, 1fr) auto; }
+  .st-page .g-hero-top { grid-area: 1 / 2; margin: 0; }
+  .st-page .g-hero-copy { grid-area: 1 / 1; }
+  .st-page .g-hero-kicker { display: none; }
+  .st-page .mt5-account-form { gap: .6rem; }
+  .st-page .mt5-fields { gap: .6rem; }
+  .st-page .mt5-connections .g-panel-head p { display: none; }
+  .st-page .mt5-connections .g-panel-head { margin-bottom: .6rem; }
   .st-group, .st-rule { padding: .8rem; }
   .st-seg { border-radius: 22px; }
   .st-content .g-row { flex-wrap: wrap; }
@@ -142,4 +140,3 @@
   .st-nav-item, .st-rule, .st-toggle input[type="checkbox"], .st-toggle input[type="checkbox"]::before { transition: none; }
 }
 .st-content .g-row-main small { white-space: normal; }
-.st-connections .g-pill { padding: .25rem .6rem; }

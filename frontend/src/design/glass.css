@@ -1351,3 +1351,10 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 .option-chain-dialog :is(th, td) { white-space: nowrap; }
 .option-chain-dialog thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
 .option-chain-dialog tr.is-selected td { background: color-mix(in srgb, var(--accent) 17%, var(--surface)); }
+
+.g-top .pill-btn .mode-full { display: inline; }
+.g-top .pill-btn .mode-compact { display: none; }
+@media (max-width: 768px) {
+  .g-top .pill-btn .mode-full { display: none; }
+  .g-top .pill-btn .mode-compact { display: inline; font-size: .6875rem; }
+}

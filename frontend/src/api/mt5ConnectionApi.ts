@@ -25,7 +25,10 @@ export interface Mt5Connection {
 }
 export interface Mt5Coverage { symbol: string; count: number; first: number; last: number }
 export interface Mt5ConnectionInput {
-  broker: string; server: string; username: string; password: string; symbols: string[]; timeframe: string; history_days: number;
+  broker: string; server: string; username: string; password: string;
+}
+export interface Mt5MarketSettings {
+  symbols: string[]; timeframe: string; history_days: number;
 }
 const base = '/mt5/connections';
 export const getMt5ConnectionStatus = async () => (await api.get<{ enabled: boolean }>(`${base}/status`)).data;
@@ -34,3 +37,5 @@ export const createMt5Connection = async (input: Mt5ConnectionInput) => (await a
 export const pairMt5Connection = async (id: string) => (await api.post<{ token: string; connection_id: string }>(`${base}/${id}/pair`)).data;
 export const disconnectMt5Connection = async (id: string) => (await api.post<Mt5Connection>(`${base}/${id}/disconnect`)).data;
 export const getMt5Coverage = async (id: string) => (await api.get<Mt5Coverage[]>(`${base}/${id}/coverage`)).data;
+export const saveMt5MarketSettings = async (id: string, input: Mt5MarketSettings) =>
+  (await api.put<Mt5Connection>(`${base}/${id}/market-data`, input)).data;

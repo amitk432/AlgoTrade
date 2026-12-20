@@ -121,6 +121,10 @@ def synchronize(mt5, client, terminal_path=None, *, allow_live_orders=False):
         ):
             client.request("/error", {"code": "identity_mismatch"})
             return False
+        if not config["jobs"]:
+            # Sign-in can be verified before any instruments are selected.
+            client.request("/connected", {})
+            return True
         timeframe = config["timeframe"]
         seconds = SECONDS[timeframe]
         succeeded = False

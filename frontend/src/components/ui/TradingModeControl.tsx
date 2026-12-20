@@ -25,13 +25,13 @@ const MODES: { mode: TradingMode; label: string; detail: string }[] = [
 
 function badgeFor(user: UserProfile | null, isOperator: boolean) {
   const mode = user?.trading_mode ?? "close_only";
-  if (!user?.delta_configured) return { text: "DISCONNECTED", cls: "pill" };
+  if (!user?.delta_configured) return { text: "DISCONNECTED", compact: "Offline", cls: "pill" };
   const protectionOn = Boolean(
     user.balance_protection_enabled || user.balance_protection_breakeven_enabled || user.balance_protection_trailing_enabled,
   );
-  if (mode === "read_only") return { text: protectionOn ? "READ ONLY · PROTECTION DEGRADED" : "READ ONLY", cls: "pill pill-warn" };
-  if (mode === "live") return { text: "LIVE TRADING ON", cls: "pill pill-loss" };
-  return { text: isOperator ? "CLOSE ONLY (operator)" : "LIVE TRADING OFF · CLOSE ONLY", cls: "pill pill-accent" };
+  if (mode === "read_only") return { compact: protectionOn ? "Read only ⚠" : "Read only", text: protectionOn ? "READ ONLY · PROTECTION DEGRADED" : "READ ONLY", cls: "pill pill-warn" };
+  if (mode === "live") return { text: "LIVE TRADING ON", compact: "LIVE", cls: "pill pill-loss" };
+  return { compact: "Close only", text: isOperator ? "CLOSE ONLY (operator)" : "LIVE TRADING OFF · CLOSE ONLY", cls: "pill pill-accent" };
 }
 
 export default function TradingModeControl({
@@ -149,12 +149,14 @@ export default function TradingModeControl({
       <button
         type="button"
         className={`${badge.cls} pill-btn`}
+        aria-label={badge.text}
         onClick={() => setOpen((o) => !o)}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Trading permission for this app's use of your Delta API key"
       >
-        {badge.text}
+        <span className="mode-full">{badge.text}</span>
+        <span className="mode-compact">{badge.compact}</span>
       </button>
       {open && (
         <div className="notif-popover" role="dialog" aria-label="Trading permission">

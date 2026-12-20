@@ -2,7 +2,9 @@
 
 ## Application workflow
 
-The Backtesting tab now has MT5 account connections for XM, Exness, IC Markets, Pepperstone and custom brokers. Enter the exact server as specified in the broker's MetaTrader terminal login dialog, the numeric MT5 account username, password, exact Market Watch symbol names (including suffixes if applicable), candle timeframe and initial history window. Previously configured servers are available as suggestions. Broker server names are account-specific; the application does not invent or guess a working server name.
+Open Algo Trading → Settings → MT5 accounts → Connect an account. Choose XM, Exness, IC Markets, Pepperstone or a custom broker. Enter the exact server shown in MetaTrader, the numeric account number and the password. Save the login and pair the Windows connector. Saving alone does not verify the broker login.
+
+From the saved account, open MT5 market data. Under Algos → MT5 select Configure market data and enter up to five Market Watch symbols including any suffixes, the candle interval and the initial history window. A new account has no instrument subscriptions. Confirm changes to an existing feed. Saved strategies require their existing symbols, interval and history. Previously stored candles remain available for their original interval. Use the current connector to report verified terminal status before selecting instruments. Older connectors report status with their first market report.
 
 Account credentials are encrypted with the existing user vault. The browser receives only a masked username and connection status after save. Pair each account with a trusted Windows connector using its one-time displayed pairing token or the connector configuration download. The token is scoped to a single connection, stored as a hash, and revoked by disconnect or rotation. The connector uses HTTPS for remote servers, keeps the decrypted MT5 password only in process memory, and transmits no account password in its market reports. Keep downloaded pairing configuration private.
 
@@ -17,7 +19,7 @@ Example configuration structure, without real secrets:
 ```json
 [
   {
-    "url": "https://delta.amitkumartech.in",
+    "url": "https://algo.amitkumartech.in",
     "token": "mt5_REPLACE_WITH_PAIRING_TOKEN",
     "terminal_path": "C:/Program Files/MetaTrader 5/terminal64.exe",
     "allow_live_orders": false
@@ -43,4 +45,4 @@ The MT5 Pause all action is separate from the existing Delta emergency stop. Nev
 
 ## Deployment and rollback
 
-Enable connections with `MT5_ENABLED=true` and `MT5_CONNECTIONS_ENABLED=true`. Apply Alembic 033 before enabling. The HP and OCI MT5 Compose overlays mount the managed catalog writable in the API and read-only by the research worker. Create the managed catalog directory with access for the API's existing non-root service user. Keep `MT5_LIVE_EXECUTION_ENABLED=false` while testing connections and paper strategies. Rollback is a feature disable with the new schema retained, stopping native agents and pausing MT5 algos while preserving stored data and original offline datasets. If reverting images, use the immediately preceding MT5-aware images, retaining the private-run filters. Perform a database backup before any schema downgrade; the downgrade drops all newly added connection/market/algo tables.
+Enable connections on Oracle with `MT5_ENABLED=true` and `MT5_CONNECTIONS_ENABLED=true` after Alembic 033. HP uses the offline MT5 catalog and replay worker only. Keep `MT5_LIVE_EXECUTION_ENABLED=false` while testing connections and paper strategies. To roll back, reconcile open positions, pause MT5 algos, stop native agents and disable connections while preserving stored data and offline datasets. Use the preceding compatible images and back up the database before any schema downgrade. Downgrading drops the connection, market and algo tables.

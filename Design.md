@@ -41,6 +41,14 @@ Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside 
 
 ## Interaction contracts
 
+### Settings and MT5 setup
+
+Keep the title and compact identity chip on one line. Show each integration once in the section list with its status dot. Put details and actions in the selected panel. On phones up to 640 px, use one section picker, keep AI beside the title and let the account menu carry the identity. Check the Save button clears the bottom bar at 375 × 815. Allow scrolling and keyboard focus on shorter devices.
+
+In Algo Settings → MT5 accounts, use one **Connect an account** action. Replace it with the form while editing. Use two columns on desktop and one on mobile. Ask for the broker, exact server, account number and password. Reveal a broker name field only for a custom broker. Keep Save and Cancel together. Distinguish saved credentials, a paired connector and a verified connection. Show only the masked login after saving.
+
+Open **MT5 market data** for the selected broker in Algos → MT5. Keep instrument names, interval, history and quotes there. Require explicit confirmation to change an existing feed. Disable strategy creation until the user has configured an instrument. Test cancellation, switching accounts, and rejection of edits that would invalidate a saved strategy. Keep credentials and connector tokens out of AI context and analytics.
+
 ### Filters
 
 Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Use the theme’s rounded selection tracks and inset date controls. Start and end dates are inclusive calendar days in IST. Quick ranges include today. Execution mode uses the recorded cycle, even when a strategy later switches modes. Wins and losses count closed cycles only. Copy the applied values on open. Reset only the draft. Escape, backdrop, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.

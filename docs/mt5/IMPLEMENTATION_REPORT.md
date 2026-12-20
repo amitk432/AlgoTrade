@@ -13,7 +13,7 @@
 - `frontend/src/App.tsx`, `pages/Backtesting.tsx`, `components/backtesting/Mt5Backtest.tsx`, `design/pages/mt5.css`: integrated fourth tab, deep link, navigation and command palette, responsive Warm Glass forms, dataset quality, job state, equity, native MT5 trade ledger, saved runs and CSV export using existing formula-safe utility. Balance masking uses the existing hook. The disabled tab is visible with an explanatory notice; dataset/run requests are disabled and existing tabs do not request MT5 data.
 - `deploy/mt5.compose.yml`, `.env.example`, `.gitignore`: opt-in local deployment, separate MT5 worker, resource limits and private data directories. Existing HP untracked override and workflow, OCI configuration and other user changes preserved.
 - `backend/tests/unit/test_mt5_research.py`, `automation-testing/tests/backtesting/mt5-backtesting.spec.ts`, `automation-testing/Makefile`: fixture, oracle, auth/IDOR, API-worker-persistence and browser regression coverage.
-- `PRD.md`, `README.md`, `CHANGELOG.md`, `docs/README.md`, `docs/mt5/`: copied original specifications, implementation plan, actual API/local runbook and release evidence. The original `mt5_integration_pack/` was retained.
+- `PRD.md`, `README.md`, `CHANGELOG.md`, `docs/README.md`, `docs/mt5/`: copied original specifications, implementation plan, actual API/local runbook and release evidence. The original specifications are now maintained in `docs/mt5/`.
 
 ## Requirements traceability
 

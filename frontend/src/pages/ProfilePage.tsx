@@ -2,7 +2,7 @@ import { lazy } from "react";
 import { HAS_ALGO } from "../appMode";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { ThemeSwitch } from "../components/ui/ThemeSwitch";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { type FormEvent, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getAuthProviders, getGoogleAuthorizeUrl } from "../api/authApi";
@@ -76,6 +76,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const profile = useQuery({ queryKey: ["user-profile"], queryFn: getProfile });
   const providers = useQuery({ queryKey: ["auth-providers"], queryFn: getAuthProviders });
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const activeTab = settingsSections.find(([key]) => key === params.get("section"))?.[0] ?? "account";
 
   const [name, setName] = useState("");
@@ -319,30 +320,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           protection: HAS_ALGO ? p?.balance_protection_enabled : undefined,
         })} />}
         title="Settings"
-        subtitle={HAS_ALGO ? "Trading defaults, exchange and MT5 connections, protection and alerts." : "Research defaults, appearance and account security."}
-        strip={[
-          ...(HAS_ALGO ? [
-          { icon: "key" as const, value: p?.delta_configured ? "Connected" : "Not connected", label: "Delta exchange" },
-          { icon: "shield" as const, value: p?.balance_protection_enabled ? "Armed" : "Off", label: "Protection" },
-          ] : []),
-          { icon: "sparkles", value: p?.nvidia_nim_configured ? "Ready" : "Off", label: "AI" },
-        ]}
         aside={
-          <aside className="g-hero-card st-account" aria-label="Account">
-            <div className="g-hero-card-head">
-              <span><i className={p?.delta_configured ? "g-dot is-live" : "g-dot"} />Account</span>
-              <em aria-hidden="true">{p?.role === "operator" || isVirtualOperator ? "OPS" : "ID"}</em>
-            </div>
-            <Avatar name={displayName} size={64} />
+          <aside className="st-account" aria-label="Account">
+            <Avatar name={displayName} size={40} />
             <div className="st-account-id">
               <strong>{displayName}</strong>
               <small>{p?.email ?? "Headless operator session"}</small>
-            </div>
-            <div className="st-account-pills">
-              {HAS_ALGO && <Pill tone={p?.delta_configured ? "gain" : "warn"}>
-                {p?.delta_configured ? `Delta key saved · ${p.delta_key_hint}` : "Delta key missing"}
-              </Pill>}
-              {HAS_ALGO && <Pill tone={p?.operator_valid ? "accent" : "neutral"}>{p?.operator_valid ? "Operator active" : "Standard user"}</Pill>}
             </div>
           </aside>
         }
@@ -352,6 +335,12 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
       <div className="st-layout">
         <div className="st-side">
+          <div className="st-mobile-nav">
+            <CustomSelect ariaLabel="Settings section" value={activeTab}
+              options={[...settingsSections.map(([value, label]) => ({ value, label })), { value: "health", label: "System health" }]}
+              onChange={key => navigate(key === "health" ? "/system-health" : key === "account" ? "/profile" : `/profile?section=${key}`)}
+            />
+          </div>
           <nav className="st-nav" aria-label="Profile settings sections">
             {settingsSections.map(([key, label, icon]) => (
               <Link key={key} to={key === "account" ? "/profile" : `/profile?section=${key}`}
@@ -367,35 +356,10 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
               <span className="st-nav-label">System health</span>
             </Link>
           </nav>
-
-          <Panel title="Connections" subtitle="Live status of every integration" id="st-connections" className="st-connections">
-            <Rows label="Integrations">
-              {HAS_ALGO && <Row to="/profile?section=delta" lead={<span className="g-chip-icon"><Icon name="key" width="15" height="15" /></span>}
-                title="Delta API" meta={p?.delta_configured ? `Key ${p.delta_key_hint}` : "No API key"}>
-                <Pill tone={status.delta!.tone}>{status.delta!.text}</Pill>
-              </Row>}
-              {HAS_ALGO && <Row to="/profile?section=mt5" lead={<span className="g-chip-icon"><Icon name="activity" width="15" height="15" /></span>} title="MT5 brokers" meta="Account connections and market data"><Pill tone="info">Manage</Pill></Row>}
-              <Row to="/profile?section=ai" lead={<span className="g-chip-icon"><Icon name="sparkles" width="15" height="15" /></span>}
-                title="AI" meta={p?.nvidia_nim_model || "Model and API key"}>
-                <Pill tone={status.ai!.tone}>{status.ai!.text}</Pill>
-              </Row>
-              {HAS_ALGO && <Row to="/profile?section=smtp" lead={<span className="g-chip-icon"><Icon name="bell" width="15" height="15" /></span>}
-                title="Email alerts" meta={p?.email || "Delta Research mail"}>
-                <Pill tone={status.smtp!.tone}>{status.smtp!.text}</Pill>
-              </Row>}
-              {!isVirtualOperator && (
-                <Row to="/profile?section=security" lead={<span className="g-chip-icon"><Icon name="user" width="15" height="15" /></span>}
-                  title="Google sign-in" meta={p?.google_linked ? "One-click sign-in" : "Not linked"}>
-                  <Pill tone={p?.google_linked ? "gain" : "neutral"}>{p?.google_linked ? "Linked" : "Off"}</Pill>
-                </Row>
-              )}
-            </Rows>
-          </Panel>
         </div>
 
         <div className="st-content">
           {activeTab === "mt5" && <div className="mt5-workspace">
-            <Link className="button secondary" to="/algo-trade?asset=mt5">MT5 Algo Trade</Link>
             <Mt5Connections />
           </div>}
           {activeTab === "appearance" && (
