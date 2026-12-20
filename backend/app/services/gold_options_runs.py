@@ -101,7 +101,7 @@ async def _save_options_run(db, account, body: "GoldOptionsStraddleRequest", res
         return None
 
 
-async def run_options(db, account, body: GoldOptionsStraddleRequest):
+async def run_options(db, account, body: GoldOptionsStraddleRequest, *, progress=None):
     cfg = GoldOptionsStraddleConfig(
         start_date=body.start_date,
         end_date=body.end_date,
@@ -133,7 +133,7 @@ async def run_options(db, account, body: GoldOptionsStraddleRequest):
     separate = settings.low_memory_mode or (body.end_date - body.start_date).days >= 30
     with TemporaryFile() as spool:
         writer = TimelineWriter(spool) if separate else None
-        result = await run_gold_options_straddle_backtest(cfg, timeline_sink=writer.append if writer else None)
+        result = await run_gold_options_straddle_backtest(cfg, progress=progress, timeline_sink=writer.append if writer else None)
         if writer:
             result["timeline_storage"] = "daily"
         code = await _save_options_run(db, account, body, result, writer)

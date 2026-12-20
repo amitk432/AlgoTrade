@@ -560,7 +560,7 @@ async def _simulate_one_session(
 
 
 async def run_gold_options_straddle_backtest(
-    cfg: GoldOptionsStraddleConfig, *, timeline_sink: Callable[[str, list], None] | None = None,
+    cfg: GoldOptionsStraddleConfig, *, progress=None, timeline_sink: Callable[[str, list], None] | None = None,
 ) -> dict[str, Any]:
     """Replay XAUT ATM short straddles across real Delta Exchange historical option + spot candles."""
     span_days = max(1, (cfg.end_date - cfg.start_date).days + 1)
@@ -577,6 +577,7 @@ async def run_gold_options_straddle_backtest(
         last = await asyncio.to_thread(_latest_local_spot, spot_start, spot_end)
         overlay_from = last + 1 if last < spot_end - 900 else spot_end
     day_results = []
+    total = sum((cfg.start_date + timedelta(days=i)).weekday() in cfg.weekdays for i in range(span_days))
     for offset in range(0, span_days, block_days):
         start = spot_start + offset * 86400
         end = min(spot_end, start + (block_days + 16) * 86400)
@@ -584,6 +585,8 @@ async def run_gold_options_straddle_backtest(
         days = [cfg.start_date + timedelta(days=i) for i in range(offset, min(span_days, offset + block_days))]
         days = [day for day in days if day.weekday() in cfg.weekdays]
         for i in range(0, len(days), 4):
+            if progress:
+                progress({"processed": len(day_results), "total": total, "unit": "sessions"})
             batch = await asyncio.gather(*(
                 _simulate_one_session(day, cfg, times, prices, resolution, now_ist)
                 for day in days[i:i + 4]

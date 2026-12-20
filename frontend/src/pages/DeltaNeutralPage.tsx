@@ -1,3 +1,6 @@
+import { DateField } from "../components/ui/Calendar";
+import { CustomTimePicker } from "../components/ui/TimePicker";
+import { BacktestProgress } from "../components/backtesting/BacktestProgress";
 import { lazy, type ComponentProps } from "react";
 import { APP_MODE, IS_BACKTEST_MODE } from "../appMode";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
@@ -19,7 +22,7 @@ const StrategyIdeas = import.meta.env.VITE_APP_MODE === "algo"
 type Strategy = { id: number; name: string; symbol: string; is_active: boolean; entry_time_ist: string; lots_per_leg: number; last_message: string | null; execution_mode: string; combined_stop_loss_usd: number; combined_sl_unit: string; combined_take_profit_usd: number; combined_tp_unit: string };
 type Trade = { symbol: string; entry: number; exit: number; net: number; reason: string; method: string };
 type Cycle = { id: number; algo_id:number; mode:string; algo_name: string; call_symbol: string; put_symbol: string; status: string; net_pnl_usd: number; orders: Trade[]; exit_thresholds?: { pending?: {symbol:string; client_order_id:string; filled_lots?:number; order_id?:number}[] } };
-type HistoricalJob = { job_id: string; status: "running" | "completed" | "failed" | "cancelled"; processed: number; total: number; date: string | null; result?: Replay; error?: string };
+type HistoricalJob = { job_id: string; status: "running" | "completed" | "failed" | "cancelled"; processed: number; total: number; unit?:string; date: string | null; result?: Replay; error?: string };
 type Replay = { closed_sessions: number; incomplete_sessions: number; net_pnl_usd: number; rolls: number; source?: string; missing_dates?: string[]; sessions: { events: Trade[] }[] };
 
 export default function DeltaNeutralPage() {
@@ -34,6 +37,7 @@ export default function DeltaNeutralPage() {
   const [loss, setLoss] = useState("30");
   const [target, setTarget] = useState("50");
   const [stopUnit, setStopUnit] = useState("percent");
+  const [entry,setEntry] = useState("09:30");
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [historySource, setHistorySource] = useState("exchange");
@@ -80,13 +84,15 @@ export default function DeltaNeutralPage() {
         await api.post("/delta-neutral", { ...common, name: data.get("name"), entry_time_ist: data.get("entry"), execution_mode: mode, confirmation: data.get("confirmation") ?? "" });
         await refresh();
       } else if (historySource === "exchange") {
-        const {data: response} = await api.post("/delta-neutral/historical", { ...common, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") });
+        const {data: response} = await api.post("/delta-neutral/historical", { ...common, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") }, {headers:{Prefer:"respond-async"}});
         if (response.job_id) setJob(response);
         else setResult(response);
       } else {
         const file = data.get("file");
         if (!(file instanceof File) || !file.size) throw new Error("Choose a chronological JSON snapshot file.");
-        setResult((await api.post("/delta-neutral/backtest", { ...common, snapshots: JSON.parse(await file.text()) })).data);
+        const {data: response} = await api.post("/delta-neutral/backtest", { ...common, snapshots: JSON.parse(await file.text()) }, {headers:{Prefer:"respond-async"}});
+        if (response.job_id) setJob(response);
+        else setResult(response);
       }
     } catch (e) { setError(requestError(e, e instanceof Error ? e.message : "Request failed.")); }
     finally { setBusy(false); }
@@ -128,17 +134,19 @@ export default function DeltaNeutralPage() {
       <form className="mt5-account-form" onSubmit={submit}>
         <div className="mt5-fields">
           <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {setAsset(value); setResult(null);}} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
-          {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<input name="entry" type="time" required defaultValue="09:30"/></label></>}
+          {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>}
           <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
           <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required value={loss} onChange={e=>setLoss(e.target.value)}/></label>
           <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
-          {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<input name="start" type="date" required/></label><label>End date<input name="end" type="date" required/></label><label>Entry time (IST)<input name="entry" type="time" defaultValue="09:30" required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
+          {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" required/></label><label>End date<DateField name="end" ariaLabel="End date" required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
         <Notice kind="info">Stop loss and target percentages are based on the total initial CE + PE premium received, including lots and contract value. The cycle triggers on net P&L after fees and adjustments. Set target to 0 to disable it. Evening entries use the next daily expiry.</Notice>
         <button type="submit" className="primary" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
       </form>
-      {tab==="history" && job?.status==="running" && <div className="mt5-account-detail"><p role="status">Processed {job.processed} of {job.total} sessions{job.date? ` · ${job.date}`: ""}</p><progress max={job.total} value={job.processed} aria-label="Historical replay progress"/><button className="secondary" onClick={async()=>{try{setJob((await api.delete(`/delta-neutral/historical/${job.job_id}`)).data);}catch(e){setError(requestError(e,"Unable to cancel replay."));}}}>Cancel replay</button></div>}
+      {tab==="history" && <BacktestProgress busy={busy||job?.status==="running"} complete={job?.status==="completed"}
+        progress={job ? {processed:job.processed,total:job.total,unit:job.unit ?? "sessions"} : null} label="Preparing historical replay…"/>}
+      {tab==="history" && job?.status==="running" && <div className="mt5-account-detail"><button className="secondary" onClick={async()=>{try{setJob((await api.delete(`/delta-neutral/historical/${job.job_id}`)).data);}catch(e){setError(requestError(e,"Unable to cancel replay."));}}}>Cancel replay</button></div>}
     </Panel>
     {tab==="paper" && <><Panel title="Saved strategies">{strategies.length===0?<p>No strategies configured.</p>:strategies.map(item=><div key={item.id} className="mt5-connection-choice"><strong>{item.name}</strong><span>{item.symbol} · {item.entry_time_ist} IST · {item.lots_per_leg} lots · {item.execution_mode}</span><span>SL {item.combined_stop_loss_usd}{item.combined_sl_unit==="percent"?"%":" USD"} · Target {item.combined_tp_unit==="percent"&&item.combined_take_profit_usd>0?`${item.combined_take_profit_usd}%`:"Off"}</span><Pill tone={item.is_active?"gain":"neutral"}>{item.is_active?"Active":"Paused"}</Pill><span>{item.last_message}</span><button className="secondary" onClick={()=>void toggle(item)}>{item.is_active?"Pause":item.execution_mode==="live"?"Activate live":"Activate paper"}</button></div>)}</Panel>
     <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}{trades(c.orders)}</div>)}</Panel></>}

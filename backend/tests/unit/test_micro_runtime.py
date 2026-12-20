@@ -70,7 +70,10 @@ async def test_gold_daily_spool_preserves_order_across_blocks(monkeypatch):
 
     monkeypatch.setattr(gold, "_simulate_one_session", session)
     writer = TimelineWriter(BytesIO())
-    result = await gold.run_gold_options_straddle_backtest(cfg, timeline_sink=writer.append)
+    progress = []
+    result = await gold.run_gold_options_straddle_backtest(cfg, timeline_sink=writer.append, progress=progress.append)
+    assert [p["processed"] for p in progress] == list(range(0, 65, 4))
+    assert all(p["total"] == 65 for p in progress)
     assert fetch.await_count == 2
     assert result["net_pnl_usd"] == "65.00"
     assert all("timeline" not in trade for trade in result["trades"])

@@ -185,7 +185,7 @@ async def run_straddle(session, request, *, progress=lambda _: None):
         progress=progress,
     )
     report = await btc_straddle.simulate(
-        start, end, request, weekdays=request.weekdays, excluded_dates=excluded,
+        start, end, request, weekdays=request.weekdays, excluded_dates=excluded, progress=progress,
         cutoff=option_ticks.utc_time(datetime.now(UTC).timestamp()),
     )
     strategy = await strategy_repository.built_in(

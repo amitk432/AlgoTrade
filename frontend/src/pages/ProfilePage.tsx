@@ -1,3 +1,4 @@
+import { CustomTimePicker } from "../components/ui/TimePicker";
 import { lazy } from "react";
 import { HAS_ALGO } from "../appMode";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
@@ -444,11 +445,11 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                     </label>
                     <label>
                       Default entry time (IST)
-                      <input type="time" value={entryTimeIst} disabled={isVirtualOperator} onChange={(e) => setEntryTimeIst(e.target.value)} />
+                      <CustomTimePicker ariaLabel="Default entry time (IST)" value={entryTimeIst} disabled={isVirtualOperator} onChange={setEntryTimeIst}/>
                     </label>
                     <label>
                       Default exit time (IST)
-                      <input type="time" value={exitTimeIst} disabled={isVirtualOperator} onChange={(e) => setExitTimeIst(e.target.value)} />
+                      <CustomTimePicker ariaLabel="Default exit time (IST)" value={exitTimeIst} disabled={isVirtualOperator} onChange={setExitTimeIst}/>
                     </label>
                   </div>
                 </fieldset>

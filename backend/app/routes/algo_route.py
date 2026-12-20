@@ -4,7 +4,7 @@ from json import dumps
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, select, text
 
 from app.core.security import Account
@@ -401,40 +401,15 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
     return serialize_algo(algo)
 
 
-@router.put("/{algo_id}")
-async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Account, db: Database):
+class RenameAlgo(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=120)
+
+
+@router.patch("/{algo_id}/name")
+async def rename_algo(algo_id: int, payload: RenameAlgo, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
-    if payload.execution_mode == "live" and algo.is_active and resolve_user_delta_credentials(account) is None:
-        raise HTTPException(400, "Add and activate your Delta Exchange API key before using Live mode.")
     algo.name = payload.name
-    algo.strategy_type = payload.strategy_type
-    algo.execution_mode = payload.execution_mode
-    algo.symbol = payload.symbol
-    algo.expiry_mode = payload.expiry_mode
-    algo.entry_time_ist = payload.entry_time_ist
-    algo.exit_time_ist = payload.exit_time_ist
-    algo.exit_next_day = payload.exit_next_day
-    algo.active_days_json = dumps(payload.active_days)
-    algo.lots_per_leg = payload.lots_per_leg
-    algo.leverage = payload.leverage
-    algo.edited_at = datetime.now(UTC)
-    algo.sideways_filter_enabled = payload.sideways_filter_enabled
-    algo.max_spot_move_pct = payload.max_spot_move_pct
-    algo.min_combined_premium_usd = payload.min_combined_premium_usd
-    algo.combined_stop_loss_usd = payload.combined_stop_loss_usd
-    algo.combined_sl_unit = payload.combined_sl_unit
-    algo.combined_take_profit_usd = payload.combined_take_profit_usd
-    algo.combined_tp_unit = payload.combined_tp_unit
-    algo.trailing_sl_enabled = payload.trailing_sl_enabled
-    algo.trailing_sl_activate_usd = payload.trailing_sl_activate_usd
-    algo.trailing_activate_unit = payload.trailing_activate_unit
-    algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd
-    algo.trailing_offset_unit = payload.trailing_offset_unit
-    algo.disable_tp_on_trailing = payload.disable_tp_on_trailing
-    algo.breakeven_enabled = payload.breakeven_enabled
-    algo.move_sl_to_breakeven_usd = payload.move_sl_to_breakeven_usd
-    algo.breakeven_unit = payload.breakeven_unit
-    algo.breakeven_buffer_usd = payload.breakeven_buffer_usd
     await db.flush()
     return serialize_algo(algo)
 
@@ -618,17 +593,3 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
         "flatten": flatten,
         "errors": errors,
     }
-
-
-@router.delete("/{algo_id}")
-async def delete_algo(algo_id: int, account: Account, db: Database):
-    algo = await _get_owned_algo(db, account, algo_id)
-    open_cycle = await db.scalar(
-        select(AlgoTradeCycle.id).where(AlgoTradeCycle.algo_id == algo.id, AlgoTradeCycle.status.in_(("open", "paper")))
-    )
-    if open_cycle is not None:
-        # Deleting cascades the cycle rows that scope this algo's legs and stop-loss: never orphan open legs.
-        raise HTTPException(409, "This algo has an open trade. Pause it and let it exit (or close the legs) before deleting.")
-    await db.delete(algo)
-    await db.flush()
-    return {"deleted": algo_id}

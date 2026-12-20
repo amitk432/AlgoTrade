@@ -1,3 +1,5 @@
+import { DateField } from "../ui/Calendar";
+import { BacktestProgress } from "./BacktestProgress";
 import { StrategyIdeas } from "./StrategyIdeas";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
@@ -263,8 +265,10 @@ export function GoldBacktest() {
     };
   }
 
+  const [runProgress,setRunProgress] = useState<import("../../api/backtestApi").RunProgress>("");
   const runMutation = useMutation({
-    mutationFn: runGoldBacktest,
+    mutationFn: (payload:GoldBacktestRequest) => runGoldBacktest(payload, setRunProgress),
+    onMutate: () => setRunProgress(""),
     onSuccess: (data) => {
       setActiveRun(data);
       setView("results");
@@ -432,9 +436,7 @@ export function GoldBacktest() {
       </nav>
       </div>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
-      {runMutation.isPending && (
-        <Notice kind="info">Running Gold futures backtest…</Notice>
-      )}
+      <BacktestProgress busy={runMutation.isPending} complete={runMutation.isSuccess} progress={runProgress} label="Preparing Gold futures candles…"/>
       {view === "configure" && <form className="gold-bt-config gold-config-layout" onSubmit={handleSubmit} aria-label="Gold futures backtest configuration">
         <div className="gold-bt-main">
           <Panel id="gold-fut-strategy" title="Strategy setup" subtitle="Template, signal timeframe and direction">
@@ -832,25 +834,25 @@ export function GoldBacktest() {
 <div className="gold-field-grid">
           <div className="field">
             <label htmlFor="gold-bt-start">Start date (UTC)</label>
-            <input
+            <DateField
               id="gold-bt-start"
-              type="date"
+              ariaLabel="Start date (UTC)"
               value={startDate}
               min={metaQuery.data?.start_date ?? undefined}
               max={metaQuery.data?.end_date ?? undefined}
-              onChange={(e) => setStartDate(e.target.value)}
+              onChange={setStartDate}
               required
             />
           </div>
           <div className="field">
             <label htmlFor="gold-bt-end">End date (UTC)</label>
-            <input
+            <DateField
               id="gold-bt-end"
-              type="date"
+              ariaLabel="End date (UTC)"
               value={endDate}
               min={metaQuery.data?.start_date ?? undefined}
               max={metaQuery.data?.end_date ?? undefined}
-              onChange={(e) => setEndDate(e.target.value)}
+              onChange={setEndDate}
               required
             />
           </div>

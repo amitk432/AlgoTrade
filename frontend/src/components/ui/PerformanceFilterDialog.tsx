@@ -1,3 +1,4 @@
+import { DateField } from "./Calendar";
 import { FilterDialog } from "./FilterDialog";
 import { allPerformance, filterSummary, periods, rangeError, rangeFor, type PerformanceFilters } from "../../utils/performanceFilters";
 
@@ -22,11 +23,11 @@ export function PerformanceFilterDialog({ value, apply, today }: {
           </div>
         </fieldset>
         <div className="perf-dates">
-          {(["start", "end"] as const).map(field => <label key={field}>
-            {field === "start" ? "Start date" : "End date"}
-            <input type="date" value={dates[field]} max={today}
-              onChange={e => change({ ...draft, ...dates, period: "custom", [field]: e.target.value })} />
-          </label>)}
+          {(["start", "end"] as const).map(field => <div key={field}>
+            <span>{field === "start" ? "Start date" : "End date"}</span>
+            <DateField ariaLabel={field === "start" ? "Start date" : "End date"} value={dates[field]} max={today}
+              onChange={next=>change({ ...draft, ...dates, period:"custom", [field]:next })}/>
+          </div>)}
         </div>
         <small>Both dates are included. Times use IST.</small>
         <fieldset>

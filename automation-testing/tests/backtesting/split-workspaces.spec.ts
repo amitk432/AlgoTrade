@@ -40,7 +40,16 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   await page.getByRole("button",{name:"BTC performance"}).click();
   const filters = page.getByRole("button",{name:/^Filters/});
   await filters.click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog",{name:"Performance filters"});
+  await expect(dialog.getByText(/Last 30 days|This year/)).toHaveCount(0);
+  await dialog.getByLabel("Last 10 days").check();
+  await dialog.getByRole("button",{name:"Open start calendar"}).click();
+  const calendar = page.getByRole("dialog",{name:"Start date calendar"});
+  await expect(calendar).toBeVisible();
+  await calendar.getByRole("button",{name:"Previous month"}).click();
+  await calendar.locator(".ccal-day:enabled").first().click();
+  await expect(calendar).toHaveCount(0);
+  await expect(dialog).toBeVisible();
   await dialog.getByLabel("Last 7 days").check();
   await page.keyboard.press("Escape");
   await filters.click();

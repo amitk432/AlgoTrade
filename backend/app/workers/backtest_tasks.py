@@ -123,6 +123,7 @@ def backtest_straddle_summary(
             rebalance_on_imbalance=request.rebalance_on_imbalance,
             fee_bps=request.fee_bps,
             slippage_points=request.slippage_points,
+            progress=report_progress,
         )
     )
     if excluded and note:
@@ -163,7 +164,10 @@ def backtest_gold_options(self, options, user_id):
     async def process():
         account = SimpleNamespace(id=user_id) if user_id is not None else None
         async with sessions.begin() as db:
-            result = await run_options(db, account, GoldOptionsStraddleRequest.model_validate(options))
+            result = await run_options(
+                db, account, GoldOptionsStraddleRequest.model_validate(options),
+                progress=lambda message: self.update_state(state="STARTED", meta={"progress": message}),
+            )
         return {"saved_code": result["backtest_id"]} if result.get("backtest_id") else result
 
     return asyncio.run(process())
@@ -226,7 +230,10 @@ def backtest_gold_perpetual(self, options, owner):
 
     expire_exports(worker.conf.result_expires)
     try:
-        result = run_perpetual(owner, GoldBacktestRequest.model_validate(options))
+        result = run_perpetual(
+            owner, GoldBacktestRequest.model_validate(options),
+            progress=lambda message: self.update_state(state="STARTED", meta={"progress": message}),
+        )
     except HTTPException as exc:
         raise InsufficientHistory(str(exc.detail)) from exc
     # FileResponse can send even a large trade list without expanding it in the API.

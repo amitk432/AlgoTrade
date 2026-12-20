@@ -1,3 +1,4 @@
+export type RunProgress = string | {processed:number; total:number; unit:string};
 import { api } from "./axios";
 import type { DayCoverageStatus } from "../components/ui/Calendar";
 import type { Job } from "../types/trading";
@@ -171,7 +172,7 @@ export interface SavedBacktestDetail<T = unknown> {
 interface StraddleJob {
   status: string;
   backtest_id?: string;
-  progress?: string;
+  progress?: RunProgress;
   error?: string;
   result?: StraddleReport | StraddleSummary;
 }

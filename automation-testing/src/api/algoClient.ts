@@ -27,6 +27,10 @@ export class AlgoClient {
     return this.api.parse(res, AlgoStrategySchema, 201);
   }
 
+  async rename(algoId: number, payload: Record<string, unknown>): Promise<APIResponse> {
+    return this.api.patch(`/api/algos/${algoId}/name`, payload);
+  }
+
   async update(algoId: number, payload: Record<string, unknown>): Promise<APIResponse> {
     return this.api.put(`/api/algos/${algoId}`, payload);
   }

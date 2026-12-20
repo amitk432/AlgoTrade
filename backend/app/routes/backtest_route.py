@@ -323,9 +323,14 @@ def _job_metadata(job_id: str):
 
 @router.get("/jobs/{job_id}")
 async def status(job_id: str, db: Database, account: Account):
-    if job_id in _LOCAL_JOBS:
-        return _LOCAL_JOBS[job_id]
-    state, info = await asyncio.to_thread(_job_metadata, job_id)
+    local = _LOCAL_JOBS.get(job_id)
+    if local:
+        info = local.get("result")
+        if not isinstance(info, dict) or not ("file_result" in info or "saved_code" in info):
+            return local
+        state = local["status"]
+    else:
+        state, info = await asyncio.to_thread(_job_metadata, job_id)
     if state == "SUCCESS" and isinstance(info, dict) and info.get("file_result"):
         path = export_path(UUID(job_id), json_result=True)
         if not path.is_file() or time.time() - path.stat().st_mtime >= worker.conf.result_expires:

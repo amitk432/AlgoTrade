@@ -18,7 +18,8 @@ test("Delta Neutral menu, paused Gold paper strategy, and historical snapshot re
   await page.getByLabel("Target (% of initial premium)",{exact:true}).fill("50");
   await page.getByLabel("Start date",{exact:true}).fill("2023-01-01");
   await page.getByLabel("End date",{exact:true}).fill("2023-01-07");
-  await page.getByLabel("Entry time (IST)",{exact:true}).fill("22:00");
+  await page.getByLabel("Entry time (IST)",{exact:true}).click();
+  await page.getByRole("button", {name:"22:00",exact:true}).click();
   await page.getByRole("button",{name:"Run replay"}).click();
   await expect(page.getByText("Missing historical coverage for 7 dates.",{exact:false})).toBeVisible();
   await page.getByRole("button",{name:"Historical data",exact:true}).click();

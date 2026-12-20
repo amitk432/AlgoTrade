@@ -79,7 +79,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
                 p === "/gold/backtest" ||
                 ((p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && (q.get("asset") === "gold" || q.get("asset") === "gold-options")),
             },
-            { to: "/backtesting?asset=mt5", label: "XM / MT5 Backtest", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && q.get("asset") === "mt5" },
+            { to: "/backtesting?asset=mt5", label: "MT5", icon: "sliders" as IconName, match: (p: string, q: URLSearchParams) => (p === "/backtesting" || (IS_BACKTEST_MODE && p === "/")) && q.get("asset") === "mt5" },
           ],
         },
       ]

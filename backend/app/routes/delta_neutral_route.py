@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, select
 
@@ -55,9 +55,12 @@ class ReplayRequest(RiskSettings):
 
 
 @research.post("/backtest")
-async def backtest(payload: ReplayRequest, account: Account):
+async def backtest(payload: ReplayRequest, account: Account, prefer: str = Header("")):
     if any(a.at >= b.at for a, b in zip(payload.snapshots, payload.snapshots[1:])):
         raise HTTPException(422, "Snapshots must be strictly chronological.")
+    if prefer == "respond-async":
+        from app.delta_neutral import jobs
+        return jobs.start(owner_key_for(account), payload)
     return replay(payload.snapshots, payload.symbol, payload.lots_per_leg, payload.combined_stop_loss_usd,
                   target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit, target_unit=payload.combined_tp_unit)
 
@@ -73,14 +76,14 @@ class DateReplay(RiskSettings):
 
 
 @research.post("/historical")
-async def historical(payload: DateReplay, account: Account):
+async def historical(payload: DateReplay, account: Account, prefer: str = Header("")):
     from app.delta_neutral import jobs
     from app.delta_neutral.history import historical_range
     if payload.entry_time_ist.tzinfo is not None or payload.start_date > payload.end_date:
         raise HTTPException(422, "Choose an ordered date range and local IST entry time.")
     if next_expiry(payload.symbol, datetime.combine(payload.end_date, payload.entry_time_ist, IST)) > datetime.now(IST):
         raise HTTPException(422, "The selected final session has not expired yet.")
-    if payload.end_date - payload.start_date > timedelta(days=2):
+    if prefer == "respond-async" or payload.end_date - payload.start_date > timedelta(days=2):
         return jobs.start(owner_key_for(account), payload)
     return await historical_range(payload.symbol, payload.start_date, payload.end_date, payload.entry_time_ist,
                                   payload.lots_per_leg, payload.combined_stop_loss_usd,

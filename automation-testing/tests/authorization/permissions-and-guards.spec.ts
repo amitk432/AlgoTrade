@@ -72,9 +72,9 @@ test.describe("Authorization, Trading Permission Modes & Tenant Isolation", () =
       const op = await stack.newApiClient(true);
       expect((await op.system.settingsDeltaStatus()).status()).toBe(200);
 
-      // User A creates an algo; User B cannot read/update/delete it
+      // User A creates an algo; User B cannot rename or toggle it
       const algo = await userA.client.algo.create(buildSyntheticAlgoStrategy({ name: "Tenant A Algo" }));
-      expect((await userB.client.algo.delete(algo.id)).status()).toBe(404);
+      expect((await userB.client.algo.rename(algo.id, {name:"Wrong tenant"})).status()).toBe(404);
       expect((await userB.client.algo.toggle(algo.id)).status()).toBe(404);
 
       await op.raw.dispose();

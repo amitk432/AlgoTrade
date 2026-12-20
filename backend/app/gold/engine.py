@@ -145,6 +145,7 @@ def run_backtest(
     funding_1m: Iterable[tuple] | None,
     start: int,
     end: int,
+    *, progress=None,
 ) -> BacktestResult:
     """trade_1m may begin before `start` (indicator warmup); no order is placed before `start`.
     mark_1m: time_s -> (open, high, low, close); funding_1m: time-ordered (time_s, ..., close=rate%) rows."""
@@ -216,7 +217,15 @@ def run_backtest(
             return None
         return current_rate[4]
 
+    minutes = max(1, (end - start) // 60)
+    last_percent = -1
     for t, o, h, lo, c, _v in trades_1m:
+        if progress:
+            elapsed = (t - start) // 60
+            percent = elapsed * 100 // minutes
+            if percent > last_percent:
+                progress({"processed": elapsed, "total": minutes, "unit": "chart minutes"})
+                last_percent = percent
         last_stamp = t
         # day / hour sampling of equity (before this candle, using the previous close)
         d = datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%d")
