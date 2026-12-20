@@ -1,6 +1,6 @@
 import { CustomTimePicker } from "../components/ui/TimePicker";
 import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
-import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS } from "../utils/performanceFilters";
+import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS, type PerformanceFilters } from "../utils/performanceFilters";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { defaultLots } from "../components/backtesting/straddleAsset";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
@@ -1223,6 +1223,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   ]}
                 />
               )}
+              <div className="perf-mode-select">
+                <CustomSelect
+                  compact
+                  ariaLabel="Filter by execution mode"
+                  value={filters.mode}
+                  onChange={mode => setFilters(current => ({ ...current, mode: mode as PerformanceFilters["mode"] }))}
+                  options={[
+                    { value: "all", label: "All modes" },
+                    { value: "paper", label: "Paper" },
+                    { value: "live", label: "Live" },
+                  ]}
+                />
+              </div>
               <PerformanceFilterDialog value={filters} apply={setFilters} today={today} />
             </div>
           )}
@@ -1581,7 +1594,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           <Empty icon="history" title="No matching trades" detail="Change the algo selection or reset the filters." />
         ) : (
           <>
-          <div className="scroll">
+          <div className="scroll algo-cycle-scroll">
             <table className="mobile-cards algo-saved-table algo-cycle-table">
               <thead>
                 <tr>

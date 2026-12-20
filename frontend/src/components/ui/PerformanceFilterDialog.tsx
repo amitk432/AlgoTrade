@@ -7,8 +7,8 @@ export function PerformanceFilterDialog({ value, apply, today }: {
   apply: (next: PerformanceFilters) => void;
   today: string;
 }) {
-  return <FilterDialog title="Performance filters" value={value} defaults={allPerformance} apply={apply}
-    summary={filterSummary(value)} validate={draft => rangeError(draft, today)}>
+  return <FilterDialog title="Performance filters" value={value} defaults={{ ...allPerformance, mode: value.mode }} apply={next => apply({ ...next, mode: value.mode })}
+    summary={filterSummary({ ...value, mode: "all" })} validate={draft => rangeError(draft, today)}>
     {(draft, change) => {
       const dates = rangeFor(draft, today);
       return <div className="perf-filter-body">
@@ -30,15 +30,6 @@ export function PerformanceFilterDialog({ value, apply, today }: {
           </div>)}
         </div>
         <small>Both dates are included. Times use IST.</small>
-        <fieldset>
-          <legend>Execution mode</legend>
-          <div className="perf-choices">
-            {(["all", "paper", "live"] as const).map(mode => <label key={mode}>
-              <input type="radio" name="filter-mode" checked={draft.mode === mode} onChange={() => change({ ...draft, mode })} />
-              <span>{{all: "All modes", paper: "Paper", live: "Live"}[mode]}</span>
-            </label>)}
-          </div>
-        </fieldset>
         <fieldset>
           <legend>Cycle outcome</legend>
           <div className="perf-choices">

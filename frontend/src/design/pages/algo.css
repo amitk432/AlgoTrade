@@ -5,6 +5,7 @@
 .algo-toolbar .g-panel-head { flex-wrap: wrap; }
 .algo-page .perf-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .algo-page .perf-controls .cselect { width: 14rem; max-width: 100%; }
+.algo-page .perf-controls .perf-mode-select .cselect { width: 9rem; }
 
 /* Panel header tools (sort + search). */
 .algo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
@@ -202,7 +203,8 @@
   .perf-dates { grid-template-columns: 1fr; }
 }
 
-.algo-cycle-table th, .algo-cycle-table td { padding: .6rem .45rem; font-size: .79rem; }
+.algo-cycle-scroll { margin-inline: 0; min-width: 0; }
+.algo-cycle-table th, .algo-cycle-table td { padding: .7rem .5rem; font-size: .79rem; }
 .algo-cycle-table td[data-label="Entry (IST)"], .algo-cycle-table td[data-label="Exit (IST)"] { min-width: 8.6rem; }
 .algo-cycle-table td[data-label="P&L"] { white-space: nowrap; }
 .algo-cycle-table td[data-label="P&L"] strong { font-size: .9rem; }

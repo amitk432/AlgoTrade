@@ -38,6 +38,11 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   await expect(ai).toBeVisible();
   expect(await ai.evaluate(el => Math.abs(el.getBoundingClientRect().right - el.closest(".g-hero")!.getBoundingClientRect().right))).toBeLessThan(2);
   await page.getByRole("button",{name:"BTC performance"}).click();
+  const mode = page.getByRole("button", {name:"Filter by execution mode"});
+  await expect(mode).toHaveText("All modes");
+  await mode.click();
+  await page.getByRole("option", {name:"Paper", exact:true}).click();
+  await expect(mode).toHaveText("Paper");
   const filters = page.getByRole("button",{name:/^Filters/});
   await filters.click();
   const dialog = page.getByRole("dialog",{name:"Performance filters"});
@@ -62,11 +67,12 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   await dialog.getByLabel("End date").fill("2025-02-07");
   await expect(dialog.getByRole("button",{name:"Apply filters"})).toBeDisabled();
   await dialog.getByLabel("End date").fill("2025-02-08");
-  await dialog.getByLabel("Paper", {exact:true}).check();
+  await expect(dialog.getByText("Execution mode", {exact:true})).toHaveCount(0);
   await dialog.getByLabel("Wins", {exact:true}).check();
   await dialog.getByRole("button",{name:"Apply filters"}).click();
   await expect(filters).toContainText("8 Feb 2025");
-  await expect(filters).toContainText("Paper · Wins");
+  await expect(filters).toContainText("Wins");
+  await expect(mode).toHaveText("Paper");
   await filters.click();
   await page.setViewportSize({width:375,height:812});
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
@@ -76,8 +82,10 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   await dialog.getByRole("button",{name:"Apply filters"}).click();
   await page.setViewportSize({width:1280,height:900});
   await expect(filters).toHaveText("Filters");
+  await expect(mode).toHaveText("Paper");
   await page.getByRole("button",{name:"BTC execution history"}).click();
   await expect(page.getByRole("heading",{name:/Execution history/})).toBeVisible();
+  await expect(mode).toHaveText("Paper");
   await filters.click();
   await dialog.getByLabel("Last 10 days").check();
   await dialog.getByRole("button",{name:"Apply filters"}).click();
