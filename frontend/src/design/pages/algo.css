@@ -201,3 +201,9 @@
 @media (max-width: 360px) {
   .perf-dates { grid-template-columns: 1fr; }
 }
+
+.algo-cycle-table th, .algo-cycle-table td { padding: .6rem .45rem; font-size: .79rem; }
+.algo-cycle-table td[data-label="Entry (IST)"], .algo-cycle-table td[data-label="Exit (IST)"] { min-width: 8.6rem; }
+.algo-cycle-table td[data-label="P&L"] { white-space: nowrap; }
+.algo-cycle-table td[data-label="P&L"] strong { font-size: .9rem; }
+.cycle-gross { display: block; color: var(--muted); font-size: .72rem; margin-top: .2rem; }

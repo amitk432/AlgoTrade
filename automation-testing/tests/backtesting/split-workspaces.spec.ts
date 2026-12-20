@@ -76,6 +76,12 @@ test("Performance period uses draft filters and dangerous actions can be cancell
   await dialog.getByRole("button",{name:"Apply filters"}).click();
   await page.setViewportSize({width:1280,height:900});
   await expect(filters).toHaveText("Filters");
+  await page.getByRole("button",{name:"BTC execution history"}).click();
+  await expect(page.getByRole("heading",{name:/Execution history/})).toBeVisible();
+  await filters.click();
+  await dialog.getByLabel("Last 10 days").check();
+  await dialog.getByRole("button",{name:"Apply filters"}).click();
+  await expect(filters).toContainText("Last 10 days");
   await page.getByTitle("Emergency stop",{exact:true}).click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
   await page.keyboard.press("Escape");

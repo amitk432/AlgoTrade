@@ -30,8 +30,8 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       await bt.selectAsset("Gold Options");
       await expect(bt.heading(/Gold options straddle backtest/i)).toBeVisible();
 
-      await bt.selectAsset("Gold Futures");
-      await expect(bt.heading(/Gold Futures Candle Backtest/)).toBeVisible();
+      await bt.selectAsset("Futures");
+      await expect(bt.heading(/Futures Backtest/)).toBeVisible();
 
       // Removed legacy routes redirect cleanly to Terminal
       await page.goto("/journal", { waitUntil: "domcontentloaded" });

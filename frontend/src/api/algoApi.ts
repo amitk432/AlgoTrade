@@ -8,6 +8,8 @@ export interface AlgoStrategy {
   execution_mode: "paper" | "live";
   symbol: "BTC" | "XAUT";
   expiry_mode: "daily" | "next_day" | "weekly";
+  call_moneyness?: string;
+  put_moneyness?: string;
   entry_time_ist: string;
   exit_time_ist: string;
   exit_next_day: boolean;
@@ -148,6 +150,8 @@ export interface AlgoPayload {
   execution_mode: "paper" | "live";
   symbol: "BTC" | "XAUT";
   expiry_mode: "daily" | "next_day" | "weekly";
+  call_moneyness?: string;
+  put_moneyness?: string;
   entry_time_ist: string;
   exit_time_ist: string;
   exit_next_day: boolean;
@@ -176,14 +180,16 @@ export interface AlgoPayload {
 export interface AlgoCycleTimelineBar {
   time_ist: string;
   spot: number | null;
-  call_price: number;
-  put_price: number;
+  call_price?: number;
+  put_price?: number;
   combined_premium: number;
   pnl_usd: number;
   net_pnl_usd?: number;
   fees_usd?: number;
   sl_usd?: number | null;
-  sl_rule?: "hard_sl" | "take_profit" | "breakeven" | "trailing" | null;
+  tp_usd?: number | null;
+  recorded_exit?: boolean;
+  sl_rule?: "recorded" | "hard_sl" | "take_profit" | "breakeven" | "trailing" | null;
   breakeven_superseded?: boolean;
 }
 

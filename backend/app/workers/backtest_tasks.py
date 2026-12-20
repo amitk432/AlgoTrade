@@ -240,3 +240,33 @@ def backtest_gold_perpetual(self, options, owner):
     path = export_path(UUID(self.request.id), json_result=True)
     _write_json(path, {"status": "SUCCESS", "result": result, "backtest_id": result["backtest_id"]})
     return {"file_result": True}
+
+
+@worker.task(bind=True, track_started=True)
+def refresh_gold_archive(self, symbol):
+    import fcntl
+
+    from app.gold import data
+    from app.gold.instruments import fetch_spec, load_spec
+
+    root = data.root()
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".refresh.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise InsufficientHistory("Gold archive refresh is already running.") from exc
+        spec = load_spec(symbol) or fetch_spec(symbol)
+        plans = [data.make_plan(kind, symbol, spec.spot_index, int(spec.launch_time.timestamp()) - 21600)
+                 for kind in ("trade", "mark", "funding", "index")]
+        total = sum(plan.requests for plan in plans)
+        completed = 0
+        for plan in plans:
+            def report(count, _, offset=completed):
+                self.update_state(state="STARTED", meta={"progress": {"processed": offset + count, "total": total, "unit": "API pages"}})
+            result = data.run_plan(plan, progress=report)
+            if result["pages_fetched"] != plan.requests:
+                raise InsufficientHistory("Some Delta candle requests failed. Retry to fill the remaining archive gaps.")
+            completed += plan.requests
+        snap = data.create_snapshot(symbol, spec.spot_index)
+        return {"snapshot_id": snap["id"]}

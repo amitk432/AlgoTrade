@@ -202,6 +202,8 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "execution_mode": algo.execution_mode,
         "symbol": algo.symbol,
         "expiry_mode": algo.expiry_mode,
+        "call_moneyness": getattr(algo, "call_moneyness", "atm") or "atm",
+        "put_moneyness": getattr(algo, "put_moneyness", "atm") or "atm",
         "entry_time_ist": algo.entry_time_ist,
         "exit_time_ist": algo.exit_time_ist,
         "exit_next_day": algo.exit_next_day,
@@ -332,6 +334,8 @@ def _pick_atm_straddle(
     expiry_mode: str = "daily",
     now_utc: datetime | None = None,
     asset: str = "BTC",
+    call_moneyness: str = "atm",
+    put_moneyness: str = "atm",
 ) -> tuple[dict, dict, float] | None:
     """ATM call + put of the SAME expiry. Keying by strike alone mixed expiries (e.g. daily call + quarterly put)."""
     from app.services.portfolio_services import _parse_symbol_expiry
@@ -354,7 +358,18 @@ def _pick_atm_straddle(
     if not common:
         return None
     atm_strike = min(common, key=lambda k: abs(k - spot))
-    call_t, put_t = calls[atm_strike], puts[atm_strike]
+    def strike_for(quotes, mode, is_call):
+        if mode == "atm":
+            return atm_strike
+        is_above = (mode == "otm") == is_call
+        candidates = [strike for strike in quotes if (strike > spot if is_above else strike < spot) and strike != atm_strike]
+        return min(candidates, key=lambda strike: abs(strike - spot), default=None)
+
+    call_strike = strike_for(calls, call_moneyness, True)
+    put_strike = strike_for(puts, put_moneyness, False)
+    if call_strike is None or put_strike is None:
+        return None
+    call_t, put_t = calls[call_strike], puts[put_strike]
     combined = _num(call_t.get("mark_price")) + _num(put_t.get("mark_price"))
     return call_t, put_t, round(combined, 2)
 
@@ -1162,7 +1177,7 @@ async def evaluate_algo_cycle(
         await db.flush()
         return {"status": "error", "message": algo.last_message}
 
-    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc, asset=asset)
+    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc, asset=asset, call_moneyness=getattr(algo, "call_moneyness", "atm") or "atm", put_moneyness=getattr(algo, "put_moneyness", "atm") or "atm")
     if picked is None:
         algo.last_status = "error"
         algo.last_message = f"No matching {asset} ATM Call & Put pair found on Delta Exchange."
@@ -1485,7 +1500,7 @@ async def available_margin_usd(client) -> float:
 async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], now_utc) -> tuple[float, float] | None:
     """(needed, available) for the straddle this algo would enter now; None when it cannot be worked out."""
     picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc,
-                                asset=(algo.symbol or "BTC").upper())
+                                asset=(algo.symbol or "BTC").upper(), call_moneyness=getattr(algo, "call_moneyness", "atm") or "atm", put_moneyness=getattr(algo, "put_moneyness", "atm") or "atm")
     if picked is None:
         return None
     subscribe_market_symbols((picked[0]["symbol"], picked[1]["symbol"]))

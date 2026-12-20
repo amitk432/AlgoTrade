@@ -38,12 +38,12 @@ const MODES: { value: BacktestAssetMode; label: string; title: string; sub: stri
   },
   {
     value: "gold",
-    label: "Gold Futures",
-    title: "Gold Futures Candle Backtest",
-    sub: "Gold linear perpetual · Deterministic candle backtester.",
+    label: "Futures",
+    title: "Futures Backtest",
+    sub: "Delta Exchange futures and MT5 broker data.",
     tip: "Backtest Gold perpetual futures templates across local 1m candles with spread, slippage, taker fees, and estimated funding.",
   },
-  { value: "mt5", label: "MT5", title: "MT5", sub: "Test three-candle entries on historical broker data.", tip: "Use validated offline snapshots. Broker connections are managed in Algo Trading settings." },
+  { value: "mt5", label: "MT5", title: "Futures Backtest", sub: "Delta Exchange futures and MT5 broker data.", tip: "Use validated offline snapshots. Broker connections are managed in Algo Trading settings." },
 ];
 
 const usd = (v: number | null | undefined, digits?: number) =>
@@ -109,12 +109,12 @@ export default function Backtesting({
         actions={
           <>
             <div className="g-seg bt-asset-tabs" role="tablist" aria-label="Backtest asset class">
-              {MODES.map((m) => (
+              {MODES.filter(m=>m.value !== "mt5").map((m) => (
                 <button
                   key={m.value}
                   type="button"
                   role="tab"
-                  aria-selected={mode === m.value}
+                  aria-selected={mode === m.value || (mode === "mt5" && m.value === "gold")}
                   onClick={() => switchAsset(m.value)}
                 >
                   {m.label}
@@ -148,6 +148,10 @@ export default function Backtesting({
         </Notice>
       )}
 
+      {(mode === "gold" || mode === "mt5") && <div className="g-seg" role="group" aria-label="Futures data source">
+        <button type="button" aria-pressed={mode === "gold"} className={mode === "gold" ? "is-active" : ""} onClick={()=>switchAsset("gold")}>Delta Exchange · Gold</button>
+        <button type="button" aria-pressed={mode === "mt5"} className={mode === "mt5" ? "is-active" : ""} onClick={()=>switchAsset("mt5")}>MT5 broker</button>
+      </div>}
       <Suspense fallback={<DataState kind="loading" title="Loading backtesting engine…" />}>
         {mode === "mt5" ? (
           <Mt5Backtest key={user?.id ?? "operator"} authorized={operator} />

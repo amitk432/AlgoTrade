@@ -11,6 +11,8 @@ class AlgoStrategyPayload(BaseModel):
     strategy_type: Literal["btc_atm_straddle", "xaut_atm_straddle"] = "btc_atm_straddle"
     execution_mode: Literal["paper", "live"] = "paper"
     symbol: Literal["BTC", "XAUT"] = "BTC"
+    call_moneyness: Literal["atm", "itm", "otm"] = "atm"
+    put_moneyness: Literal["atm", "itm", "otm"] = "atm"
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
     entry_time_ist: str = Field(default="21:30")
     exit_time_ist: str = Field(default="17:20")
@@ -21,7 +23,7 @@ class AlgoStrategyPayload(BaseModel):
         ge=1, le=100_000,
     )
     leverage: int = Field(default=100, ge=1, le=200)
-    sideways_filter_enabled: bool = True
+    sideways_filter_enabled: bool = False
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
     min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
     combined_stop_loss_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
@@ -73,5 +75,6 @@ class AlgoStrategyPayload(BaseModel):
             raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
         if self.trailing_offset_unit == "percent" and self.trailing_sl_offset_usd > 100:
             raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
+        self.exit_next_day = self.exit_time_ist <= self.entry_time_ist
         self.strategy_type = "xaut_atm_straddle" if self.symbol == "XAUT" else "btc_atm_straddle"
         return self

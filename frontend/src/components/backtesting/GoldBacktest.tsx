@@ -19,6 +19,7 @@ import {
   goldBacktestMeta,
   listGoldBacktests,
   runGoldBacktest,
+  refreshGoldArchive,
   type GoldBacktestRequest,
   type GoldBacktestResponse,
   type GoldBacktestTrade,
@@ -266,6 +267,12 @@ export function GoldBacktest() {
   }
 
   const [runProgress,setRunProgress] = useState<import("../../api/backtestApi").RunProgress>("");
+  const refreshArchive = useMutation({
+    mutationFn: () => refreshGoldArchive(setRunProgress),
+    onMutate: () => setRunProgress(""),
+    onSuccess: () => { void metaQuery.refetch(); setFormNotice({kind:"success", text:"Delta Exchange archive refreshed."}); },
+    onError: err => setFormNotice({kind:"error",text:requestError(err,"Archive refresh failed.")}),
+  });
   const runMutation = useMutation({
     mutationFn: (payload:GoldBacktestRequest) => runGoldBacktest(payload, setRunProgress),
     onMutate: () => setRunProgress(""),
@@ -436,6 +443,7 @@ export function GoldBacktest() {
       </nav>
       </div>
       {formNotice && <Notice kind={formNotice.kind}>{formNotice.text}</Notice>}
+      <BacktestProgress busy={refreshArchive.isPending} complete={refreshArchive.isSuccess} progress={runProgress} label="Refreshing Delta Exchange candles…"/>
       <BacktestProgress busy={runMutation.isPending} complete={runMutation.isSuccess} progress={runProgress} label="Preparing Gold futures candles…"/>
       {view === "configure" && <form className="gold-bt-config gold-config-layout" onSubmit={handleSubmit} aria-label="Gold futures backtest configuration">
         <div className="gold-bt-main">
@@ -824,6 +832,7 @@ export function GoldBacktest() {
         <aside className="gold-bt-side">
         <Panel id="gold-fut-run" title="Run configuration" subtitle="Archive window and run label"
           action={<Pill tone={metaQuery.data?.snapshot_id ? "gain" : metaQuery.isPending ? "neutral" : "warn"}>{metaQuery.data?.snapshot_id ? "Archive ready" : metaQuery.isPending ? "Checking archive…" : "Snapshot unavailable"}</Pill>}>
+          <button type="button" className="secondary" disabled={refreshArchive.isPending || runMutation.isPending} onClick={()=>refreshArchive.mutate()}>{refreshArchive.isPending ? "Refreshing data…" : "Refresh Delta data"}</button>
           {metaQuery.data?.snapshot_id && (
             <dl className="g-facts">
               <div><dt>Verified days</dt><dd>{metaQuery.data.verified_days} / {metaQuery.data.total_days}</dd></div>
@@ -871,7 +880,7 @@ export function GoldBacktest() {
           <div className="gold-run-actions">
           <button
             type="submit"
-            disabled={runMutation.isPending || !metaQuery.data?.snapshot_id}
+            disabled={runMutation.isPending || refreshArchive.isPending || !metaQuery.data?.snapshot_id}
           >
             {runMutation.isPending ? "Running Gold Backtest…" : "Run Gold Backtest"}
           </button>

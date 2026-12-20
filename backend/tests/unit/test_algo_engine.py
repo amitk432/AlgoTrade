@@ -299,3 +299,31 @@ def test_delta_acknowledgement_does_not_imply_an_entry_fill():
         assert _leg_outcome(payload, 100) == "fill unverified"
     assert _legs_to_unwind([(call, {"id": 10})], 100, existing, existing) == []
     assert _filled_lots({"size": "100", "state": "closed"}, 100) == 100
+
+
+def test_independent_option_legs_use_same_expiry():
+    from datetime import UTC, datetime
+
+    from app.services.algo_engine import _pick_atm_straddle
+
+    tickers = [
+        {"symbol": f"{side}-BTC-{strike}-041226", "strike_price": strike,
+         "product_id": i + 1, "mark_price": 10}
+        for i, (side, strike) in enumerate(
+            (side, strike) for side in ("C", "P") for strike in (99000, 100000, 101000)
+        )
+    ]
+    now = datetime(2026, 12, 4, 6, tzinfo=UTC)
+    for mode, expected in (("atm", (100000, 100000)), ("otm", (101000, 99000)), ("itm", (99000, 101000))):
+        call, put, _ = _pick_atm_straddle(tickers, 100000, now_utc=now, call_moneyness=mode, put_moneyness=mode)
+        assert (call["strike_price"], put["strike_price"]) == expected
+    assert _pick_atm_straddle(tickers[:2], 100000, now_utc=now, call_moneyness="otm") is None
+
+
+def test_exit_day_is_derived_for_new_strategies():
+    from app.schemas.algo_schemas import AlgoStrategyPayload
+
+    same_day = AlgoStrategyPayload(name="Same day", entry_time_ist="16:30", exit_time_ist="17:30")
+    overnight = AlgoStrategyPayload(name="Overnight", entry_time_ist="22:00", exit_time_ist="09:00", exit_next_day=False)
+    assert same_day.exit_next_day is False and same_day.sideways_filter_enabled is False
+    assert overnight.exit_next_day is True

@@ -26,7 +26,6 @@ import {
   getAlgoCycleTimeline,
   getOptionsPreview,
   listAlgos,
-  setAlgoMode,
   toggleAlgo,
   renameAlgo,
   type AlgoPayload,
@@ -66,18 +65,20 @@ const WEEKDAYS = [
 ];
 
 const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | null): AlgoPayload => ({
-  name: symbol === "XAUT" ? "Sideways Gold ATM Straddle" : "Sideways BTC ATM Straddle",
+  name: symbol === "XAUT" ? "Gold Options Strategy" : "BTC Options Strategy",
+  call_moneyness: "atm",
+  put_moneyness: "atm",
   strategy_type: symbol === "XAUT" ? "xaut_atm_straddle" : "btc_atm_straddle",
   execution_mode: "paper",
   symbol,
   expiry_mode: user?.default_expiry_mode ?? "daily",
   entry_time_ist: symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30"),
   exit_time_ist: symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20"),
-  exit_next_day: true,
+  exit_next_day: (symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20")) <= (symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30")),
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
   leverage: 100, // fallback only: entries use the max Delta allows per contract
-  sideways_filter_enabled: true,
+  sideways_filter_enabled: false,
   max_spot_move_pct: 1.2,
   min_combined_premium_usd: 0,
   combined_stop_loss_usd: Number(user?.default_stop_loss?.value) || 50,
@@ -313,7 +314,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const [actionError, setActionError] = useState<string | null>(null);
   const [builderError, setBuilderError] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
-  const [cyclesOpen, setCyclesOpen] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
   const confirm = useConfirmDialog();
 
@@ -363,7 +363,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }
 
   const saveMut = useMutation({
-    mutationFn: () => createAlgo(form),
+    mutationFn: () => createAlgo({...form, exit_next_day: form.exit_time_ist <= form.entry_time_ist}),
     onSuccess: (saved) => {
       setActionError(null);
       onAction("Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
@@ -382,17 +382,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       invalidate();
     },
     onError: (err) => setActionError(requestError(err, "Could not toggle algo.")),
-  });
-
-  const modeMut = useMutation({
-    mutationFn: ({ id, execution_mode }: { id: number; execution_mode: "paper" | "live" }) =>
-      setAlgoMode(id, execution_mode),
-    onSuccess: (updated) => {
-      setActionError(null);
-      onAction(`Algo switched to ${updated.execution_mode === "live" ? "Live" : "Paper"}`, updated.name, "/algo-trade");
-      invalidate();
-    },
-    onError: (err) => setActionError(requestError(err, "Could not change execution mode.")),
   });
 
   const evalMut = useMutation({
@@ -419,9 +408,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       execution_mode: a.execution_mode,
       symbol: a.symbol,
       expiry_mode: a.expiry_mode,
+      call_moneyness: a.call_moneyness ?? "atm",
+      put_moneyness: a.put_moneyness ?? "atm",
       entry_time_ist: a.entry_time_ist,
       exit_time_ist: a.exit_time_ist,
-      exit_next_day: a.exit_next_day,
+      exit_next_day: a.exit_time_ist <= a.entry_time_ist,
       active_days: a.active_days,
       lots_per_leg: a.lots_per_leg,
       leverage: a.leverage ?? 100,
@@ -534,7 +525,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     accessors: { recent: (a) => `${a.edited_at ?? a.created_at ?? ""}#${String(a.id).padStart(10, "0")}` },
   });
 
-  const cyclesTable = useTableData(cycles, {
+  const filteredCycles = filterPerformance(cycles.map(c => ({...c, time: c.exit_time_utc || c.entry_time_utc || "", pnl_usd: c.net_pnl_usd})), chartAlgoFilter, filters, today);
+  const cyclesTable = useTableData(filteredCycles, {
     defaultSort: { key: "entry", dir: "desc" },
     accessors: {
       entry: (c) => c.entry_time_utc,
@@ -674,7 +666,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   title: 'Create live strategy "' + form.name + '"?',
                   description: "Active live strategies can submit real-money orders on Delta Exchange under your account permission.",
                   details: [
-                    { label: "Asset / Type", value: `${form.symbol} ATM Straddle` },
+                    { label: "Asset / Type", value: `${form.symbol} ${form.call_moneyness?.toUpperCase()} CE / ${form.put_moneyness?.toUpperCase()} PE` },
                     { label: "Mode", value: form.execution_mode.toUpperCase(), tone: "loss" },
                     { label: "Window (IST)", value: `${form.entry_time_ist} -> ${form.exit_time_ist}${form.exit_next_day ? " (+1d)" : ""}` },
                     { label: "Size / Risk", value: `${form.lots_per_leg} lots · -${slLabel} / +${tpLabel}` },
@@ -739,8 +731,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     value={form.expiry_mode}
                     onChange={(v) => setForm({ ...form, expiry_mode: v as "daily" | "next_day" | "weekly" })}
                     options={[
-                      { value: "daily", label: "Daily (0DTE)" },
-                      { value: "next_day", label: "Next Day" },
+                      { value: "daily", label: "Nearest expiry" },
+                      { value: "next_day", label: "Next-day expiry" },
                       { value: "weekly", label: "Weekly" },
                     ]}
                   />
@@ -748,24 +740,21 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <label>
                   Entry Time (IST)
                   <CustomTimePicker ariaLabel="Entry Time (IST)" required value={form.entry_time_ist}
-                    onChange={value=>setForm({ ...form, entry_time_ist: value })}/>
+                    onChange={value=>setForm({ ...form, entry_time_ist: value, exit_next_day: form.exit_time_ist <= value })}/>
                 </label>
                 <label>
                   Exit Time (IST)
                   <CustomTimePicker ariaLabel="Exit Time (IST)" required value={form.exit_time_ist}
-                    onChange={value=>setForm({ ...form, exit_time_ist: value })}/>
+                    onChange={value=>setForm({ ...form, exit_time_ist: value, exit_next_day: value <= form.entry_time_ist })}/>
                 </label>
-                <label className="algo-field-col">
-                  <span>Exit Schedule</span>
-                  <span className="algo-toggle-field">
-                    <input
-                      type="checkbox"
-                      checked={form.exit_next_day}
-                      onChange={(e) => setForm({ ...form, exit_next_day: e.target.checked })}
-                    />
-                    <span>Exit Next Day (+1d)</span>
-                  </span>
-                </label>
+                {(["call", "put"] as const).map(leg => (
+                  <label key={leg}>{leg === "call" ? "Call leg" : "Put leg"}
+                    <CustomSelect ariaLabel={leg === "call" ? "Call leg" : "Put leg"} value={form[leg === "call" ? "call_moneyness" : "put_moneyness"] ?? "atm"}
+                      onChange={v => setForm({...form, [leg === "call" ? "call_moneyness" : "put_moneyness"]: v})}
+                      options={[{value:"atm",label:"ATM — nearest strike"},{value:"otm",label:"OTM — first out-of-the-money strike"},{value:"itm",label:"ITM — first in-the-money strike"}]}/>
+                  </label>
+                ))}
+                <div className="hint">Exit {form.exit_time_ist <= form.entry_time_ist ? "next day" : "same day"} at {form.exit_time_ist} IST, or earlier at contract expiry.</div>
               </div>
               <div>
                 <div className="hint" style={{ margin: "0 0 6px" }}>Active Trading Days</div>
@@ -1051,7 +1040,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               </div>
             </div>
 
-            {modalPreviewQuery.data?.atm && (
+            {modalPreviewQuery.data?.atm && form.call_moneyness === "atm" && form.put_moneyness === "atm" && (
               <Notice kind="info">
                 <strong>Live Delta {modalPreviewQuery.data.symbol} ATM Straddle:</strong>{" "}
                 Spot ${modalPreviewQuery.data.spot_usd?.toLocaleString() ?? "—"} · Strike ${modalPreviewQuery.data.atm.strike} ·{" "}
@@ -1101,7 +1090,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   return (
     <div className="g-page algo-page">
       <PageHero
-        kicker={<>{todayLine()} · Live and paper ATM straddles on Delta Exchange</>}
+        kicker={<>{todayLine()} · Live and paper options strategies on Delta Exchange</>}
         title={assetName ? `${assetName} options algos` : <>Algo &amp; paper trading</>}
         subtitle="Manage live and paper options straddle algorithms across BTC and Gold via the Delta Exchange API."
         actions={
@@ -1214,12 +1203,12 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           { value: "performance", label: assetTab === "gold" ? "Gold performance" : assetTab === "btc" ? "BTC performance" : "Overall performance" },
           { value: "activity", label: assetTab === "gold" ? "Gold execution history" : assetTab === "btc" ? "BTC execution history" : "Execution history" },
         ]} />
-          {workspace === "performance" && (
+          {workspace !== "strategies" && (
             <div className="perf-controls">
               {algos.length > 0 && (
                 <CustomSelect
                   compact
-                  ariaLabel="Filter performance by algo"
+                  ariaLabel={workspace === "activity" ? "Filter history by algo" : "Filter performance by algo"}
                   value={chartAlgoFilter}
                   onChange={setChartAlgoFilter}
                   options={[
@@ -1348,7 +1337,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             <Empty
               icon="zap"
               title={`No saved ${assetTab === "gold" ? "Gold options " : assetTab === "btc" ? "BTC options " : ""}algos yet`}
-              detail={`Click New ${assetTab === "gold" ? "Gold Options " : ""}Algo to configure a live or paper ATM straddle strategy.`}
+              detail={`Click New ${assetTab === "gold" ? "Gold Options " : ""}Algo to configure a live or paper options strategy.`}
             />
           ) : (
             <>
@@ -1389,64 +1378,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           onClick={e=>{e.stopPropagation(); setRename({id:a.id,name:a.name});}}>{a.name}</button>}
                         <small>
                           <span className="algo-window">{a.entry_time_ist} → {a.exit_time_ist}{a.exit_next_day ? " (+1d)" : ""}</span>
-                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.lots_per_leg} lots · Auto leverage · {a.expiry_mode}
+                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.lots_per_leg} lots · {a.call_moneyness?.toUpperCase() ?? "ATM"} CE / {a.put_moneyness?.toUpperCase() ?? "ATM"} PE · {a.expiry_mode}
                         </small>
                       </span>
                       <span className="algo-row-end">
-                        <span
-                          className={`algo-mode-cell algo-mode ${isLiveMode ? "is-live" : "is-paper"}`}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <CustomSelect
-                            compact
-                            ariaLabel={`Execution mode for ${a.name}`}
-                            value={a.execution_mode}
-                            disabled={modeMut.isPending}
-                            onChange={(v) => {
-                              const nextMode = v as "paper" | "live";
-                              if (nextMode === a.execution_mode) return;
-                              if (nextMode === "live") {
-                                confirm.ask({
-                                  tone: "danger",
-                                  icon: "zap",
-                                  badge: "REAL MONEY",
-                                  title: `Switch "${a.name}" to LIVE?`,
-                                  description: "Real-money orders will be submitted on Delta Exchange India during this strategy's entry window.",
-                                  details: [
-                                    { label: "Asset", value: a.symbol },
-                                    { label: "Size / Leverage", value: `${a.lots_per_leg} lots · Auto (max)` },
-                                    { label: "Window (IST)", value: `${a.entry_time_ist} -> ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}` },
-                                    { label: "Current Status", value: a.is_active ? "ACTIVE" : "PAUSED", tone: a.is_active ? "gain" : undefined },
-                                  ],
-                                  note: "Live entries only occur while header trading permission is set to LIVE TRADING ON.",
-                                  confirmLabel: "Switch to Live",
-                                  onConfirm: () => modeMut.mutate({ id: a.id, execution_mode: "live" }),
-                                });
-                                return;
-                              }
-                              if (a.is_active || (st?.open_cycles ?? 0) > 0) {
-                                confirm.ask({
-                                  tone: "warning",
-                                  icon: "shield",
-                                  badge: "SWITCH TO PAPER",
-                                  title: `Switch "${a.name}" to Paper Mode?`,
-                                  description: "Future entry windows will simulate trades instead of placing live Delta Exchange orders.",
-                                  note: (st?.open_cycles ?? 0) > 0
-                                    ? "Any already-open live exchange positions must still be monitored or closed from Portfolio."
-                                    : undefined,
-                                  confirmLabel: "Switch to Paper",
-                                  onConfirm: () => modeMut.mutate({ id: a.id, execution_mode: "paper" }),
-                                });
-                                return;
-                              }
-                              modeMut.mutate({ id: a.id, execution_mode: nextMode });
-                            }}
-                            options={[
-                              { value: "paper", label: "Paper" },
-                              { value: "live", label: "Live" },
-                            ]}
-                          />
-                        </span>
+                        <Pill tone={isLiveMode ? "loss" : "accent"}>{isLiveMode ? "Live" : "Paper"}</Pill>
                         <Pill tone={a.is_active ? "gain" : "neutral"} reason={algoReason(a)}>{a.is_active ? "Active" : "Paused"}</Pill>
                         <span className={`g-pill algo-activity ${waiting ? "is-accent" : ""}`} title={a.last_message || a.last_status || "saved"}>
                           {waiting ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick) : a.last_status || "saved"}
@@ -1517,7 +1453,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                                 badge: isLive ? "LIVE EVALUATE" : "PAPER EVALUATE",
                                 title: `Evaluate "${a.name}" Now?`,
                                 description: isLive
-                                  ? "Sells the ATM straddle NOW with real orders on Delta (ignores the entry window), unless a cycle is already open — then it runs exit checks."
+                                  ? "Sells the configured options legs NOW with real orders on Delta (ignores the entry window), unless a cycle is already open — then it runs exit checks."
                                   : "Enters the paper straddle now (ignores the entry window), or runs exit checks if a cycle is open.",
                                 details: [
                                   { label: "Mode", value: a.execution_mode.toUpperCase(), tone: "loss" },
@@ -1618,8 +1554,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         <section ref={builderDialogRef} className="panel modal-dialog modal-wide algo-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
           <header className="modal-head">
             <div>
-              <h2 id="algo-builder-title">Create &amp; Save Options Straddle Algo</h2>
-              <p>Sells both ATM Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
+              <h2 id="algo-builder-title">Create options strategy</h2>
+              <p>Sells the selected Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
             </div>
             <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
               <Icon name="close" width="18" height="18" />
@@ -1633,12 +1569,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       {workspace === "activity" && algosQuery.isSuccess && <>
       <Panel
         id="algo-cycles"
-        title={`Saved algo trade history (${cycles.length})`}
-        subtitle="Persisted algo cycles showing capital performance and orders placed. Click View for the full breakdown."
-        action={<OpenToggle open={cyclesOpen} onToggle={() => setCyclesOpen((o) => !o)} />}
+        title={`Execution history (${filteredCycles.length})`}
       >
-        {cyclesOpen && (cycles.length === 0 ? (
-          <Empty icon="history" title="No algo trade cycles recorded yet" detail="Entries and exits from your algos are saved here automatically." />
+        {filteredCycles.length === 0 ? (
+          <Empty icon="history" title="No matching trades" detail="Change the algo selection or reset the filters." />
         ) : (
           <>
           <div className="scroll">
@@ -1654,7 +1588,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <SortTh label="Straddle legs" sortKey="legs" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Prem (entry → exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="Fee" sortKey="fees" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
-                  <SortTh label="Net P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
+                  <SortTh label="P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <th />
                 </tr>
               </thead>
@@ -1691,8 +1625,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       )}
                     </td>
                     <td data-label="Fee" className="num muted">{fmtUsd(c.fees_usd)}</td>
-                    <td data-label="Net P&L" className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
-                      <strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong>
+                    <td data-label="P&L" className={["num", c.net_pnl_usd > 0 ? "gain" : c.net_pnl_usd < 0 ? "loss" : ""].join(" ")}>
+                      <strong>{fmtSignedUsd(c.net_pnl_usd, true)}</strong><small className="cycle-gross">Gross {fmtSignedUsd(c.gross_pnl_usd, true)}</small>
                     </td>
                     <td className="num actions-cell">
                       <button type="button" className="secondary row-action" onClick={() => setSelectedCycle(c)}>
@@ -1713,7 +1647,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             onPageSizeChange={cyclesTable.setPageSize}
           />
         </>
-        ))}
+        )}
       </Panel>
 
       <Panel
@@ -2025,7 +1959,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     {cycleTimelineQuery.data
                       ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}`
                       : "Loading intraday option mark & spot trajectory…"}
-                  </p>
+                  </p><p className="hint">Historical mark candle closes approximate monitored P&amp;L. The actual exit uses live observations and recorded fills. Stops shown between samples are estimates.</p>
                 </div>
               </div>
 
@@ -2062,16 +1996,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                             fees_usd?: number;
                             sl_usd?: number | null;
                             sl_rule?: string | null;
+                            recorded_exit?: boolean;
+                            tp_usd?: number | null;
                           };
                           const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
-                          const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "take_profit" ? "TP" : "Hard SL";
+                          const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "recorded" ? "Recorded exit SL" : "Hard SL";
                           return (
                             <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
-                              <div><strong>{pt.time_ist} IST</strong></div>
+                              <div><strong>{pt.time_ist} IST · {pt.recorded_exit ? "Recorded close" : "Candle close"}</strong></div>
                               <div>{cycleSym} Spot: {pt.spot != null ? `$${pt.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"} · Prem: <strong>${pt.combined_premium.toFixed(2)}</strong></div>
                               <div>Gross P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong> · Net P&amp;L: <strong>${netVal.toFixed(2)}</strong>{pt.fees_usd != null ? ` (Fee $${pt.fees_usd.toFixed(2)})` : ""}</div>
+                              {pt.tp_usd != null && <div>Take profit: {fmtUsd(pt.tp_usd)}</div>}
                               {pt.sl_usd != null && (
-                                <div>Reconstructed threshold ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
+                                <div>{pt.recorded_exit ? "Recorded SL" : "Estimated SL"} ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
                               )}
                             </div>
                           );
@@ -2080,7 +2017,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "6px" }} />
                       <Area
                         yAxisId="pnl"
-                        type="monotone"
+                        type="linear"
                         dataKey="pnl_usd"
                         name="Gross P&L ($)"
                         stroke={viewCycle.gross_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"}
@@ -2092,13 +2029,14 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         yAxisId="pnl"
                         type="stepAfter"
                         dataKey="sl_usd"
-                        name="Reconstructed threshold"
+                        name="Estimated SL (candle closes)"
                         isAnimationActive={false}
                         stroke="var(--chart-trail)"
                         strokeWidth={2}
                         strokeDasharray="5 4"
                         dot={false}
                       />
+                      <Line yAxisId="pnl" type="stepAfter" dataKey="tp_usd" name="Take profit" stroke="var(--gain)" strokeDasharray="2 5" dot={false} isAnimationActive={false} />
                       <Line
                         yAxisId="spot"
                         type="monotone"

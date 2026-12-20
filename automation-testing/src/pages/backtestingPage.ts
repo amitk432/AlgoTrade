@@ -11,7 +11,7 @@ export class BacktestingPage extends BasePage {
     this.replayModal = new BacktestReplayModal(page);
   }
 
-  async selectAsset(asset: "BTC Options" | "Gold Options" | "Gold Futures"): Promise<void> {
+  async selectAsset(asset: "BTC Options" | "Gold Options" | "Futures"): Promise<void> {
     await this.page.getByRole("tab", { name: asset, exact: true }).click();
   }
 

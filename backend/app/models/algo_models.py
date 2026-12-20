@@ -26,6 +26,8 @@ class AlgoStrategy(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     execution_mode: Mapped[str] = mapped_column(String(16), default="paper", nullable=False)
     symbol: Mapped[str] = mapped_column(String(32), default="BTC", nullable=False)
+    call_moneyness: Mapped[str] = mapped_column(String(8), default="atm", nullable=False)
+    put_moneyness: Mapped[str] = mapped_column(String(8), default="atm", nullable=False)
     expiry_mode: Mapped[str] = mapped_column(String(24), default="daily", nullable=False)
     entry_time_ist: Mapped[str] = mapped_column(String(8), default="21:30", nullable=False)
     exit_time_ist: Mapped[str] = mapped_column(String(8), default="17:20", nullable=False)
