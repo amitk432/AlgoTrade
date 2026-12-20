@@ -21,7 +21,6 @@ from app.models.user_models import AuditEvent
 from app.schemas.algo_schemas import AlgoStrategyPayload
 from app.services.algo_engine import (
     evaluate_algo_cycle,
-    evaluate_trailing_stop_loss,
     serialize_algo,
     serialize_cycle,
 )
@@ -267,25 +266,9 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
     sl_unit = getattr(algo, "combined_sl_unit", "percent") or "percent"
     tp_raw = float(getattr(algo, "combined_take_profit_usd", 50.0) or 50.0)
     tp_unit = getattr(algo, "combined_tp_unit", "percent") or "percent"
-    be_enabled = bool(getattr(algo, "breakeven_enabled", False))
-    be_raw_val = getattr(algo, "move_sl_to_breakeven_usd", None)
-    be_raw = float(be_raw_val) if be_raw_val is not None else 10.0
-    be_unit = getattr(algo, "breakeven_unit", "usd") or "usd"
-    be_buf_val = getattr(algo, "breakeven_buffer_usd", None)
-    be_buf = float(be_buf_val) if be_buf_val is not None else 1.0
-    tr_enabled = bool(getattr(algo, "trailing_sl_enabled", False))
-    tr_act_raw_val = getattr(algo, "trailing_sl_activate_usd", None)
-    tr_act_raw = float(tr_act_raw_val) if tr_act_raw_val is not None else 20.0
-    tr_act_unit = getattr(algo, "trailing_activate_unit", "usd") or "usd"
-    tr_off_raw_val = getattr(algo, "trailing_sl_offset_usd", None)
-    tr_off_raw = float(tr_off_raw_val) if tr_off_raw_val is not None else 10.0
-    tr_off_unit = getattr(algo, "trailing_offset_unit", "usd") or "usd"
-    disable_tp_on_trailing = bool(getattr(algo, "disable_tp_on_trailing", False))
-
     last_ce = None
     last_pe = None
     last_sp = float(cycle.entry_spot_usd) if cycle.entry_spot_usd else None
-    peak_gross: float | None = 0.0
     bars: list[dict] = []
 
     for t in all_ts:
@@ -305,31 +288,6 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
 
         hard_sl_usd = -recorded_thresholds["stop_loss_usd"] if recorded_thresholds else _resolve_amt(sl_raw, sl_unit, entry_comb)
         hard_tp_usd = recorded_thresholds["take_profit_usd"] if recorded_thresholds else _resolve_amt(tp_raw, tp_unit, entry_comb)
-        be_act_usd = round(hard_tp_usd * (be_raw / 100.0), 4) if be_unit == "percent" else be_raw
-        tr_act_usd = round(hard_tp_usd * (tr_act_raw / 100.0), 4) if tr_act_unit == "percent" else tr_act_raw
-        peak_for_off = max(peak_gross or 0.0, gross)
-        tr_off_usd = round(max(0.0, peak_for_off) * (abs(tr_off_raw) / 100.0), 4) if tr_off_unit == "percent" else tr_off_raw
-
-        decision = evaluate_trailing_stop_loss(
-            trailing_enabled=tr_enabled,
-            activate_usd=tr_act_usd,
-            offset_usd=tr_off_usd,
-            hard_sl_usd=hard_sl_usd,
-            hard_tp_usd=hard_tp_usd,
-            peak_pnl_usd=peak_gross,
-            current_pnl_usd=gross,
-            breakeven_enabled=be_enabled,
-            breakeven_activate_usd=be_act_usd,
-            breakeven_buffer_usd=be_buf,
-            estimated_fees_usd=fees_usd,
-            disable_tp_on_trailing=disable_tp_on_trailing,
-        )
-        peak_gross = decision["peak_pnl_usd"]
-        # A TP decision returns the target price in the engine's floor slot.
-        # Keep the last estimated stop for the plotted stop series.
-        floor_gross = decision["floor_pnl_usd"] if decision["active_rule"] != "take_profit" else (bars[-1]["sl_usd"] if bars else None)
-        sl_gross = round(float(floor_gross) if floor_gross is not None else -hard_sl_usd, 2)
-
         bars.append(
             {
                 "time_ist": datetime.fromtimestamp(t + step, IST).strftime("%d %b %H:%M"),
@@ -340,12 +298,16 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
                 "pnl_usd": round(gross, 2),
                 "net_pnl_usd": net,
                 "fees_usd": round(fees_usd, 2),
-                "sl_usd": sl_gross,
-                "sl_rule": (bars[-1]["sl_rule"] if bars and decision.get("active_rule") == "take_profit" else decision.get("active_rule") if decision.get("active_rule") in ("trailing", "breakeven") else "hard_sl"),
-                "tp_usd": hard_tp_usd if decision["tp_enabled"] else None,
-                "breakeven_superseded": bool(decision.get("breakeven_superseded", False)),
+                "sl_usd": -hard_sl_usd if recorded_thresholds else None,
+                "sl_rule": "hard_sl",
+                "tp_usd": hard_tp_usd if recorded_thresholds else None,
             }
         )
+
+    samples = (recorded_thresholds or {}).get("samples", [])
+    if samples:
+        bars = [{**sample, "time_ist": datetime.fromisoformat(sample["time"]).astimezone(IST).strftime("%d %b %H:%M:%S"),
+                 "net_pnl_usd": round(sample["pnl_usd"] - sample["fees_usd"], 2), "recorded_monitor": True} for sample in samples]
 
     if cycle.exit_time_utc is not None:
         bars.append({
@@ -429,6 +391,27 @@ class RenameAlgo(BaseModel):
 async def rename_algo(algo_id: int, payload: RenameAlgo, account: Account, db: Database):
     algo = await _get_owned_algo(db, account, algo_id)
     algo.name = payload.name
+    await db.flush()
+    return serialize_algo(algo)
+
+
+class ProtectionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trailing_sl_enabled: bool
+    breakeven_enabled: bool
+
+
+@router.patch("/{algo_id}/protection")
+async def update_algo_protection(algo_id: int, payload: ProtectionSettings, account: Account, db: Database):
+    algo = await _get_owned_algo(db, account, algo_id)
+    if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+        raise HTTPException(409, "Strategy is currently evaluating. Retry shortly.")
+    algo.trailing_sl_enabled = payload.trailing_sl_enabled
+    algo.breakeven_enabled = payload.breakeven_enabled
+    algo.edited_at = datetime.now(UTC)
+    algo.trailing_floor_pnl_usd = None
+    if not payload.trailing_sl_enabled and not payload.breakeven_enabled:
+        algo.trailing_peak_pnl_usd = None
     await db.flush()
     return serialize_algo(algo)
 

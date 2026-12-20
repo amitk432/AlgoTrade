@@ -201,8 +201,10 @@ def test_algo_cycle_triggers_breakeven_early_when_ws_l2_depth_slips(monkeypatch)
     )
     db = SimpleNamespace(scalar=AsyncMock(return_value=cycle), add=lambda _x: None, flush=AsyncMock())
     res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
-    assert res["status"] == "close_trailing_sl"
-    assert cycle.status == "closed"
+    assert res["status"] == "exit_pending"
+    assert cycle.status == "open"
+    assert "floor" in cycle.close_reason
+    assert cycle.exit_thresholds["samples"][-1]["pnl_usd"] == 4.0
 
 
 def test_algo_loop_respects_hp_min_interval_override(monkeypatch):

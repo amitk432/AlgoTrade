@@ -1243,12 +1243,12 @@ def _estimate_positions_roundtrip_fee_usd(positions: list[dict]) -> float:
         if qty <= 0:
             continue
         entry_px = _num(p.get("entry_price"))
-        mark_px = _num(p.get("mark_price") or entry_px)
+        mark_px = _num(p.get("exit_price") or p.get("mark_price") or entry_px)
         rate = _num(p.get("taker_fee_rate"))
         if _is_option(p.get("contract_type"), p.get("symbol")):
             spot = _num(p.get("spot_price"))
             rate = rate or DEFAULT_OPTION_TAKER_FEE_RATE
-            total_fee += (option_fee_per_btc(spot, entry_px, rate) + option_fee_per_btc(spot, mark_px, rate)) * qty
+            total_fee += (option_fee_per_btc(_num(p.get("entry_spot_usd")) or spot, entry_px, rate) + option_fee_per_btc(spot, mark_px, rate)) * qty
         else:
             total_fee += (entry_px + mark_px) * qty * (rate or DEFAULT_FUTURES_TAKER_FEE_RATE) * (1 + GST_ON_FEES)
     return round(total_fee, 4)
@@ -1503,7 +1503,7 @@ async def evaluate_balance_protection(
             account.balance_protection_locked_floor_usd = None
         est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
         if db is not None and hasattr(db, "scalars") and len(closed) >= len(positions):
-            from app.models.algo_models import AlgoTradeCycle
+            from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 
             owner_key = owner_key_for(account)
             open_cycles = (
@@ -1521,18 +1521,12 @@ async def evaluate_balance_protection(
                 own = _cycle_positions(cyc, positions)  # each cycle books only its own legs/lots
                 if not own:
                     continue
-                gross = round(sum(_num(p.get("unrealized_pnl_usd")) for p in own), 2)
-                fees = _estimate_positions_roundtrip_fee_usd(own)
-                cyc.status = "closed"
-                cyc.exit_time_utc = now_utc
-                cyc.gross_pnl_usd = gross
-                cyc.fees_usd = round(fees, 2)
-                cyc.net_pnl_usd = round(gross - fees, 2)
-                cyc.close_reason = reason[:500]
-                if cyc.starting_capital_usd is not None:
-                    cyc.ending_capital_usd = round(float(cyc.starting_capital_usd) + cyc.net_pnl_usd, 2)
-                    if cyc.starting_capital_usd > 0:
-                        cyc.capital_return_pct = round((cyc.net_pnl_usd / float(cyc.starting_capital_usd)) * 100.0, 2)
+                # Account protection submits the exits; the strategy finalizes from exchange fills.
+                cyc.close_reason = reason[:256]
+                algo = await db.get(AlgoStrategy, cyc.algo_id)
+                if algo is not None:
+                    algo.last_status = "exit_pending"
+                    algo.last_message = "Portfolio protection submitted exit orders; awaiting fills."
         if db is not None:
             await db.flush()
         logger.warning("Portfolio balance protection triggered for user_id=%s: %s", account.id, reason)

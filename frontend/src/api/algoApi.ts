@@ -122,6 +122,7 @@ export interface AlgoTradeCycle {
   entry_combined_premium_usd: number | null;
   exit_combined_premium_usd: number | null;
   orders: AlgoTradeOrderItem[];
+  pnl_basis?: "actual_fills" | "estimated";
   gross_pnl_usd: number;
   fees_usd: number;
   net_pnl_usd: number;
@@ -309,4 +310,9 @@ export async function getOptionsPreview(
 /** Pause every algo and cancel resting orders that could open positions; `flatten` also closes all positions. */
 export async function emergencyStop(flatten: boolean): Promise<EmergencyStopResult> {
   return (await api.post<EmergencyStopResult>("/algos/emergency-stop", { flatten })).data;
+}
+
+
+export async function updateAlgoProtection(id: number, trailing_sl_enabled: boolean, breakeven_enabled: boolean): Promise<AlgoStrategy> {
+  return (await api.patch<AlgoStrategy>(`/algos/${id}/protection`, {trailing_sl_enabled, breakeven_enabled})).data;
 }

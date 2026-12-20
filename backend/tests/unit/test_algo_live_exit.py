@@ -87,23 +87,63 @@ def test_partial_live_exit_keeps_cycle_open_and_flags_exit_failed(monkeypatch):
     assert algo.total_pnl_usd == 0.0
 
 
-def test_full_live_exit_closes_cycle_with_net_pnl_after_fees(monkeypatch):
+def test_full_live_exit_waits_for_actual_fills(monkeypatch):
     algo, cycle, db = _setup(monkeypatch, closed_legs=2)
-    asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
-    assert cycle.status == "closed"
-    assert cycle.gross_pnl_usd == -60.0
-    assert cycle.net_pnl_usd == -62.0  # gross minus the 2 USD round-trip fee
-    assert cycle.ending_capital_usd == 940.0  # live: real wallet balance, not a computed one
-    assert algo.last_status == "close_sl"
-    assert algo.total_pnl_usd == -62.0
-    assert cycle.exit_thresholds == {
-        "stop_loss_usd": -50.0,
-        "take_profit_usd": 500.0,
-        "tp_enabled": True,
-        "protected_stop_usd": None,
-    }
+    result = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
+    assert result["status"] == "exit_pending"
+    assert cycle.status == "open"
+    assert cycle.net_pnl_usd is None
+    assert algo.total_pnl_usd == 0
+    assert cycle.exit_thresholds["stop_loss_usd"] == -50.0
     exits = [o for o in loads(cycle.orders_json) if o["action"] == "EXIT"]
     assert {o["symbol"] for o in exits} == {CALL, PUT}
+
+
+def test_manual_put_close_never_sends_call_exit(monkeypatch):
+    algo, cycle, db = _setup(monkeypatch, closed_legs=2)
+
+    async def positions(self):
+        return [{"symbol": CALL, "size": -100}]
+
+    async def unexpected_close(*args, **kwargs):
+        pytest.fail("Manual leg close must not trigger a combined stop")
+
+    monkeypatch.setattr(_FakeClient, "margined_positions", positions)
+    monkeypatch.setattr(algo_engine, "close_all_active_positions", unexpected_close)
+    result = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
+    assert result["status"] == "manual_intervention"
+    assert cycle.status == "open"
+
+
+def test_reconcile_actual_manual_and_algo_exit_fills():
+    from json import dumps
+
+    from app.services.algo_fills import reconcile_fills
+
+    start = datetime.now(UTC) - timedelta(minutes=39)
+    cycle = SimpleNamespace(call_symbol=CALL, put_symbol=PUT, lots_per_leg=300,
+                            entry_time_utc=start, exit_time_utc=start + timedelta(minutes=39),
+                            orders_json=dumps([
+                                {"action": "ENTRY", "symbol": CALL, "order_id": 1},
+                                {"action": "ENTRY", "symbol": PUT, "order_id": 2},
+                                {"action": "EXIT", "symbol": CALL, "order_id": 4},
+                            ]))
+    fills = [
+        {"id": i, "order_id": i, "product_symbol": symbol, "size": 300,
+         "side": side, "price": price, "commission": fee,
+         "created_at": (start + timedelta(minutes=38 if side == "buy" else 0)).isoformat()}
+        for i, symbol, side, price, fee in [
+            (1, CALL, "sell", 84, 1.04076), (2, PUT, "sell", 48, .59472),
+            (3, PUT, "buy", .8, .009912), (4, CALL, "buy", 122, 1.48204437),
+        ]
+    ]
+    result = reconcile_fills(cycle, fills)
+    assert result["gross"] == pytest.approx(2.76)
+    assert result["fees"] == pytest.approx(3.12743637)
+    assert result["net"] == pytest.approx(-.36743637)
+    assert result["exit"] == pytest.approx(122.8)
+    assert reconcile_fills(cycle, fills, allow_manual=False) is None
+    assert reconcile_fills(cycle, fills[:-1]) is None
 
 
 FULL = {"size": 100, "unfilled_size": 0, "state": "closed"}
