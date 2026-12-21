@@ -42,6 +42,15 @@ class ClosePositionRequest(BaseModel):
         return self
 
 
+class PositionCloseSnapshot(BaseModel):
+    product_id: int = Field(gt=0)
+    size: int
+
+
+class CloseAllPositionsRequest(BaseModel):
+    positions: list[PositionCloseSnapshot] = Field(min_length=1)
+
+
 class LiveStraddleOrderRequest(BaseModel):
     call_product_id: int = Field(gt=0)
     put_product_id: int = Field(gt=0)

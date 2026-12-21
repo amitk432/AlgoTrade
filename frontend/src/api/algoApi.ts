@@ -313,6 +313,12 @@ export async function emergencyStop(flatten: boolean): Promise<EmergencyStopResu
 }
 
 
+export async function closeAlgoCycle(id: number) {
+  return (await api.post<{ algo: AlgoStrategy; cycle: AlgoTradeCycle; evaluation: { status: string; message: string } }>(
+    `/algos/cycles/${id}/close`,
+  )).data;
+}
+
 export async function updateAlgoProtection(id: number, trailing_sl_enabled: boolean, breakeven_enabled: boolean): Promise<AlgoStrategy> {
   return (await api.patch<AlgoStrategy>(`/algos/${id}/protection`, {trailing_sl_enabled, breakeven_enabled})).data;
 }

@@ -41,3 +41,57 @@
   .pf-page .g-strip { flex-wrap: wrap; row-gap: .5rem; }
   .pf-page .g-panel-head { flex-wrap: wrap; }
 }
+
+/* Keep active positions within the panel, including their order actions. */
+.pf-positions-wrap { min-width: 0; border-top: 1px solid var(--border); }
+.pf-page .pf-positions { width: 100%; min-width: 0; table-layout: fixed; }
+.pf-page .pf-positions :is(th, td) {
+  padding: .65rem .35rem;
+  font-size: .8rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.pf-page .pf-positions th button.sort {
+  white-space: normal; text-align: inherit; padding: .2rem 0; margin: 0; box-shadow: none;
+}
+.pf-page .pf-positions .pf-sym { display: flex; gap: .35rem; }
+.pf-page .pf-positions .pf-sym strong { min-width: 0; overflow-wrap: anywhere; }
+.pf-page .pf-positions td.pf-pnl { font-size: .9rem; }
+.pf-page .pf-positions .actions { flex-wrap: wrap; justify-content: flex-end; gap: .3rem; }
+.pf-page .pf-positions .row-action { padding-inline: .5rem; min-width: 0; white-space: normal; }
+@media (min-width: 1101px) {
+  .pf-page .pf-positions th:nth-child(1) { width: 15%; }
+  .pf-page .pf-positions th:nth-child(2) { width: 7%; }
+  .pf-page .pf-positions th:nth-child(3) { width: 5%; }
+  .pf-page .pf-positions th:nth-child(4),
+  .pf-page .pf-positions th:nth-child(5),
+  .pf-page .pf-positions th:nth-child(7),
+  .pf-page .pf-positions th:nth-child(10) { width: 6%; }
+  .pf-page .pf-positions th:nth-child(6),
+  .pf-page .pf-positions th:nth-child(9) { width: 8%; }
+  .pf-page .pf-positions th:nth-child(8) { width: 10%; }
+  .pf-page .pf-positions th:nth-child(11),
+  .pf-page .pf-positions th:nth-child(12) { width: 7%; }
+  .pf-page .pf-positions th:nth-child(13) { width: 9%; }
+}
+@media (max-width: 1100px) {
+  .pf-page .pf-positions thead { display: none; }
+  .pf-page .pf-positions tbody { display: grid; gap: .65rem; }
+  .pf-page .pf-positions tr {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem .8rem;
+    padding: .8rem; border: 1px solid var(--glass-edge); border-radius: 14px; background: var(--glass-row);
+  }
+  .pf-page .pf-positions tbody td {
+    display: flex; flex-direction: column; align-items: flex-start; min-width: 0;
+    padding: 0; border: 0; border-radius: 0; background: transparent; text-align: left;
+  }
+  .pf-page .pf-positions td[data-label]::before {
+    content: attr(data-label); font-size: .7rem; font-weight: 600; color: var(--muted);
+  }
+  .pf-page .pf-positions td[data-label="Contract"], .pf-page .pf-positions td.actions-cell { grid-column: 1 / -1; }
+  .pf-page .pf-positions td.actions-cell { align-items: flex-end; }
+}
+@media (max-width: 560px) {
+  .pf-page .pf-positions tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

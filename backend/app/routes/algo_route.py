@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import desc, select, text
+from sqlalchemy import desc, or_, select, text
 
 from app.core.security import Account
 from app.db.database import LOCK_ALGO, sessions, try_xact_lock
@@ -34,7 +34,7 @@ from app.services.portfolio_services import (
     close_all_active_positions,
     owner_key_for,
 )
-from app.services.trading_permissions import permission_for
+from app.services.trading_permissions import TradingBlocked, allowed, permission_for
 
 router = APIRouter(prefix="/algos")
 
@@ -470,6 +470,35 @@ async def set_algo_mode(algo_id: int, payload: AlgoModePayload, account: Account
         )
         await db.flush()
     return serialize_algo(algo)
+
+
+@router.post("/cycles/{cycle_id}/close")
+async def close_algo_cycle(cycle_id: int, account: Account, db: Database):
+    owner = owner_key_for(account)
+    cycle = await db.scalar(select(AlgoTradeCycle).where(AlgoTradeCycle.id == cycle_id, AlgoTradeCycle.owner_key == owner))
+    if cycle is None:
+        raise HTTPException(404, "Trade cycle not found.")
+    algo = await _get_owned_algo(db, account, cycle.algo_id)
+    if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+        raise HTTPException(409, "This algo is being evaluated right now; try again in a moment.")
+    await db.refresh(cycle)
+    await db.refresh(algo)
+    if cycle.status not in ("open", "paper"):
+        raise HTTPException(409, "This cycle is already closed.")
+    if cycle.mode == "live":
+        mode = await permission_for(account)()
+        if not allowed(mode, "place_order", reduce_only=True):
+            raise TradingBlocked(mode, "place_order")
+        symbols = (cycle.call_symbol, cycle.put_symbol)
+        overlap = await db.scalar(select(AlgoTradeCycle.id).where(
+            AlgoTradeCycle.owner_key == owner, AlgoTradeCycle.id != cycle.id,
+            AlgoTradeCycle.mode == "live", AlgoTradeCycle.status == "open",
+            or_(AlgoTradeCycle.call_symbol.in_(symbols), AlgoTradeCycle.put_symbol.in_(symbols)),
+        ).limit(1))
+        if overlap is not None:
+            raise HTTPException(409, "Another open live cycle shares these contracts. Manage the shared exposure in Portfolio.")
+    result = await evaluate_algo_cycle(db, algo, account, manual_close_cycle_id=cycle.id)
+    return {"algo": serialize_algo(algo), "cycle": serialize_cycle(cycle), "evaluation": result}
 
 
 @router.post("/{algo_id}/evaluate")

@@ -115,6 +115,49 @@ def test_manual_put_close_never_sends_call_exit(monkeypatch):
     assert cycle.status == "open"
 
 
+def test_explicit_manual_close_submits_remaining_leg_only(monkeypatch):
+    algo, cycle, db = _setup(monkeypatch, closed_legs=2)
+    algo.combined_stop_loss_usd = 500
+    algo.last_status = "manual_intervention"
+
+    async def positions(self):
+        return [{"symbol": CALL, "size": -100}]
+
+    monkeypatch.setattr(_FakeClient, "margined_positions", positions)
+    result = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), manual_close_cycle_id=cycle.id))
+    assert result["status"] == "exit_pending"
+    assert cycle.status == "open"
+    assert cycle.close_reason.startswith("Manual close")
+    assert [order["symbol"] for order in loads(cycle.orders_json)] == [CALL]
+
+
+def test_explicit_close_rejects_stale_cycle_id(monkeypatch):
+    algo, cycle, db = _setup(monkeypatch, closed_legs=2)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), manual_close_cycle_id=cycle.id + 1))
+    assert exc.value.status_code == 409
+    assert cycle.status == "open"
+    assert cycle.orders_json == "[]"
+
+
+def test_explicit_close_paper_uses_simulated_exit(monkeypatch):
+    algo, cycle, db = _setup(monkeypatch, closed_legs=2)
+    algo.execution_mode = cycle.mode = "paper"
+    cycle.status = "paper"
+    algo.combined_stop_loss_usd = 500
+    monkeypatch.setattr(algo_engine, "_build_paper_positions", lambda *_: ([
+        {"symbol": CALL, "size": -100, "abs_size": 100, "entry_price": 200, "mark_price": 220, "exit_price": 220, "unrealized_pnl_usd": -2},
+        {"symbol": PUT, "size": -100, "abs_size": 100, "entry_price": 200, "mark_price": 190, "exit_price": 190, "unrealized_pnl_usd": 1},
+    ], False))
+    result = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), manual_close_cycle_id=cycle.id))
+    assert result["status"] == "close_manual"
+    assert cycle.status == "closed"
+    assert cycle.gross_pnl_usd == -1
+    assert cycle.net_pnl_usd == -3
+    assert algo.total_pnl_usd == -3
+    assert len(loads(cycle.orders_json)) == 2
+
+
 def test_reconcile_actual_manual_and_algo_exit_fills():
     from json import dumps
 

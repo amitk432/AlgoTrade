@@ -21,6 +21,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  closeAllLivePositions,
   closeLivePosition,
   getActiveTrades,
   getPortfolioDayDetail,
@@ -295,6 +296,7 @@ export default function PortfolioPage({
     void qc.invalidateQueries({ queryKey: ["portfolio-active"] });
     void qc.invalidateQueries({ queryKey: ["portfolio-intraday"] });
     void qc.invalidateQueries({ queryKey: ["portfolio-history"] });
+    void qc.invalidateQueries({ queryKey: ["algo-strategies"] });
   }
 
   const [unconfirmedTicket, setUnconfirmedTicket] = useState(false);
@@ -330,6 +332,21 @@ export default function PortfolioPage({
       invalidatePortfolio();
     },
     onError: (e) => setActionNotice({ kind: "error", text: orderError(e, "Could not close position.") }),
+  });
+
+  const closeAllMut = useMutation({
+    mutationFn: closeAllLivePositions,
+    onSuccess: result => {
+      const complete = result.submitted === result.requested;
+      setActionNotice({
+        kind: complete ? "success" : "error",
+        text: complete
+          ? `Close orders submitted for ${result.submitted} position(s). Awaiting Delta fill confirmation.`
+          : `Submitted ${result.submitted}/${result.requested} close orders. Review remaining positions: ${result.failed_symbols.join(", ")}.`,
+      });
+      invalidatePortfolio();
+    },
+    onError: error => setActionNotice({ kind: "error", text: orderError(error, "Could not close all positions.") }),
   });
 
   const sendAiEmailMut = useMutation({
@@ -1006,6 +1023,23 @@ export default function PortfolioPage({
                 action={
                   <>
                     {active.data.positions.length > 0 && (
+                      <button type="button" className="danger" disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
+                        onClick={() => {
+                          const positions = active.data.positions.map(({product_id, size}) => ({product_id, size}));
+                          confirm.ask({
+                            tone: "danger",
+                            icon: "warning",
+                            title: "Close all open positions?",
+                            description: "Submit reduce-only market close orders for all open live positions on this Delta account. Saved algo schedules remain active.",
+                            details: [{label: "Open positions", value: String(positions.length)}],
+                            confirmLabel: "Close all trades",
+                            onConfirm: () => closeAllMut.mutateAsync(positions),
+                          });
+                        }}>
+                        {closeAllMut.isPending ? "Submitting closes…" : "Close all trades"}
+                      </button>
+                    )}
+                    {active.data.positions.length > 0 && (
                       <button
                         type="button"
                         className="secondary"
@@ -1048,7 +1082,7 @@ export default function PortfolioPage({
                   <Empty icon="activity" title="No open positions" detail="Active positions appear here with real-time unrealized P&L and Greeks once trades are open." />
                 ) : (
                   <>
-                  <div className="scroll">
+                  <div className="pf-positions-wrap">
                     <table className="mobile-cards pf-positions">
                       <thead>
                         <tr>
@@ -1090,7 +1124,7 @@ export default function PortfolioPage({
                               {fmtAcct(pos.unrealized_pnl_usd, true)}
                             </td>
                             <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
-                            <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist || "—"}</td>
+                            <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist ? pos.entry_time_ist.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
                             <td data-label="Entry spot" className="num mono">
                               {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                             </td>
@@ -1099,10 +1133,12 @@ export default function PortfolioPage({
                               <div>SL {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
                               <div>TP {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
                             </td>
-                            <td data-label="Greeks" className="mobile-span-2">
-                              {pos.greeks
-                                ? `${pos.greeks.delta.toFixed(3)} / ${pos.greeks.theta.toFixed(1)} / ${pos.greeks.vega.toFixed(1)}`
-                                : "—"}
+                            <td data-label="Greeks" className="mobile-span-2 pf-greeks">
+                              {pos.greeks ? <>
+                                <div>Δ {pos.greeks.delta.toFixed(3)}</div>
+                                <div>Θ {pos.greeks.theta.toFixed(1)}</div>
+                                <div>ν {pos.greeks.vega.toFixed(1)}</div>
+                              </> : "—"}
                             </td>
                             <td className="actions-cell">
                               <div className="actions">
@@ -1119,6 +1155,7 @@ export default function PortfolioPage({
                                 <button
                                   type="button"
                                   className="danger row-action"
+                                  disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setCloseModal(pos);
@@ -1657,7 +1694,7 @@ export default function PortfolioPage({
                     totalRows={ordersTable.totalRows}
                     pageSize={ordersTable.pageSize}
                     onPageChange={ordersTable.setPage}
-                    onPageSizeChange={ordersTable.setPageSize}
+                    onPageSizeChange={positionsTable.setPageSize}
                   />
                   </>
                 )
