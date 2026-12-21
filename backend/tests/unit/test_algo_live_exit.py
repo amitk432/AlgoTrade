@@ -115,6 +115,23 @@ def test_manual_put_close_never_sends_call_exit(monkeypatch):
     assert cycle.status == "open"
 
 
+def test_scheduled_entry_cannot_begin_in_adjacent_minutes(monkeypatch):
+    algo, _, db = _setup(monkeypatch, closed_legs=2)
+    db.cycle = None
+    fixed = datetime(2026, 12, 21, 11, 15, 0, tzinfo=UTC)
+
+    class FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz)
+
+    monkeypatch.setattr(algo_engine, "datetime", FixedDatetime)
+    for offset in (-1, 1, 4):
+        algo.entry_time_ist = (fixed.astimezone(algo_engine.IST) + timedelta(minutes=offset)).strftime("%H:%M")
+        result = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))
+        assert result["status"] == "waiting_window"
+
+
 def test_explicit_manual_close_submits_remaining_leg_only(monkeypatch):
     algo, cycle, db = _setup(monkeypatch, closed_legs=2)
     algo.combined_stop_loss_usd = 500
@@ -239,6 +256,7 @@ def test_live_entry_sends_nothing_when_a_book_cannot_fill_both_legs(monkeypatch,
 def test_live_entry_opens_both_legs(monkeypatch):
     sent, _lookups, _intent, res = _run_entry(monkeypatch, FULL, FULL, None, None, call_bids=500, put_bids=500)
     assert [(o["side"], o["product_id"]) for o in sent] == [("sell", 1), ("sell", 2)]
+    assert all(o["order_type"] == "market_order" and o["time_in_force"] == "ioc" and "limit_price" not in o for o in sent)
     assert res["status"] != "error"
 
 
@@ -376,9 +394,6 @@ def _run_entry(
     async def _zero(*_a, **_k):
         return 0.0
 
-    async def _tick(_s):
-        return 0.05
-
     async def _intent(*_a, **_k):
         committed.append(99)
         return 99
@@ -388,8 +403,8 @@ def _run_entry(
 
     async def _book(symbol):
         bids = call_bids if symbol == CALL else put_bids
-        # Mark 500, 5% band -> limit 475: only bids at or above it count.
-        return None if bids is None else {"buy": [{"price": "480", "size": bids}, {"price": "400", "size": 9999}], "sell": []}
+        # All bids are below the former 5% limit, but market orders can execute against them.
+        return None if bids is None else {"buy": [{"price": "400", "size": bids}], "sell": []}
 
     async def _max_lev(symbol):
         return (max_lev or {}).get(symbol)
@@ -401,11 +416,9 @@ def _run_entry(
     monkeypatch.setattr(algo_engine, "permission_for", lambda _a: _live)
     monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", _zero)
     monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **k: (call_t, put_t, 1000.0))
-    monkeypatch.setattr(algo_engine, "public_tick_size", _tick)
     monkeypatch.setattr(algo_engine, "public_l2_orderbook", _book)
     monkeypatch.setattr(algo_engine, "_commit_entry_intent", _intent)
     monkeypatch.setattr(algo_engine, "close_all_active_positions", close_all_active_positions)
-    monkeypatch.setattr(algo_engine.settings, "entry_price_band_pct", 5.0)
     db.get = _get
 
     res = asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object(), force_check=True))

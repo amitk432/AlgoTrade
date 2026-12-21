@@ -11,7 +11,7 @@ The Gold workspace separates **Gold (`XAUT`) Options Trading & Backtesting** fro
   - Engine (`backend/app/backtesting/gold_options_straddle.py`, orchestration in `app/services/gold_options_runs.py`): defaults to `1,000` lots/leg, `$1,000` starting capital, `22:00 -> 09:00 (+1d)` IST, `% Entry` SL/TP (`50%`/`50%`), breakeven & trailing SL (`20%` TP activation), and `disable_tp_on_trailing` toggle.
   - Shared persistence: saved into `backtests` (`symbol="XAUT"`) with gzipped per-day `backtest_timelines` on micro VMs or multi-month runs (`> 30` days), visible across workspace users with `run_by` creator attribution and owner-only deletion.
 - **Live & Paper Algo Execution (`/algo-trade?asset=gold`):**
-  - Managed via the unified Algo Engine (`backend/app/services/algo_engine.py`, `/api/algos/*`) in **Paper** or **Live** mode, sharing the BTC safety pipeline (IOC entry price band `ENTRY_PRICE_BAND_PCT`, thinner-book-first leg execution, reduce-only unwind on single-leg fill, 2-min pre-entry balance check, one attempt per day).
+  - Managed via the unified Algo Engine (`backend/app/services/algo_engine.py`, `/api/algos/*`) in **Paper** or **Live** mode, sharing the BTC safety pipeline (market IOC entries in the scheduled minute, thinner-book-first leg execution, reduce-only unwind on single-leg fill, 2-min pre-entry balance check, one attempt per day).
   - **Margin Mode Restriction:** Delta Exchange India does not allow Portfolio Margin on Gold options. Gold algos default to **Cross**, disallow **Portfolio** in UI & API (`PUT/POST /api/algos`), and migration `029` converted pre-existing Gold algos from `portfolio` to `cross`.
 
 ---

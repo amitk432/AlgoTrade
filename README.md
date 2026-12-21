@@ -129,7 +129,7 @@ Unified execution desk for **BTC Options** and **Gold (`XAUT`) Options** ATM sho
 - **Margin-Mode Sync (Best-Effort):** Supports `Portfolio` / `Cross` / `Isolated` (`PUT /v2/users/margin_mode` with `subaccount_user_id`), confirms pre-entry and caches `5 min`; if Delta declines, logs warning and still enters in the account's current mode (never blocks trades). **Gold algos default to `Cross` and disallow `Portfolio`.**
 - **Two-Stage Balance & Liquidity Guards:**
   1. **2 min before entry:** Estimates required margin (`2 * lots * contract_value * spot / leverage + entry_fees`) vs wallet balance; logs and sends a single warning email if short.
-  2. **At entry window (`+5 min` IST, single attempt/day):** Re-checks balance (`skipped_insufficient_margin` if short), verifies L2 bid depth inside `ENTRY_PRICE_BAND_PCT` (`5%`), submits thinner book first via IOC limit, unwinds single-leg fills reduce-only on failure, tags orders (`dr<cycle>-e|u|x-<product>`), commits cycle `exit_thresholds`, and reconciles missing Delta legs (`reconciled`) after `> 2 min`.
+  2. **At the scheduled IST minute:** Re-checks balance (`skipped_insufficient_margin` if short), verifies market bid depth, submits thinner book first via market IOC, unwinds single-leg fills reduce-only on failure, tags orders (`dr<cycle>-e|u|x-<product>`), commits cycle `exit_thresholds`, and reconciles missing Delta legs (`reconciled`) after `> 2 min`.
 - **Cycle Analytics:** Strategies sort newest-edited first (`edited_at`), with duplicate/pause/evaluate/edit/delete controls, 3-minute Cycle View charts, and internal UUID `strategy_uid`.
 
 ### 4. Portfolio & Live Delta Trading (`/portfolio`, `/portfolio/active`, `/portfolio/history`)
@@ -181,7 +181,7 @@ Interactive OpenAPI docs at `/docs` (`/openapi.json`, `/redoc`). Protected endpo
 
 ## Configuration & Local Development
 
-Copy [`.env.example`](.env.example) to `.env` (never commit `.env`). Core settings include `DATABASE_URL`, `POSTGRES_PASSWORD`, `API_TOKEN`, `AUTH_SECRET`, `DELTA_API_KEY` / `DELTA_API_SECRET`, `OPERATOR_TRADING_MODE` (`close_only` default), `PROTECTION_INTERVAL_MS` (`250` local / `200` Docker), `ENTRY_PRICE_BAND_PCT` (`5`), `GOLD_ENABLED` (`true`), `NEXT_PUBLIC_SUPABASE_*` / `GOOGLE_*`, and `SMTP_*` / `SMTP_FALLBACK_*`.
+Copy [`.env.example`](.env.example) to `.env` (never commit `.env`). Core settings include `DATABASE_URL`, `POSTGRES_PASSWORD`, `API_TOKEN`, `AUTH_SECRET`, `DELTA_API_KEY` / `DELTA_API_SECRET`, `OPERATOR_TRADING_MODE` (`close_only` default), `PROTECTION_INTERVAL_MS` (`250` local / `200` Docker), `GOLD_ENABLED` (`true`), `NEXT_PUBLIC_SUPABASE_*` / `GOOGLE_*`, and `SMTP_*` / `SMTP_FALLBACK_*`.
 
 ### Option 1 — Docker Compose (Recommended)
 ```bash

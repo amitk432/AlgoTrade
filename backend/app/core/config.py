@@ -53,9 +53,6 @@ class Settings(BaseSettings):
     session_ttl_days: int = 30
     redis_url: str = "redis://redis:6379/0"
     protection_interval_ms: int = 200
-    # Algo entries sell with an IOC limit no worse than mark minus this %; anything that can't fill inside it is
-    # cancelled and the entry is abandoned (filled legs unwound). Exits stay market: getting out beats price.
-    entry_price_band_pct: float = 5.0
     # Gold / XAUT workspace. Data lives apart from the read-only BTC archives.
     # Gold Options support Paper & Live straddle execution; Gold Futures backtesting is research-only (see docs/architecture/GOLD_WORKSPACE.md).
     gold_data_dir: Path = Path("gold-data")
