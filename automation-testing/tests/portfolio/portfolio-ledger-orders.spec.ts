@@ -62,10 +62,15 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
         charts: { equity_curve: [], daily_pnl: [], by_contract_type: [] },
       };
 
+      const bulkCloses: unknown[] = [];
       await page.route("**/api/portfolio/**", async (route) => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === "/api/portfolio/overview") return route.fulfill({ json: overview });
         if (pathname === "/api/portfolio/active") return route.fulfill({ json: { positions: [position], open_orders: [], btc_spot_usd: 75000 } });
+        if (pathname === "/api/portfolio/positions/close-all") {
+          bulkCloses.push(route.request().postDataJSON());
+          return route.fulfill({json:{requested:1,submitted:1,failed_symbols:[]}});
+        }
         return route.continue();
       });
 
@@ -78,6 +83,24 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
 
       await page.goto("/portfolio/active", { waitUntil: "domcontentloaded" });
       await expect(page.getByRole("heading", { name: "Active Positions (1)" })).toBeVisible();
+      const positions = page.locator(".pf-positions-wrap");
+      for (const width of [1470, 1280, 960, 390]) {
+        await page.setViewportSize({width,height:900});
+        await expect(positions).toBeVisible();
+        expect(await positions.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+        await expect(page.getByRole("button",{name:"Close",exact:true})).toBeVisible();
+      }
+      await page.setViewportSize({width:1280,height:900});
+      await page.getByRole("button",{name:"Close all trades",exact:true}).click();
+      const closeDialog = page.getByRole("alertdialog");
+      await expect(closeDialog).toBeVisible();
+      await closeDialog.getByRole("button",{name:"Cancel"}).click();
+      expect(bulkCloses).toEqual([]);
+      await page.getByRole("button",{name:"Close all trades",exact:true}).click();
+      await closeDialog.getByRole("button",{name:"Close all trades",exact:true}).click();
+      await expect(page.getByText("Close orders submitted for 1 position(s). Awaiting Delta fill confirmation.")).toBeVisible();
+      expect(bulkCloses).toEqual([{positions:[{product_id:11,size:2}]}]);
+
       await portfolio.openOrderTicketTab();
       await expect(page.getByRole("button", { name: "Submit Live Order" })).toBeDisabled();
 

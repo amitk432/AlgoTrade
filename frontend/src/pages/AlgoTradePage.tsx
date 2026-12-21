@@ -21,6 +21,7 @@ import {
   YAxis,
 } from "recharts";
 import {
+  closeAlgoCycle,
   createAlgo,
   evaluateAlgoNow,
   getAlgoCycleTimeline,
@@ -327,7 +328,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   useDialogA11y(builderOpen && !selectedAlgo && !viewCycle && !confirm.isOpen, closeBuilder, builderDialogRef);
   useDialogA11y(Boolean(selectedAlgo) && !viewCycle && !confirm.isOpen, closeSelectedAlgo, detailDialogRef);
-  useDialogA11y(Boolean(viewCycle), closeViewCycle, cycleDialogRef);
+  useDialogA11y(Boolean(viewCycle) && !confirm.isOpen, closeViewCycle, cycleDialogRef);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
@@ -361,6 +362,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   function invalidate() {
     void qc.invalidateQueries({ queryKey: ["algo-strategies"] });
     void qc.invalidateQueries({ queryKey: ["dashboard-summary"] });
+    void qc.invalidateQueries({ queryKey: ["portfolio-active"] });
+    void qc.invalidateQueries({ queryKey: ["algo-cycle-timeline"] });
   }
 
   const saveMut = useMutation({
@@ -399,6 +402,33 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     },
     onError: (err) => setActionError(requestError(err, "Evaluation failed.")),
   });
+
+  const closeCycleMut = useMutation({
+    mutationFn: closeAlgoCycle,
+    onSuccess: result => {
+      setActionError(["error", "exit_failed"].includes(result.evaluation.status) ? result.evaluation.message : null);
+      onAction(result.algo.name, result.evaluation.message, "/algo-trade");
+      invalidate();
+    },
+    onError: error => {
+      setActionError(requestError(error, "Could not close this cycle."));
+      invalidate();
+    },
+  });
+
+  function askCloseCycle(cycle: AlgoTradeCycle) {
+    confirm.ask({
+      tone: "danger",
+      icon: "warning",
+      title: "Close this algo cycle?",
+      description: cycle.mode === "live"
+        ? "Submit reduce-only market orders for this cycle’s remaining live legs. Final P&L will be reconciled from Delta fills."
+        : "Close this paper cycle using current market quotes and estimated fees.",
+      details: [{ label: "Algo", value: cycle.algo_name }, {label: "Mode", value: cycle.mode === "live" ? "Live" : "Paper"}],
+      confirmLabel: "Close trade",
+      onConfirm: () => closeCycleMut.mutateAsync(cycle.id),
+    });
+  }
 
   const [rename, setRename] = useState<{id: number; name: string} | null>(null);
   const renameMut = useMutation({
@@ -1923,11 +1953,25 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
                 </p>
               </div>
-              <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={closeViewCycle}>
-                <Icon name="close" width="18" height="18" />
-              </button>
+              <div className="actions">
+                {cycleIsActive && (
+                  <button type="button" className="danger"
+                    disabled={closeCycleMut.isPending || (viewCycle.mode === "live" && (profileQuery.data?.trading_mode === "read_only" || allAlgos.find(a => a.id === viewCycle.algo_id)?.last_status === "exit_pending"))}
+                    onClick={() => askCloseCycle(viewCycle)}>
+                    {closeCycleMut.isPending ? "Closing…" : "Close trade"}
+                  </button>
+                )}
+                <button type="button" className="icon-button" aria-label="Close cycle detail" onClick={closeViewCycle}>
+                  <Icon name="close" width="18" height="18" />
+                </button>
+              </div>
             </header>
 
+            {cycleIsActive && closeCycleMut.data?.cycle.id === viewCycle.id && (
+              <Notice kind={["error", "exit_failed"].includes(closeCycleMut.data.evaluation.status) ? "error" : "info"}>
+                {closeCycleMut.data.evaluation.message}
+              </Notice>
+            )}
             <dl className="kpis">
               <div>
                 <dt>Hard stop loss (gross P&amp;L)</dt>

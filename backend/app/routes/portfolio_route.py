@@ -4,8 +4,10 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import select
 
 from app.core.security import Account
+from app.db.database import LOCK_ALGO, try_xact_lock
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.client import (
     public_btc_option_tickers,
@@ -13,14 +15,18 @@ from app.integrations.delta_exchange.client import (
     public_option_tickers,
     public_xaut_spot,
 )
+from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 from app.schemas.portfolio_schemas import (
+    CloseAllPositionsRequest,
     ClosePositionRequest,
     EditOrderRequest,
     LiveStraddleOrderRequest,
     PlaceOrderRequest,
 )
 from app.services import portfolio_services
+from app.services.algo_engine import record_live_exit_orders
 from app.services.email_notifications import fire_action_email
+from app.services.trading_permissions import TradingBlocked, allowed, permission_for
 
 router = APIRouter(prefix="/portfolio")
 
@@ -147,6 +153,54 @@ async def cancel_order(
 ):
     client = portfolio_services.require_delta_client(account)
     return {"cancelled": await client.cancel_order(order_id, product_id)}
+
+
+@router.post("/positions/close-all")
+async def close_all_positions(payload: CloseAllPositionsRequest, account: Account, db: Database):
+    """Close the confirmed account-wide position snapshot using reduce-only market orders."""
+    mode = await permission_for(account)()
+    if not allowed(mode, "place_order", reduce_only=True):
+        raise TradingBlocked(mode, "place_order")
+    client = portfolio_services.require_delta_client(account)
+    owner = portfolio_services.owner_key_for(account)
+    algos = (await db.scalars(select(AlgoStrategy).where(
+        AlgoStrategy.owner_key == owner, AlgoStrategy.execution_mode == "live",
+    ).order_by(AlgoStrategy.id))).all()
+    for algo in algos:
+        if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+            raise HTTPException(409, "A live algo is evaluating. Refresh positions and retry shortly.")
+    positions = portfolio_services._enrich_positions(await client.margined_positions(), {})
+    actual = {int(p["product_id"]): p["size"] for p in positions if p.get("product_id")}
+    expected = {p.product_id: p.size for p in payload.positions}
+    if len(expected) != len(payload.positions) or len(actual) != len(positions) or actual != expected:
+        raise HTTPException(409, "Open positions changed since confirmation. Refresh and confirm the current positions.")
+    submitted = await portfolio_services.close_all_active_positions(client, positions, tag="manual-all")
+    accepted = {p["product_id"] for p in submitted}
+    failures = [p["symbol"] for p in positions if p["product_id"] not in accepted]
+
+    # Associate unambiguous exit orders with their live cycles for exact fee/PNL reconciliation.
+    cycles = (await db.scalars(select(AlgoTradeCycle).where(
+        AlgoTradeCycle.owner_key == owner, AlgoTradeCycle.mode == "live",
+        AlgoTradeCycle.status == "open",
+    ))).all()
+    algo_by_id = {a.id: a for a in algos}
+    for cycle in cycles:
+        symbols = (cycle.call_symbol, cycle.put_symbol)
+        own = [p for p in positions if p["symbol"] in symbols]
+        if not own or cycle.algo_id not in algo_by_id:
+            continue
+        algo = algo_by_id[cycle.algo_id]
+        overlap = any(other.id != cycle.id and (
+            other.call_symbol in symbols or other.put_symbol in symbols
+        ) for other in cycles)
+        if not overlap and all(-cycle.lots_per_leg <= p["size"] < 0 for p in own):
+            record_live_exit_orders(cycle, [p for p in submitted if p["symbol"] in symbols], datetime.now(UTC))
+        if all(p["product_id"] in accepted for p in own):
+            cycle.close_reason = "Manual close all positions requested from Portfolio."
+            algo.last_status = "exit_pending"
+            algo.last_message = "Portfolio close orders submitted; awaiting exchange fills."
+    await db.flush()
+    return {"requested": len(positions), "submitted": len(submitted), "failed_symbols": failures}
 
 
 @router.post("/positions/close")

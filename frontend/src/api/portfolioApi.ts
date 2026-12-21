@@ -297,6 +297,12 @@ export async function cancelLiveOrder(orderId: number, productId: number) {
   return (await api.delete(`/portfolio/orders/${orderId}`, { params: { product_id: productId } })).data;
 }
 
+export async function closeAllLivePositions(positions: Pick<LivePosition, "product_id" | "size">[]) {
+  return (await api.post<{ requested: number; submitted: number; failed_symbols: string[] }>(
+    "/portfolio/positions/close-all", { positions },
+  )).data;
+}
+
 export async function closeLivePosition(payload: {
   product_id: number;
   current_size: number;

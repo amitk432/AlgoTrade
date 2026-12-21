@@ -102,3 +102,54 @@ test("Strategy name is edited inline without opening the detail panel", async ({
   await trader.client.raw.dispose();
   await context.close();
 });
+
+
+test("Cycle detail closes only the selected open paper trade", async ({browser,createIsolatedStack})=>{
+  const stack = await createIsolatedStack({withWeb:true});
+  const trader = await bootstrapVerifiedTrader(stack,"manual-cycle");
+  const algo = await trader.client.algo.create(buildSyntheticAlgoStrategy({name:"Manual close BTC",symbol:"BTC"}));
+  const context = await stack.openUiContext(browser,{width:1470,height:900});
+  const page = await context.newPage();
+  await page.addInitScript(token=>localStorage.setItem("auth_token",token),trader.accessToken);
+  const cycle = {
+    id:123, algo_id:algo.id, algo_name:algo.name, symbol:"BTC", mode:"paper", status:"paper",
+    leverage:100, lots_per_leg:100, call_symbol:"C-BTC-50000-311230", put_symbol:"P-BTC-50000-311230",
+    entry_time_utc:new Date().toISOString(), exit_time_utc:null, entry_spot_usd:50000, exit_spot_usd:null,
+    starting_capital_usd:100, ending_capital_usd:100, capital_return_pct:0,
+    entry_combined_premium_usd:100, exit_combined_premium_usd:90, orders:[], gross_pnl_usd:1,
+    fees_usd:.2,net_pnl_usd:.8,peak_pnl_usd:1,close_reason:null,
+  };
+  let closed = false;
+  let submissions = 0;
+  const currentCycle = () => closed
+    ? {...cycle,status:"closed",exit_time_utc:new Date().toISOString(),close_reason:"Manual close requested"}
+    : cycle;
+  await page.route("**/api/algos", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({response,json:{...data,cycles:[currentCycle()]}});
+  });
+  await page.route("**/api/algos/cycles/123/timeline", route => route.fulfill({json:{cycle_id:123,resolution:"1m",bars:[]}}));
+  await page.route("**/api/algos/cycles/123/close", route => {
+    submissions++;
+    closed = true;
+    return route.fulfill({json:{algo,cycle:currentCycle(),evaluation:{status:"close_manual",message:"Paper cycle closed"}}});
+  });
+  await page.goto("/algo-trade?asset=btc");
+  await page.getByRole("button",{name:"BTC execution history"}).click();
+  await page.getByRole("button",{name:"View",exact:true}).first().click();
+  const details = page.getByRole("dialog",{name:/Cycle #123/});
+  await expect(details.getByRole("button",{name:"Close trade",exact:true})).toBeVisible();
+  await details.getByRole("button",{name:"Close trade",exact:true}).click();
+  const confirmation = page.getByRole("alertdialog");
+  await confirmation.getByRole("button",{name:"Cancel"}).click();
+  expect(submissions).toBe(0);
+  await details.getByRole("button",{name:"Close trade",exact:true}).click();
+  await confirmation.getByRole("button",{name:"Close trade",exact:true}).click();
+  await expect.poll(() => submissions).toBe(1);
+  await expect(confirmation).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await expect(details.getByRole("button",{name:"Close trade",exact:true})).toHaveCount(0);
+  await trader.client.raw.dispose();
+  await context.close();
+});

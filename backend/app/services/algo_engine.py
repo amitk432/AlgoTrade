@@ -646,12 +646,31 @@ def _minutes_of_day(hhmm: str) -> int:
     return hh * 60 + mm
 
 
+def record_live_exit_orders(cycle: AlgoTradeCycle, submitted: list[dict], now_utc: datetime) -> None:
+    """Preserve exchange order IDs for reconciliation after positions become flat."""
+    try:
+        recorded = loads(cycle.orders_json or "[]")
+    except ValueError:
+        recorded = []
+    if not isinstance(recorded, list):
+        recorded = []
+    for item in submitted:
+        order = item.get("order") or {}
+        recorded.append({
+            "action": "EXIT", "symbol": item["symbol"], "order_id": order.get("id"),
+            "side": order.get("side"), "size": order.get("size"), "price": order.get("price"),
+            "time_utc": now_utc.isoformat(), "status": "submitted",
+        })
+    cycle.orders_json = dumps(recorded, default=str)
+
+
 async def evaluate_algo_cycle(
     db,
     algo: AlgoStrategy,
     account=None,
     *,
     force_check: bool = False,
+    manual_close_cycle_id: int | None = None,
 ) -> dict[str, Any]:
     """Run one evaluation cycle for an AlgoStrategy: trailing SL on open trades + sideways entry."""
     if settings.app_mode == "backtesting":
@@ -684,6 +703,9 @@ async def evaluate_algo_cycle(
         .order_by(desc(AlgoTradeCycle.entry_time_utc))
         .limit(1)
     )
+    manual_close = manual_close_cycle_id is not None
+    if manual_close and (open_cycle is None or open_cycle.id != manual_close_cycle_id):
+        raise HTTPException(409, "This cycle is no longer open.")
     if not force_check and open_cycle is None and not in_entry_window:
         expected_msg = f"Waiting for {algo.entry_time_ist} IST entry window."
         if algo.last_status != "waiting_window" or algo.last_message != expected_msg or stale_heartbeat:
@@ -699,6 +721,8 @@ async def evaluate_algo_cycle(
     asset = (getattr(algo, "symbol", "BTC") or "BTC").upper()
     creds = resolve_user_delta_credentials(account) if active_mode == "live" else None
     client = DeltaClient(*creds, permission=permission_for(account)) if creds is not None else None
+    if manual_close and active_mode == "live" and client is None:
+        raise HTTPException(400, "Connect Delta credentials to close this live cycle.")
     if open_cycle is not None:
         subscribe_market_symbols((open_cycle.call_symbol, open_cycle.put_symbol))
 
@@ -713,6 +737,8 @@ async def evaluate_algo_cycle(
     paper_expired = False
     if active_mode == "paper":
         if open_cycle is not None:
+            if manual_close and any(symbol not in ticker_by_symbol for symbol in (open_cycle.call_symbol, open_cycle.put_symbol)):
+                raise HTTPException(409, "Current option quotes are unavailable. Retry when market data is available.")
             positions, paper_expired = _build_paper_positions(open_cycle, ticker_by_symbol)
     elif client is not None:
         try:
@@ -738,7 +764,11 @@ async def evaluate_algo_cycle(
 
     if active_mode == "live" and open_cycle is not None and positions and (algo.last_status == "exit_pending" or (open_cycle.close_reason and algo.last_status == "error")):
         return {"status": "exit_pending", "message": "Awaiting exchange fill confirmation"}
-    if active_mode == "live" and open_cycle is not None and positions:
+    if manual_close and active_mode == "live" and positions:
+        symbols = (open_cycle.call_symbol, open_cycle.put_symbol)
+        if any(p.get("symbol") in symbols and not -open_cycle.lots_per_leg <= _num(p.get("size")) < 0 for p in live_positions):
+            raise HTTPException(409, "Shared or reversed live exposure detected. Close the intended position from Portfolio.")
+    if active_mode == "live" and open_cycle is not None and positions and not manual_close:
         expected = {open_cycle.call_symbol, open_cycle.put_symbol}
         complete = all(
             any(p.get("symbol") == symbol and _num(p.get("size")) == -open_cycle.lots_per_leg for p in positions)
@@ -813,7 +843,7 @@ async def evaluate_algo_cycle(
         )
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]
-        if open_cycle is not None:
+        if open_cycle is not None and not manual_close:
             samples = list((getattr(open_cycle, "exit_thresholds", None) or {}).get("samples", []))
             sample = {"time": now_utc.isoformat(), "pnl_usd": eval_upnl, "spot": spot,
                       "sl_usd": decision["floor_pnl_usd"] if decision["active_rule"] in ("breakeven", "trailing") else -hard_sl_usd,
@@ -850,6 +880,11 @@ async def evaluate_algo_cycle(
                 past_exit = True
 
         action = decision["action"]
+        if manual_close:
+            action = "close_manual"
+            decision["reason"] = "Manual close requested from algo execution history."
+            if open_cycle.peak_pnl_usd is not None:
+                decision["peak_pnl_usd"] = max(open_cycle.peak_pnl_usd, decision["peak_pnl_usd"])
         if action == "hold" and (past_exit or paper_expired):
             action = "close_time"
             if paper_expired:
@@ -864,13 +899,7 @@ async def evaluate_algo_cycle(
                     client, positions, tag=f"dr{open_cycle.id}-x" if open_cycle is not None else None
                 )
                 if open_cycle is not None:
-                    recorded = loads(open_cycle.orders_json or "[]")
-                    for item in closed:
-                        order = item.get("order") or {}
-                        recorded.append({"action": "EXIT", "symbol": item["symbol"], "order_id": order.get("id"),
-                                         "side": order.get("side"), "size": order.get("size"), "price": order.get("price"),
-                                         "time_utc": now_utc.isoformat(), "status": "submitted"})
-                    open_cycle.orders_json = dumps(recorded, default=str)
+                    record_live_exit_orders(open_cycle, closed, now_utc)
                 if open_cycle is not None:
                     open_cycle.close_reason = decision["reason"][:256]
                 if len(closed) < len(positions):
@@ -987,6 +1016,7 @@ async def evaluate_algo_cycle(
                     else "TRAILING SL HIT"
                 ),
                 "close_time": "SCHEDULED EXIT",
+                "close_manual": "POSITION CLOSED",
             }
             if open_cycle is not None and open_cycle.entry_spot_usd:
                 for p in positions:
@@ -1209,6 +1239,9 @@ async def evaluate_algo_cycle(
 
     if open_cycle is not None and active_mode == "live":
         return {"status": "reconciliation_pending", "message": "Waiting for exchange positions and fills."}
+
+    if manual_close:
+        raise HTTPException(409, "No current positions are available to close.")
 
     # 2. Entry check (paused / emergency-stopped algos still manage exits above, but never enter)
     if not algo.is_active:
