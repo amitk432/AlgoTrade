@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
-from decimal import ROUND_CEILING, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from json import dumps, loads
 from time import monotonic
 from typing import Any
@@ -23,7 +23,6 @@ from app.integrations.delta_exchange.client import (
     public_max_leverage,
     public_option_tickers,
     public_spot_history_move_pct,
-    public_tick_size,
     public_xaut_spot,
 )
 from app.integrations.delta_exchange.ws_feed import (
@@ -486,26 +485,15 @@ def _leg_outcome(res: Any, lots: int) -> str:
     if filled is None:
         return str(res) if isinstance(res, BaseException) else "fill unverified"
     reason = res.get("cancellation_reason") if isinstance(res, dict) else None
-    return f"filled {filled}/{lots} inside price band" + (f" ({str(reason).replace('_', ' ')})" if reason else "")
+    return f"filled {filled}/{lots} at market" + (f" ({str(reason).replace('_', ' ')})" if reason else "")
 
 
-def _entry_limit_price(ticker: dict, tick: float, band_pct: float) -> str | None:
-    """Worst acceptable sell price: mark minus band, rounded UP to the tick (never below the band). None = no mark."""
-    mark = Decimal(str(_num(ticker.get("mark_price"))))
-    if mark <= 0:
-        return None
-    step = Decimal(str(tick))
-    floor = mark * (1 - Decimal(str(band_pct)) / 100)
-    return str(max(step, (floor / step).to_integral_value(ROUND_CEILING) * step))
-
-
-def _bid_depth(book: dict | None, limit: str) -> float:
-    """Lots bid at or above our sell limit: what an IOC sell at that limit can fill right now."""
-    lim = float(limit)
+def _bid_depth(book: dict | None) -> float:
+    """Available sell-side execution quantity across all positive-priced bids."""
     return sum(
-        _num(lvl.get("size"))
-        for lvl in (book or {}).get("buy") or []
-        if _num(lvl.get("price") if lvl.get("price") is not None else lvl.get("limit_price")) >= lim
+        max(0.0, _num(level.get("size")))
+        for level in (book or {}).get("buy") or []
+        if _num(level.get("price") if level.get("price") is not None else level.get("limit_price")) > 0
     )
 
 
@@ -695,7 +683,7 @@ async def evaluate_algo_cycle(
     in_entry_window = (
         now_ist.weekday() in active_days
         and algo.last_entered_date_ist != today_ist_str
-        and 0 <= (now_mins - entry_mins) <= 5
+        and now_mins == entry_mins
     )
     open_cycle = await db.scalar(
         select(AlgoTradeCycle)
@@ -1256,7 +1244,7 @@ async def evaluate_algo_cycle(
 
     now_mins = now_ist.hour * 60 + now_ist.minute
     entry_mins = _minutes_of_day(algo.entry_time_ist)
-    in_entry_window = abs(now_mins - entry_mins) <= 5
+    in_entry_window = now_mins == entry_mins
 
     if not force_check and (now_ist.weekday() not in active_days or not in_entry_window):
         algo.last_status = "waiting_window"
@@ -1323,8 +1311,12 @@ async def evaluate_algo_cycle(
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
         # Enough balance for this straddle? Otherwise skip today without touching the account.
         try:
-            need = await estimate_entry_margin(algo, call_t, put_t, spot)
-            avail = await available_margin_usd(client)
+            levs, balances = await asyncio.gather(
+                _entry_leverage(algo, call_t, put_t),
+                client.wallet_balances(),
+            )
+            need = await estimate_entry_margin(algo, call_t, put_t, spot, leverage=levs)
+            avail = await available_margin_usd(client, balances=balances)
             short = avail < need
             why = f"about ${need:,.2f} margin needed, ${avail:,.2f} available"
         except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
@@ -1340,44 +1332,24 @@ async def evaluate_algo_cycle(
                 _MARGIN_SHORT_EMAILED.add((algo.id, today_ist_str))
                 _email_low_margin(account, algo, need, avail, skipped=True)
             return {"status": "skipped_insufficient_margin", "message": algo.last_message}
-        try:
-            bals = await client.wallet_balances()
-            start_capital = round(
-                sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in bals),
-                2,
-            )
-        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
-            start_capital = None
-        try:
-            ticks = await asyncio.gather(public_tick_size(call_t["symbol"]), public_tick_size(put_t["symbol"]))
-        except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
-            ticks = None
-            tick_error = exc
+        start_capital = round(sum(_to_usd(_num(b.get("balance")), str(b.get("asset_symbol") or "USD")) for b in balances), 2)
         if any(p.get("symbol") in (call_t["symbol"], put_t["symbol"]) for p in live_positions):
             algo.last_status = "waiting_window"
             algo.last_message = "A selected option leg already has live account exposure. Entry skipped to preserve independent cycle accounting."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        band = settings.entry_price_band_pct
-        limits = [_entry_limit_price(t, tk, band) for t, tk in zip((call_t, put_t), ticks, strict=True)] if ticks else []
         lots = algo.lots_per_leg
+        # Both legs need visible liquidity, regardless of their distance from mark.
+        try:
+            books = await asyncio.gather(public_l2_orderbook(call_t["symbol"]), public_l2_orderbook(put_t["symbol"]))
+        except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+            books = (None, None)
+        depth = [_bid_depth(book) for book in books]
         not_sent = None
-        if not ticks or None in limits:
-            not_sent = f"no price band ({tick_error if not ticks else 'missing mark price'})"
-        else:
-            # Both legs or neither: only send when each book already shows enough bids inside the band.
-            try:
-                books = await asyncio.gather(public_l2_orderbook(call_t["symbol"]), public_l2_orderbook(put_t["symbol"]))
-            except (httpx.HTTPError, HTTPException, ValueError, TypeError):
-                books = (None, None)
-            depth = [_bid_depth(b, lim) for b, lim in zip(books, limits, strict=True)]
-            if None in books:
-                not_sent = "order book unavailable"
-            elif min(depth) < lots:
-                not_sent = (
-                    f"order book too thin inside {band:g}% band "
-                    f"(CALL bids {depth[0]:g}/{lots}, PUT bids {depth[1]:g}/{lots})"
-                )
+        if None in books:
+            not_sent = "order book unavailable"
+        elif min(depth) < lots:
+            not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{lots}, PUT {depth[1]:g}/{lots})"
         if not_sent:
             # Nothing sent yet, so nothing to unwind; the next tick in the window retries (logged once).
             prev_status = algo.last_status
@@ -1387,28 +1359,41 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "error", "message": algo.last_message}
-        # Commit the intent BEFORE any order: if this process dies after the exchange fills but before the
-        # main transaction commits, the open cycle still exists, so the next tick manages it instead of re-entering.
-        levs = await _entry_leverage(algo, call_t, put_t)
-        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs)
         await asyncio.gather(
             client.set_leverage(int(call_t["product_id"]), levs[0]),
             client.set_leverage(int(put_t["product_id"]), levs[1]),
         )
+        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+            algo.last_status = "waiting_window"
+            algo.last_message = "Scheduled entry minute elapsed during preparation; no market order placed."
+            await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "waiting_window", "message": algo.last_message}
+        # Commit the intent before submitting either order, so recovery can manage any exchange fills.
+        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs)
+        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+            intent = await db.get(AlgoTradeCycle, intent_id)
+            intent.status = "entry_failed"
+            intent.exit_time_utc = datetime.now(UTC)
+            intent.close_reason = "Scheduled minute elapsed before order submission; no order placed."
+            algo.last_status = "waiting_window"
+            algo.last_message = intent.close_reason
+            await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "waiting_window", "message": algo.last_message}
         call_oid = client_order_id(f"dr{intent_id}-e", call_t["product_id"])
         put_oid = client_order_id(f"dr{intent_id}-e", put_t["product_id"])
-        orders = [(call_t, limits[0], call_oid), (put_t, limits[1], put_oid)]
+        orders = [(call_t, call_oid), (put_t, put_oid)]
 
         async def send_leg(i: int) -> Any:
-            ticker, limit, oid = orders[i]
+            ticker, oid = orders[i]
             try:
                 res = await client.place_order(
                     {
                         "product_id": int(ticker["product_id"]),
                         "side": "sell",
                         "size": lots,
-                        "order_type": "limit_order",
-                        "limit_price": limit,
+                        "order_type": "market_order",
                         "time_in_force": "ioc",
                         "client_order_id": oid,
                     }
@@ -1450,7 +1435,7 @@ async def evaluate_algo_cycle(
             algo.last_status = "error"
             algo.last_message = (
                 f"Straddle entry failed (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
-                f"limit {band:g}% under mark). "
+                f"market IOC). "
                 f"Unwind fills confirmed: {len(confirmed)}/{len(legs)} leg(s). "
                 f"Close requests accepted: {len(submitted)}. Verify positions and fills on Delta."
             )[:500]
@@ -1478,7 +1463,7 @@ async def evaluate_algo_cycle(
                     "Algo": algo.name,
                     "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
                     "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
-                    "Price band": f"Sell limit {band:g}% under mark",
+                    "Entry order type": "Market IOC",
                     "Closing fills confirmed": f"{len(confirmed)} of {len(legs)}",
                 },
             )
@@ -1489,6 +1474,11 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
+        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+            algo.last_status = "waiting_window"
+            algo.last_message = "Scheduled entry minute elapsed during preparation; no paper trade opened."
+            await db.flush()
+            return {"status": "waiting_window", "message": algo.last_message}
         default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
         start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         call_px, put_px = _sell_fill_price(call_t), _sell_fill_price(put_t)
@@ -1591,10 +1581,10 @@ _ENTRY_MARGIN_CHECKED: set[tuple[int, str]] = set()  # (algo_id, IST date) alrea
 _MARGIN_SHORT_EMAILED: set[tuple[int, str]] = set()  # (algo_id, IST date) already emailed about low balance
 
 
-async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float) -> float:
+async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float, *, leverage: tuple[int, int] | None = None) -> float:
     """Approx. USD needed to open the straddle: Delta's order margin (lots x contract value x spot / leverage,
     per leg; matches Delta's order screen) plus entry fees."""
-    levs = await _entry_leverage(algo, call_t, put_t)
+    levs = leverage if leverage is not None else await _entry_leverage(algo, call_t, put_t)
     need = 0.0
     for t, lev in zip((call_t, put_t), levs, strict=True):
         qty = algo.lots_per_leg * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
@@ -1603,9 +1593,11 @@ async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float) ->
     return round(need, 2)
 
 
-async def available_margin_usd(client) -> float:
+async def available_margin_usd(client, *, balances: list[dict] | None = None) -> float:
+    if balances is None:
+        balances = await client.wallet_balances()
     return round(
-        sum(_to_usd(_num(b.get("available_balance")), str(b.get("asset_symbol") or "USD")) for b in await client.wallet_balances()),
+        sum(_to_usd(_num(b.get("available_balance")), str(b.get("asset_symbol") or "USD")) for b in balances),
         2,
     )
 
@@ -1617,14 +1609,12 @@ async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], no
     if picked is None:
         return None
     subscribe_market_symbols((picked[0]["symbol"], picked[1]["symbol"]))
-    # Pre-warm immutable tick size cache in parallel with margin calculation so entry second saves 2 REST round trips.
-    await asyncio.gather(
-        public_tick_size(picked[0]["symbol"]),
-        public_tick_size(picked[1]["symbol"]),
-        return_exceptions=True,
+    # Warm the market stream and leverage cache ahead of the scheduled entry.
+    need, available = await asyncio.gather(
+        estimate_entry_margin(algo, picked[0], picked[1], spot),
+        available_margin_usd(client),
     )
-    need = await estimate_entry_margin(algo, picked[0], picked[1], spot)
-    return need, await available_margin_usd(client)
+    return need, available
 
 
 def _email_low_margin(account, algo, need: float, avail: float, *, skipped: bool) -> None:
@@ -1766,9 +1756,9 @@ async def run_active_algos_tick() -> int:
         in_window = (
             weekday in active_days
             and row.last_entered_date_ist != today_ist_str
-            and 0 <= delta_mins <= 5
+            and delta_mins == 0
         )
-        if weekday in active_days and row.last_entered_date_ist != today_ist_str and -2 <= delta_mins <= 6:
+        if weekday in active_days and row.last_entered_date_ist != today_ist_str and -2 <= delta_mins <= 0:
             near_entry = True
             if row.execution_mode == "live" and -2 <= delta_mins <= -1 and (aid, today_ist_str) not in _ENTRY_MARGIN_CHECKED:
                 presync_ids.append(aid)
@@ -1789,14 +1779,8 @@ async def run_active_algos_tick() -> int:
                 .values(last_run_at=now_utc)
             )
 
-    for aid in presync_ids:
-        try:
-            await _precheck_entry_margin(aid, today_ist_str)
-        except Exception:
-            logger.warning("Pre-entry margin check failed for algo_id=%s", aid, exc_info=True)
-
     _IDLE_SCAN_UNTIL = 0.0 if (due_ids or near_entry) else (mono_now + _IDLE_SCAN_INTERVAL_SEC)
-    if not due_ids:
+    if not due_ids and not presync_ids:
         return 0
 
     sem = asyncio.Semaphore(TICK_CONCURRENCY)
@@ -1809,4 +1793,15 @@ async def run_active_algos_tick() -> int:
                 logger.warning("Algo tick failed for algo_id=%s", algo_id, exc_info=True)
                 return False
 
-    return sum(await asyncio.gather(*(guarded(i) for i in sorted(due_ids))))
+    async def precheck(algo_id: int) -> None:
+        async with sem:
+            try:
+                await _precheck_entry_margin(algo_id, today_ist_str)
+            except Exception:
+                logger.warning("Pre-entry margin check failed for algo_id=%s", algo_id, exc_info=True)
+
+    results, _ = await asyncio.gather(
+        asyncio.gather(*(guarded(i) for i in sorted(due_ids))),
+        asyncio.gather(*(precheck(i) for i in presync_ids)),
+    )
+    return sum(results)

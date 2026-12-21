@@ -570,7 +570,7 @@ def _fallback_ai_analysis(
                 [
                     "No action needed: no position is open.",
                     "The algo tries again at its next scheduled entry window.",
-                    "If this repeats, the option book is too thin inside the price band at entry time; consider fewer lots.",
+                    "If this repeats, the option book may lack sufficient liquidity for both legs at entry time.",
                 ]
                 if (details or {}).get("_kind") == "entry_cancelled" and pos_cnt == 0 and not unconfirmed
                 else [

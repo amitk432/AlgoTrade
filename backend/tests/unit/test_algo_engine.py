@@ -260,14 +260,12 @@ def test_tagged_exit_rejected_is_resent_untagged():
     assert len(closed) == 1 and len(sent) == 2 and "client_order_id" not in sent[1]
 
 
-def test_entry_limit_price_band_rounds_toward_safety():
-    from app.services.algo_engine import _entry_limit_price
+def test_market_bid_depth_counts_all_valid_prices():
+    from app.services.algo_engine import _bid_depth
 
-    # 5% under 523 = 496.85 -> rounded UP to the 0.1 tick (never sells below the band)
-    assert _entry_limit_price({"mark_price": "523"}, 0.1, 5.0) == "496.9"
-    assert _entry_limit_price({"mark_price": "523"}, 5, 5.0) == "500"
-    assert _entry_limit_price({"mark_price": "0.3"}, 0.5, 5.0) == "0.5"  # never below one tick
-    assert _entry_limit_price({"mark_price": None}, 0.1, 5.0) is None
+    assert _bid_depth({"buy": [{"price": "56.80", "size": 20}, {"price": "40", "size": 300},
+                              {"price": "0", "size": 500}, {"price": "50", "size": -9}]}) == 320
+    assert _bid_depth(None) == 0
 
 
 def test_partial_ioc_fill_is_a_failed_entry_unwound_by_filled_size():
