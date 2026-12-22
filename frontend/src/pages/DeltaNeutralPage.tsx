@@ -87,6 +87,8 @@ export default function DeltaNeutralPage() {
       combined_sl_unit: stopUnit,
       combined_take_profit_usd: Number(data.get("target")),
       combined_tp_unit: "percent",
+    };
+    const backtestOpts = {
       expiry_mode: expiryMode,
       target_delta: Number(targetDelta) || 0.25,
       roll_ratio: Number(rollRatio) || 3,
@@ -97,13 +99,13 @@ export default function DeltaNeutralPage() {
         await api.post("/delta-neutral", { ...common, name: data.get("name"), entry_time_ist: data.get("entry"), execution_mode: mode, confirmation: data.get("confirmation") ?? "" });
         await refresh();
       } else if (historySource === "exchange") {
-        const {data: response} = await api.post("/delta-neutral/historical", { ...common, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") }, {headers:{Prefer:"respond-async"}});
+        const {data: response} = await api.post("/delta-neutral/historical", { ...common, ...backtestOpts, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") }, {headers:{Prefer:"respond-async"}});
         if (response.job_id) setJob(response);
         else setResult(response);
       } else {
         const file = data.get("file");
         if (!(file instanceof File) || !file.size) throw new Error("Choose a chronological JSON snapshot file.");
-        const {data: response} = await api.post("/delta-neutral/backtest", { ...common, snapshots: JSON.parse(await file.text()) }, {headers:{Prefer:"respond-async"}});
+        const {data: response} = await api.post("/delta-neutral/backtest", { ...common, ...backtestOpts, snapshots: JSON.parse(await file.text()) }, {headers:{Prefer:"respond-async"}});
         if (response.job_id) setJob(response);
         else setResult(response);
       }
@@ -147,9 +149,9 @@ export default function DeltaNeutralPage() {
       <form className="mt5-account-form" onSubmit={submit}>
         <div className="mt5-fields">
           <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {setAsset(value); setResult(null);}} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
-          <label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (Friday)"}]}/></label>
+          {tab==="history" && <><label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (Friday)"}]}/></label>
           <label>Target delta (each side)<input type="number" name="target_delta" min="0.05" max="0.50" step="0.01" required value={targetDelta} onChange={e=>setTargetDelta(e.target.value)}/></label>
-          <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label>
+          <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
           {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>}
           <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>

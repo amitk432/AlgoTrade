@@ -24,6 +24,9 @@ class RiskSettings(BaseModel):
     combined_sl_unit: Literal["usd", "percent"] = "usd"
     combined_take_profit_usd: float = Field(default=0, ge=0, le=100000)
     combined_tp_unit: Literal["percent"] = "percent"
+
+
+class BacktestOptions(RiskSettings):
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
     target_delta: float = Field(default=0.25, gt=0.05, le=0.50)
     roll_ratio: float = Field(default=3.0, ge=1.2, le=10.0)
@@ -51,7 +54,7 @@ class Snapshot(BaseModel):
         return value
 
 
-class ReplayRequest(RiskSettings):
+class ReplayRequest(BacktestOptions):
     symbol: Literal["BTC", "XAUT"]
     lots_per_leg: int = Field(ge=1, le=10000)
     snapshots: list[Snapshot] = Field(min_length=1, max_length=2000)
@@ -72,7 +75,7 @@ async def backtest(payload: ReplayRequest, account: Account, prefer: str = Heade
 
 
 
-class DateReplay(RiskSettings):
+class DateReplay(BacktestOptions):
     symbol: Literal["BTC", "XAUT"]
     lots_per_leg: int = Field(ge=1, le=10000)
     start_date: date
