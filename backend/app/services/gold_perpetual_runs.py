@@ -146,3 +146,57 @@ def run_perpetual(owner: str, body: GoldBacktestRequest, *, progress=None):
                                     "spec", "spec_hash", "summary")
         })
     return payload
+
+
+class GoldMtfBacktestRequest(GoldBacktestRequest):
+    """Run one Gold strategy template across multiple timeframes in a single comparison."""
+
+    timeframes: list[int] = Field(default_factory=lambda: [15, 60, 240, 1440], min_length=2, max_length=6)
+    save_run: bool = False
+
+
+def run_perpetual_mtf(owner: str, body: GoldMtfBacktestRequest) -> dict:
+    from app.gold.bars import SUPPORTED_TF_MIN
+
+    tfs = sorted({int(tf) for tf in body.timeframes})
+    if len(tfs) < 1 or any(tf not in SUPPORTED_TF_MIN for tf in tfs):
+        raise HTTPException(422, "Provide supported timeframes (e.g. 5, 15, 30, 60, 120, 240, 1440).")
+    results = []
+    for tf in tfs:
+        confirm_tf = body.confirm_tf_min
+        if confirm_tf is not None and confirm_tf < tf:
+            confirm_tf = None
+        sub = GoldBacktestRequest(
+            **{
+                **body.model_dump(exclude={"timeframes", "signal_tf_min", "confirm_tf_min", "title"}),
+                "signal_tf_min": tf,
+                "confirm_tf_min": confirm_tf,
+                "title": f"{body.title or body.template} · {tf}m",
+            }
+        )
+        run = run_perpetual(owner, sub)
+        s = run["summary"]
+        results.append({
+            "timeframe_min": tf,
+            "confirm_tf_min": confirm_tf,
+            "backtest_id": run["backtest_id"] if body.save_run else None,
+            "trades": s["trades"],
+            "win_rate_pct": s["win_rate_pct"],
+            "profit_factor": s["profit_factor"],
+            "net_pnl_usd": s["net_pnl_usd"],
+            "total_return_pct": s["total_return_pct"],
+            "max_drawdown_pct": s["max_drawdown_pct"],
+            "sharpe": s["sharpe"],
+            "fees_usd": s["fees_usd"],
+            "funding_usd": s["funding_usd"],
+            "expectancy_usd": s["expectancy_usd"],
+            "skips": s["skips"],
+        })
+    return {
+        "symbol": body.symbol,
+        "template": body.template,
+        "params": body.params,
+        "start_date": body.start_date.isoformat(),
+        "end_date": body.end_date.isoformat(),
+        "results": results,
+    }

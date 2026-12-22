@@ -232,3 +232,46 @@ def supertrend(high: list[float], low: list[float], close: list[float], n: int =
             direction[i] = -1 if close[i] < fl else 1
         line[i] = fl if direction[i] == 1 else fu
     return line, direction
+
+
+def fibo_levels(
+    high: list[float],
+    low: list[float],
+    n: int = 50,
+) -> tuple[list[int], Series, Series, Series]:
+    """Causal Fibonacci swing anchor over the PRIOR `n` bars (excludes bar i).
+
+    Returns (direction, swing_high, swing_low, span):
+      - direction +1 when the most recent swing high is newer than the swing low (uptrend impulse),
+      - direction -1 when the most recent swing low is newer than the swing high (downtrend impulse),
+      - direction  0 during warmup or flat windows (span <= 0).
+    """
+    size = len(high)
+    direction = [0] * size
+    sh_s: Series = [None] * size
+    sl_s: Series = [None] * size
+    span_s: Series = [None] * size
+    if n < 2 or size <= n:
+        return direction, sh_s, sl_s, span_s
+    for i in range(n, size):
+        start = i - n
+        hi_val = high[start]
+        lo_val = low[start]
+        hi_idx = start
+        lo_idx = start
+        for j in range(start + 1, i):
+            hv = high[j]
+            lv = low[j]
+            if hv >= hi_val:
+                hi_val = hv
+                hi_idx = j
+            if lv <= lo_val:
+                lo_val = lv
+                lo_idx = j
+        span = hi_val - lo_val
+        sh_s[i] = hi_val
+        sl_s[i] = lo_val
+        span_s[i] = span
+        if span > 0 and hi_idx != lo_idx:
+            direction[i] = 1 if hi_idx > lo_idx else -1
+    return direction, sh_s, sl_s, span_s

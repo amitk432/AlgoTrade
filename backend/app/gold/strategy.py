@@ -354,6 +354,48 @@ def _orb(bars, p):
     return sig
 
 
+def _fibo_retracement(bars, p):
+    """Causal Fibonacci pullback strategy anchored on prior `lookback` bars.
+
+    In an uptrend impulse (swing high newer than swing low), enter long when price pulls back into
+    [swing_high - entry_high * span, swing_high - entry_low * span] and closes bullish; exit on break
+    below swing_high - invalidation * span. Mirrored for downtrend impulses.
+    """
+    o, h, lo, c = _cols(bars)
+    lookback = int(p["lookback"])
+    e_lo = float(p["entry_low"])
+    e_hi = float(p["entry_high"])
+    inval = float(p["invalidation"])
+    min_pct = float(p["min_swing_pct"])
+    trend, sh, sl, span = ind.fibo_levels(h, lo, lookback)
+    n = len(bars)
+    sig = _empty(n)
+    for i in range(n):
+        d = trend[i]
+        sp = span[i]
+        if d == 0 or sp is None or sp <= 0 or c[i] <= 0:
+            continue
+        if (sp / c[i]) * 100.0 < min_pct:
+            continue
+        if d == 1:
+            zone_top = sh[i] - e_lo * sp  # type: ignore[operator]
+            zone_bot = sh[i] - e_hi * sp  # type: ignore[operator]
+            inval_px = sh[i] - inval * sp  # type: ignore[operator]
+            if lo[i] <= zone_top and h[i] >= zone_bot and c[i] > o[i] and c[i] >= zone_bot:
+                sig.long_entry[i] = True
+            if c[i] < inval_px:
+                sig.long_exit[i] = True
+        else:
+            zone_bot = sl[i] + e_lo * sp  # type: ignore[operator]
+            zone_top = sl[i] + e_hi * sp  # type: ignore[operator]
+            inval_px = sl[i] + inval * sp  # type: ignore[operator]
+            if h[i] >= zone_bot and lo[i] <= zone_top and c[i] < o[i] and c[i] <= zone_top:
+                sig.short_entry[i] = True
+            if c[i] > inval_px:
+                sig.short_exit[i] = True
+    return sig
+
+
 def _hold(bars, p):
     sig = _empty(len(bars))
     sig.long_entry = [True] * len(bars)  # engine enters at the first eligible bar (and re-enters after a stop)
@@ -391,6 +433,24 @@ _reg(Template("vwap_reversion", "VWAP reversion (UTC-day reset)", {"atr_length":
 _reg(Template("vol_squeeze", "Volatility compression breakout", {"length": (10, 100, 20), "squeeze_atr": (1, 6, 3)},
               _squeeze))
 _reg(Template("opening_range", "Opening range breakout", {"range_bars": (1, 24, 4), "open_hour": (0, 23, 7)}, _orb))
+_reg(Template(
+    "fibo_retracement",
+    "Fibonacci retracement",
+    {
+        "lookback": (10, 200, 50),
+        "entry_low": (0.1, 0.85, 0.382),
+        "entry_high": (0.15, 0.95, 0.618),
+        "invalidation": (0.5, 1.2, 0.786),
+        "min_swing_pct": (0.05, 10.0, 0.3),
+    },
+    _fibo_retracement,
+    lambda p: (
+        "entry_low must be < entry_high"
+        if p["entry_low"] >= p["entry_high"]
+        else ("invalidation must be > entry_high" if p["invalidation"] <= p["entry_high"] else None)
+    ),
+    description="Pullback entries inside the Fibonacci retracement zone (default 0.382–0.618) anchored to prior swing high/low bars, with invalidation exit (default 0.786). Pair with Higher-TF Confirmation EMA for multi-timeframe alignment.",
+))
 _reg(Template("rules", "Custom rules (AND/OR builder)", {}, _rules_fn))
 
 

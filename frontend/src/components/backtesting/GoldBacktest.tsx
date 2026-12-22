@@ -19,12 +19,14 @@ import {
   goldBacktestMeta,
   listGoldBacktests,
   runGoldBacktest,
+  runGoldMtfBacktest,
   refreshGoldArchive,
   type GoldBacktestRequest,
   type GoldBacktestResponse,
   type GoldBacktestTrade,
   type GoldDirection,
   type GoldFundingMode,
+  type GoldMtfResponse,
   type GoldSessionPreset,
   type GoldSizingMode,
   type GoldStopKind,
@@ -152,6 +154,8 @@ export function GoldBacktest() {
 
   const [view, setView] = useState<"configure" | "results" | "saved">("configure");
   const [activeRun, setActiveRun] = useState<GoldBacktestResponse | null>(null);
+  const [mtfTimeframes, setMtfTimeframes] = useState<number[]>([15, 60, 240, 1440]);
+  const [mtfResult, setMtfResult] = useState<GoldMtfResponse | null>(null);
   const [showEquityTable, setShowEquityTable] = useState(false);
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | "wins" | "losses">("all");
   const [formNotice, setFormNotice] = useState<{ kind: "error" | "success" | "info"; text: string } | null>(null);
@@ -289,6 +293,39 @@ export function GoldBacktest() {
       setFormNotice({ kind: "error", text: requestError(err, "Gold backtest failed.") });
     },
   });
+
+  const mtfMutation = useMutation({
+    mutationFn: (payload: GoldBacktestRequest & { timeframes: number[] }) => runGoldMtfBacktest(payload),
+    onSuccess: (data) => {
+      setMtfResult(data);
+      setFormNotice({
+        kind: "success",
+        text: `Multi-timeframe comparison complete across ${data.results.length} timeframes (${data.template}).`,
+      });
+    },
+    onError: (err) => {
+      setFormNotice({ kind: "error", text: requestError(err, "Multi-timeframe comparison failed.") });
+    },
+  });
+
+  function toggleMtfTf(tf: number) {
+    setMtfTimeframes((prev) =>
+      prev.includes(tf)
+        ? (prev.length > 2 ? prev.filter((x) => x !== tf) : prev)
+        : (prev.length < 6 ? [...prev, tf].sort((a, b) => a - b) : prev)
+    );
+  }
+
+  function handleRunMtf() {
+    setFormNotice(null);
+    const payload = buildPayload();
+    if (!payload) return;
+    if (mtfTimeframes.length < 2) {
+      setFormNotice({ kind: "error", text: "Select at least 2 timeframes to compare." });
+      return;
+    }
+    mtfMutation.mutate({ ...payload, timeframes: mtfTimeframes, save_run: false });
+  }
 
   const loadMutation = useMutation({
     mutationFn: getGoldBacktest,
@@ -877,12 +914,41 @@ export function GoldBacktest() {
               maxLength={120}
             />
           </div>
+          <div className="field">
+            <span className="muted" style={{ fontSize: "var(--text-xs)", display: "block", marginBottom: "var(--s1)" }}>
+              Compare multiple timeframes (2–6)
+            </span>
+            <div className="chips">
+              {[5, 15, 30, 60, 120, 240, 1440].map((tf) => {
+                const selected = mtfTimeframes.includes(tf);
+                return (
+                  <button
+                    key={tf}
+                    type="button"
+                    className={selected ? "chip-btn is-selected" : "chip-btn"}
+                    aria-pressed={selected}
+                    onClick={() => toggleMtfTf(tf)}
+                  >
+                    {TIMEFRAME_LABELS[tf] ?? `${tf}m`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="gold-run-actions">
           <button
             type="submit"
-            disabled={runMutation.isPending || refreshArchive.isPending || !metaQuery.data?.snapshot_id}
+            disabled={runMutation.isPending || mtfMutation.isPending || refreshArchive.isPending || !metaQuery.data?.snapshot_id}
           >
             {runMutation.isPending ? "Running Gold Backtest…" : "Run Gold Backtest"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            disabled={mtfMutation.isPending || runMutation.isPending || refreshArchive.isPending || !metaQuery.data?.snapshot_id}
+            onClick={handleRunMtf}
+          >
+            {mtfMutation.isPending ? "Comparing Timeframes…" : `Compare ${mtfTimeframes.length} Timeframes`}
           </button>
           <button
             type="button"
@@ -906,6 +972,62 @@ export function GoldBacktest() {
         </Panel>
         </aside>
       </form>}
+      {view === "configure" && mtfResult && (
+        <Panel
+          id="gold-mtf-results"
+          title={`Multi-timeframe comparison · ${mtfResult.template}`}
+          subtitle={`${mtfResult.symbol} · ${mtfResult.start_date} → ${mtfResult.end_date}`}
+        >
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timeframe</th>
+                  <th className="num">Trades</th>
+                  <th className="num">Win rate</th>
+                  <th className="num">Profit factor</th>
+                  <th className="num">Net P&amp;L</th>
+                  <th className="num">Return</th>
+                  <th className="num">Max DD</th>
+                  <th className="num">Sharpe</th>
+                  <th className="num">Fees + Funding</th>
+                  <th aria-label="Action" />
+                </tr>
+              </thead>
+              <tbody>
+                {mtfResult.results.map((row) => (
+                  <tr key={row.timeframe_min}>
+                    <td><strong>{TIMEFRAME_LABELS[row.timeframe_min] ?? `${row.timeframe_min}m`}</strong></td>
+                    <td className="num">{row.trades}</td>
+                    <td className="num">{row.win_rate_pct != null ? `${row.win_rate_pct.toFixed(1)}%` : "—"}</td>
+                    <td className="num">{row.profit_factor != null ? row.profit_factor.toFixed(2) : "—"}</td>
+                    <td className={`num ${(row.net_pnl_usd ?? 0) >= 0 ? "pnl-pos" : "pnl-neg"}`}>
+                      {maskMoney(row.net_pnl_usd, true)}
+                    </td>
+                    <td className="num">{row.total_return_pct != null ? `${row.total_return_pct.toFixed(2)}%` : "—"}</td>
+                    <td className="num">{row.max_drawdown_pct != null ? `${row.max_drawdown_pct.toFixed(2)}%` : "—"}</td>
+                    <td className="num">{row.sharpe != null ? row.sharpe.toFixed(2) : "—"}</td>
+                    <td className="num">{maskMoney((row.fees_usd ?? 0) + (row.funding_usd ?? 0))}</td>
+                    <td className="num">
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => {
+                          setSignalTfMin(row.timeframe_min);
+                          const payload = buildPayload();
+                          if (payload) runMutation.mutate({ ...payload, signal_tf_min: row.timeframe_min });
+                        }}
+                      >
+                        Run full
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
       {view === "results" && activeRun && summary && (
         <>
           <Panel
