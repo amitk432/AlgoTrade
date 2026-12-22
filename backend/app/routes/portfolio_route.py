@@ -203,6 +203,43 @@ async def close_all_positions(payload: CloseAllPositionsRequest, account: Accoun
     return {"requested": len(positions), "submitted": len(submitted), "failed_symbols": failures}
 
 
+class BreakevenRequest(BaseModel):
+    enabled: bool = True
+
+
+@router.post("/positions/breakeven")
+async def set_positions_breakeven(payload: BreakevenRequest, account: Account, db: Database):
+    """Enable or disable fee-only breakeven stop-loss across all open live positions."""
+    if not payload.enabled:
+        account.balance_protection_breakeven_enabled = False
+        account.balance_protection_locked_floor_usd = None
+        account.balance_protection_peak_pnl_usd = None
+        await db.flush()
+        return {"enabled": False, "fee_floor_usd": None, "position_count": 0}
+
+    client = portfolio_services.require_delta_client(account)
+    positions = portfolio_services._enrich_positions(await client.margined_positions(), {})
+    if not positions:
+        raise HTTPException(400, "No open positions to protect at breakeven.")
+    est_fees = round(portfolio_services._estimate_positions_roundtrip_fee_usd(positions), 4)
+    total_upnl = round(sum(float(p.get("unrealized_pnl_usd") or 0.0) for p in positions), 4)
+    account.balance_protection_breakeven_enabled = True
+    account.balance_protection_breakeven_activation_usd = "0"
+    account.balance_protection_breakeven_unit = "usd"
+    account.balance_protection_breakeven_profit_usd = "0"
+    account.balance_protection_locked_floor_usd = est_fees
+    account.balance_protection_peak_pnl_usd = max(total_upnl, 0.0)
+    if hasattr(account, "balance_protection_position_key"):
+        account.balance_protection_position_key = portfolio_services._position_set_key(positions)
+    await db.flush()
+    return {
+        "enabled": True,
+        "fee_floor_usd": round(est_fees, 2),
+        "position_count": len(positions),
+        "unrealized_pnl_usd": round(total_upnl, 2),
+    }
+
+
 @router.post("/positions/close")
 async def close_position(payload: ClosePositionRequest, account: Account, db: Database):
     client = portfolio_services.require_delta_client(account)

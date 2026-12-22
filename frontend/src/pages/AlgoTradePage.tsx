@@ -1438,22 +1438,20 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           subtitle="Click a name to rename it. Select the rest of the row for parameters, P&L, cycles and logs."
           action={
             assetAlgos.length > 0 ? (
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                <div style={{ minWidth: "145px" }}>
-                  <CustomSelect
-                    ariaLabel="Filter execution mode"
-                    value={modeFilter}
-                    onChange={(val) => {
-                      setModeFilter(val as "all" | "live" | "paper");
-                      algosTable.setPage(1);
-                    }}
-                    options={[
-                      { value: "all", label: "All modes" },
-                      { value: "live", label: "Live only" },
-                      { value: "paper", label: "Paper only" },
-                    ]}
-                  />
-                </div>
+              <div className="algo-tools">
+                <CustomSelect
+                  ariaLabel="Filter execution mode"
+                  value={modeFilter}
+                  onChange={(val) => {
+                    setModeFilter(val as "all" | "live" | "paper");
+                    algosTable.setPage(1);
+                  }}
+                  options={[
+                    { value: "all", label: "All modes" },
+                    { value: "live", label: "Live only" },
+                    { value: "paper", label: "Paper only" },
+                  ]}
+                />
                 <div className="table-search algo-search">
                   <Icon name="search" width="14" height="14" className="table-search-icon" />
                   <input
