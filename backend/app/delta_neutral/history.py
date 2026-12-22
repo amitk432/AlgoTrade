@@ -108,6 +108,7 @@ async def historical_session(asset, day, entry, expiry_mode: str = "daily"):
 async def historical_range(asset, start: date, end: date, entry: time, lots, stop_loss, *,
                            target=0., stop_unit="usd", target_unit="usd",
                            expiry_mode: str = "daily", target_delta: float = 0.25, roll_ratio: float = 3.0,
+                           max_delta_diff: float = 0.03,
                            progress=None):
     from app.backtesting.gold_options_straddle import XAUT_OPTIONS_FIRST_EXPIRY_DATE
     sessions, missing = [], []
@@ -128,7 +129,8 @@ async def historical_range(asset, start: date, end: date, entry: time, lots, sto
             rows = await historical_session(asset, day, entry, expiry_mode)
             daily = replay(rows, asset, lots, stop_loss, target=target, stop_unit=stop_unit,
                            target_unit=target_unit, expiry=expiry, expiry_mode=expiry_mode,
-                           target_delta=target_delta, roll_ratio=roll_ratio)
+                           target_delta=target_delta, roll_ratio=roll_ratio,
+                           max_delta_diff=max_delta_diff)
             if not daily["sessions"]:
                 missing.append(day.isoformat())
             sessions.extend(daily["sessions"])
@@ -139,6 +141,7 @@ async def historical_range(asset, start: date, end: date, entry: time, lots, sto
     result.update({
         "expiry_mode": expiry_mode,
         "target_delta": target_delta,
+        "max_delta_diff": max_delta_diff,
         "roll_ratio": roll_ratio,
         "source": "BTC local archive or Delta observed mark candles; implied Black-Scholes Greeks Δ/Γ/Θ/ν (no historical bid/ask)",
         "missing_dates": missing,

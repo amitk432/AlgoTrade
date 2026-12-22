@@ -237,10 +237,32 @@ def test_roll_prefers_otm_and_caps_delta_at_atm():
     quotes = {
         "C-XAUT-3940-181226": Quote("C-XAUT-3940-181226", 35.0, 35.0, 0.75, 0.001, 3925.0),
         "P-XAUT-3860-181226": Quote("P-XAUT-3860-181226", 5.0, 5.0, 0.12, 0.001, 3925.0),
-        "P-XAUT-3920-181226": Quote("P-XAUT-3920-181226", 20.0, 20.0, 0.46, 0.001, 3925.0),
+        "P-XAUT-3920-181226": Quote("P-XAUT-3920-181226", 20.0, 20.0, 0.48, 0.001, 3925.0),
         "P-XAUT-3960-181226": Quote("P-XAUT-3960-181226", 45.0, 45.0, 0.72, 0.001, 3925.0),
     }
     action = step(state, quotes, 100, later, 100.0, stop_unit="usd", roll_ratio=3.0)
     assert action == "rolled"
     assert state["legs"]["P"]["symbol"] == "P-XAUT-3920-181226"
     assert state["legs"]["P"]["method"] == "delta"
+
+
+def test_strict_same_delta_entry_skips_mismatched_pair():
+    from app.delta_neutral.engine import Quote, enter
+
+    at = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
+    # Exact user case: Put 0.19 delta vs Call 0.30 delta (gap 0.11 > 0.03) -> MUST NOT enter.
+    lopsided = {
+        "C-BTC-78000-011126": Quote("C-BTC-78000-011126", 78.0, 78.0, 0.30, 0.001, 77700.0),
+        "P-BTC-77400-011126": Quote("P-BTC-77400-011126", 46.0, 46.0, 0.19, 0.001, 77700.0),
+    }
+    assert enter(lopsided, 100, at, target_delta=0.25, max_delta_diff=0.03) is None
+
+    # Adding a matching 0.21 delta Call (gap 0.02 <= 0.03) -> MUST pick 0.21C + 0.19P.
+    matched = {
+        **lopsided,
+        "C-BTC-78200-011126": Quote("C-BTC-78200-011126", 48.0, 48.0, 0.21, 0.001, 77700.0),
+    }
+    state = enter(matched, 100, at, target_delta=0.25, max_delta_diff=0.03)
+    assert state is not None
+    assert state["legs"]["C"]["symbol"] == "C-BTC-78200-011126"
+    assert state["legs"]["P"]["symbol"] == "P-BTC-77400-011126"

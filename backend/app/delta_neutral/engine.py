@@ -155,7 +155,7 @@ def _valid_delta(value):
         return False
 
 
-def initial_pair(quotes, target_delta: float = 0.25):
+def initial_pair(quotes, target_delta: float = 0.25, max_delta_diff: float = 0.03):
     calls = [q for q in quotes.values() if q.side == "C" and q.strike >= q.spot]
     puts = [q for q in quotes.values() if q.side == "P" and q.strike <= q.spot]
     if not calls or not puts:
@@ -163,8 +163,24 @@ def initial_pair(quotes, target_delta: float = 0.25):
     known_c = [q for q in calls if q.delta is not None]
     known_p = [q for q in puts if q.delta is not None]
     if known_c and known_p:
-        return (min(known_c, key=lambda q: abs(q.delta - target_delta)),
-                min(known_p, key=lambda q: abs(q.delta - target_delta)), "delta")
+        # Strict Delta Neutral rule: both legs MUST have the same delta within max_delta_diff.
+        # If no matching pair exists, do NOT enter.
+        matched = [
+            (c, p)
+            for c in known_c
+            for p in known_p
+            if abs(c.delta - p.delta) <= max_delta_diff
+        ]
+        if not matched:
+            return None
+        best_c, best_p = min(
+            matched,
+            key=lambda pair: (
+                abs(pair[0].delta - target_delta) + abs(pair[1].delta - target_delta),
+                abs(pair[0].delta - pair[1].delta),
+            ),
+        )
+        return (best_c, best_p, "delta")
     # If both Greeks are missing, target `target_delta` of the near-ATM combined premium.
     # This is a premium heuristic and carries no implied delta assertion.
     if known_c or known_p:
@@ -184,8 +200,8 @@ def open_leg(quote, lots, at, method):
             "opened_at": at.isoformat(), "method": method}
 
 
-def enter(quotes, lots, at, *, target_delta: float = 0.25):
-    picked = initial_pair(quotes, target_delta=target_delta)
+def enter(quotes, lots, at, *, target_delta: float = 0.25, max_delta_diff: float = 0.03):
+    picked = initial_pair(quotes, target_delta=target_delta, max_delta_diff=max_delta_diff)
     if not picked:
         return None
     call, put, method = picked
@@ -220,7 +236,8 @@ def close_leg(state, side, quote, lots, at, reason):
 
 
 def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",
-         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1, roll_ratio: float = 3.0):
+         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1, roll_ratio: float = 3.0,
+         max_delta_diff: float = 0.03):
     expiry = datetime.fromisoformat(state["expiry"])
     if not state["legs"]:
         return "closed"
@@ -273,7 +290,10 @@ def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", targ
     known = [q for q in pool if q.delta is not None]
     if heavy.delta is not None and known:
         target_d = min(heavy.delta, 0.50)
-        replacement = min(known, key=lambda q: abs(q.delta - target_d))
+        matched = [q for q in known if abs(q.delta - target_d) <= max_delta_diff]
+        if not matched:
+            return "replacement_unavailable"
+        replacement = min(matched, key=lambda q: abs(q.delta - target_d))
         method = "delta"
     else:
         replacement = min(pool, key=lambda q: abs(q.bid - heavy.ask))

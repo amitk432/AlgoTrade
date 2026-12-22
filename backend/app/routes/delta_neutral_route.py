@@ -29,6 +29,7 @@ class RiskSettings(BaseModel):
 class BacktestOptions(RiskSettings):
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
     target_delta: float = Field(default=0.25, gt=0.05, le=0.50)
+    max_delta_diff: float = Field(default=0.03, gt=0.0, le=0.20)
     roll_ratio: float = Field(default=3.0, ge=1.2, le=10.0)
 
 
@@ -70,7 +71,8 @@ async def backtest(payload: ReplayRequest, account: Account, prefer: str = Heade
     return replay(payload.snapshots, payload.symbol, payload.lots_per_leg, payload.combined_stop_loss_usd,
                   target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
                   target_unit=payload.combined_tp_unit, expiry_mode=payload.expiry_mode,
-                  target_delta=payload.target_delta, roll_ratio=payload.roll_ratio)
+                  target_delta=payload.target_delta, max_delta_diff=payload.max_delta_diff,
+                  roll_ratio=payload.roll_ratio)
 
 
 
@@ -97,7 +99,8 @@ async def historical(payload: DateReplay, account: Account, prefer: str = Header
                                   payload.lots_per_leg, payload.combined_stop_loss_usd,
                                   target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
                                   target_unit=payload.combined_tp_unit, expiry_mode=payload.expiry_mode,
-                                  target_delta=payload.target_delta, roll_ratio=payload.roll_ratio)
+                                  target_delta=payload.target_delta, max_delta_diff=payload.max_delta_diff,
+                                  roll_ratio=payload.roll_ratio)
 
 
 @research.get("/historical/{job_id}")
