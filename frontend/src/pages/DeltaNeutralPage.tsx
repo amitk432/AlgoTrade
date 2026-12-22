@@ -27,6 +27,20 @@ type Cycle = { id: number; algo_id:number; mode:string; algo_name: string; call_
 type HistoricalJob = { job_id: string; status: "running" | "completed" | "failed" | "cancelled"; processed: number; total: number; unit?:string; date: string | null; result?: Replay; error?: string };
 type Replay = { closed_sessions: number; incomplete_sessions: number; net_pnl_usd: number; rolls: number; source?: string; missing_dates?: string[]; sessions: Session[] };
 
+const EARLIEST_AVAILABLE_DATE: Record<string, string> = {
+  BTC: "2023-12-29",
+  XAUT: "2026-07-23",
+};
+
+function todayIstIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 const istFmt = new Intl.DateTimeFormat("en-IN", {
   timeZone: "Asia/Kolkata",
   day: "2-digit",
@@ -99,6 +113,8 @@ export default function DeltaNeutralPage() {
   const [targetDelta, setTargetDelta] = useState("0.25");
   const [rollRatio, setRollRatio] = useState("3");
   const [initialCapital, setInitialCapital] = useState("100");
+  const [startDate, setStartDate] = useState(EARLIEST_AVAILABLE_DATE.BTC);
+  const [endDate, setEndDate] = useState(todayIstIso);
   const [entry,setEntry] = useState("09:30");
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -248,7 +264,12 @@ export default function DeltaNeutralPage() {
       {error && <Notice kind="error">{error}</Notice>}
       <form className="mt5-account-form" onSubmit={submit}>
         <div className="mt5-fields">
-          <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {setAsset(value); setResult(null);}} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
+          <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {
+            setAsset(value);
+            setStartDate(EARLIEST_AVAILABLE_DATE[value] ?? EARLIEST_AVAILABLE_DATE.BTC);
+            setEndDate(todayIstIso());
+            setResult(null);
+          }} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
           {tab==="history" && <><label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (Friday)"}]}/></label>
           <label>Target delta (each side)<input type="number" name="target_delta" min="0.05" max="0.50" step="0.01" required value={targetDelta} onChange={e=>setTargetDelta(e.target.value)}/></label>
           <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
@@ -258,7 +279,7 @@ export default function DeltaNeutralPage() {
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
           <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required value={loss} onChange={e=>setLoss(e.target.value)}/></label>
           <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
-          {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" required/></label><label>End date<DateField name="end" ariaLabel="End date" required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
+          {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" value={startDate} onChange={setStartDate} min={EARLIEST_AVAILABLE_DATE[asset]} max={endDate || todayIstIso()} required/></label><label>End date<DateField name="end" ariaLabel="End date" value={endDate} onChange={setEndDate} min={startDate || EARLIEST_AVAILABLE_DATE[asset]} max={todayIstIso()} required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
         <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
         <button type="submit" className="primary" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
