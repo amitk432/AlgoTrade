@@ -25,6 +25,11 @@ class AlgoStrategyPayload(BaseModel):
     leverage: int = Field(default=100, ge=1, le=200)
     sideways_filter_enabled: bool = False
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)
+    prem_diff_filter_enabled: bool = False
+    max_prem_diff_pct: float = Field(default=10.0, ge=0.5, le=100.0)
+    prem_diff_scan_before_minutes: int = Field(default=30, ge=0, le=180)
+    prem_diff_enter_on_timeout: bool = False
+    prem_diff_price_source: Literal["mark", "bid"] = "mark"
     min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
     combined_stop_loss_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     combined_sl_unit: Literal["percent", "points", "usd"] = "percent"

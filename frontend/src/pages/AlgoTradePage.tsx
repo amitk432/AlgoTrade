@@ -81,6 +81,11 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   leverage: 100, // fallback only: entries use the max Delta allows per contract
   sideways_filter_enabled: false,
   max_spot_move_pct: 1.2,
+  prem_diff_filter_enabled: false,
+  max_prem_diff_pct: 10,
+  prem_diff_scan_before_minutes: 30,
+  prem_diff_enter_on_timeout: false,
+  prem_diff_price_source: "mark" as "mark" | "bid",
   min_combined_premium_usd: 0,
   combined_stop_loss_usd: Number(user?.default_stop_loss?.value) || 50,
   combined_sl_unit: (user?.default_stop_loss?.unit as "usd" | "percent" | "points") || "percent",
@@ -451,6 +456,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       leverage: a.leverage ?? 100,
       sideways_filter_enabled: a.sideways_filter_enabled,
       max_spot_move_pct: a.max_spot_move_pct,
+      prem_diff_filter_enabled: Boolean(a.prem_diff_filter_enabled),
+      max_prem_diff_pct: a.max_prem_diff_pct ?? 10,
+      prem_diff_scan_before_minutes: a.prem_diff_scan_before_minutes ?? 30,
+      prem_diff_enter_on_timeout: Boolean(a.prem_diff_enter_on_timeout),
+      prem_diff_price_source: a.prem_diff_price_source ?? "mark",
       min_combined_premium_usd: a.min_combined_premium_usd,
       combined_stop_loss_usd: a.combined_stop_loss_usd,
       combined_sl_unit: a.combined_sl_unit ?? "usd",
@@ -866,6 +876,69 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       value={shownNumber(form.min_combined_premium_usd)}
                       onChange={(e) => setForm({ ...form, min_combined_premium_usd: readNumber(e) })}
                     />
+                  </label>
+                </div>
+              </div>
+              <div className={form.prem_diff_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"} style={{ marginTop: "12px" }}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.prem_diff_filter_enabled)}
+                      onChange={(e) => setForm({ ...form, prem_diff_filter_enabled: e.target.checked })}
+                    />
+                    <span>Leg Premium Balance Filter (5s Scan Before Entry)</span>
+                  </label>
+                  <small className="muted">
+                    Scans Call &amp; Put every 5s starting {form.prem_diff_scan_before_minutes ?? 30}m before {form.entry_time_ist} IST; enters as soon as |CE − PE| / min(CE, PE) ≤ {form.max_prem_diff_pct ?? 10}%.
+                  </small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Max Leg Difference (%)
+                    <input
+                      type="number"
+                      min="0.5"
+                      max="100"
+                      step="0.5"
+                      required
+                      value={shownNumber(form.max_prem_diff_pct ?? 10)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, max_prem_diff_pct: readNumber(e) })}
+                    />
+                  </label>
+                  <label>
+                    Scan Window Before Entry (min)
+                    <input
+                      type="number"
+                      min="0"
+                      max="180"
+                      step="1"
+                      required
+                      value={shownNumber(form.prem_diff_scan_before_minutes ?? 30)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, prem_diff_scan_before_minutes: Math.max(0, Math.round(readNumber(e))) })}
+                    />
+                  </label>
+                  <label>
+                    Price Basis
+                    <select
+                      value={form.prem_diff_price_source ?? "mark"}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, prem_diff_price_source: e.target.value as "mark" | "bid" })}
+                    >
+                      <option value="mark">Mark price</option>
+                      <option value="bid">Best bid (realizable)</option>
+                    </select>
+                  </label>
+                  <label className="algo-toggle-check" style={{ alignSelf: "end", paddingBottom: "8px" }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.prem_diff_enter_on_timeout)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, prem_diff_enter_on_timeout: e.target.checked })}
+                    />
+                    <span>Enter anyway if not matched (unchecked = email &amp; skip)</span>
                   </label>
                 </div>
               </div>
@@ -1941,6 +2014,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <div><dt>Lots / leg</dt><dd>{activeInfoAlgo.lots_per_leg}</dd></div>
                   <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
                   <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>
+                  <div><dt>Leg balance filter</dt><dd>{activeInfoAlgo.prem_diff_filter_enabled ? `On (≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%, ${activeInfoAlgo.prem_diff_scan_before_minutes ?? 30}m scan before entry, ${activeInfoAlgo.prem_diff_price_source ?? "mark"}, ${activeInfoAlgo.prem_diff_enter_on_timeout ? "enter on timeout" : "email & skip"})` : "Off"}</dd></div>
                   <div><dt>Min combined premium</dt><dd>{fmtUsd(activeInfoAlgo.min_combined_premium_usd)}</dd></div>
                 </dl>
               </div>

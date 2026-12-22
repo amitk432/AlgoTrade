@@ -212,6 +212,11 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "leverage": getattr(algo, "leverage", 100),
         "sideways_filter_enabled": algo.sideways_filter_enabled,
         "max_spot_move_pct": algo.max_spot_move_pct,
+        "prem_diff_filter_enabled": bool(getattr(algo, "prem_diff_filter_enabled", False)),
+        "max_prem_diff_pct": float(getattr(algo, "max_prem_diff_pct", 10.0) or 10.0),
+        "prem_diff_scan_before_minutes": int(getattr(algo, "prem_diff_scan_before_minutes", 30) or 30),
+        "prem_diff_enter_on_timeout": bool(getattr(algo, "prem_diff_enter_on_timeout", False)),
+        "prem_diff_price_source": getattr(algo, "prem_diff_price_source", "mark") or "mark",
         "min_combined_premium_usd": algo.min_combined_premium_usd,
         "combined_stop_loss_usd": algo.combined_stop_loss_usd,
         "combined_sl_unit": getattr(algo, "combined_sl_unit", "usd"),
@@ -627,6 +632,64 @@ def _is_orphaned_live_cycle(cycle, active_mode, client, now_utc) -> bool:
     if entered.tzinfo is None:
         entered = entered.replace(tzinfo=UTC)
     return now_utc - entered > RECONCILE_GRACE
+
+
+def prem_diff_pct(call_prem: float, put_prem: float) -> float | None:
+    """Symmetric percentage difference between Call and Put leg premiums."""
+    if call_prem <= 0 or put_prem <= 0:
+        return None
+    low = min(call_prem, put_prem)
+    return abs(call_prem - put_prem) / low * 100.0
+
+
+def _ticker_prem_for_balance(ticker: dict, source: str = "mark") -> float:
+    q = ticker.get("quotes") or {}
+    bid = _num(q.get("best_bid"))
+    mark = _num(ticker.get("mark_price"))
+    if source == "bid":
+        return bid if bid > 0 else mark
+    return mark if mark > 0 else bid
+
+
+def _prem_scan_state(now_mins: int, entry_mins: int, scan_before: int) -> tuple[bool, bool]:
+    """Return (in_scan_window, is_at_entry_deadline), supporting midnight wrap."""
+    mins_before = (entry_mins - now_mins) % 1440
+    in_scan = 0 <= mins_before <= max(0, scan_before)
+    return in_scan, now_mins == entry_mins
+
+
+def _is_entry_moment_valid(algo: AlgoStrategy, now_ist: datetime, today_ist_str: str) -> bool:
+    if not getattr(algo, "prem_diff_filter_enabled", False):
+        return now_ist.strftime("%Y-%m-%d %H:%M") == f"{today_ist_str} {algo.entry_time_ist}"
+    entry_mins = _minutes_of_day(algo.entry_time_ist)
+    now_mins = now_ist.hour * 60 + now_ist.minute
+    scan_before = int(getattr(algo, "prem_diff_scan_before_minutes", 30) or 0)
+    in_scan, _ = _prem_scan_state(now_mins, entry_mins, scan_before)
+    return in_scan
+
+
+def _email_prem_imbalance(account, algo, call_t: dict, put_t: dict, call_prem: float, put_prem: float, diff_pct: float | None) -> None:
+    max_pct = float(getattr(algo, "max_prem_diff_pct", 10.0) or 10.0)
+    scan_before = int(getattr(algo, "prem_diff_scan_before_minutes", 30) or 0)
+    diff_label = f"{diff_pct:.2f}%" if diff_pct is not None else "unavailable"
+    fire_action_email(
+        account,
+        event_type="ALGO SKIPPED",
+        title=f"{algo.name} · Entry skipped (leg imbalance {diff_label})",
+        subtitle=(
+            f"Scanned for {scan_before}m before {algo.entry_time_ist} IST every 5s. "
+            f"Call ${call_prem:,.2f} vs Put ${put_prem:,.2f} ({diff_label}) exceeded max {max_pct:.2f}%."
+        ),
+        mode=algo.execution_mode.upper(),
+        details={
+            "Algo": algo.name,
+            "Call": f"{call_t.get('symbol', 'CE')} @ ${call_prem:,.2f}",
+            "Put": f"{put_t.get('symbol', 'PE')} @ ${put_prem:,.2f}",
+            "Leg difference": f"{diff_label} (max {max_pct:.2f}%)",
+            "Scan window": f"{scan_before} min before {algo.entry_time_ist} IST (5s interval)",
+            "Action": "Skipped today (enter-on-timeout unchecked)",
+        },
+    )
 
 
 def _minutes_of_day(hhmm: str) -> int:
@@ -1244,7 +1307,10 @@ async def evaluate_algo_cycle(
 
     now_mins = now_ist.hour * 60 + now_ist.minute
     entry_mins = _minutes_of_day(algo.entry_time_ist)
-    in_entry_window = now_mins == entry_mins
+    prem_filter_on = bool(getattr(algo, "prem_diff_filter_enabled", False))
+    scan_before = int(getattr(algo, "prem_diff_scan_before_minutes", 30) or 0) if prem_filter_on else 0
+    in_scan_window, is_at_deadline = _prem_scan_state(now_mins, entry_mins, scan_before)
+    in_entry_window = in_scan_window if prem_filter_on else (now_mins == entry_mins)
 
     if not force_check and (now_ist.weekday() not in active_days or not in_entry_window):
         algo.last_status = "waiting_window"
@@ -1257,6 +1323,12 @@ async def evaluate_algo_cycle(
         algo.last_message = f"Already entered on {today_ist_str} IST."
         await db.flush()
         return {"status": "entered_today", "message": algo.last_message}
+
+    # Throttle pre-entry balance scanning to a 5-second interval (never delay the final deadline check).
+    if not force_check and prem_filter_on and not is_at_deadline and algo.last_run_at is not None:
+        lr = algo.last_run_at if algo.last_run_at.tzinfo else algo.last_run_at.replace(tzinfo=UTC)
+        if (now_utc - lr).total_seconds() < 4.5:
+            return {"status": algo.last_status or "waiting_prem_balance", "message": algo.last_message or "Scanning"}
 
     # Sideways filter
     move_pct = await _recent_spot_move_pct(db, algo.owner_key, spot, asset=asset)
@@ -1287,6 +1359,34 @@ async def evaluate_algo_cycle(
         await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
         await db.flush()
         return {"status": "skipped_low_premium", "message": algo.last_message}
+
+    if prem_filter_on:
+        src = getattr(algo, "prem_diff_price_source", "mark") or "mark"
+        max_pct = float(getattr(algo, "max_prem_diff_pct", 10.0) or 10.0)
+        enter_on_timeout = bool(getattr(algo, "prem_diff_enter_on_timeout", False))
+        c_prem = _ticker_prem_for_balance(call_t, src)
+        p_prem = _ticker_prem_for_balance(put_t, src)
+        diff = prem_diff_pct(c_prem, p_prem)
+        algo.last_run_at = now_utc
+        if diff is None or diff > max_pct:
+            diff_str = f"{diff:.2f}%" if diff is not None else "n/a"
+            if not is_at_deadline and not force_check:
+                prev_status = algo.last_status
+                algo.last_status = "waiting_prem_balance"
+                algo.last_message = f"Scanning ATM balance ({src}): Call ${c_prem:.2f} vs Put ${p_prem:.2f} ({diff_str} > {max_pct:.2f}%)."
+                if prev_status != "waiting_prem_balance":
+                    await _add_log(db, algo, "scan", algo.last_message, btc_spot_usd=spot)
+                await db.flush()
+                return {"status": "waiting_prem_balance", "message": algo.last_message}
+            if not enter_on_timeout:
+                algo.last_entered_date_ist = today_ist_str
+                algo.last_status = "skipped_prem_imbalance"
+                algo.last_message = f"Skipped at {algo.entry_time_ist} IST: Call ${c_prem:.2f} vs Put ${p_prem:.2f} ({diff_str} > {max_pct:.2f}%)."
+                await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+                _email_prem_imbalance(account, algo, call_t, put_t, c_prem, p_prem, diff)
+                await db.flush()
+                return {"status": "skipped_prem_imbalance", "message": algo.last_message}
+            await _add_log(db, algo, "scan", f"Scan window ended ({diff_str} > {max_pct:.2f}%); entering anyway per timeout setting.", btc_spot_usd=spot)
 
     start_capital: float | None = None
     entry_orders: list[dict[str, Any]] = []
@@ -1363,15 +1463,15 @@ async def evaluate_algo_cycle(
             client.set_leverage(int(call_t["product_id"]), levs[0]),
             client.set_leverage(int(put_t["product_id"]), levs[1]),
         )
-        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+        if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
-            algo.last_message = "Scheduled entry minute elapsed during preparation; no market order placed."
+            algo.last_message = "Scheduled entry window elapsed during preparation; no market order placed."
             await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
         # Commit the intent before submitting either order, so recovery can manage any exchange fills.
         intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs)
-        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+        if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             intent = await db.get(AlgoTradeCycle, intent_id)
             intent.status = "entry_failed"
             intent.exit_time_utc = datetime.now(UTC)
@@ -1474,9 +1574,9 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
-        if not force_check and datetime.now(IST).strftime("%Y-%m-%d %H:%M") != f"{today_ist_str} {algo.entry_time_ist}":
+        if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
-            algo.last_message = "Scheduled entry minute elapsed during preparation; no paper trade opened."
+            algo.last_message = "Scheduled entry window elapsed during preparation; no paper trade opened."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
         default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
@@ -1727,6 +1827,8 @@ async def run_active_algos_tick() -> int:
                     AlgoStrategy.last_status,
                     AlgoStrategy.last_run_at,
                     AlgoStrategy.execution_mode,
+                    AlgoStrategy.prem_diff_filter_enabled,
+                    AlgoStrategy.prem_diff_scan_before_minutes,
                 ).where(AlgoStrategy.is_active.is_(True))
             )
         ).all()
@@ -1753,12 +1855,14 @@ async def run_active_algos_tick() -> int:
             active_days = set(range(7))
         entry_mins = _minutes_of_day(row.entry_time_ist)
         delta_mins = now_mins - entry_mins
+        scan_before = int(row.prem_diff_scan_before_minutes or 0) if row.prem_diff_filter_enabled else 0
+        in_scan, _ = _prem_scan_state(now_mins, entry_mins, scan_before)
         in_window = (
             weekday in active_days
             and row.last_entered_date_ist != today_ist_str
-            and delta_mins == 0
+            and (in_scan if row.prem_diff_filter_enabled else delta_mins == 0)
         )
-        if weekday in active_days and row.last_entered_date_ist != today_ist_str and -2 <= delta_mins <= 0:
+        if weekday in active_days and row.last_entered_date_ist != today_ist_str and (in_scan or -2 <= delta_mins <= 0):
             near_entry = True
             if row.execution_mode == "live" and -2 <= delta_mins <= -1 and (aid, today_ist_str) not in _ENTRY_MARGIN_CHECKED:
                 presync_ids.append(aid)

@@ -122,6 +122,10 @@ export default function StraddleBacktest({
   const [slippagePts, setSlippagePts] = useState(() => seed?.slippage_points ?? "0");
   const [leverage, setLeverage] = useState(DEFAULT_LEVERAGE);
   const [stops, setStops] = useState<StopSettings>(DEFAULT_STOPS);
+  const [premDiffEnabled, setPremDiffEnabled] = useState(false);
+  const [maxPremDiffPct, setMaxPremDiffPct] = useState("10");
+  const [premDiffScanMin, setPremDiffScanMin] = useState("30");
+  const [premDiffEnterTimeout, setPremDiffEnterTimeout] = useState(false);
   const patchStops = (patch: Partial<StopSettings>) => setStops((cur) => ({ ...cur, ...patch }));
 
   const feedQuery = useQuery({
@@ -246,6 +250,10 @@ export default function StraddleBacktest({
           trailing_offset_usd: stops.trailingOffsetUsd || "30",
           trailing_offset_unit: stops.trailingOffsetUnit,
           disable_tp_on_trailing: stops.disableTpOnTrailing,
+          prem_diff_filter_enabled: premDiffEnabled,
+          max_prem_diff_pct: Number(maxPremDiffPct) || 10,
+          prem_diff_scan_before_minutes: Number(premDiffScanMin) || 30,
+          prem_diff_enter_on_timeout: premDiffEnterTimeout,
         },
         Boolean(forceRerun),
       );
@@ -643,6 +651,32 @@ export default function StraddleBacktest({
             </fieldset>
           </Panel>
           <StraddleStopsPanel value={stops} onChange={patchStops} />
+          {!gold && (
+            <details className="g-panel spatial-disclosure">
+              <summary>Leg premium balance filter{premDiffEnabled ? ` · ≤ ${maxPremDiffPct}% (${premDiffScanMin}m pre-scan)` : ""}</summary>
+              <div className="fields">
+                <label>
+                  <input type="checkbox" checked={premDiffEnabled} onChange={(e) => setPremDiffEnabled(e.target.checked)} />
+                  Require balanced Call &amp; Put premiums before entry
+                </label>
+                <label>
+                  Max leg difference (%)
+                  <input type="number" min="0.5" max="100" step="0.5" disabled={!premDiffEnabled} required={premDiffEnabled}
+                    value={maxPremDiffPct} onChange={(e) => setMaxPremDiffPct(e.target.value)} />
+                </label>
+                <label>
+                  Scan before entry (min)
+                  <input type="number" min="0" max="180" step="1" disabled={!premDiffEnabled} required={premDiffEnabled}
+                    value={premDiffScanMin} onChange={(e) => setPremDiffScanMin(e.target.value)} />
+                </label>
+                <label>
+                  <input type="checkbox" checked={premDiffEnterTimeout} disabled={!premDiffEnabled}
+                    onChange={(e) => setPremDiffEnterTimeout(e.target.checked)} />
+                  Enter anyway if not matched (unchecked = skip session)
+                </label>
+              </div>
+            </details>
+          )}
           {gold && (
             <details className="g-panel spatial-disclosure">
               <summary>Sideways filter{sidewaysEnabled ? " · On" : ""}</summary>
