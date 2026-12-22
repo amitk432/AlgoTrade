@@ -1,7 +1,7 @@
 """Causal same-day short-option selection and single-leg adjustment."""
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
-from math import isfinite
+from math import erf, isfinite, log, sqrt
 from zoneinfo import ZoneInfo
 
 from app.services.finance_math import option_fee_per_btc
@@ -80,6 +80,47 @@ def chain(tickers, asset, at, expiry=None):
         if bid and ask and ask >= bid and spot:
             result[symbol] = Quote(symbol, bid, ask, delta, cv, spot, row.get("product_id"))
     return result
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + erf(x / sqrt(2.0)))
+
+
+def bs_option_price(spot: float, strike: float, t_years: float, vol: float, side: str) -> float:
+    if spot <= 0 or strike <= 0 or t_years <= 0 or vol <= 0:
+        return max(0.0, spot - strike if side == "C" else strike - spot)
+    s_rt = vol * sqrt(t_years)
+    d1 = (log(spot / strike) + 0.5 * vol * vol * t_years) / s_rt
+    d2 = d1 - s_rt
+    if side == "C":
+        return spot * _norm_cdf(d1) - strike * _norm_cdf(d2)
+    return strike * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
+
+
+def bs_implied_delta(spot: float, strike: float, t_years: float, price: float, side: str) -> float | None:
+    """Invert Black-Scholes (r=0) from an observed option mark price and return abs(delta)."""
+    if spot <= 0 or strike <= 0 or t_years <= 0 or price <= 0:
+        return None
+    intrinsic = max(0.0, spot - strike if side == "C" else strike - spot)
+    if price <= intrinsic + 1e-6 or price >= (spot if side == "C" else strike):
+        return None
+    lo, hi = 0.01, 5.0
+    if bs_option_price(spot, strike, t_years, lo, side) > price:
+        return None
+    if bs_option_price(spot, strike, t_years, hi, side) < price:
+        return None
+    for _ in range(36):
+        mid = 0.5 * (lo + hi)
+        if bs_option_price(spot, strike, t_years, mid, side) < price:
+            lo = mid
+        else:
+            hi = mid
+    vol = 0.5 * (lo + hi)
+    s_rt = vol * sqrt(t_years)
+    d1 = (log(spot / strike) + 0.5 * vol * vol * t_years) / s_rt
+    delta = _norm_cdf(d1) if side == "C" else _norm_cdf(d1) - 1.0
+    abs_d = abs(delta)
+    return round(abs_d, 6) if 0 < abs_d <= 1 else None
 
 
 def _valid_delta(value):
@@ -193,12 +234,16 @@ def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", targ
     candidates = [q for q in quotes.values() if q.side == cheap.side and q.symbol != cheap.symbol]
     if not candidates:
         return "replacement_unavailable"
-    known = [q for q in candidates if q.delta is not None]
+    # Prefer OTM / ATM strikes so rolling never jumps deep ITM past spot.
+    otm = [q for q in candidates if (q.strike >= q.spot if cheap.side == "C" else q.strike <= q.spot)]
+    pool = otm or candidates
+    known = [q for q in pool if q.delta is not None]
     if heavy.delta is not None and known:
-        replacement = min(known, key=lambda q: abs(q.delta - heavy.delta))
+        target_d = min(heavy.delta, 0.50)
+        replacement = min(known, key=lambda q: abs(q.delta - target_d))
         method = "delta"
     else:
-        replacement = min(candidates, key=lambda q: abs(q.bid - heavy.ask))
+        replacement = min(pool, key=lambda q: abs(q.bid - heavy.ask))
         method = "premium_fallback"
     close_leg(state, cheap.side, cheap, lots, at, "premium_3x")
     state["legs"][cheap.side] = open_leg(replacement, lots, at, method)

@@ -204,3 +204,43 @@ def test_resolve_expiry_daily_next_day_and_weekly():
     assert resolve_expiry("BTC", fri_late, "daily").date().isoformat() == "2026-12-26"
     assert resolve_expiry("BTC", fri_late, "next_day").date().isoformat() == "2026-12-27"
     assert resolve_expiry("BTC", fri_late, "weekly").date().isoformat() == "2027-01-01"
+
+
+def test_bs_implied_delta_atm_and_invalid():
+    from app.delta_neutral.engine import bs_implied_delta, bs_option_price
+
+    t_years = 5.0 / 365.0
+    atm_call = bs_option_price(3900.0, 3900.0, t_years, 0.25, "C")
+    delta = bs_implied_delta(3900.0, 3900.0, t_years, atm_call, "C")
+    assert delta is not None and 0.49 <= delta <= 0.52
+
+    otm_put = bs_option_price(3900.0, 3820.0, t_years, 0.25, "P")
+    p_delta = bs_implied_delta(3900.0, 3820.0, t_years, otm_put, "P")
+    assert p_delta is not None and 0.18 <= p_delta <= 0.30
+
+    assert bs_implied_delta(3900.0, 3800.0, t_years, 5.0, "C") is None
+
+
+def test_roll_prefers_otm_and_caps_delta_at_atm():
+    from app.delta_neutral.engine import Quote, enter, step
+
+    at = datetime(2026, 12, 11, 16, 30, tzinfo=UTC)
+    initial = {
+        "C-XAUT-3940-181226": Quote("C-XAUT-3940-181226", 14.0, 14.0, 0.25, 0.001, 3900.0),
+        "P-XAUT-3860-181226": Quote("P-XAUT-3860-181226", 14.0, 14.0, 0.25, 0.001, 3900.0),
+    }
+    state = enter(initial, 100, at, target_delta=0.25)
+    # Heavy call goes deep ITM (0.75 delta), cheap put drops to 5.0.
+    # ITM put 3960 has delta 0.72, OTM put 3920 has delta 0.46.
+    # Engine must prefer OTM put 3920 (capped at 0.50 delta) instead of deep ITM 3960.
+    later = at + timedelta(hours=24)
+    quotes = {
+        "C-XAUT-3940-181226": Quote("C-XAUT-3940-181226", 35.0, 35.0, 0.75, 0.001, 3925.0),
+        "P-XAUT-3860-181226": Quote("P-XAUT-3860-181226", 5.0, 5.0, 0.12, 0.001, 3925.0),
+        "P-XAUT-3920-181226": Quote("P-XAUT-3920-181226", 20.0, 20.0, 0.46, 0.001, 3925.0),
+        "P-XAUT-3960-181226": Quote("P-XAUT-3960-181226", 45.0, 45.0, 0.72, 0.001, 3925.0),
+    }
+    action = step(state, quotes, 100, later, 100.0, stop_unit="usd", roll_ratio=3.0)
+    assert action == "rolled"
+    assert state["legs"]["P"]["symbol"] == "P-XAUT-3920-181226"
+    assert state["legs"]["P"]["method"] == "delta"
