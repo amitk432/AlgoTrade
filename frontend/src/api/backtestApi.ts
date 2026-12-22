@@ -22,6 +22,10 @@ interface StraddleOptions {
 }
 
 export interface StraddleSummaryOptions extends StraddleOptions {
+  prem_diff_filter_enabled?: boolean;
+  max_prem_diff_pct?: number;
+  prem_diff_scan_before_minutes?: number;
+  prem_diff_enter_on_timeout?: boolean;
   lot_size: number;
   rebalance_on_imbalance?: boolean;
   fee_bps?: string;

@@ -14,6 +14,8 @@ test("Delta Neutral menu, paused Gold paper strategy, and historical snapshot re
   await expect(page.getByText("QA Gold Delta Neutral",{exact:true})).toBeVisible();
   await expect(page.getByRole("button",{name:"Activate paper",exact:true})).toBeVisible();
   await page.getByRole("tab",{name:"Historical replay"}).click();
+  await page.getByRole("button",{name:"Expiry cycle",exact:true}).click();
+  await page.getByRole("option",{name:"Daily (same-day)",exact:true}).click();
   await page.getByLabel("Stop loss (%)",{exact:true}).fill("30");
   await page.getByLabel("Target (% of initial premium)",{exact:true}).fill("50");
   await page.getByLabel("Start date",{exact:true}).fill("2023-01-01");
@@ -33,6 +35,7 @@ test("Delta Neutral menu, paused Gold paper strategy, and historical snapshot re
   await page.getByLabel("Historical snapshots (JSON)").setInputFiles({name:"snapshots.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(snapshots))});
   await page.getByRole("button",{name:"Run replay"}).click();
   await expect(page.getByText("1 closed · 0 incomplete · 1 adjustments",{exact:false})).toBeVisible();
+  await page.locator(".dn-session-summary").first().click();
   await expect(page.getByRole("cell",{name:"premium 3x",exact:true})).toBeVisible();
   await page.setViewportSize({width:360,height:800});
   await expect(page.getByRole("heading",{name:"Delta Neutral",exact:true})).toBeVisible();

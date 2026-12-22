@@ -22,6 +22,7 @@ import {
 } from "recharts";
 import {
   closeAllLivePositions,
+  setPositionsBreakeven,
   closeLivePosition,
   getActiveTrades,
   getPortfolioDayDetail,
@@ -347,6 +348,20 @@ export default function PortfolioPage({
       invalidatePortfolio();
     },
     onError: error => setActionNotice({ kind: "error", text: orderError(error, "Could not close all positions.") }),
+  });
+
+  const breakevenMut = useMutation({
+    mutationFn: setPositionsBreakeven,
+    onSuccess: (res) => {
+      setActionNotice({
+        kind: "success",
+        text: res.enabled
+          ? `Fee-only breakeven ON · Floor locked at $${(res.fee_floor_usd ?? 0).toFixed(2)} (sum of fees for ${res.position_count} open position(s)).`
+          : "Breakeven stop-loss turned OFF.",
+      });
+      invalidatePortfolio();
+    },
+    onError: (e) => setActionNotice({ kind: "error", text: orderError(e, "Could not update breakeven stop-loss.") }),
   });
 
   const sendAiEmailMut = useMutation({
@@ -1022,6 +1037,54 @@ export default function PortfolioPage({
                 subtitle="Click any open trade row (or 1m graph) to inspect its minute-by-minute profit and loss curve."
                 action={
                   <>
+                    {active.data.positions.length > 0 && (() => {
+                      const beOn = Boolean(active.data.breakeven_active);
+                      const estFee = Number(active.data.breakeven_floor_usd ?? active.data.estimated_fees_usd ?? 0);
+                      const openPnl = active.data.positions.reduce((s, p) => s + Number(p.unrealized_pnl_usd || 0), 0);
+                      return (
+                        <button
+                          type="button"
+                          className={beOn ? "primary" : "secondary"}
+                          disabled={breakevenMut.isPending || user?.trading_mode === "read_only"}
+                          style={beOn ? { background: "var(--gain)", borderColor: "var(--gain)", color: "#fff" } : undefined}
+                          onClick={() => {
+                            if (beOn) {
+                              confirm.ask({
+                                tone: "warning",
+                                title: "Turn off breakeven stop-loss?",
+                                description: "Positions will no longer auto-close at the fee-only breakeven floor.",
+                                details: [{ label: "Current floor", value: `$${estFee.toFixed(2)}` }],
+                                confirmLabel: "Turn off",
+                                onConfirm: () => breakevenMut.mutateAsync(false),
+                              });
+                            } else {
+                              confirm.ask({
+                                tone: "primary",
+                                icon: "shield",
+                                title: "Set Fee-Only Breakeven Stop-Loss?",
+                                description:
+                                  openPnl <= estFee
+                                    ? "Warning: your current open P&L is already at or below the total fees. Turning this on may close all open positions immediately."
+                                    : "Automatically closes ALL open positions when combined open P&L drops to the exact sum of round-trip fees (no extra buffer).",
+                                details: [
+                                  { label: "Open positions", value: String(active.data.positions.length) },
+                                  { label: "Breakeven floor (fees only)", value: `$${estFee.toFixed(2)}` },
+                                  { label: "Current open P&L", value: `$${openPnl.toFixed(2)}` },
+                                ],
+                                confirmLabel: `Enable Breakeven ($${estFee.toFixed(2)})`,
+                                onConfirm: () => breakevenMut.mutateAsync(true),
+                              });
+                            }
+                          }}
+                        >
+                          {breakevenMut.isPending
+                            ? "Updating…"
+                            : beOn
+                              ? `● Breakeven ON · $${estFee.toFixed(2)}`
+                              : `Breakeven (Fee $${estFee.toFixed(2)})`}
+                        </button>
+                      );
+                    })()}
                     {active.data.positions.length > 0 && (
                       <button type="button" className="danger" disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
                         onClick={() => {

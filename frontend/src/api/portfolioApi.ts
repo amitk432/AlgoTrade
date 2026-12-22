@@ -190,6 +190,9 @@ export interface ActiveTradesPayload {
   xaut_spot_usd: number | null;
   positions: LivePosition[];
   open_orders: OpenOrder[];
+  estimated_fees_usd?: number;
+  breakeven_active?: boolean;
+  breakeven_floor_usd?: number | null;
 }
 
 export interface FillRow {
@@ -300,6 +303,12 @@ export async function cancelLiveOrder(orderId: number, productId: number) {
 export async function closeAllLivePositions(positions: Pick<LivePosition, "product_id" | "size">[]) {
   return (await api.post<{ requested: number; submitted: number; failed_symbols: string[] }>(
     "/portfolio/positions/close-all", { positions },
+  )).data;
+}
+
+export async function setPositionsBreakeven(enabled: boolean) {
+  return (await api.post<{ enabled: boolean; fee_floor_usd: number | null; position_count: number; unrealized_pnl_usd?: number }>(
+    "/portfolio/positions/breakeven", { enabled },
   )).data;
 }
 

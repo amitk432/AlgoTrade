@@ -18,6 +18,11 @@ export interface AlgoStrategy {
   leverage: number;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
+  prem_diff_filter_enabled?: boolean;
+  max_prem_diff_pct?: number;
+  prem_diff_scan_before_minutes?: number;
+  prem_diff_enter_on_timeout?: boolean;
+  prem_diff_price_source?: "mark" | "bid";
   min_combined_premium_usd: number;
   combined_stop_loss_usd: number;
   combined_sl_unit: "percent" | "points" | "usd";
@@ -161,6 +166,11 @@ export interface AlgoPayload {
   leverage: number;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
+  prem_diff_filter_enabled?: boolean;
+  max_prem_diff_pct?: number;
+  prem_diff_scan_before_minutes?: number;
+  prem_diff_enter_on_timeout?: boolean;
+  prem_diff_price_source?: "mark" | "bid";
   min_combined_premium_usd: number;
   combined_stop_loss_usd: number;
   combined_sl_unit: "percent" | "points" | "usd";

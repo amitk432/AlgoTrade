@@ -1,7 +1,7 @@
 """Causal same-day short-option selection and single-leg adjustment."""
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
-from math import isfinite
+from math import erf, exp, isfinite, log, pi, sqrt
 from zoneinfo import ZoneInfo
 
 from app.services.finance_math import option_fee_per_btc
@@ -23,6 +23,9 @@ class Quote:
     contract_value: float
     spot: float
     product_id: int | None = None
+    gamma: float | None = None
+    theta: float | None = None
+    vega: float | None = None
 
     @property
     def side(self):
@@ -60,6 +63,12 @@ def resolve_expiry(asset, at, expiry_mode: str = "daily"):
         if days_ahead == 0 and not is_today_open:
             days_ahead = 7
         return expiry_at(asset, day + timedelta(days=days_ahead))
+    if expiry_mode == "next_weekly":
+        # Next Friday: one full week after the upcoming Friday expiry.
+        days_ahead = (4 - day.weekday()) % 7
+        if days_ahead == 0 and not is_today_open:
+            days_ahead = 7
+        return expiry_at(asset, day + timedelta(days=days_ahead + 7))
     return today_expiry if is_today_open else expiry_at(asset, day + timedelta(days=1))
 
 
@@ -75,11 +84,74 @@ def chain(tickers, asset, at, expiry=None):
         bid, ask = positive(q.get("best_bid")), positive(q.get("best_ask"))
         spot = positive(row.get("spot_price"))
         cv = positive(row.get("contract_value")) or 0.001
-        raw_delta = (row.get("greeks") or {}).get("delta")
+        raw_greeks = row.get("greeks") or {}
+        raw_delta = raw_greeks.get("delta")
         delta = abs(float(raw_delta)) if _valid_delta(raw_delta) else None
+        gamma = float(raw_greeks["gamma"]) if raw_greeks.get("gamma") is not None else None
+        theta = float(raw_greeks["theta"]) if raw_greeks.get("theta") is not None else None
+        vega = float(raw_greeks["vega"]) if raw_greeks.get("vega") is not None else None
         if bid and ask and ask >= bid and spot:
-            result[symbol] = Quote(symbol, bid, ask, delta, cv, spot, row.get("product_id"))
+            result[symbol] = Quote(symbol, bid, ask, delta, cv, spot, row.get("product_id"), gamma, theta, vega)
     return result
+
+
+def _norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + erf(x / sqrt(2.0)))
+
+
+def bs_option_price(spot: float, strike: float, t_years: float, vol: float, side: str) -> float:
+    if spot <= 0 or strike <= 0 or t_years <= 0 or vol <= 0:
+        return max(0.0, spot - strike if side == "C" else strike - spot)
+    s_rt = vol * sqrt(t_years)
+    d1 = (log(spot / strike) + 0.5 * vol * vol * t_years) / s_rt
+    d2 = d1 - s_rt
+    if side == "C":
+        return spot * _norm_cdf(d1) - strike * _norm_cdf(d2)
+    return strike * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
+
+
+def bs_greeks(spot: float, strike: float, t_years: float, price: float, side: str) -> dict[str, float] | None:
+    """Invert Black-Scholes (r=0) from an observed option mark price and return Δ, Γ, Θ (/day), ν (/1% IV)."""
+    if spot <= 0 or strike <= 0 or t_years <= 0 or price <= 0:
+        return None
+    intrinsic = max(0.0, spot - strike if side == "C" else strike - spot)
+    if price <= intrinsic + 1e-6 or price >= (spot if side == "C" else strike):
+        return None
+    lo, hi = 0.01, 5.0
+    if bs_option_price(spot, strike, t_years, lo, side) > price:
+        return None
+    if bs_option_price(spot, strike, t_years, hi, side) < price:
+        return None
+    for _ in range(36):
+        mid = 0.5 * (lo + hi)
+        if bs_option_price(spot, strike, t_years, mid, side) < price:
+            lo = mid
+        else:
+            hi = mid
+    vol = 0.5 * (lo + hi)
+    sqrt_t = sqrt(t_years)
+    s_rt = vol * sqrt_t
+    d1 = (log(spot / strike) + 0.5 * vol * vol * t_years) / s_rt
+    pdf = exp(-0.5 * d1 * d1) / sqrt(2.0 * pi)
+    delta = _norm_cdf(d1) if side == "C" else _norm_cdf(d1) - 1.0
+    abs_d = abs(delta)
+    if not (0 < abs_d <= 1):
+        return None
+    gamma = pdf / (spot * s_rt)
+    theta_per_day = -(spot * pdf * vol) / (2.0 * sqrt_t) / 365.0
+    vega_per_pct = (spot * pdf * sqrt_t) / 100.0
+    return {
+        "delta": round(delta, 4),
+        "gamma": round(gamma, 6),
+        "theta": round(theta_per_day, 4),
+        "vega": round(vega_per_pct, 4),
+    }
+
+
+def bs_implied_delta(spot: float, strike: float, t_years: float, price: float, side: str) -> float | None:
+    """Invert Black-Scholes (r=0) from an observed option mark price and return abs(delta)."""
+    greeks = bs_greeks(spot, strike, t_years, price, side)
+    return round(abs(greeks["delta"]), 6) if greeks else None
 
 
 def _valid_delta(value):
@@ -89,7 +161,7 @@ def _valid_delta(value):
         return False
 
 
-def initial_pair(quotes, target_delta: float = 0.25):
+def initial_pair(quotes, target_delta: float = 0.25, max_delta_diff: float = 0.03):
     calls = [q for q in quotes.values() if q.side == "C" and q.strike >= q.spot]
     puts = [q for q in quotes.values() if q.side == "P" and q.strike <= q.spot]
     if not calls or not puts:
@@ -97,8 +169,24 @@ def initial_pair(quotes, target_delta: float = 0.25):
     known_c = [q for q in calls if q.delta is not None]
     known_p = [q for q in puts if q.delta is not None]
     if known_c and known_p:
-        return (min(known_c, key=lambda q: abs(q.delta - target_delta)),
-                min(known_p, key=lambda q: abs(q.delta - target_delta)), "delta")
+        # Strict Delta Neutral rule: both legs MUST have the same delta within max_delta_diff.
+        # If no matching pair exists, do NOT enter.
+        matched = [
+            (c, p)
+            for c in known_c
+            for p in known_p
+            if abs(c.delta - p.delta) <= max_delta_diff
+        ]
+        if not matched:
+            return None
+        best_c, best_p = min(
+            matched,
+            key=lambda pair: (
+                abs(pair[0].delta - target_delta) + abs(pair[1].delta - target_delta),
+                abs(pair[0].delta - pair[1].delta),
+            ),
+        )
+        return (best_c, best_p, "delta")
     # If both Greeks are missing, target `target_delta` of the near-ATM combined premium.
     # This is a premium heuristic and carries no implied delta assertion.
     if known_c or known_p:
@@ -118,8 +206,8 @@ def open_leg(quote, lots, at, method):
             "opened_at": at.isoformat(), "method": method}
 
 
-def enter(quotes, lots, at, *, target_delta: float = 0.25):
-    picked = initial_pair(quotes, target_delta=target_delta)
+def enter(quotes, lots, at, *, target_delta: float = 0.25, max_delta_diff: float = 0.03):
+    picked = initial_pair(quotes, target_delta=target_delta, max_delta_diff=max_delta_diff)
     if not picked:
         return None
     call, put, method = picked
@@ -140,13 +228,22 @@ def close_leg(state, side, quote, lots, at, reason):
     gross, fees = close_value(leg, quote, lots)
     state["booked_gross"] += gross
     state["booked_fees"] += fees
-    state["events"].append({"symbol": leg["symbol"], "opened_at": leg["opened_at"], "closed_at": at.isoformat(),
-                            "entry": leg["entry"], "exit": quote.ask, "gross": gross, "fees": fees,
-                            "net": gross - fees, "reason": reason, "method": leg["method"]})
+    state["events"].append({
+        "symbol": leg["symbol"], "opened_at": leg["opened_at"], "closed_at": at.isoformat(),
+        "entry": leg["entry"], "exit": quote.ask, "gross": gross, "fees": fees,
+        "net": gross - fees, "reason": reason, "method": leg["method"],
+        "entry_greeks": {
+            "delta": leg.get("delta"),
+            "gamma": leg.get("gamma"),
+            "theta": leg.get("theta"),
+            "vega": leg.get("vega"),
+        },
+    })
 
 
 def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",
-         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1, roll_ratio: float = 3.0):
+         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1, roll_ratio: float = 3.0,
+         max_delta_diff: float = 0.03):
     expiry = datetime.fromisoformat(state["expiry"])
     if not state["legs"]:
         return "closed"
@@ -193,16 +290,25 @@ def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", targ
     candidates = [q for q in quotes.values() if q.side == cheap.side and q.symbol != cheap.symbol]
     if not candidates:
         return "replacement_unavailable"
-    known = [q for q in candidates if q.delta is not None]
+    # Prefer OTM / ATM strikes so rolling never jumps deep ITM past spot.
+    otm = [q for q in candidates if (q.strike >= q.spot if cheap.side == "C" else q.strike <= q.spot)]
+    pool = otm or candidates
+    known = [q for q in pool if q.delta is not None]
     if heavy.delta is not None and known:
-        replacement = min(known, key=lambda q: abs(q.delta - heavy.delta))
+        target_d = min(heavy.delta, 0.50)
+        matched = [q for q in known if abs(q.delta - target_d) <= max_delta_diff]
+        if not matched:
+            return "replacement_unavailable"
+        # Match both the heavy leg's current premium (e.g. $30) and its delta.
+        replacement = min(matched, key=lambda q: (abs(q.bid - heavy.ask), abs(q.delta - target_d)))
         method = "delta"
     else:
-        replacement = min(candidates, key=lambda q: abs(q.bid - heavy.ask))
+        replacement = min(pool, key=lambda q: abs(q.bid - heavy.ask))
         method = "premium_fallback"
     close_leg(state, cheap.side, cheap, lots, at, "premium_3x")
     state["legs"][cheap.side] = open_leg(replacement, lots, at, method)
-    state["armed"] = False
+    new_asks = sorted(quotes[leg["symbol"]].ask for leg in state["legs"].values())
+    state["armed"] = bool(new_asks[0] > 0 and (new_asks[-1] / new_asks[0]) < roll_ratio)
     gross, fees = state["booked_gross"], state["booked_fees"]
     for leg in state["legs"].values():
         g, f = close_value(leg, quotes[leg["symbol"]], lots)

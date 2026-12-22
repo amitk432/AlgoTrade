@@ -120,7 +120,27 @@ async def find_trade(
         return None
     is_deribit = option_ticks.is_legacy_session(store, expiry_day)
     has_candles = option_ticks.has_candles(store)
-    chosen = select_straddle_opening(store, expiry_day, start)
+    chosen = None
+    if getattr(rules, "prem_diff_filter_enabled", False):
+        scan_before_s = int(getattr(rules, "prem_diff_scan_before_minutes", 30) or 0) * 60
+        max_pct = Decimal(str(getattr(rules, "max_prem_diff_pct", 10)))
+        for cand_ts in range(int(entry) - scan_before_s, int(entry) + 1, 60):
+            cand = select_straddle_opening(store, expiry_day, option_ticks.utc_time(cand_ts))
+            if cand is None:
+                continue
+            (_, c_px, _), (_, p_px, _) = cand[2]
+            low = min(c_px, p_px)
+            if low > 0 and (abs(c_px - p_px) / low * Decimal(100)) <= max_pct:
+                chosen = cand
+                start = option_ticks.utc_time(cand_ts)
+                entry = cand_ts
+                break
+        if chosen is None:
+            if not getattr(rules, "prem_diff_enter_on_timeout", False):
+                return None
+            chosen = select_straddle_opening(store, expiry_day, start)
+    else:
+        chosen = select_straddle_opening(store, expiry_day, start)
     if chosen is None:
         return None
     spot, strike, opening, entry_source, spot_source = chosen
@@ -720,6 +740,10 @@ def build_straddle_rules(request) -> StraddleRules:
             else None
         ),
         disable_tp_on_trailing=request.disable_tp_on_trailing,
+        prem_diff_filter_enabled=getattr(request, "prem_diff_filter_enabled", False),
+        max_prem_diff_pct=getattr(request, "max_prem_diff_pct", Decimal(10)),
+        prem_diff_scan_before_minutes=getattr(request, "prem_diff_scan_before_minutes", 30),
+        prem_diff_enter_on_timeout=getattr(request, "prem_diff_enter_on_timeout", False),
         fee_bps=request.fee_bps,
         slippage_points=request.slippage_points,
     )

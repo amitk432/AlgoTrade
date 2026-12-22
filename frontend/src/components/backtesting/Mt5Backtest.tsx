@@ -8,6 +8,7 @@ import { Notice } from '../ui/Workspace';
 import { StrategyIdeas } from './StrategyIdeas';
 import { useBalanceVisibility } from '../ui/BalanceVisibility';
 import { downloadCsv } from '../../utils/csv';
+import { formatBacktestDuration } from '../../utils/date';
 import { Area, AreaChart, ResponsiveContainer, XAxis, YAxis, Tooltip } from 'recharts';
 import '../../design/pages/mt5.css';
 
@@ -125,7 +126,7 @@ export default function Mt5Backtest({ authorized }: { authorized: boolean }) {
         stop: value('stop') || null, reward_r: value('reward'), trail_r: trailing ? value('trigger') : null,
         disable_tp_on_trailing: trailing && form.has('cancelTarget'),
         ema_period: ema ? Number(value('ema')) : null, rsi_period: rsi ? Number(value('rsi')) : null,
-        balance: '10000', lots: dataset.spec.volume_min, spread: '0', spread_mode: 'prior_bar',
+        balance: '1000', lots: '1', spread: '0', spread_mode: 'prior_bar',
         slippage: '0', commission: '0', swap_long: '0', swap_short: '0',
         rollover_timezone: 'UTC', rollover_time: '00:00', triple_day: 2, leverage, margin_rate: '1', strict: false,
       };
@@ -185,7 +186,7 @@ export default function Mt5Backtest({ authorized }: { authorized: boolean }) {
         <BacktestProgress busy={!!job || state==="submitting"} complete={state==="succeeded"} progress={progress}
           label={state==="running" ? "Processing MT5 candles…" : "Preparing MT5 replay…"}/>
         {!frames.length && <p role="alert">Select a dataset with at least three complete bars.</p>}
-        <small className="mt5-help">Simulation · $10,000 · {dataset.spec.volume_min} lots · {leverage}× leverage · Prior candle spread · Zero commission, swap and slippage. Incomplete intervals are skipped.</small>
+        <small className="mt5-help">Simulation · $1,000 · 1 lot · {leverage}× leverage · Duration: {formatBacktestDuration(date(dataset.start, timezone).slice(0, 10), date(dataset.end, timezone).slice(0, 10))} · Prior candle spread · Zero commission, fee, swap and slippage. Incomplete intervals are skipped.</small>
       </form>}
     </Panel>
     {result && <Panel title="Replay results" subtitle={`${result.source === "synthetic" ? "Synthetic fixture · " : ""}${result.symbol ?? ""} ${result.timeframe ?? ""} · ${result.run_id}`} action={<button type="button" className="secondary" disabled={hidden} onClick={() => downloadCsv(result.trades, `${result.run_id}.csv`)}>Export trades CSV</button>}>

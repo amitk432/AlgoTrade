@@ -113,7 +113,8 @@ def summarize_sessions(sessions):
 
 
 def replay(snapshots, asset, lots, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",
-           expiry=None, expiry_mode: str = "daily", target_delta: float = 0.25, roll_ratio: float = 3.0):
+           expiry=None, expiry_mode: str = "daily", target_delta: float = 0.25, roll_ratio: float = 3.0,
+           max_delta_diff: float = 0.03):
     state = None
     sessions = []
     session_expiry = expiry
@@ -133,13 +134,14 @@ def replay(snapshots, asset, lots, stop_loss, *, target=0., stop_unit="usd", tar
             session_expiry = resolve_expiry(asset, at, expiry_mode)
         quotes = chain(snapshot.tickers, asset, at, session_expiry)
         if state is None and session_expiry - at > timedelta(minutes=10):
-            state = enter(quotes, lots, at, target_delta=target_delta)
+            state = enter(quotes, lots, at, target_delta=target_delta, max_delta_diff=max_delta_diff)
         elif state and state["legs"]:
             state["status"] = step(state, quotes, lots, at, stop_loss, target=target,
                                    stop_unit=stop_unit, target_unit=target_unit,
                                    settlement_spot=snapshot.settlement_spot,
                                    exit_buffer_minutes=getattr(snapshot, "exit_buffer_minutes", 1),
-                                   roll_ratio=roll_ratio)
+                                   roll_ratio=roll_ratio,
+                                   max_delta_diff=max_delta_diff)
     if state:
         sessions.append(state)
     return summarize_sessions(sessions)

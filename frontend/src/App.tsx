@@ -31,6 +31,7 @@ const Backtesting = import.meta.env.VITE_APP_MODE === "algo" ? EmptyView : lazy(
 const DashboardPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/DashboardPage"));
 const AlgoTradePage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/AlgoTradePage"));
 const DeltaNeutralPage = lazy(() => import("./pages/DeltaNeutralPage"));
+const SwingReversalPage = import.meta.env.VITE_APP_MODE === "algo" ? EmptyView : lazy(() => import("./pages/SwingReversalPage"));
 const Mt5AlgoPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/Mt5AlgoPage"));
 const PortfolioPage = import.meta.env.VITE_APP_MODE === "backtesting" ? EmptyView : lazy(() => import("./pages/PortfolioPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
@@ -106,6 +107,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
             { to: "/algo-trade?asset=mt5", label: "MT5 Algo", icon: "zap" as IconName, match: (p: string, q: URLSearchParams) => p === "/algo-trade" && (q.get("asset") === "mt5" || q.get("asset") === "gold") },
           ]
         : []),
+      ...(HAS_BACKTEST ? [{ to: "/swing-reversal", label: "Swing Reversal", icon: "activity" as IconName }] : []),
       { to: "/delta-neutral", label: "Delta Neutral", icon: "activity" as IconName },
       ...(HAS_ALGO ? [{ to: "/portfolio/active", label: "Positions", icon: "activity" as IconName }] : []),
     ],
@@ -149,14 +151,32 @@ const BOTTOM_NAV: NavItem[] = [
 const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] = [
   ...(HAS_ALGO && byTo("/") ? [{ label: "Terminal", items: [{ item: byTo("/")!, detail: "" }] }] : []),
   ...(HAS_BACKTEST && byTo("/backtesting")
-    ? [{
-        label: "Backtest",
-        items: [
-          { item: byTo("/backtesting")!, detail: "BTC options straddle replay" },
-          { item: byTo("/backtesting?asset=gold-options")!, detail: "Gold options" },
-          { item: byTo("/backtesting?asset=gold")!, detail: "Delta Gold futures & MT5 broker replay" },
-        ],
-      }]
+    ? IS_BACKTEST_MODE
+      ? [
+          {
+            label: "Options",
+            items: [
+              { item: byTo("/backtesting")!, detail: "BTC options straddle replay" },
+              { item: byTo("/backtesting?asset=gold-options")!, detail: "Gold options straddle replay" },
+              ...(byTo("/delta-neutral") ? [{ item: byTo("/delta-neutral")!, detail: "Delta Neutral short-option rebalancing" }] : []),
+            ],
+          },
+          {
+            label: "Futures",
+            items: [
+              { item: byTo("/backtesting?asset=gold")!, detail: "Gold futures & MT5 broker replay" },
+              ...(byTo("/swing-reversal") ? [{ item: byTo("/swing-reversal")!, detail: "Swing Reversal probability engine (1m / 5m / 15m)" }] : []),
+            ],
+          },
+        ]
+      : [{
+          label: "Backtest",
+          items: [
+            { item: byTo("/backtesting")!, detail: "BTC options straddle replay" },
+            { item: byTo("/backtesting?asset=gold-options")!, detail: "Gold options" },
+            { item: byTo("/backtesting?asset=gold")!, detail: "Delta Gold futures & MT5 broker replay" },
+          ],
+        }]
     : []),
   ...(HAS_ALGO && byTo("/algo-trade?asset=btc")
     ? [{
@@ -169,7 +189,7 @@ const TOP_NAV: { label: string; items: { item: NavItem; detail: string }[] }[] =
         ],
       }]
     : []),
-  ...(HAS_BACKTEST && byTo("/delta-neutral") ? [{ label: "Delta Neutral", items: [{ item: byTo("/delta-neutral")!, detail: "" }] }] : []),
+  ...(!IS_BACKTEST_MODE && HAS_BACKTEST && byTo("/delta-neutral") ? [{ label: "Delta Neutral", items: [{ item: byTo("/delta-neutral")!, detail: "" }] }] : []),
   ...(HAS_ALGO && byTo("/portfolio")
     ? [{
         label: "Portfolio",
@@ -200,6 +220,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/gold/backtest": "Gold Options Backtest",
   "/algo-trade": "Algo & Paper Trading",
   "/delta-neutral": "Delta Neutral",
+  "/swing-reversal": "Swing Reversal Engine",
   "/portfolio": "Account Overview",
   "/portfolio/active": "Open Positions",
   "/portfolio/history": "Trade History",
@@ -769,6 +790,7 @@ export default function App() {
                 </>
               )}
               <Route path="/delta-neutral" element={<DeltaNeutralPage />} />
+              {HAS_BACKTEST && <Route path="/swing-reversal" element={<SwingReversalPage />} />}
               {HAS_ALGO && <Route
                 path="/algo-trade"
                 element={

@@ -1675,6 +1675,10 @@ async def active_trades(account, db=None) -> dict:
     spot = next((_num(t.get("spot_price")) for t in btc_tickers if t.get("spot_price")), None)
     if spot is None:
         spot = await public_btc_spot()
+    be_on = bool(getattr(account, "balance_protection_breakeven_enabled", False))
+    est_fees = round(_estimate_positions_roundtrip_fee_usd(positions), 2) if positions else 0.0
+    locked = getattr(account, "balance_protection_locked_floor_usd", None)
+    be_floor = round(float(locked), 2) if (be_on and locked is not None) else (est_fees if (be_on and positions) else None)
     return {
         "inr_per_usd": INR_PER_USD,
         "btc_spot_usd": round(spot, 2) if spot is not None else None,
@@ -1682,6 +1686,9 @@ async def active_trades(account, db=None) -> dict:
         "positions": positions,
         "open_orders": orders,
         "balance_protection_triggered": protection_event,
+        "estimated_fees_usd": est_fees,
+        "breakeven_active": be_on and bool(positions),
+        "breakeven_floor_usd": be_floor,
     }
 
 

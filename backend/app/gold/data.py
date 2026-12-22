@@ -316,9 +316,12 @@ def load_snapshot(snap_id: str) -> dict:
     snap = json.loads((root() / "snapshots" / f"{snap_id}.json").read_text())
     for kind, items in snap["files"].items():
         for item in items:
-            p = root() / item["path"]
-            if _sha256(p) != item["sha256"]:
-                raise RuntimeError(f"snapshot {snap_id}: {kind} file {item['path']} changed on disk")
+            rel = item if isinstance(item, str) else item["path"]
+            p = root() / rel
+            if not p.exists():
+                raise RuntimeError(f"snapshot {snap_id}: {kind} file {rel} missing on disk")
+            if isinstance(item, dict) and _sha256(p) != item["sha256"]:
+                raise RuntimeError(f"snapshot {snap_id}: {kind} file {rel} changed on disk")
     return snap
 
 
@@ -333,7 +336,7 @@ def latest_snapshot(symbol: str) -> dict | None:
 
 def read_series(snap: dict, kind: str, start_s: int | None = None, end_s: int | None = None) -> list[tuple]:
     """(time_s, open, high, low, close, volume) rows of one series from a pinned snapshot, time-ordered."""
-    paths = [str(root() / i["path"]) for i in snap["files"].get(kind, [])]
+    paths = [str(root() / (i if isinstance(i, str) else i["path"])) for i in snap["files"].get(kind, [])]
     if not paths:
         return []
     where, params = [], []
@@ -354,7 +357,7 @@ def read_series(snap: dict, kind: str, start_s: int | None = None, end_s: int | 
 
 
 def series_bounds(snap: dict, kind: str):
-    paths = [str(root() / item["path"]) for item in snap["files"].get(kind, [])]
+    paths = [str(root() / (item if isinstance(item, str) else item["path"])) for item in snap["files"].get(kind, [])]
     if not paths:
         return None, None
     with duckdb.connect(config=duckdb_config()) as con:

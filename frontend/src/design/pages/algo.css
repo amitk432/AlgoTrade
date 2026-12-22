@@ -8,8 +8,10 @@
 .algo-page .perf-controls .perf-mode-select .cselect { width: 9rem; }
 
 /* Panel header tools (sort + search). */
-.algo-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
-.algo-tools .table-search { min-width: 0; }
+.algo-tools { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: .6rem; flex-shrink: 0; }
+.algo-tools .table-search { min-width: 0; width: 220px; height: 38px; flex: 0 0 220px; }
+.algo-tools .cselect { width: 145px; flex: 0 0 145px; }
+.algo-tools .cselect-trigger { height: 38px; min-height: 38px; padding-top: 0; padding-bottom: 0; }
 .algo-sort { display: inline-flex; align-items: center; gap: .3rem; }
 .algo-sort .cselect { width: 10.5rem; }
 .algo-sort svg.is-flipped { transform: rotate(180deg); }

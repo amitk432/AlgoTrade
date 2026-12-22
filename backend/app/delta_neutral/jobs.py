@@ -107,6 +107,7 @@ def start(owner, payload):
                     expiry_mode=getattr(payload, "expiry_mode", "daily"),
                     target_delta=getattr(payload, "target_delta", 0.25),
                     roll_ratio=getattr(payload, "roll_ratio", 3.0),
+                    max_delta_diff=getattr(payload, "max_delta_diff", 0.03),
                 )
                 if job["status"] != "cancelled":
                     job["status"] = "completed"
@@ -120,6 +121,7 @@ def start(owner, payload):
                 expiry_mode=getattr(payload, "expiry_mode", "daily"),
                 target_delta=getattr(payload, "target_delta", 0.25),
                 roll_ratio=getattr(payload, "roll_ratio", 3.0),
+                max_delta_diff=getattr(payload, "max_delta_diff", 0.03),
                 progress=progress)
             if job["status"] != "cancelled":
                 job["result"] = result

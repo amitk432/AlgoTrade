@@ -81,6 +81,11 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   leverage: 100, // fallback only: entries use the max Delta allows per contract
   sideways_filter_enabled: false,
   max_spot_move_pct: 1.2,
+  prem_diff_filter_enabled: false,
+  max_prem_diff_pct: 10,
+  prem_diff_scan_before_minutes: 30,
+  prem_diff_enter_on_timeout: false,
+  prem_diff_price_source: "mark" as "mark" | "bid",
   min_combined_premium_usd: 0,
   combined_stop_loss_usd: Number(user?.default_stop_loss?.value) || 50,
   combined_sl_unit: (user?.default_stop_loss?.unit as "usd" | "percent" | "points") || "percent",
@@ -451,6 +456,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       leverage: a.leverage ?? 100,
       sideways_filter_enabled: a.sideways_filter_enabled,
       max_spot_move_pct: a.max_spot_move_pct,
+      prem_diff_filter_enabled: Boolean(a.prem_diff_filter_enabled),
+      max_prem_diff_pct: a.max_prem_diff_pct ?? 10,
+      prem_diff_scan_before_minutes: a.prem_diff_scan_before_minutes ?? 30,
+      prem_diff_enter_on_timeout: Boolean(a.prem_diff_enter_on_timeout),
+      prem_diff_price_source: a.prem_diff_price_source ?? "mark",
       min_combined_premium_usd: a.min_combined_premium_usd,
       combined_stop_loss_usd: a.combined_stop_loss_usd,
       combined_sl_unit: a.combined_sl_unit ?? "usd",
@@ -494,27 +504,35 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     [assetTab],
   );
 
+  const [modeFilter, setModeFilter] = useState<"all" | "live" | "paper">("all");
   const allAlgos = algosQuery.data?.algos ?? [];
-  const algos = useMemo(() => allAlgos.filter((a) => matchAsset(a.symbol)), [allAlgos, matchAsset]);
+  const assetAlgos = useMemo(() => allAlgos.filter((a) => matchAsset(a.symbol)), [allAlgos, matchAsset]);
+  const algos = useMemo(
+    () => assetAlgos.filter((a) => modeFilter === "all" || a.execution_mode === modeFilter),
+    [assetAlgos, modeFilter],
+  );
   const cycles = useMemo(
-    () => (algosQuery.data?.cycles ?? []).filter((c) => matchAsset(c.symbol ?? (c.call_symbol?.includes("-XAUT-") ? "XAUT" : "BTC"))),
-    [algosQuery.data?.cycles, matchAsset],
+    () => (algosQuery.data?.cycles ?? []).filter((c) =>
+      matchAsset(c.symbol ?? (c.call_symbol?.includes("-XAUT-") ? "XAUT" : "BTC")) &&
+      (modeFilter === "all" || c.mode === modeFilter),
+    ),
+    [algosQuery.data?.cycles, matchAsset, modeFilter],
   );
   const mainChartRaw = useMemo(() => {
     const filtered = (algosQuery.data?.main_chart ?? [])
-      .filter((pt) => matchAsset(pt.symbol))
+      .filter((pt) => matchAsset(pt.symbol) && (modeFilter === "all" || pt.mode === modeFilter))
       .slice()
       .sort((a, b) => (Date.parse(a.time) || 0) - (Date.parse(b.time) || 0) || a.cycle_id - b.cycle_id);
-    if (assetTab === "all") return filtered;
+    if (assetTab === "all" && modeFilter === "all") return filtered;
     let running = 0;
     return filtered.map((pt) => {
       running = Number((running + (pt.pnl_usd || 0)).toFixed(2));
       return { ...pt, cumulative_pnl_usd: running };
     });
-  }, [algosQuery.data?.main_chart, assetTab, matchAsset]);
+  }, [algosQuery.data?.main_chart, assetTab, matchAsset, modeFilter]);
   const logs = useMemo(
-    () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol)),
-    [algosQuery.data?.logs, matchAsset],
+    () => (algosQuery.data?.logs ?? []).filter((l) => matchAsset(l.symbol) && (modeFilter === "all" || l.mode === modeFilter)),
+    [algosQuery.data?.logs, matchAsset, modeFilter],
   );
   // Use the complete cycle history, including the historical execution mode, for every metric.
   const today = istDate(nowTick);
@@ -867,6 +885,74 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       onChange={(e) => setForm({ ...form, min_combined_premium_usd: readNumber(e) })}
                     />
                   </label>
+                </div>
+              </div>
+              <div className={form.prem_diff_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"} style={{ marginTop: "12px" }}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.prem_diff_filter_enabled)}
+                      onChange={(e) => setForm({ ...form, prem_diff_filter_enabled: e.target.checked })}
+                    />
+                    <span>Leg Premium Balance Filter (5s Scan Before Entry)</span>
+                  </label>
+                  <small className="muted">
+                    Scans Call &amp; Put every 5s starting {form.prem_diff_scan_before_minutes ?? 30}m before {form.entry_time_ist} IST; enters as soon as |CE − PE| / min(CE, PE) ≤ {form.max_prem_diff_pct ?? 10}%.
+                  </small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Max Leg Difference (%)
+                    <input
+                      type="number"
+                      min="0.5"
+                      max="100"
+                      step="0.5"
+                      required
+                      value={shownNumber(form.max_prem_diff_pct ?? 10)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, max_prem_diff_pct: readNumber(e) })}
+                    />
+                  </label>
+                  <label>
+                    Scan Window Before Entry (min)
+                    <input
+                      type="number"
+                      min="0"
+                      max="180"
+                      step="1"
+                      required
+                      value={shownNumber(form.prem_diff_scan_before_minutes ?? 30)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, prem_diff_scan_before_minutes: Math.max(0, Math.round(readNumber(e))) })}
+                    />
+                  </label>
+                  <label>
+                    Price Basis
+                    <CustomSelect
+                      ariaLabel="Price Basis"
+                      value={form.prem_diff_price_source ?? "mark"}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(val) => setForm({ ...form, prem_diff_price_source: val as "mark" | "bid" })}
+                      options={[
+                        { value: "mark", label: "Mark price" },
+                        { value: "bid", label: "Best bid (realizable)" },
+                      ]}
+                    />
+                  </label>
+                </div>
+                <div className="algo-toggle-row" style={{ marginTop: "10px" }}>
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.prem_diff_enter_on_timeout)}
+                      disabled={!form.prem_diff_filter_enabled}
+                      onChange={(e) => setForm({ ...form, prem_diff_enter_on_timeout: e.target.checked })}
+                    />
+                    <span>Enter anyway if not matched by entry time</span>
+                  </label>
+                  <small className="muted">Unchecked = send email alert &amp; skip today</small>
                 </div>
               </div>
             </div>
@@ -1351,39 +1437,54 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
           title={`Saved algos (${algos.length})`}
           subtitle="Click a name to rename it. Select the rest of the row for parameters, P&L, cycles and logs."
           action={
-            algos.length > 0 ? (
-              <div className="table-search algo-search">
-                <Icon name="search" width="14" height="14" className="table-search-icon" />
-                <input
-                  type="search"
-                  aria-label="Filter strategies"
-                  value={algoSearch}
-                  placeholder="Filter strategies…"
-                  onChange={(e) => {
-                    setAlgoSearch(e.target.value);
+            assetAlgos.length > 0 ? (
+              <div className="algo-tools">
+                <CustomSelect
+                  ariaLabel="Filter execution mode"
+                  value={modeFilter}
+                  onChange={(val) => {
+                    setModeFilter(val as "all" | "live" | "paper");
                     algosTable.setPage(1);
                   }}
+                  options={[
+                    { value: "all", label: "All modes" },
+                    { value: "live", label: "Live only" },
+                    { value: "paper", label: "Paper only" },
+                  ]}
                 />
-                {algoSearch && (
-                  <button
-                    type="button"
-                    className="table-search-clear"
-                    aria-label="Clear strategy filter"
-                    onClick={() => {
-                      setAlgoSearch("");
+                <div className="table-search algo-search">
+                  <Icon name="search" width="14" height="14" className="table-search-icon" />
+                  <input
+                    type="search"
+                    aria-label="Filter strategies"
+                    value={algoSearch}
+                    placeholder="Filter strategies…"
+                    onChange={(e) => {
+                      setAlgoSearch(e.target.value);
                       algosTable.setPage(1);
                     }}
-                  >
-                    <Icon name="close" width="12" height="12" />
-                  </button>
-                )}
+                  />
+                  {algoSearch && (
+                    <button
+                      type="button"
+                      className="table-search-clear"
+                      aria-label="Clear strategy filter"
+                      onClick={() => {
+                        setAlgoSearch("");
+                        algosTable.setPage(1);
+                      }}
+                    >
+                      <Icon name="close" width="12" height="12" />
+                    </button>
+                  )}
+                </div>
               </div>
             ) : undefined
           }
         >
           {algosQuery.isPending ? (
             <DataState kind="loading" title="Loading saved algos…" />
-          ) : algosQuery.isError ? <DataError error={algosQuery.error} retry={() => void algosQuery.refetch()} title="Saved strategies unavailable" /> : algos.length === 0 ? (
+          ) : algosQuery.isError ? <DataError error={algosQuery.error} retry={() => void algosQuery.refetch()} title="Saved strategies unavailable" /> : assetAlgos.length === 0 ? (
             <Empty
               icon="zap"
               title={`No saved ${assetTab === "gold" ? "Gold options " : assetTab === "btc" ? "BTC options " : ""}algos yet`}
@@ -1391,7 +1492,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             />
           ) : (
             <>
-              {!matchingAlgos.length && <p className="hint">No strategies match “{algoSearch}”.</p>}
+              {!matchingAlgos.length && (
+                <p className="hint">
+                  No {modeFilter === "all" ? "" : `${modeFilter} `}strategies match{algoSearch ? ` “${algoSearch}”` : " the selected filter"}.
+                </p>
+              )}
               <div className="g-rows" role="list" aria-label="Saved algos">
                 {algosTable.pagedRows.map((a) => {
                   const st = a.stats;
@@ -1941,6 +2046,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <div><dt>Lots / leg</dt><dd>{activeInfoAlgo.lots_per_leg}</dd></div>
                   <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
                   <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>
+                  <div><dt>Leg balance filter</dt><dd>{activeInfoAlgo.prem_diff_filter_enabled ? `On (≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%, ${activeInfoAlgo.prem_diff_scan_before_minutes ?? 30}m scan before entry, ${activeInfoAlgo.prem_diff_price_source ?? "mark"}, ${activeInfoAlgo.prem_diff_enter_on_timeout ? "enter on timeout" : "email & skip"})` : "Off"}</dd></div>
                   <div><dt>Min combined premium</dt><dd>{fmtUsd(activeInfoAlgo.min_combined_premium_usd)}</dd></div>
                 </dl>
               </div>

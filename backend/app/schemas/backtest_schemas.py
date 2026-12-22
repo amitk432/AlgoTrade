@@ -105,6 +105,10 @@ class _StraddleExecutionFields(StraddleHours, CombinedExitSettings):
     trailing_offset_usd: Decimal = Field(default=Decimal(10), gt=0, le=1_000_000)
     trailing_offset_unit: Literal["usd", "percent"] = "usd"
     disable_tp_on_trailing: bool = False
+    prem_diff_filter_enabled: bool = False
+    max_prem_diff_pct: Decimal = Field(default=Decimal(10), ge=Decimal("0.5"), le=Decimal(100))
+    prem_diff_scan_before_minutes: int = Field(default=30, ge=0, le=180)
+    prem_diff_enter_on_timeout: bool = False
 
     @field_validator("entry_time", mode="before")
     @classmethod

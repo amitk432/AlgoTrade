@@ -198,9 +198,73 @@ def test_resolve_expiry_daily_next_day_and_weekly():
     assert resolve_expiry("BTC", tue, "daily").date().isoformat() == "2026-12-22"
     assert resolve_expiry("BTC", tue, "next_day").date().isoformat() == "2026-12-23"
     assert resolve_expiry("BTC", tue, "weekly").date().isoformat() == "2026-12-25"  # Friday
+    assert resolve_expiry("BTC", tue, "next_weekly").date().isoformat() == "2027-01-01"  # Next Friday
 
     # Friday 25 Dec 2026, 18:00 IST (after 17:30 BTC expiry -> rolls to next Friday 1 Jan)
     fri_late = datetime(2026, 12, 25, 18, 0, tzinfo=IST)
     assert resolve_expiry("BTC", fri_late, "daily").date().isoformat() == "2026-12-26"
     assert resolve_expiry("BTC", fri_late, "next_day").date().isoformat() == "2026-12-27"
     assert resolve_expiry("BTC", fri_late, "weekly").date().isoformat() == "2027-01-01"
+    assert resolve_expiry("BTC", fri_late, "next_weekly").date().isoformat() == "2027-01-08"
+
+
+def test_bs_implied_delta_atm_and_invalid():
+    from app.delta_neutral.engine import bs_implied_delta, bs_option_price
+
+    t_years = 5.0 / 365.0
+    atm_call = bs_option_price(3900.0, 3900.0, t_years, 0.25, "C")
+    delta = bs_implied_delta(3900.0, 3900.0, t_years, atm_call, "C")
+    assert delta is not None and 0.49 <= delta <= 0.52
+
+    otm_put = bs_option_price(3900.0, 3820.0, t_years, 0.25, "P")
+    p_delta = bs_implied_delta(3900.0, 3820.0, t_years, otm_put, "P")
+    assert p_delta is not None and 0.18 <= p_delta <= 0.30
+
+    assert bs_implied_delta(3900.0, 3800.0, t_years, 5.0, "C") is None
+
+
+def test_roll_prefers_otm_and_caps_delta_at_atm():
+    from app.delta_neutral.engine import Quote, enter, step
+
+    at = datetime(2026, 12, 11, 16, 30, tzinfo=UTC)
+    initial = {
+        "C-XAUT-3940-181226": Quote("C-XAUT-3940-181226", 14.0, 14.0, 0.25, 0.001, 3900.0),
+        "P-XAUT-3860-181226": Quote("P-XAUT-3860-181226", 14.0, 14.0, 0.25, 0.001, 3900.0),
+    }
+    state = enter(initial, 100, at, target_delta=0.25)
+    # Heavy call goes deep ITM (0.75 delta), cheap put drops to 5.0.
+    # ITM put 3960 has delta 0.72, OTM put 3920 has delta 0.46.
+    # Engine must prefer OTM put 3920 (capped at 0.50 delta) instead of deep ITM 3960.
+    later = at + timedelta(hours=24)
+    quotes = {
+        "C-XAUT-3940-181226": Quote("C-XAUT-3940-181226", 35.0, 35.0, 0.75, 0.001, 3925.0),
+        "P-XAUT-3860-181226": Quote("P-XAUT-3860-181226", 5.0, 5.0, 0.12, 0.001, 3925.0),
+        "P-XAUT-3920-181226": Quote("P-XAUT-3920-181226", 20.0, 20.0, 0.48, 0.001, 3925.0),
+        "P-XAUT-3960-181226": Quote("P-XAUT-3960-181226", 45.0, 45.0, 0.72, 0.001, 3925.0),
+    }
+    action = step(state, quotes, 100, later, 100.0, stop_unit="usd", roll_ratio=3.0)
+    assert action == "rolled"
+    assert state["legs"]["P"]["symbol"] == "P-XAUT-3920-181226"
+    assert state["legs"]["P"]["method"] == "delta"
+
+
+def test_strict_same_delta_entry_skips_mismatched_pair():
+    from app.delta_neutral.engine import Quote, enter
+
+    at = datetime(2026, 11, 1, 4, 0, tzinfo=UTC)
+    # Exact user case: Put 0.19 delta vs Call 0.30 delta (gap 0.11 > 0.03) -> MUST NOT enter.
+    lopsided = {
+        "C-BTC-78000-011126": Quote("C-BTC-78000-011126", 78.0, 78.0, 0.30, 0.001, 77700.0),
+        "P-BTC-77400-011126": Quote("P-BTC-77400-011126", 46.0, 46.0, 0.19, 0.001, 77700.0),
+    }
+    assert enter(lopsided, 100, at, target_delta=0.25, max_delta_diff=0.03) is None
+
+    # Adding a matching 0.21 delta Call (gap 0.02 <= 0.03) -> MUST pick 0.21C + 0.19P.
+    matched = {
+        **lopsided,
+        "C-BTC-78200-011126": Quote("C-BTC-78200-011126", 48.0, 48.0, 0.21, 0.001, 77700.0),
+    }
+    state = enter(matched, 100, at, target_delta=0.25, max_delta_diff=0.03)
+    assert state is not None
+    assert state["legs"]["C"]["symbol"] == "C-BTC-78200-011126"
+    assert state["legs"]["P"]["symbol"] == "P-BTC-77400-011126"

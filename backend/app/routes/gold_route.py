@@ -160,6 +160,19 @@ def run_gold_fibo_split_endpoint(account: Account, body: GoldFiboSplitRequest):
     return run_fibo_split_mtf(body)
 
 
+@router.post("/backtest/swing-reversal")
+def run_gold_swing_reversal_endpoint(account: Account, body: dict):
+    from app.gold.swing_reversal import SwingReversalRequest, run_swing_reversal
+
+    _enabled()
+    req = SwingReversalRequest.model_validate(body)
+    if req.symbol.upper() not in GOLD_SYMBOLS:
+        raise HTTPException(400, "unknown gold symbol")
+    if req.end_date < req.start_date:
+        raise HTTPException(422, "End date must be on or after start date.")
+    return run_swing_reversal(req)
+
+
 def _shared_run_path(backtest_id: str) -> Path | None:
     """Saved runs are shared across users: find the file in whichever owner folder holds it."""
     return next((settings.gold_data_dir / "backtests").glob(f"*/{backtest_id}.json"), None)
