@@ -5,7 +5,14 @@ from json import dumps
 
 from sqlalchemy import desc, select
 
-from app.delta_neutral.engine import IST, chain, enter, next_expiry, step
+from app.delta_neutral.engine import (
+    IST,
+    chain,
+    enter,
+    next_expiry,
+    resolve_expiry,
+    step,
+)
 from app.integrations.delta_exchange.client import public_option_tickers
 from app.models.algo_models import AlgoTradeCycle
 
@@ -105,32 +112,34 @@ def summarize_sessions(sessions):
             "rolls": sum(e["reason"] == "premium_3x" for s in sessions for e in s["events"])}
 
 
-def replay(snapshots, asset, lots, stop_loss, *, target=0., stop_unit="usd", target_unit="usd", expiry=None):
+def replay(snapshots, asset, lots, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",
+           expiry=None, expiry_mode: str = "daily", target_delta: float = 0.25, roll_ratio: float = 3.0):
     state = None
     sessions = []
     session_expiry = expiry
     for snapshot in snapshots:
         at = snapshot.at.astimezone(UTC)
         if session_expiry is None:
-            session_expiry = next_expiry(asset, at)
+            session_expiry = resolve_expiry(asset, at, expiry_mode)
         if expiry is None and state is not None and not state["legs"] and at >= session_expiry:
             sessions.append(state)
             state = None
-            session_expiry = next_expiry(asset, at)
+            session_expiry = resolve_expiry(asset, at, expiry_mode)
         if state is not None and state["legs"] and at > session_expiry and not snapshot.settlement_spot:
             sessions.append(state)
             state = None
             if expiry is not None:
                 break
-            session_expiry = next_expiry(asset, at)
+            session_expiry = resolve_expiry(asset, at, expiry_mode)
         quotes = chain(snapshot.tickers, asset, at, session_expiry)
         if state is None and session_expiry - at > timedelta(minutes=10):
-            state = enter(quotes, lots, at)
+            state = enter(quotes, lots, at, target_delta=target_delta)
         elif state and state["legs"]:
             state["status"] = step(state, quotes, lots, at, stop_loss, target=target,
                                    stop_unit=stop_unit, target_unit=target_unit,
                                    settlement_spot=snapshot.settlement_spot,
-                                   exit_buffer_minutes=getattr(snapshot, "exit_buffer_minutes", 1))
+                                   exit_buffer_minutes=getattr(snapshot, "exit_buffer_minutes", 1),
+                                   roll_ratio=roll_ratio)
     if state:
         sessions.append(state)
     return summarize_sessions(sessions)

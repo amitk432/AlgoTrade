@@ -45,9 +45,22 @@ def positive(value):
 
 
 def next_expiry(asset, at):
+    return resolve_expiry(asset, at, "daily")
+
+
+def resolve_expiry(asset, at, expiry_mode: str = "daily"):
     day = at.astimezone(IST).date()
-    expiry = expiry_at(asset, day)
-    return expiry if expiry - at > timedelta(minutes=10) else expiry_at(asset, day + timedelta(days=1))
+    today_expiry = expiry_at(asset, day)
+    is_today_open = today_expiry - at > timedelta(minutes=10)
+    if expiry_mode == "next_day":
+        return expiry_at(asset, day + timedelta(days=1 if is_today_open else 2))
+    if expiry_mode == "weekly":
+        # Delta Exchange weekly expiry falls on Friday (weekday 4).
+        days_ahead = (4 - day.weekday()) % 7
+        if days_ahead == 0 and not is_today_open:
+            days_ahead = 7
+        return expiry_at(asset, day + timedelta(days=days_ahead))
+    return today_expiry if is_today_open else expiry_at(asset, day + timedelta(days=1))
 
 
 def chain(tickers, asset, at, expiry=None):
@@ -76,7 +89,7 @@ def _valid_delta(value):
         return False
 
 
-def initial_pair(quotes):
+def initial_pair(quotes, target_delta: float = 0.25):
     calls = [q for q in quotes.values() if q.side == "C" and q.strike >= q.spot]
     puts = [q for q in quotes.values() if q.side == "P" and q.strike <= q.spot]
     if not calls or not puts:
@@ -84,16 +97,16 @@ def initial_pair(quotes):
     known_c = [q for q in calls if q.delta is not None]
     known_p = [q for q in puts if q.delta is not None]
     if known_c and known_p:
-        return (min(known_c, key=lambda q: abs(q.delta - .25)),
-                min(known_p, key=lambda q: abs(q.delta - .25)), "delta")
-    # If both Greeks are missing, target a quarter of the near-ATM combined premium.
+        return (min(known_c, key=lambda q: abs(q.delta - target_delta)),
+                min(known_p, key=lambda q: abs(q.delta - target_delta)), "delta")
+    # If both Greeks are missing, target `target_delta` of the near-ATM combined premium.
     # This is a premium heuristic and carries no implied delta assertion.
     if known_c or known_p:
-        anchor = min(known_c or known_p, key=lambda q: abs(q.delta - .25))
+        anchor = min(known_c or known_p, key=lambda q: abs(q.delta - target_delta))
     else:
         atm_call = min(calls, key=lambda q: abs(q.strike - q.spot))
         atm_put = min(puts, key=lambda q: abs(q.strike - q.spot))
-        target = (atm_call.bid + atm_put.bid) / 4
+        target = (atm_call.bid + atm_put.bid) * target_delta
         anchor = min(calls, key=lambda q: abs(q.bid - target))
     opposite = puts if anchor.side == "C" else calls
     match = min(opposite, key=lambda q: abs(q.bid - anchor.bid))
@@ -105,8 +118,8 @@ def open_leg(quote, lots, at, method):
             "opened_at": at.isoformat(), "method": method}
 
 
-def enter(quotes, lots, at):
-    picked = initial_pair(quotes)
+def enter(quotes, lots, at, *, target_delta: float = 0.25):
+    picked = initial_pair(quotes, target_delta=target_delta)
     if not picked:
         return None
     call, put, method = picked
@@ -133,7 +146,7 @@ def close_leg(state, side, quote, lots, at, reason):
 
 
 def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",
-         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1):
+         permit_roll=True, settlement_spot=None, exit_buffer_minutes=1, roll_ratio: float = 3.0):
     expiry = datetime.fromisoformat(state["expiry"])
     if not state["legs"]:
         return "closed"
@@ -168,7 +181,7 @@ def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", targ
         return "closed"
     cheap, heavy = sorted(current.values(), key=lambda q: q.ask)
     ratio = heavy.ask / cheap.ask
-    if ratio < 3:
+    if ratio < roll_ratio:
         state["armed"] = True
         return "holding"
     if not permit_roll or not state["armed"] or expiry - at <= timedelta(minutes=10):
