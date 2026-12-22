@@ -29,7 +29,6 @@ import {
   listAlgos,
   toggleAlgo,
   renameAlgo,
-  updateAlgoProtection,
   type AlgoPayload,
   type AlgoStrategy,
   type AlgoTradeCycle,
@@ -291,6 +290,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   // Algo ids belong to one asset: clear the choice whenever BTC / Gold / All changes (tabs or nav links).
   useEffect(() => setChartAlgoFilter(""), [assetTab]);
   const [selectedAlgo, setSelectedAlgo] = useState<AlgoStrategy | null>(null);
+  const [infoAlgo, setInfoAlgo] = useState<AlgoStrategy | null>(null);
   const algosQuery = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
@@ -321,6 +321,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   const builderDialogRef = useRef<HTMLElement>(null);
   const detailDialogRef = useRef<HTMLElement>(null);
+  const infoDialogRef = useRef<HTMLElement>(null);
   const cycleDialogRef = useRef<HTMLElement>(null);
   const closeBuilder = useCallback(() => setBuilderOpen(false), []);
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
@@ -328,6 +329,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   useDialogA11y(builderOpen && !selectedAlgo && !viewCycle && !confirm.isOpen, closeBuilder, builderDialogRef);
   useDialogA11y(Boolean(selectedAlgo) && !viewCycle && !confirm.isOpen, closeSelectedAlgo, detailDialogRef);
+  useDialogA11y(Boolean(infoAlgo) && !confirm.isOpen, () => setInfoAlgo(null), infoDialogRef);
   useDialogA11y(Boolean(viewCycle) && !confirm.isOpen, closeViewCycle, cycleDialogRef);
 
   useEffect(() => {
@@ -388,11 +390,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     onError: (err) => setActionError(requestError(err, "Could not toggle algo.")),
   });
 
-  const protectionMut = useMutation({
-    mutationFn: ({id, trailing, breakeven}: {id:number; trailing:boolean; breakeven:boolean}) => updateAlgoProtection(id, trailing, breakeven),
-    onSuccess: () => { setActionError(null); invalidate(); },
-    onError: err => setActionError(requestError(err, "Could not save protection settings.")),
-  });
   const evalMut = useMutation({
     mutationFn: (id: number) => evaluateAlgoNow(id),
     onSuccess: (res) => {
@@ -592,6 +589,10 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const activeModalAlgo = useMemo(
     () => (selectedAlgo ? algos.find((a) => a.id === selectedAlgo.id) ?? selectedAlgo : null),
     [algos, selectedAlgo],
+  );
+  const activeInfoAlgo = useMemo(
+    () => (infoAlgo ? algos.find((a) => a.id === infoAlgo.id) ?? infoAlgo : null),
+    [algos, infoAlgo],
   );
 
   const mainChartTitleName = useMemo(() => {
@@ -1447,6 +1448,15 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           <button
                             type="button"
                             className="icon-button"
+                            title="View Full Configuration"
+                            aria-label={`View full configuration for ${a.name}`}
+                            onClick={() => setInfoAlgo(a)}
+                          >
+                            <Icon name="info" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
                             title="View P&L Statement & Graphs"
                             aria-label={`View details for ${a.name}`}
                             onClick={() => setSelectedAlgo(a)}
@@ -1815,27 +1825,6 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 </div>
               </dl>
 
-              <div className="algo-subcard">
-                <h3>Protection settings</h3>
-                <div className="actions">
-                  {(["trailing", "breakeven"] as const).map(rule => <label key={rule} className="algo-toggle-field">
-                    <input type="checkbox" disabled={protectionMut.isPending}
-                      checked={rule === "trailing" ? activeModalAlgo.trailing_sl_enabled : activeModalAlgo.breakeven_enabled}
-                      onChange={e => {
-                        const enabled = e.target.checked;
-                        confirm.ask({
-                          title: `${enabled ? "Enable" : "Disable"} ${rule === "trailing" ? "trailing stop" : "breakeven"}?`,
-                          description: "This changes protection for this strategy, including any open cycle. Hard SL and TP remain configured.",
-                          confirmLabel: "Save protection",
-                          onConfirm: () => protectionMut.mutateAsync({id:activeModalAlgo.id,
-                            trailing:rule === "trailing" ? enabled : activeModalAlgo.trailing_sl_enabled,
-                            breakeven:rule === "breakeven" ? enabled : activeModalAlgo.breakeven_enabled}),
-                        });
-                      }}/>
-                    {rule === "trailing" ? "Trailing stop" : "Breakeven"}
-                  </label>)}
-                </div>
-              </div>
               <div className="ai-section">
                 <h3>{activeModalAlgo.name} · Performance Graph</h3>
                 {modalAlgoCurve.length > 0 ? (
@@ -1916,6 +1905,72 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
               <div className="actions end" style={{ borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
                 <button type="button" onClick={() => setSelectedAlgo(null)}>Close</button>
+              </div>
+            </div>
+          </section>
+        </ModalBackdrop>
+      )}
+
+      {/* POPUP 1B: FULL ALGO CONFIGURATION DETAILS (INFO BUTTON) */}
+      {activeInfoAlgo && (
+        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setInfoAlgo(null); }}>
+          <section ref={infoDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-info-title">
+            <header className="modal-head">
+              <div>
+                <h2 id="algo-info-title">{activeInfoAlgo.name}</h2>
+                <p className="hint">
+                  {activeInfoAlgo.execution_mode.toUpperCase()} · {activeInfoAlgo.symbol === "XAUT" ? "Gold (XAUT)" : activeInfoAlgo.symbol} · {activeInfoAlgo.is_active ? "Active" : "Paused"} · {activeInfoAlgo.expiry_mode} expiry
+                </p>
+              </div>
+              <button type="button" className="icon-button" aria-label="Close configuration details" onClick={() => setInfoAlgo(null)}>
+                <Icon name="close" width="18" height="18" />
+              </button>
+            </header>
+            <div className="modal-body stack">
+              <div className="algo-subcard">
+                <h3>Schedule &amp; sizing</h3>
+                <dl className="g-facts">
+                  <div><dt>Asset</dt><dd>{activeInfoAlgo.symbol === "XAUT" ? "Gold (XAUT)" : activeInfoAlgo.symbol}</dd></div>
+                  <div><dt>Strategy</dt><dd>{activeInfoAlgo.strategy_type}</dd></div>
+                  <div><dt>Mode</dt><dd><Pill tone={activeInfoAlgo.execution_mode === "live" ? "loss" : "accent"}>{activeInfoAlgo.execution_mode.toUpperCase()}</Pill></dd></div>
+                  <div><dt>Status</dt><dd><Pill tone={activeInfoAlgo.is_active ? "gain" : "neutral"}>{activeInfoAlgo.is_active ? "Active" : "Paused"}</Pill></dd></div>
+                  <div><dt>Entry → Exit (IST)</dt><dd>{activeInfoAlgo.entry_time_ist} → {activeInfoAlgo.exit_time_ist}{activeInfoAlgo.exit_next_day ? " (+1d)" : ""}</dd></div>
+                  <div><dt>Active days</dt><dd>{(activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "—"}</dd></div>
+                  <div><dt>Expiry mode</dt><dd>{activeInfoAlgo.expiry_mode}</dd></div>
+                  <div><dt>Strikes</dt><dd>{activeInfoAlgo.call_moneyness?.toUpperCase() ?? "ATM"} CE / {activeInfoAlgo.put_moneyness?.toUpperCase() ?? "ATM"} PE</dd></div>
+                  <div><dt>Lots / leg</dt><dd>{activeInfoAlgo.lots_per_leg}</dd></div>
+                  <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
+                  <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>
+                  <div><dt>Min combined premium</dt><dd>{fmtUsd(activeInfoAlgo.min_combined_premium_usd)}</dd></div>
+                </dl>
+              </div>
+              <div className="algo-subcard">
+                <h3>SL, TP, trailing &amp; breakeven</h3>
+                <dl className="g-facts">
+                  <div><dt>Hard SL</dt><dd className="loss">−{formatAlgoThreshold(activeInfoAlgo.combined_stop_loss_usd, activeInfoAlgo.combined_sl_unit)}</dd></div>
+                  <div><dt>Take profit (TP)</dt><dd className="gain">+{formatAlgoThreshold(activeInfoAlgo.combined_take_profit_usd, activeInfoAlgo.combined_tp_unit)}</dd></div>
+                  <div><dt>Trailing stop</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? "Enabled" : "Disabled"}</dd></div>
+                  <div><dt>Trailing activation</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? formatAlgoThreshold(activeInfoAlgo.trailing_sl_activate_usd, activeInfoAlgo.trailing_activate_unit) : "—"}</dd></div>
+                  <div><dt>Trailing offset</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? formatAlgoThreshold(activeInfoAlgo.trailing_sl_offset_usd, activeInfoAlgo.trailing_offset_unit) : "—"}</dd></div>
+                  <div><dt>Disable TP on trailing</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? (activeInfoAlgo.disable_tp_on_trailing ? "Yes" : "No") : "—"}</dd></div>
+                  <div><dt>Breakeven</dt><dd>{activeInfoAlgo.breakeven_enabled ? "Enabled" : "Disabled"}</dd></div>
+                  <div><dt>Breakeven activation</dt><dd>{activeInfoAlgo.breakeven_enabled ? formatAlgoThreshold(activeInfoAlgo.move_sl_to_breakeven_usd ?? 0, activeInfoAlgo.breakeven_unit) : "—"}</dd></div>
+                  <div><dt>Breakeven buffer</dt><dd>{activeInfoAlgo.breakeven_enabled ? `${fmtUsd(activeInfoAlgo.breakeven_buffer_usd ?? 0)} + est. fees` : "—"}</dd></div>
+                </dl>
+              </div>
+              <div className="algo-subcard">
+                <h3>Runtime state</h3>
+                <dl className="g-facts">
+                  <div><dt>Last status</dt><dd>{activeInfoAlgo.last_status || "saved"}</dd></div>
+                  <div><dt>Last entered (IST)</dt><dd>{activeInfoAlgo.last_entered_date_ist || "—"}</dd></div>
+                  <div><dt>Last run (IST)</dt><dd>{activeInfoAlgo.last_run_at ? fmtIstDateTime(activeInfoAlgo.last_run_at) : "—"}</dd></div>
+                  <div><dt>Cycles / win rate</dt><dd>{activeInfoAlgo.stats?.total_cycles ?? 0} cycles · {activeInfoAlgo.stats?.win_rate_pct != null ? `${activeInfoAlgo.stats.win_rate_pct}%` : "—"}</dd></div>
+                  <div><dt>Net P&amp;L</dt><dd className={(activeInfoAlgo.stats?.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss"}>{fmtSignedUsd(activeInfoAlgo.stats?.net_pnl_usd ?? 0, true)}</dd></div>
+                  <div><dt>Last message</dt><dd>{activeInfoAlgo.last_message || "—"}</dd></div>
+                </dl>
+              </div>
+              <div className="actions end" style={{ borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
+                <button type="button" onClick={() => setInfoAlgo(null)}>Close</button>
               </div>
             </div>
           </section>
