@@ -139,6 +139,49 @@ def test_fibo_validation_rejects_inverted_bounds():
         StrategySpec(template="fibo_retracement", params={"entry_low": 0.618, "entry_high": 0.382})
     with pytest.raises(ValueError, match="invalidation must be > entry_high"):
         StrategySpec(template="fibo_retracement", params={"entry_low": 0.382, "entry_high": 0.618, "invalidation": 0.5})
+
+
+def test_fibo_split_places_half_at_50_and_half_at_618_with_tp_and_sl():
+    from app.gold.fibo_split import run_fibo_split
+
+    # 10 rising bars: swing low=100, swing high=200 (span=100)
+    ohlc = [(100 + i * 10, 110 + i * 10, 100 + i * 10, 109 + i * 10) for i in range(10)]
+    # Bar 10 (signal): closes at 199 > 50% (150), sets pending limits at 150 (0.50) and 138.2 (0.618), TP=200, SL=95
+    ohlc.append((198, 199, 195, 198))
+    # Bar 11: drops to 135 -> fills BOTH legs (150 and 138.2)
+    ohlc.append((190, 192, 135, 145))
+    # Bar 12: rallies to 201 -> hits TP at 200 (needs trade through 200.01)
+    ohlc.append((145, 201, 144, 200))
+    rows = candles(ohlc)
+    res = run_fibo_split(
+        INST,
+        rows,
+        T0,
+        rows[-1][0] + 60,
+        tf_min=1,
+        lookback=10,
+        level_1=0.50,
+        level_2=0.618,
+        sl_buffer_pct=0.05,
+        min_swing_pct=0.1,
+        capital_usd=1000.0,
+        leverage=10.0,
+        risk_pct=1.0,
+        slippage_ticks=0.0,
+        maker_entry=True,
+    )
+    assert res["summary"]["setups_placed"] == 1
+    assert res["summary"]["leg_1_fills"] == 1
+    assert res["summary"]["leg_2_fills"] == 1
+    assert res["summary"]["trades"] == 2
+    assert res["summary"]["wins"] == 2
+    assert res["summary"]["net_pnl_usd"] > 0
+    assert res["theoretical_rr"]["leg_1"] == pytest.approx(0.91, abs=0.02)
+    assert res["theoretical_rr"]["leg_2"] == pytest.approx(1.43, abs=0.02)
+    t1, t2 = res["trades"]
+    assert t1["leg"] == 1 and t1["target_price"] == 200.0 and t1["stop_price"] == 95.0
+    assert t2["leg"] == 2 and t2["target_price"] == 200.0 and t2["stop_price"] == 95.0
+    assert abs(t1["qty"] - t2["qty"]) <= 1
     up, lo = ind.donchian([1.0, 3, 2, 5], [0.0, 1, 1, 2], 2)
     assert up == [None, None, 3, 3] and lo == [None, None, 0, 1]  # prior two bars only
 

@@ -32,8 +32,10 @@ from app.services.backtest_timelines import read_day
 from app.services.gold_options_runs import GoldOptionsStraddleRequest, run_options
 from app.services.gold_perpetual_runs import (
     GoldBacktestRequest,
+    GoldFiboSplitRequest,
     GoldMtfBacktestRequest,
     _bt_dir,
+    run_fibo_split_mtf,
     run_perpetual,
     run_perpetual_mtf,
 )
@@ -144,6 +146,18 @@ def run_gold_mtf_backtest_endpoint(account: Account, body: GoldMtfBacktestReques
     if (body.end_date - body.start_date).days > 1100 and any(tf < 15 for tf in body.timeframes):
         raise HTTPException(422, "Multi-timeframe compare with <15m candles is capped at 3 years per request.")
     return run_perpetual_mtf(_owner(account), body)
+
+
+@router.post("/backtest/fibo-split")
+def run_gold_fibo_split_endpoint(account: Account, body: GoldFiboSplitRequest):
+    _enabled()
+    if body.symbol not in GOLD_SYMBOLS:
+        raise HTTPException(400, "unknown gold symbol")
+    if body.end_date < body.start_date:
+        raise HTTPException(422, "End date must be on or after start date.")
+    if (body.end_date - body.start_date).days > 1100 and any(tf < 15 for tf in body.timeframes):
+        raise HTTPException(422, "Split-entry Fibo with <15m candles is capped at 3 years per request.")
+    return run_fibo_split_mtf(body)
 
 
 def _shared_run_path(backtest_id: str) -> Path | None:
