@@ -148,7 +148,7 @@ export default function Backtesting({
         </Notice>
       )}
 
-      {(mode === "gold" || mode === "mt5") && <div className="g-seg" role="group" aria-label="Futures data source">
+      {(mode === "gold" || mode === "mt5") && <div className="g-seg bt-source-tabs" role="group" aria-label="Futures data source">
         <button type="button" aria-pressed={mode === "gold"} className={mode === "gold" ? "is-active" : ""} onClick={()=>switchAsset("gold")}>Delta Exchange · Gold</button>
         <button type="button" aria-pressed={mode === "mt5"} className={mode === "mt5" ? "is-active" : ""} onClick={()=>switchAsset("mt5")}>MT5 broker</button>
       </div>}

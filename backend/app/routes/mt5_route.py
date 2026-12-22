@@ -67,7 +67,132 @@ def templates(account: Account):
         {"id": "three_candle", "label": "Three-candle breakout"},
         {"id": "hold", "label": "Buy and hold"},
         {"id": "ema_cross", "label": "EMA crossover"},
+        {"id": "fibo_split", "label": "Fibonacci 50/61.8 split"},
     ]
+
+
+@router.post("/fibo-split")
+def run_mt5_fibo_split(body: dict, account: Account):
+    """Run causal split-entry Fibonacci Golden Zone (0.50 + 0.618) across timeframes on an MT5 dataset."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    import duckdb
+    from pydantic import BaseModel, Field
+
+    from app.gold.bars import SUPPORTED_TF_MIN
+    from app.gold.fibo_split import run_fibo_split
+    from app.gold.instruments import InstrumentSpec
+
+    class Mt5FiboSplitRequest(BaseModel):
+        dataset_id: UUID
+        timeframes: list[int] = Field(default_factory=lambda: [1, 5, 15, 30, 60, 240], min_length=1, max_length=8)
+        lookback: int = Field(default=50, ge=5, le=300)
+        level_1: float = Field(default=0.50, gt=0.1, lt=0.9)
+        level_2: float = Field(default=0.618, gt=0.15, lt=0.95)
+        sl_buffer_pct: float = Field(default=0.05, ge=0.0, le=0.5)
+        min_swing_pct: float = Field(default=0.25, ge=0.01, le=10.0)
+        direction: str = "both"
+        capital_usd: float = Field(default=1000.0, gt=0, le=10_000_000)
+        leverage: float = Field(default=10.0, gt=0, le=100)
+        risk_pct: float = Field(default=1.0, gt=0.05, le=5.0)
+        pending_expire_bars: int = Field(default=12, ge=1, le=200)
+        slippage_ticks: float = Field(default=1.0, ge=0, le=100)
+        fee_multiplier: float = Field(default=1.0, ge=0, le=10)
+        maker_entry: bool = True
+
+    enabled()
+    try:
+        req = Mt5FiboSplitRequest.model_validate(body)
+    except Exception as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if req.level_1 >= req.level_2:
+        raise HTTPException(422, "level_1 must be less than level_2.")
+    try:
+        folder, manifest = find_dataset((settings.mt5_data_dir, settings.mt5_live_data_dir), req.dataset_id, owner(account))
+    except (ValueError, OSError, KeyError):
+        raise HTTPException(404, "Dataset unavailable") from None
+
+    native_min = SECONDS.get(manifest["timeframe"], 60) // 60
+    tfs = sorted({int(tf) for tf in req.timeframes if int(tf) >= native_min and int(tf) % native_min == 0 and int(tf) in SUPPORTED_TF_MIN})
+    if not tfs:
+        raise HTTPException(422, f"Select timeframes >= dataset native timeframe ({manifest['timeframe']}).")
+
+    parquet_path = folder / "bars.parquet"
+    with duckdb.connect() as con:
+        rows = con.execute(
+            "SELECT epoch_s, open, high, low, close, COALESCE(volume, 0) FROM read_parquet(?) ORDER BY epoch_s ASC",
+            [str(parquet_path)],
+        ).fetchall()
+    if not rows:
+        raise HTTPException(422, "MT5 dataset has no candle rows.")
+
+    raw_spec = manifest.get("spec") or {}
+    sym = str(raw_spec.get("symbol") or "MT5")
+    cv = Decimal(str(raw_spec.get("contract_size") or "1"))
+    tick = Decimal(str(raw_spec.get("point") or "0.01"))
+    if tick <= 0:
+        tick = Decimal("0.01")
+    inst = InstrumentSpec(
+        symbol=sym,
+        product_id=0,
+        description=f"MT5 {manifest.get('broker', 'broker')} {sym}",
+        contract_type="perpetual_futures",
+        notional_type="vanilla",
+        is_quanto=False,
+        underlying=sym,
+        quoting=str(raw_spec.get("profit_currency") or "USD"),
+        settling=str(raw_spec.get("profit_currency") or "USD"),
+        contract_value=cv,
+        tick_size=tick,
+        maker_fee_rate=Decimal(0),
+        taker_fee_rate=Decimal("0.0001"),
+        default_leverage=Decimal(str(req.leverage)),
+        initial_margin_pct=Decimal(100) / Decimal(str(req.leverage)),
+        maintenance_margin_pct=Decimal("0.5"),
+        position_size_limit=1_000_000,
+        price_band_pct=Decimal(10),
+        funding_method="none",
+        spot_index=sym,
+        launch_time=datetime.fromtimestamp(int(rows[0][0]), UTC),
+        state="live",
+        trading_status="operational",
+        retrieved_at=datetime.now(UTC),
+        source=f"mt5:{manifest.get('broker', 'broker')}",
+    )
+    start_s = int(rows[0][0])
+    end_s = int(rows[-1][0]) + native_min * 60
+    results = [
+        run_fibo_split(
+            inst,
+            rows,
+            start_s,
+            end_s,
+            tf_min=tf,
+            lookback=req.lookback,
+            level_1=req.level_1,
+            level_2=req.level_2,
+            sl_buffer_pct=req.sl_buffer_pct,
+            min_swing_pct=req.min_swing_pct,
+            direction_mode=req.direction if req.direction in ("both", "long", "short") else "both",
+            capital_usd=req.capital_usd,
+            leverage=req.leverage,
+            risk_pct=req.risk_pct,
+            pending_expire_bars=req.pending_expire_bars,
+            slippage_ticks=req.slippage_ticks,
+            fee_multiplier=req.fee_multiplier,
+            maker_entry=req.maker_entry,
+        )
+        for tf in tfs
+    ]
+    return {
+        "symbol": sym,
+        "snapshot_id": str(req.dataset_id),
+        "start_date": datetime.fromtimestamp(start_s, UTC).strftime("%Y-%m-%d"),
+        "end_date": datetime.fromtimestamp(end_s, UTC).strftime("%Y-%m-%d"),
+        "config": req.model_dump(mode="json"),
+        "results": results,
+    }
 
 
 @router.post("/run", status_code=202)

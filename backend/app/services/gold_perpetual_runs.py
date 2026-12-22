@@ -208,7 +208,7 @@ class GoldFiboSplitRequest(BaseModel):
     symbol: str = "XAUTUSD"
     start_date: date
     end_date: date
-    timeframes: list[int] = Field(default_factory=lambda: [5, 15, 30, 60, 240], min_length=1, max_length=6)
+    timeframes: list[int] = Field(default_factory=lambda: [1, 5, 15, 30, 60, 240], min_length=1, max_length=8)
     lookback: int = Field(default=50, ge=5, le=300)
     level_1: float = Field(default=0.50, gt=0.1, lt=0.9)
     level_2: float = Field(default=0.618, gt=0.15, lt=0.95)

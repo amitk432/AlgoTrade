@@ -65,6 +65,7 @@ const TIMEFRAME_LABELS: Record<number, string> = {
   15: "15m",
   30: "30m",
   60: "1h",
+  120: "2h",
   240: "4h",
   1440: "1d",
 };
@@ -158,7 +159,9 @@ export function GoldBacktest() {
   const [activeRun, setActiveRun] = useState<GoldBacktestResponse | null>(null);
   const [mtfTimeframes, setMtfTimeframes] = useState<number[]>([15, 60, 240, 1440]);
   const [mtfResult, setMtfResult] = useState<GoldMtfResponse | null>(null);
-  const [fiboTfs, setFiboTfs] = useState<number[]>([5, 15, 30, 60, 240]);
+  const [fiboTfs, setFiboTfs] = useState<number[]>([1, 5, 15, 30, 60, 240]);
+  const [fiboSource, setFiboSource] = useState<"delta" | "mt5">("delta");
+  const [fiboMt5Dataset, setFiboMt5Dataset] = useState<string>("");
   const [fiboLookback, setFiboLookback] = useState<number>(50);
   const [fiboLvl1, setFiboLvl1] = useState<number>(0.5);
   const [fiboLvl2, setFiboLvl2] = useState<number>(0.618);
@@ -322,8 +325,27 @@ export function GoldBacktest() {
     },
   });
 
+  const mt5DatasetsQuery = useQuery({
+    queryKey: ["mt5", "datasets"],
+    queryFn: async () => (await (await import("../../api/axios")).api.get<Array<{ dataset_id: string; broker: string; timeframe: string; rows: number; spec: { symbol: string } }>>("/backtests/mt5/datasets")).data,
+    enabled: view === "fibo" && fiboSource === "mt5",
+    retry: 1,
+  });
+
+  useEffect(() => {
+    if (fiboSource === "mt5" && !fiboMt5Dataset && mt5DatasetsQuery.data?.length) {
+      setFiboMt5Dataset(mt5DatasetsQuery.data[0].dataset_id);
+    }
+  }, [fiboSource, fiboMt5Dataset, mt5DatasetsQuery.data]);
+
   const fiboSplitMutation = useMutation({
-    mutationFn: runGoldFiboSplit,
+    mutationFn: async (payload: Parameters<typeof runGoldFiboSplit>[0]) => {
+      if (fiboSource === "mt5") {
+        const { api } = await import("../../api/axios");
+        return (await api.post<GoldFiboSplitResponse>("/backtests/mt5/fibo-split", { ...payload, dataset_id: fiboMt5Dataset })).data;
+      }
+      return runGoldFiboSplit(payload);
+    },
     onSuccess: (data) => {
       setFiboResult(data);
       setFiboSelectedTf(data.results[0]?.tf_min ?? null);
@@ -341,15 +363,19 @@ export function GoldBacktest() {
     setFiboTfs((prev) =>
       prev.includes(tf)
         ? (prev.length > 1 ? prev.filter((x) => x !== tf) : prev)
-        : (prev.length < 6 ? [...prev, tf].sort((a, b) => a - b) : prev)
+        : (prev.length < 8 ? [...prev, tf].sort((a, b) => a - b) : prev)
     );
   }
 
   function handleRunFiboSplit(e: FormEvent) {
     e.preventDefault();
     setFormNotice(null);
-    if (!startDate || !endDate) {
+    if (fiboSource === "delta" && (!startDate || !endDate)) {
       setFormNotice({ kind: "error", text: "Select start and end dates first." });
+      return;
+    }
+    if (fiboSource === "mt5" && !fiboMt5Dataset) {
+      setFormNotice({ kind: "error", text: "Select an imported MT5 dataset first." });
       return;
     }
     if (fiboLvl1 >= fiboLvl2) {
@@ -358,8 +384,8 @@ export function GoldBacktest() {
     }
     fiboSplitMutation.mutate({
       symbol: "XAUTUSD",
-      start_date: startDate,
-      end_date: endDate,
+      start_date: startDate || "2025-01-01",
+      end_date: endDate || "2026-12-20",
       timeframes: fiboTfs,
       lookback: fiboLookback,
       level_1: fiboLvl1,
@@ -1099,91 +1125,119 @@ export function GoldBacktest() {
       )}
       {view === "fibo" && (
         <div className="stack">
-          <form className="panel stack" onSubmit={handleRunFiboSplit}>
-            <Panel
-              id="gold-fibo-split-config"
-              title="Split-entry Fibonacci Golden Zone (50% + 61.8%)"
-              subtitle="Half order at level 1, half order at level 2 · TP at swing high/low · SL beyond opposite swing"
-            >
-              <div className="gold-field-grid">
-                <div className="field">
-                  <label htmlFor="fibo-start">Start date (UTC)</label>
-                  <DateField id="fibo-start" ariaLabel="Fibo start date" value={startDate}
-                    min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
-                    onChange={setStartDate} required />
+          <form className="gold-bt-config gold-config-layout" onSubmit={handleRunFiboSplit} aria-label="Split-entry Fibonacci configuration">
+            <div className="gold-bt-main">
+              <Panel
+                id="gold-fibo-split-config"
+                title="Golden Zone parameters (50% + 61.8%)"
+                subtitle="Half-size limit at Leg 1, half-size limit at Leg 2 · TP at swing high/low · SL beyond opposite swing"
+              >
+                <div className="gold-field-grid">
+                  <div className="field">
+                    <label htmlFor="fibo-source">Data source</label>
+                    <CustomSelect
+                      value={fiboSource}
+                      onChange={(v) => setFiboSource(v as "delta" | "mt5")}
+                      options={[
+                        { value: "delta", label: "Delta Exchange · Gold (XAUTUSD)" },
+                        { value: "mt5", label: "MT5 broker dataset (Parquet)" },
+                      ]}
+                      ariaLabel="Fibo data source"
+                    />
+                  </div>
+                  {fiboSource === "mt5" ? (
+                    <div className="field">
+                      <label htmlFor="fibo-mt5-ds">MT5 dataset</label>
+                      <CustomSelect
+                        value={fiboMt5Dataset}
+                        onChange={setFiboMt5Dataset}
+                        options={(mt5DatasetsQuery.data ?? []).map((d) => ({
+                          value: d.dataset_id,
+                          label: `${d.spec.symbol} · ${d.timeframe} · ${d.broker} (${d.rows.toLocaleString()} bars)`,
+                        }))}
+                        ariaLabel="MT5 dataset"
+                      />
+                    </div>
+                  ) : (
+                    <div className="field">
+                      <label htmlFor="fibo-dir">Direction</label>
+                      <CustomSelect
+                        value={direction}
+                        onChange={(v) => setDirection(v as GoldDirection)}
+                        options={[
+                          { value: "both", label: "Long & Short" },
+                          { value: "long", label: "Long Only" },
+                          { value: "short", label: "Short Only" },
+                        ]}
+                        ariaLabel="Fibo direction"
+                      />
+                    </div>
+                  )}
+                  <div className="field">
+                    <label htmlFor="fibo-lookback">Swing lookback bars</label>
+                    <input id="fibo-lookback" type="number" min={5} max={300} step="1"
+                      value={fiboLookback} onChange={(e) => setFiboLookback(Number(e.target.value) || 50)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-l1">Leg 1 Fib level (half size)</label>
+                    <input id="fibo-l1" type="number" min={0.2} max={0.85} step="0.001"
+                      value={fiboLvl1} onChange={(e) => setFiboLvl1(Number(e.target.value) || 0.5)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-l2">Leg 2 Fib level (half size)</label>
+                    <input id="fibo-l2" type="number" min={0.25} max={0.92} step="0.001"
+                      value={fiboLvl2} onChange={(e) => setFiboLvl2(Number(e.target.value) || 0.618)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-slbuf">SL buffer past swing (× span)</label>
+                    <input id="fibo-slbuf" type="number" min={0} max={0.5} step="0.01"
+                      value={fiboSlBuf} onChange={(e) => setFiboSlBuf(Number(e.target.value) || 0)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-minsw">Min swing size (%)</label>
+                    <input id="fibo-minsw" type="number" min={0.01} max={10} step="0.05"
+                      value={fiboMinSwing} onChange={(e) => setFiboMinSwing(Number(e.target.value) || 0.25)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-exp">Expire unfilled after (bars)</label>
+                    <input id="fibo-exp" type="number" min={1} max={200} step="1"
+                      value={fiboExpireBars} onChange={(e) => setFiboExpireBars(Number(e.target.value) || 12)} />
+                  </div>
                 </div>
-                <div className="field">
-                  <label htmlFor="fibo-end">End date (UTC)</label>
-                  <DateField id="fibo-end" ariaLabel="Fibo end date" value={endDate}
-                    min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
-                    onChange={setEndDate} required />
+              </Panel>
+
+              <Panel
+                id="gold-fibo-split-risk"
+                title="Capital, risk & timeframes"
+                subtitle="Total size is capped so even if both legs fill and hit SL, loss stays within Risk %"
+              >
+                <div className="gold-field-grid">
+                  <div className="field">
+                    <label htmlFor="fibo-cap">Initial capital (USD)</label>
+                    <input id="fibo-cap" type="number" min={50} max={10000000} step="any"
+                      value={capitalUsd} onChange={(e) => setCapitalUsd(Number(e.target.value) || 1000)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-risk">Risk % per setup (both legs)</label>
+                    <input id="fibo-risk" type="number" min={0.1} max={5} step="0.1"
+                      value={fiboRiskPct} onChange={(e) => setFiboRiskPct(Number(e.target.value) || 1)} />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="fibo-lev">Leverage (1–20x)</label>
+                    <input id="fibo-lev" type="number" min={1} max={20} step="1"
+                      value={fiboLeverage} onChange={(e) => setFiboLeverage(Number(e.target.value) || 10)} />
+                  </div>
+                  <label className="gold-bt-check">
+                    <input type="checkbox" checked={fiboMaker} onChange={(e) => setFiboMaker(e.target.checked)} />
+                    <span>Maker limit entries</span>
+                  </label>
                 </div>
-                <div className="field">
-                  <label htmlFor="fibo-cap">Initial capital (USD)</label>
-                  <input id="fibo-cap" type="number" min={50} max={10000000} step="any"
-                    value={capitalUsd} onChange={(e) => setCapitalUsd(Number(e.target.value) || 1000)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-risk">Risk % per setup (both legs)</label>
-                  <input id="fibo-risk" type="number" min={0.1} max={5} step="0.1"
-                    value={fiboRiskPct} onChange={(e) => setFiboRiskPct(Number(e.target.value) || 1)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-lev">Leverage (1–20x)</label>
-                  <input id="fibo-lev" type="number" min={1} max={20} step="1"
-                    value={fiboLeverage} onChange={(e) => setFiboLeverage(Number(e.target.value) || 10)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-lookback">Swing lookback bars</label>
-                  <input id="fibo-lookback" type="number" min={5} max={300} step="1"
-                    value={fiboLookback} onChange={(e) => setFiboLookback(Number(e.target.value) || 50)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-l1">Leg 1 Fib level (half size)</label>
-                  <input id="fibo-l1" type="number" min={0.2} max={0.85} step="0.001"
-                    value={fiboLvl1} onChange={(e) => setFiboLvl1(Number(e.target.value) || 0.5)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-l2">Leg 2 Fib level (half size)</label>
-                  <input id="fibo-l2" type="number" min={0.25} max={0.92} step="0.001"
-                    value={fiboLvl2} onChange={(e) => setFiboLvl2(Number(e.target.value) || 0.618)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-slbuf">SL buffer past swing (× span)</label>
-                  <input id="fibo-slbuf" type="number" min={0} max={0.5} step="0.01"
-                    value={fiboSlBuf} onChange={(e) => setFiboSlBuf(Number(e.target.value) || 0)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-minsw">Min swing size (%)</label>
-                  <input id="fibo-minsw" type="number" min={0.01} max={10} step="0.05"
-                    value={fiboMinSwing} onChange={(e) => setFiboMinSwing(Number(e.target.value) || 0.25)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-exp">Expire unfilled after (bars)</label>
-                  <input id="fibo-exp" type="number" min={1} max={200} step="1"
-                    value={fiboExpireBars} onChange={(e) => setFiboExpireBars(Number(e.target.value) || 12)} />
-                </div>
-                <div className="field">
-                  <label htmlFor="fibo-dir">Direction</label>
-                  <CustomSelect
-                    value={direction}
-                    onChange={(v) => setDirection(v as GoldDirection)}
-                    options={[
-                      { value: "both", label: "Long & Short" },
-                      { value: "long", label: "Long Only" },
-                      { value: "short", label: "Short Only" },
-                    ]}
-                    ariaLabel="Fibo direction"
-                  />
-                </div>
-              </div>
-              <div style={{ marginTop: "var(--s3)", display: "flex", flexWrap: "wrap", gap: "var(--s3)", alignItems: "center", justifyContent: "space-between" }}>
-                <div>
+                <div style={{ marginTop: "var(--s3)" }}>
                   <span className="muted" style={{ fontSize: "var(--text-xs)", display: "block", marginBottom: "var(--s1)" }}>
-                    Timeframes to test (1–6)
+                    Timeframes to test (1–8)
                   </span>
                   <div className="chips">
-                    {[5, 15, 30, 60, 120, 240, 1440].map((tf) => {
+                    {[1, 5, 15, 30, 60, 120, 240, 1440].map((tf) => {
                       const selected = fiboTfs.includes(tf);
                       return (
                         <button key={tf} type="button" className={selected ? "chip-btn is-selected" : "chip-btn"}
@@ -1194,15 +1248,52 @@ export function GoldBacktest() {
                     })}
                   </div>
                 </div>
-                <label className="algo-toggle-field">
-                  <input type="checkbox" checked={fiboMaker} onChange={(e) => setFiboMaker(e.target.checked)} />
-                  Maker limit entries
-                </label>
-                <button type="submit" disabled={fiboSplitMutation.isPending || !metaQuery.data?.snapshot_id}>
-                  {fiboSplitMutation.isPending ? "Running Fibo Split…" : `Run Fibo Split (${fiboTfs.length} TF)`}
-                </button>
-              </div>
-            </Panel>
+              </Panel>
+            </div>
+
+            <aside className="gold-bt-side">
+              <Panel
+                id="gold-fibo-split-run"
+                title="Run configuration"
+                subtitle={fiboSource === "mt5" ? "MT5 broker dataset" : "Delta Exchange archive"}
+                action={<Pill tone={fiboSource === "mt5" ? (fiboMt5Dataset ? "gain" : "warn") : (metaQuery.data?.snapshot_id ? "gain" : "warn")}>
+                  {fiboSource === "mt5" ? (fiboMt5Dataset ? "Dataset ready" : "No dataset") : (metaQuery.data?.snapshot_id ? "Archive ready" : "Loading…")}
+                </Pill>}
+              >
+                {fiboSource === "delta" ? (
+                  <div className="gold-field-grid">
+                    <div className="field">
+                      <label htmlFor="fibo-start">Start date (UTC)</label>
+                      <DateField id="fibo-start" ariaLabel="Fibo start date" value={startDate}
+                        min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
+                        onChange={setStartDate} required />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="fibo-end">End date (UTC)</label>
+                      <DateField id="fibo-end" ariaLabel="Fibo end date" value={endDate}
+                        min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
+                        onChange={setEndDate} required />
+                    </div>
+                  </div>
+                ) : (
+                  <p className="hint" style={{ margin: 0 }}>
+                    Uses the full date span of the selected MT5 Parquet snapshot. Connect XM/MT5 via Windows agent on HP to import broker bars.
+                  </p>
+                )}
+                <dl className="g-facts">
+                  <div><dt>Theoretical R:R</dt><dd>L1 {(fiboLvl1 / Math.max(0.01, (1 + fiboSlBuf) - fiboLvl1)).toFixed(2)} · L2 {(fiboLvl2 / Math.max(0.01, (1 + fiboSlBuf) - fiboLvl2)).toFixed(2)}</dd></div>
+                  <div><dt>Selected TFs</dt><dd>{fiboTfs.map((t) => TIMEFRAME_LABELS[t] ?? `${t}m`).join(", ")}</dd></div>
+                </dl>
+                <div className="gold-run-actions">
+                  <button
+                    type="submit"
+                    disabled={fiboSplitMutation.isPending || (fiboSource === "delta" ? !metaQuery.data?.snapshot_id : !fiboMt5Dataset)}
+                  >
+                    {fiboSplitMutation.isPending ? "Running Fibo Split…" : `Run Fibo Split (${fiboTfs.length} TF)`}
+                  </button>
+                </div>
+              </Panel>
+            </aside>
           </form>
 
           {fiboResult && (
