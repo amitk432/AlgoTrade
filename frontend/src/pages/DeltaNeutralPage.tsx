@@ -20,10 +20,47 @@ const StrategyIdeas = import.meta.env.VITE_APP_MODE === "algo"
   : lazy(() => import("../components/backtesting/StrategyIdeas").then(m => ({default: m.StrategyIdeas})));
 
 type Strategy = { id: number; name: string; symbol: string; is_active: boolean; entry_time_ist: string; lots_per_leg: number; last_message: string | null; execution_mode: string; combined_stop_loss_usd: number; combined_sl_unit: string; combined_take_profit_usd: number; combined_tp_unit: string };
-type Trade = { symbol: string; entry: number; exit: number; net: number; reason: string; method: string };
+type Trade = { symbol: string; opened_at?: string; closed_at?: string; entry: number; exit: number; gross?: number; fees?: number; net: number; reason: string; method: string };
+type EnrichedTrade = Trade & { cumBooked?: number; reentry?: Trade | null };
+type Session = { expiry?: string; initial_credit_usd?: number; gross?: number; fees?: number; net?: number; status?: string; events: Trade[] };
 type Cycle = { id: number; algo_id:number; mode:string; algo_name: string; call_symbol: string; put_symbol: string; status: string; net_pnl_usd: number; orders: Trade[]; exit_thresholds?: { pending?: {symbol:string; client_order_id:string; filled_lots?:number; order_id?:number}[] } };
 type HistoricalJob = { job_id: string; status: "running" | "completed" | "failed" | "cancelled"; processed: number; total: number; unit?:string; date: string | null; result?: Replay; error?: string };
-type Replay = { closed_sessions: number; incomplete_sessions: number; net_pnl_usd: number; rolls: number; source?: string; missing_dates?: string[]; sessions: { events: Trade[] }[] };
+type Replay = { closed_sessions: number; incomplete_sessions: number; net_pnl_usd: number; rolls: number; source?: string; missing_dates?: string[]; sessions: Session[] };
+
+const istFmt = new Intl.DateTimeFormat("en-IN", {
+  timeZone: "Asia/Kolkata",
+  day: "2-digit",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+function formatIst(iso?: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—" : istFmt.format(d);
+}
+
+function formatPrem(value?: number): string {
+  return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(2)}` : "—";
+}
+
+function enrichSessionEvents(events: Trade[]): EnrichedTrade[] {
+  let running = 0;
+  return events.map((row, idx) => {
+    const hasGross = typeof row.gross === "number" && Number.isFinite(row.gross);
+    if (hasGross) running += row.gross as number;
+    let reentry: Trade | null = null;
+    if (row.reason === "premium_3x" && row.closed_at) {
+      const side = row.symbol.slice(0, 2);
+      reentry = events.find((candidate, j) =>
+        j !== idx && candidate.symbol.startsWith(side) && candidate.opened_at === row.closed_at
+      ) ?? null;
+    }
+    return { ...row, cumBooked: hasGross ? running : undefined, reentry };
+  });
+}
 
 export default function DeltaNeutralPage() {
   const [asset, setAsset] = useState("BTC");
@@ -127,8 +164,47 @@ export default function DeltaNeutralPage() {
       },
     });
   }
-  function trades(rows: Trade[]) {
-    return <div className="mt5-table"><table><thead><tr><th>Contract</th><th>Sell</th><th>Buy</th><th>Net P&L</th><th>Selection</th><th>Reason</th></tr></thead><tbody>{rows.map((row, i) => <tr key={i}><td>{row.symbol}</td><td>{row.entry}</td><td>{row.exit}</td><td><Money value={row.net} masked={hidden}/></td><td>{row.method.replaceAll("_", " ")}</td><td>{row.reason.replaceAll("_", " ")}</td></tr>)}</tbody></table></div>;
+  function trades(rows: EnrichedTrade[]) {
+    return (
+      <div className="mt5-table" style={{ overflowX: "auto" }}>
+        <table>
+          <thead>
+            <tr>
+              <th>Contract</th>
+              <th>Entry (IST)</th>
+              <th>Entry Prem</th>
+              <th>Close (IST)</th>
+              <th>Close Prem</th>
+              <th>Re-enter (Roll)</th>
+              <th>Booked Prem</th>
+              <th>Cum. Booked</th>
+              <th>Fees</th>
+              <th>Net P&amp;L</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, i) => (
+              <tr key={i}>
+                <td style={{ whiteSpace: "nowrap", fontWeight: 500 }}>{row.symbol}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{formatIst(row.opened_at)}</td>
+                <td>{formatPrem(row.entry)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{formatIst(row.closed_at)}</td>
+                <td>{formatPrem(row.exit)}</td>
+                <td style={{ whiteSpace: "nowrap" }}>
+                  {row.reentry ? `${row.reentry.symbol} @ ${formatPrem(row.reentry.entry)}` : "—"}
+                </td>
+                <td>{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
+                <td>{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
+                <td>{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
+                <td><Money value={row.net} masked={hidden} /></td>
+                <td style={{ whiteSpace: "nowrap" }}>{row.reason.replaceAll("_", " ")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
   }
   return <div className="g-page algo-page mt5-workspace">
     <PageHero title="Delta Neutral" subtitle="Same-day BTC and Gold short options with 0.25 delta entry and single-leg premium rebalancing" actions={<>{APP_MODE === "full" && <div className="mode-tabs" role="tablist"><button role="tab" aria-selected={tab==="paper"} onClick={()=>setTab("paper")}>Algo trading</button><button role="tab" aria-selected={tab==="history"} onClick={()=>setTab("history")}>Historical replay</button></div>}
@@ -169,6 +245,50 @@ export default function DeltaNeutralPage() {
     {tab==="paper" && <><Panel title="Saved strategies">{strategies.length===0?<p>No strategies configured.</p>:strategies.map(item=><div key={item.id} className="mt5-connection-choice"><strong>{item.name}</strong><span>{item.symbol} · {item.entry_time_ist} IST · {item.lots_per_leg} lots · {item.execution_mode}</span><span>SL {item.combined_stop_loss_usd}{item.combined_sl_unit==="percent"?"%":" USD"} · Target {item.combined_tp_unit==="percent"&&item.combined_take_profit_usd>0?`${item.combined_take_profit_usd}%`:"Off"}</span><Pill tone={item.is_active?"gain":"neutral"}>{item.is_active?"Active":"Paused"}</Pill><span>{item.last_message}</span><button className="secondary" onClick={()=>void toggle(item)}>{item.is_active?"Pause":item.execution_mode==="live"?"Activate live":"Activate paper"}</button></div>)}</Panel>
     <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}{trades(c.orders)}</div>)}</Panel></>}
     {confirm.dialog}
-    {tab==="history" && result && <Panel title="Replay results">{result.source&&<p>{result.source}</p>}{!!result.missing_dates?.length&&<Notice kind="info">Missing historical coverage for {result.missing_dates.length} dates.<details><summary>View missing dates</summary>{result.missing_dates.join(", ")}</details></Notice>}<p>{result.closed_sessions} closed · {result.incomplete_sessions} incomplete · {result.rolls} adjustments · <Money value={result.net_pnl_usd} masked={hidden}/></p>{trades(result.sessions.flatMap(s=>s.events))}</Panel>}
+    {tab==="history" && result && (
+      <Panel title="Replay results">
+        {result.source && <p>{result.source}</p>}
+        {!!result.missing_dates?.length && (
+          <Notice kind="info">
+            Missing historical coverage for {result.missing_dates.length} dates.
+            <details><summary>View missing dates</summary>{result.missing_dates.join(", ")}</details>
+          </Notice>
+        )}
+        <p>
+          <strong>{result.closed_sessions}</strong> closed · <strong>{result.incomplete_sessions}</strong> incomplete · <strong>{result.rolls}</strong> adjustments · Net <Money value={result.net_pnl_usd} masked={hidden} />
+        </p>
+        {result.sessions.map((session, idx) => {
+          const enriched = enrichSessionEvents(session.events ?? []);
+          const rollCount = enriched.filter(e => e.reason === "premium_3x").length;
+          const totalGross = typeof session.gross === "number"
+            ? session.gross
+            : enriched.reduce((sum, e) => sum + (typeof e.gross === "number" ? e.gross : 0), 0);
+          const totalFees = typeof session.fees === "number"
+            ? session.fees
+            : enriched.reduce((sum, e) => sum + (typeof e.fees === "number" ? e.fees : 0), 0);
+          const totalNet = typeof session.net === "number"
+            ? session.net
+            : enriched.reduce((sum, e) => sum + e.net, 0);
+          return (
+            <details key={session.expiry ?? idx} className="mt5-account-detail" open={result.sessions.length <= 10 || idx < 3} style={{ marginTop: "0.75rem" }}>
+              <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", justifyContent: "space-between", padding: "0.35rem 0" }}>
+                <span>
+                  <strong>Expiry {session.expiry ? formatIst(session.expiry) : `#${idx + 1}`}</strong>
+                  {typeof session.initial_credit_usd === "number" && <> · Initial credit {formatPrem(session.initial_credit_usd)}</>}
+                  <> · {rollCount} rolls · {enriched.length} legs</>
+                </span>
+                <span style={{ display: "inline-flex", gap: "0.75rem", alignItems: "center" }}>
+                  <span>Booked <Money value={totalGross} masked={hidden} /></span>
+                  <span>Fees {formatPrem(totalFees)}</span>
+                  <span>Net <Money value={totalNet} masked={hidden} /></span>
+                  {session.status && <Pill tone={session.status === "closed" ? "gain" : "neutral"}>{session.status}</Pill>}
+                </span>
+              </summary>
+              {enriched.length > 0 ? trades(enriched) : <p>No executed legs recorded for this session.</p>}
+            </details>
+          );
+        })}
+      </Panel>
+    )}
   </div>;
 }
