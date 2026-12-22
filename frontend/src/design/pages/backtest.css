@@ -3,6 +3,10 @@
 /* Asset switch tabs in the hero (role=tab, so the selected state keys off aria-selected). */
 .bt-asset-tabs { flex-wrap: wrap; max-width: 100%; }
 .bt-asset-tabs button[aria-selected="true"] { background: var(--action-fill); color: var(--on-accent); }
+.bt-source-tabs { flex-wrap: wrap; max-width: 100%; background: var(--glass-tint, rgba(255, 255, 255, 0.14)); border: 1px solid var(--glass-edge, rgba(255, 255, 255, 0.28)); backdrop-filter: blur(16px); }
+.bt-source-tabs button { color: rgba(255, 252, 247, 0.88); font-weight: 500; }
+.bt-source-tabs button:hover { color: #fff; background: rgba(255, 255, 255, 0.14); }
+.bt-source-tabs button[aria-pressed="true"], .bt-source-tabs button.is-active { background: var(--action-fill); color: var(--on-accent); font-weight: 600; }
 
 
 /* View switch lives on its own glass strip (nothing sits on the backdrop outside the hero). */
