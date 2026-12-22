@@ -104,6 +104,112 @@ function expiryCountdown(mins: number | null) {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`;
 }
 
+type ParsedOptionSymbol = {
+  kind: "C" | "P";
+  underlying: string;
+  strike: string;
+  expiry: string;
+};
+
+function parseOptionSymbol(symbol: string): ParsedOptionSymbol | null {
+  const m = symbol.match(/^([CP])-([A-Z0-9]+)-([0-9.]+)-([0-9A-Za-z]+)$/);
+  if (!m) return null;
+  return { kind: m[1] as "C" | "P", underlying: m[2], strike: m[3], expiry: m[4] };
+}
+
+type PositionGroup =
+  | {
+      type: "straddle";
+      key: string;
+      label: string;
+      underlying: string;
+      strike: string;
+      expiry: string;
+      side: "long" | "short";
+      legs: [LivePosition, LivePosition];
+      sizeSort: number;
+      sizeLabel: string;
+      entryPrice: number;
+      markPrice: number;
+      unrealizedPnl: number;
+      marginUsd: number;
+      entryTimeIst: string | null;
+      entrySpotUsd: number | null;
+      expiryRemaining: string | null;
+      minutesToExpiry: number | null;
+      greeks: { delta: number; theta: number; vega: number } | null;
+    }
+  | {
+      type: "single";
+      key: string;
+      pos: LivePosition;
+    };
+
+function groupPositions(positions: LivePosition[]): PositionGroup[] {
+  const buckets = new Map<string, { call?: LivePosition; put?: LivePosition; rest: LivePosition[] }>();
+  const singles: LivePosition[] = [];
+
+  for (const pos of positions) {
+    const parsed = parseOptionSymbol(pos.symbol);
+    if (!parsed) {
+      singles.push(pos);
+      continue;
+    }
+    const bucketKey = `${parsed.underlying}-${parsed.strike}-${parsed.expiry}-${pos.side}`;
+    const bucket = buckets.get(bucketKey) ?? { rest: [] };
+    if (parsed.kind === "C" && !bucket.call) bucket.call = pos;
+    else if (parsed.kind === "P" && !bucket.put) bucket.put = pos;
+    else bucket.rest.push(pos);
+    buckets.set(bucketKey, bucket);
+  }
+
+  const groups: PositionGroup[] = [];
+  for (const [key, bucket] of buckets) {
+    if (bucket.call && bucket.put) {
+      const c = bucket.call;
+      const p = bucket.put;
+      const parsed = parseOptionSymbol(c.symbol)!;
+      const hasGreeks = Boolean(c.greeks && p.greeks);
+      groups.push({
+        type: "straddle",
+        key: `straddle:${key}`,
+        label: `${parsed.underlying}-${parsed.strike}-${parsed.expiry}`,
+        underlying: parsed.underlying,
+        strike: parsed.strike,
+        expiry: parsed.expiry,
+        side: c.side,
+        legs: [c, p],
+        sizeSort: c.abs_size + p.abs_size,
+        sizeLabel: c.abs_size === p.abs_size ? `${c.abs_size} ea` : `${c.abs_size} / ${p.abs_size}`,
+        entryPrice: c.entry_price + p.entry_price,
+        markPrice: c.mark_price + p.mark_price,
+        unrealizedPnl: c.unrealized_pnl_usd + p.unrealized_pnl_usd,
+        marginUsd: c.margin_usd + p.margin_usd,
+        entryTimeIst: c.entry_time_ist ?? p.entry_time_ist ?? null,
+        entrySpotUsd: c.entry_spot_usd ?? p.entry_spot_usd ?? null,
+        expiryRemaining: c.expiry_remaining ?? p.expiry_remaining ?? null,
+        minutesToExpiry: c.minutes_to_expiry ?? p.minutes_to_expiry ?? null,
+        greeks: hasGreeks
+          ? {
+              delta: c.greeks!.delta + p.greeks!.delta,
+              theta: c.greeks!.theta + p.greeks!.theta,
+              vega: c.greeks!.vega + p.greeks!.vega,
+            }
+          : null,
+      });
+    } else {
+      if (bucket.call) singles.push(bucket.call);
+      if (bucket.put) singles.push(bucket.put);
+    }
+    singles.push(...bucket.rest);
+  }
+
+  for (const pos of singles) {
+    groups.push({ type: "single", key: `single:${pos.symbol}`, pos });
+  }
+  return groups;
+}
+
 /** Headline figure with dimmed decimals; works for USD and INR strings and the masked placeholder. */
 function Amount({ text }: { text: string }) {
   const dot = text.lastIndexOf(".");
@@ -429,19 +535,29 @@ export default function PortfolioPage({
   });
 
   const positionRows = active.data?.positions ?? [];
-  const positionsTable = useTableData(positionRows, {
+  const positionGroups = useMemo(() => groupPositions(positionRows), [positionRows]);
+  const straddleCount = useMemo(
+    () => positionGroups.filter((g) => g.type === "straddle").length,
+    [positionGroups],
+  );
+  const [expandedStraddles, setExpandedStraddles] = useState<Record<string, boolean>>({});
+  const toggleStraddle = useCallback((key: string) => {
+    setExpandedStraddles((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const positionsTable = useTableData(positionGroups, {
     defaultSort: { key: "pnl", dir: "desc" },
     accessors: {
-      symbol: (p) => p.symbol,
-      side: (p) => p.side,
-      size: (p) => p.abs_size,
-      entry: (p) => p.entry_price,
-      mark: (p) => p.mark_price,
-      pnl: (p) => p.unrealized_pnl_usd,
-      margin: (p) => p.margin_usd,
-      executed: (p) => p.entry_time_ist ?? "",
-      entry_btc: (p) => p.entry_spot_usd ?? null,
-      expiry: (p) => p.minutes_to_expiry ?? null,
+      symbol: (g) => (g.type === "straddle" ? g.label : g.pos.symbol),
+      side: (g) => (g.type === "straddle" ? g.side : g.pos.side),
+      size: (g) => (g.type === "straddle" ? g.sizeSort : g.pos.abs_size),
+      entry: (g) => (g.type === "straddle" ? g.entryPrice : g.pos.entry_price),
+      mark: (g) => (g.type === "straddle" ? g.markPrice : g.pos.mark_price),
+      pnl: (g) => (g.type === "straddle" ? g.unrealizedPnl : g.pos.unrealized_pnl_usd),
+      margin: (g) => (g.type === "straddle" ? g.marginUsd : g.pos.margin_usd),
+      executed: (g) => (g.type === "straddle" ? g.entryTimeIst ?? "" : g.pos.entry_time_ist ?? ""),
+      entry_btc: (g) => (g.type === "straddle" ? g.entrySpotUsd : g.pos.entry_spot_usd ?? null),
+      expiry: (g) => (g.type === "straddle" ? g.minutesToExpiry : g.pos.minutes_to_expiry ?? null),
     },
   });
 
@@ -1033,8 +1149,12 @@ export default function PortfolioPage({
             {activeView === "positions" && (
               <Panel
                 id="pf-positions"
-                title={`Active Positions (${active.data.positions.length})`}
-                subtitle="Click any open trade row (or 1m graph) to inspect its minute-by-minute profit and loss curve."
+                title={
+                  straddleCount > 0
+                    ? `Active Positions (${active.data.positions.length} legs · ${straddleCount} straddle${straddleCount === 1 ? "" : "s"})`
+                    : `Active Positions (${active.data.positions.length})`
+                }
+                subtitle="Matching Call + Put legs are grouped as straddles. Click any row or the chart icon to view its 1m P&L curve."
                 action={
                   <>
                     {active.data.positions.length > 0 && (() => {
@@ -1165,74 +1285,195 @@ export default function PortfolioPage({
                         </tr>
                       </thead>
                       <tbody>
-                        {positionsTable.pagedRows.map((pos) => {
-                          const triggers = positionTriggers(pos, active.data.open_orders ?? []);
-                          return (
-                          <tr
-                            key={pos.symbol}
-                            className={intradaySymbol === pos.symbol ? "clickable-row is-selected-row" : "clickable-row"}
-                            onClick={() => openIntradayGraph(pos.symbol)}
-                          >
-                            <td data-label="Contract" className="mobile-span-2">
-                              <span className="pf-sym">
-                                <Avatar name={pos.symbol.startsWith("P-") || /put/i.test(pos.contract_type) ? "P" : pos.symbol.startsWith("C-") || /call/i.test(pos.contract_type) ? "C" : pos.symbol} size={30} />
-                                <strong>{pos.symbol}</strong>
-                              </span>
-                            </td>
-                            <td data-label="Side"><Pill tone={pos.side === "short" ? "loss" : "gain"}>{pos.side === "short" ? "Short" : "Long"}</Pill></td>
-                            <td data-label="Size" className="num">{pos.abs_size}</td>
-                            <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
-                            <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
-                            <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
-                              {fmtAcct(pos.unrealized_pnl_usd, true)}
-                            </td>
-                            <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
-                            <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist ? pos.entry_time_ist.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
-                            <td data-label="Entry spot" className="num mono">
-                              {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
-                            </td>
-                            <td data-label="Expiry left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
-                            <td data-label="SL / TP orders">
-                              <div>SL {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
-                              <div>TP {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
-                            </td>
-                            <td data-label="Greeks" className="mobile-span-2 pf-greeks">
-                              {pos.greeks ? <>
-                                <div>Δ {pos.greeks.delta.toFixed(3)}</div>
-                                <div>Θ {pos.greeks.theta.toFixed(1)}</div>
-                                <div>ν {pos.greeks.vega.toFixed(1)}</div>
-                              </> : "—"}
-                            </td>
-                            <td className="actions-cell">
-                              <div className="actions">
-                                <button
-                                  type="button"
-                                  className="secondary row-action"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openIntradayGraph(pos.symbol);
-                                  }}
-                                >
-                                  1m graph
-                                </button>
-                                <button
-                                  type="button"
-                                  className="danger row-action"
-                                  disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setCloseModal(pos);
-                                    setCloseSize(String(pos.abs_size));
-                                    setCloseType("market_order");
-                                    setCloseLimit(String(pos.mark_price));
-                                  }}
-                                >
-                                  Close
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
+                        {positionsTable.pagedRows.flatMap((group) => {
+                          const renderLegRow = (pos: LivePosition, isLeg = false) => {
+                            const triggers = positionTriggers(pos, active.data.open_orders ?? []);
+                            return (
+                              <tr
+                                key={isLeg ? `leg:${pos.symbol}` : pos.symbol}
+                                className={[
+                                  "clickable-row",
+                                  intradaySymbol === pos.symbol ? "is-selected-row" : "",
+                                  isLeg ? "pf-leg-row" : "",
+                                ].filter(Boolean).join(" ")}
+                                onClick={() => openIntradayGraph(pos.symbol)}
+                              >
+                                <td data-label="Contract" className="mobile-span-2">
+                                  <span className={isLeg ? "pf-sym pf-sym-leg" : "pf-sym"}>
+                                    {isLeg && <span className="pf-leg-connector" aria-hidden="true">└</span>}
+                                    <Avatar name={pos.symbol.startsWith("P-") || /put/i.test(pos.contract_type) ? "P" : pos.symbol.startsWith("C-") || /call/i.test(pos.contract_type) ? "C" : pos.symbol} size={isLeg ? 24 : 28} />
+                                    <strong>{pos.symbol}</strong>
+                                  </span>
+                                </td>
+                                <td data-label="Side"><Pill tone={pos.side === "short" ? "loss" : "gain"}>{pos.side === "short" ? "Short" : "Long"}</Pill></td>
+                                <td data-label="Size" className="num">{pos.abs_size}</td>
+                                <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
+                                <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
+                                <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
+                                  {fmtAcct(pos.unrealized_pnl_usd, true)}
+                                </td>
+                                <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
+                                <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist ? pos.entry_time_ist.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
+                                <td data-label="Entry spot" className="num mono">
+                                  {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                                </td>
+                                <td data-label="Expiry left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
+                                <td data-label="SL / TP orders">
+                                  <div>SL {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                                  <div>TP {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                                </td>
+                                <td data-label="Greeks" className="mobile-span-2 pf-greeks">
+                                  {pos.greeks ? <>
+                                    <div>Δ {pos.greeks.delta.toFixed(3)}</div>
+                                    <div>Θ {pos.greeks.theta.toFixed(1)}</div>
+                                    <div>ν {pos.greeks.vega.toFixed(1)}</div>
+                                  </> : "—"}
+                                </td>
+                                <td className="actions-cell">
+                                  <div className="actions">
+                                    <button
+                                      type="button"
+                                      className="secondary row-action pf-icon-btn"
+                                      aria-label="1m graph"
+                                      title="1m graph"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openIntradayGraph(pos.symbol);
+                                      }}
+                                    >
+                                      <Icon name="activity" width="15" height="15" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="danger row-action"
+                                      disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setCloseModal(pos);
+                                        setCloseSize(String(pos.abs_size));
+                                        setCloseType("market_order");
+                                        setCloseLimit(String(pos.mark_price));
+                                      }}
+                                    >
+                                      Close
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          };
+
+                          if (group.type === "single") {
+                            return [renderLegRow(group.pos, false)];
+                          }
+
+                          const isExpanded = Boolean(expandedStraddles[group.key]);
+                          const [callLeg, putLeg] = group.legs;
+                          const callTrig = positionTriggers(callLeg, active.data.open_orders ?? []);
+                          const putTrig = positionTriggers(putLeg, active.data.open_orders ?? []);
+                          const slCount = callTrig.sl.length + putTrig.sl.length;
+                          const tpCount = callTrig.tp.length + putTrig.tp.length;
+
+                          const straddleRow = (
+                            <tr
+                              key={group.key}
+                              className={["clickable-row pf-straddle-row", isExpanded ? "is-expanded" : ""].filter(Boolean).join(" ")}
+                              onClick={() => toggleStraddle(group.key)}
+                            >
+                              <td data-label="Contract" className="mobile-span-2">
+                                <span className="pf-sym">
+                                  <button
+                                    type="button"
+                                    className="pf-expand-btn"
+                                    aria-label={isExpanded ? "Collapse straddle legs" : "Expand straddle legs"}
+                                    aria-expanded={isExpanded}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleStraddle(group.key);
+                                    }}
+                                  >
+                                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} width="14" height="14" />
+                                  </button>
+                                  <span className="pf-straddle-avatars" aria-hidden="true">
+                                    <Avatar name="C" size={24} />
+                                    <Avatar name="P" size={24} />
+                                  </span>
+                                  <span className="pf-straddle-title">
+                                    <strong>{group.label}</strong>
+                                    <span className="pf-straddle-badge">Straddle · 2 legs</span>
+                                  </span>
+                                </span>
+                              </td>
+                              <td data-label="Side"><Pill tone={group.side === "short" ? "loss" : "gain"}>{group.side === "short" ? "Short" : "Long"}</Pill></td>
+                              <td data-label="Size" className="num">{group.sizeLabel}</td>
+                              <td data-label="Entry" className="num">{formatMoney(group.entryPrice, currency)}</td>
+                              <td data-label="Mark" className="num">{formatMoney(group.markPrice, currency)}</td>
+                              <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(group.unrealizedPnl)].join(" ")}>
+                                {fmtAcct(group.unrealizedPnl, true)}
+                              </td>
+                              <td data-label="Margin" className="num">{fmtAcct(group.marginUsd)}</td>
+                              <td data-label="Executed (IST)" className="mono">{group.entryTimeIst ? group.entryTimeIst.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
+                              <td data-label="Entry spot" className="num mono">
+                                {group.entrySpotUsd != null ? `$${group.entrySpotUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
+                              </td>
+                              <td data-label="Expiry left">{group.expiryRemaining || expiryCountdown(group.minutesToExpiry)}</td>
+                              <td data-label="SL / TP orders">
+                                <div>SL {slCount > 0 ? `${slCount} order${slCount === 1 ? "" : "s"}` : "—"}</div>
+                                <div>TP {tpCount > 0 ? `${tpCount} order${tpCount === 1 ? "" : "s"}` : "—"}</div>
+                              </td>
+                              <td data-label="Greeks" className="mobile-span-2 pf-greeks">
+                                {group.greeks ? <>
+                                  <div>Δ {group.greeks.delta.toFixed(3)}</div>
+                                  <div>Θ {group.greeks.theta.toFixed(1)}</div>
+                                  <div>ν {group.greeks.vega.toFixed(1)}</div>
+                                </> : "—"}
+                              </td>
+                              <td className="actions-cell">
+                                <div className="actions">
+                                  <button
+                                    type="button"
+                                    className="secondary row-action pf-icon-btn"
+                                    aria-label="1m graph"
+                                    title={`1m graph (${callLeg.symbol})`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openIntradayGraph(callLeg.symbol);
+                                    }}
+                                  >
+                                    <Icon name="activity" width="15" height="15" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="danger row-action"
+                                    disabled={closeAllMut.isPending || closeMut.isPending || user?.trading_mode === "read_only"}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      confirm.ask({
+                                        tone: "danger",
+                                        icon: "warning",
+                                        title: `Close ${group.label} straddle?`,
+                                        description: "Submit reduce-only market close orders for both Call and Put legs of this straddle.",
+                                        details: [
+                                          { label: "Legs", value: `${callLeg.symbol}, ${putLeg.symbol}` },
+                                          { label: "Combined P&L", value: fmtAcct(group.unrealizedPnl, true), tone: group.unrealizedPnl >= 0 ? "gain" : "loss" },
+                                        ],
+                                        confirmLabel: "Close straddle",
+                                        onConfirm: () => closeAllMut.mutateAsync(
+                                          group.legs.map(({ product_id, size }) => ({ product_id, size })),
+                                        ),
+                                      });
+                                    }}
+                                  >
+                                    Close
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
                           );
+
+                          return isExpanded
+                            ? [straddleRow, renderLegRow(callLeg, true), renderLegRow(putLeg, true)]
+                            : [straddleRow];
                         })}
                       </tbody>
                     </table>
