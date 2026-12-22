@@ -198,12 +198,14 @@ def test_resolve_expiry_daily_next_day_and_weekly():
     assert resolve_expiry("BTC", tue, "daily").date().isoformat() == "2026-12-22"
     assert resolve_expiry("BTC", tue, "next_day").date().isoformat() == "2026-12-23"
     assert resolve_expiry("BTC", tue, "weekly").date().isoformat() == "2026-12-25"  # Friday
+    assert resolve_expiry("BTC", tue, "next_weekly").date().isoformat() == "2027-01-01"  # Next Friday
 
     # Friday 25 Dec 2026, 18:00 IST (after 17:30 BTC expiry -> rolls to next Friday 1 Jan)
     fri_late = datetime(2026, 12, 25, 18, 0, tzinfo=IST)
     assert resolve_expiry("BTC", fri_late, "daily").date().isoformat() == "2026-12-26"
     assert resolve_expiry("BTC", fri_late, "next_day").date().isoformat() == "2026-12-27"
     assert resolve_expiry("BTC", fri_late, "weekly").date().isoformat() == "2027-01-01"
+    assert resolve_expiry("BTC", fri_late, "next_weekly").date().isoformat() == "2027-01-08"
 
 
 def test_bs_implied_delta_atm_and_invalid():

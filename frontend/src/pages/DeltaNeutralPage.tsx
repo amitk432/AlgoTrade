@@ -174,7 +174,7 @@ export default function DeltaNeutralPage() {
   const [loss, setLoss] = useState("50");
   const [target, setTarget] = useState("50");
   const [stopUnit, setStopUnit] = useState("percent");
-  const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly">("daily");
+  const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly" | "next_weekly">("next_weekly");
   const [targetDelta, setTargetDelta] = useState("0.25");
   const [maxDeltaDiff, setMaxDeltaDiff] = useState("0.03");
   const [rollRatio, setRollRatio] = useState("3");
@@ -296,7 +296,7 @@ export default function DeltaNeutralPage() {
             setEndDate(todayIstIso());
             setResult(null);
           }} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
-          {tab==="history" && <><label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (Friday)"}]}/></label>
+          {tab==="history" && <><label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly" | "next_weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (this Friday)"},{value:"next_weekly",label:"Next week (next Friday)"}]}/></label>
           <label>Target delta (each side)<input type="number" name="target_delta" min="0.05" max="0.50" step="0.01" required value={targetDelta} onChange={e=>setTargetDelta(e.target.value)}/></label>
           <label>Max delta gap (±Δ)<input type="number" name="max_delta_diff" min="0.005" max="0.20" step="0.005" required value={maxDeltaDiff} onChange={e=>setMaxDeltaDiff(e.target.value)}/></label>
           <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
@@ -309,7 +309,7 @@ export default function DeltaNeutralPage() {
           {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" value={startDate} onChange={setStartDate} min={EARLIEST_AVAILABLE_DATE[asset]} max={endDate || todayIstIso()} required/></label><label>End date<DateField name="end" ariaLabel="End date" value={endDate} onChange={setEndDate} min={startDate || EARLIEST_AVAILABLE_DATE[asset]} max={todayIstIso()} required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
         <div className="dn-form-footer">
-          <Notice kind="info">Sells matched ~{targetDelta}Δ Call &amp; Put (max gap <strong>±{maxDeltaDiff}Δ</strong> — skips entry if no same-delta pair exists) on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry{durationLabel ? <> · Duration: <strong>{durationLabel}</strong></> : null}. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta (±{maxDeltaDiff}Δ). Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
+          <Notice kind="info">Sells matched ~{targetDelta}Δ Call &amp; Put (max gap <strong>±{maxDeltaDiff}Δ</strong> — skips entry if no same-delta pair exists) on the <strong>{expiryMode === "next_weekly" ? "next-Friday weekly" : expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry{durationLabel ? <> · Duration: <strong>{durationLabel}</strong></> : null}. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta (±{maxDeltaDiff}Δ). Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
           <button type="submit" className="primary dn-run-btn" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
         </div>
       </form>

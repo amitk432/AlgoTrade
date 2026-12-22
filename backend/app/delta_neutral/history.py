@@ -83,7 +83,7 @@ async def historical_session(asset, day, entry, expiry_mode: str = "daily"):
     strike_step = 500 if asset == "BTC" else 10
     atm = round(spot/strike_step)*strike_step
     tag = expiry.strftime("%d%m%y")
-    span = 20 if expiry_mode == "weekly" else 12
+    span = 20 if expiry_mode in ("weekly", "next_weekly") else 12
     symbols = [f"{side}-{asset}-{atm+i*strike_step}-{tag}" for i in range(-span, span+1) for side in ("C","P") if atm+i*strike_step>0]
     sem = asyncio.Semaphore(6)
     async def fetch(symbol):
@@ -117,7 +117,7 @@ async def historical_range(asset, start: date, end: date, entry: time, lots, sto
     total = (end - start).days + 1
     while day <= end:
         expiry = resolve_expiry(asset, datetime.combine(day, entry, IST), expiry_mode)
-        if expiry_mode == "weekly" and expiry.date() in seen_expiries:
+        if expiry_mode in ("weekly", "next_weekly") and expiry.date() in seen_expiries:
             if progress:
                 progress((day - start).days + 1, total, day.isoformat())
             day += timedelta(days=1)

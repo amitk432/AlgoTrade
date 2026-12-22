@@ -63,6 +63,12 @@ def resolve_expiry(asset, at, expiry_mode: str = "daily"):
         if days_ahead == 0 and not is_today_open:
             days_ahead = 7
         return expiry_at(asset, day + timedelta(days=days_ahead))
+    if expiry_mode == "next_weekly":
+        # Next Friday: one full week after the upcoming Friday expiry.
+        days_ahead = (4 - day.weekday()) % 7
+        if days_ahead == 0 and not is_today_open:
+            days_ahead = 7
+        return expiry_at(asset, day + timedelta(days=days_ahead + 7))
     return today_expiry if is_today_open else expiry_at(asset, day + timedelta(days=1))
 
 
@@ -293,14 +299,16 @@ def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", targ
         matched = [q for q in known if abs(q.delta - target_d) <= max_delta_diff]
         if not matched:
             return "replacement_unavailable"
-        replacement = min(matched, key=lambda q: abs(q.delta - target_d))
+        # Match both the heavy leg's current premium (e.g. $30) and its delta.
+        replacement = min(matched, key=lambda q: (abs(q.bid - heavy.ask), abs(q.delta - target_d)))
         method = "delta"
     else:
         replacement = min(pool, key=lambda q: abs(q.bid - heavy.ask))
         method = "premium_fallback"
     close_leg(state, cheap.side, cheap, lots, at, "premium_3x")
     state["legs"][cheap.side] = open_leg(replacement, lots, at, method)
-    state["armed"] = False
+    new_asks = sorted(quotes[leg["symbol"]].ask for leg in state["legs"].values())
+    state["armed"] = bool(new_asks[0] > 0 and (new_asks[-1] / new_asks[0]) < roll_ratio)
     gross, fees = state["booked_gross"], state["booked_fees"]
     for leg in state["legs"].values():
         g, f = close_value(leg, quotes[leg["symbol"]], lots)

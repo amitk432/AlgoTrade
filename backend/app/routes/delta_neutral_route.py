@@ -27,7 +27,7 @@ class RiskSettings(BaseModel):
 
 
 class BacktestOptions(RiskSettings):
-    expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
+    expiry_mode: Literal["daily", "next_day", "weekly", "next_weekly"] = "daily"
     target_delta: float = Field(default=0.25, gt=0.05, le=0.50)
     max_delta_diff: float = Field(default=0.03, gt=0.0, le=0.20)
     roll_ratio: float = Field(default=3.0, ge=1.2, le=10.0)
