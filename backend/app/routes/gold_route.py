@@ -30,7 +30,13 @@ from app.repositories import backtest_repository
 from app.routes.market_route import get_options_preview
 from app.services.backtest_timelines import read_day
 from app.services.gold_options_runs import GoldOptionsStraddleRequest, run_options
-from app.services.gold_perpetual_runs import GoldBacktestRequest, _bt_dir, run_perpetual
+from app.services.gold_perpetual_runs import (
+    GoldBacktestRequest,
+    GoldMtfBacktestRequest,
+    _bt_dir,
+    run_perpetual,
+    run_perpetual_mtf,
+)
 from app.services.portfolio_services import owner_key_for
 
 router = APIRouter(prefix="/gold")
@@ -126,6 +132,18 @@ def run_gold_backtest_endpoint(account: Account, body: GoldBacktestRequest, pref
         job_id = _enqueue_or_local(backtest_gold_perpetual, args=[body.model_dump(mode="json"), _owner(account)])
         return JSONResponse({"job_id": job_id}, status_code=202)
     return run_perpetual(_owner(account), body)
+
+
+@router.post("/backtest/mtf")
+def run_gold_mtf_backtest_endpoint(account: Account, body: GoldMtfBacktestRequest):
+    _enabled()
+    if body.symbol not in GOLD_SYMBOLS:
+        raise HTTPException(400, "unknown gold symbol")
+    if body.end_date < body.start_date:
+        raise HTTPException(422, "End date must be on or after start date.")
+    if (body.end_date - body.start_date).days > 1100 and any(tf < 15 for tf in body.timeframes):
+        raise HTTPException(422, "Multi-timeframe compare with <15m candles is capped at 3 years per request.")
+    return run_perpetual_mtf(_owner(account), body)
 
 
 def _shared_run_path(backtest_id: str) -> Path | None:

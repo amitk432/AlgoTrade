@@ -98,6 +98,47 @@ def test_indicator_values_by_hand():
     assert ind.ema(x, 3) == [None, None, 2.0, 3.0, 4.0]  # SMA seed, alpha 0.5 on a linear series
     r = ind.rsi([1.0, 2, 3, 2, 3, 4], 2)
     assert r[2] == 100.0 and r[3] == pytest.approx(100 - 100 / (1 + 0.5 / 0.5))
+
+
+def test_fibo_levels_and_signals_are_causal_and_match_hand_values():
+    import math
+
+    # Build an uptrend swing from 100 -> 200 (span=100), then pull back into 0.382-0.618 (138.2-161.8) and bounce
+    ohlc = [(100 + i * 2, 102 + i * 2, 100 + i * 2, 101 + i * 2) for i in range(10)]
+    # Bar 10: pulls into 108..112 zone of prior 10 bars (low=100, high=120, span=20 -> zone 107.64..112.36) and closes bullish
+    ohlc.append((110, 113, 109, 112.5))
+    # Bar 11: breaks below invalidation (120 - 0.786*20 = 104.28)
+    ohlc.append((108, 109, 103, 103.5))
+    rows = candles(ohlc)
+    bars = aggregate(rows, 1)
+    s = StrategySpec(
+        template="fibo_retracement",
+        params={"lookback": 10, "entry_low": 0.382, "entry_high": 0.618, "invalidation": 0.786, "min_swing_pct": 0.3},
+        signal_tf_min=1,
+    )
+    sig = compute_signals(s, bars)
+    assert sig.long_entry[10] is True
+    assert sig.short_entry[10] is False
+    assert sig.long_exit[11] is True
+
+    # Prefix invariance (no look-ahead) on a longer oscillating series
+    osc = [(T0 + 60 * i, p, p + 1.5, p - 1.5, p + 0.4 * math.sin(i), 1.0) for i, p in
+           enumerate(3000 + 40 * math.sin(i / 11) + i * 0.2 for i in range(400))]
+    s_osc = StrategySpec(template="fibo_retracement", params={"lookback": 20, "min_swing_pct": 0.1}, signal_tf_min=5)
+    full = compute_signals(s_osc, aggregate(osc, 5))
+    part = compute_signals(s_osc, aggregate(osc[:200], 5))
+    n = len(part.long_entry)
+    assert full.long_entry[:n] == part.long_entry
+    assert full.short_entry[:n] == part.short_entry
+    assert full.long_exit[:n] == part.long_exit
+    assert full.short_exit[:n] == part.short_exit
+
+
+def test_fibo_validation_rejects_inverted_bounds():
+    with pytest.raises(ValueError, match="entry_low must be < entry_high"):
+        StrategySpec(template="fibo_retracement", params={"entry_low": 0.618, "entry_high": 0.382})
+    with pytest.raises(ValueError, match="invalidation must be > entry_high"):
+        StrategySpec(template="fibo_retracement", params={"entry_low": 0.382, "entry_high": 0.618, "invalidation": 0.5})
     up, lo = ind.donchian([1.0, 3, 2, 5], [0.0, 1, 1, 2], 2)
     assert up == [None, None, 3, 3] and lo == [None, None, 0, 1]  # prior two bars only
 

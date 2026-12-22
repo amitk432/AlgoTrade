@@ -301,6 +301,35 @@ export const goldBacktestMeta = async (symbol = "XAUTUSD") =>
   (await api.get<GoldBacktestMeta>("/gold/backtest/dates", { params: { symbol } })).data;
 export const runGoldBacktest = async (payload: GoldBacktestRequest, onProgress: (progress: RunProgress) => void) =>
   runGoldJob<GoldBacktestResponse>("/gold/backtest", payload, onProgress);
+
+export interface GoldMtfRow {
+  timeframe_min: number;
+  confirm_tf_min: number | null;
+  backtest_id: string | null;
+  trades: number;
+  win_rate_pct: number | null;
+  profit_factor: number | null;
+  net_pnl_usd: number | null;
+  total_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  sharpe: number | null;
+  fees_usd: number | null;
+  funding_usd: number | null;
+  expectancy_usd: number | null;
+  skips: Record<string, number>;
+}
+
+export interface GoldMtfResponse {
+  symbol: string;
+  template: string;
+  params: Record<string, number>;
+  start_date: string;
+  end_date: string;
+  results: GoldMtfRow[];
+}
+
+export const runGoldMtfBacktest = async (payload: GoldBacktestRequest & { timeframes: number[] }) =>
+  (await api.post<GoldMtfResponse>("/gold/backtest/mtf", payload)).data;
 export const listGoldBacktests = async () =>
   (await api.get<SavedGoldBacktestSummary[]>("/gold/backtests")).data;
 export const getGoldBacktest = async (backtestId: string) =>
