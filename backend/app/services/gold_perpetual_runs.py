@@ -200,3 +200,82 @@ def run_perpetual_mtf(owner: str, body: GoldMtfBacktestRequest) -> dict:
         "end_date": body.end_date.isoformat(),
         "results": results,
     }
+
+
+class GoldFiboSplitRequest(BaseModel):
+    """Split-entry Fibonacci Golden Zone (0.50 + 0.618) multi-timeframe backtest."""
+
+    symbol: str = "XAUTUSD"
+    start_date: date
+    end_date: date
+    timeframes: list[int] = Field(default_factory=lambda: [5, 15, 30, 60, 240], min_length=1, max_length=6)
+    lookback: int = Field(default=50, ge=5, le=300)
+    level_1: float = Field(default=0.50, gt=0.1, lt=0.9)
+    level_2: float = Field(default=0.618, gt=0.15, lt=0.95)
+    sl_buffer_pct: float = Field(default=0.05, ge=0.0, le=0.5)
+    min_swing_pct: float = Field(default=0.25, ge=0.01, le=10.0)
+    direction: Literal["both", "long", "short"] = "both"
+    capital_usd: float = Field(default=1000.0, gt=0, le=10_000_000)
+    leverage: float = Field(default=10.0, gt=0, le=20)
+    risk_pct: float = Field(default=1.0, gt=0.05, le=5.0)
+    pending_expire_bars: int = Field(default=12, ge=1, le=200)
+    slippage_ticks: float = Field(default=1.0, ge=0, le=100)
+    fee_multiplier: float = Field(default=1.0, ge=0, le=10)
+    maker_entry: bool = True
+
+
+def run_fibo_split_mtf(body: GoldFiboSplitRequest) -> dict:
+    from app.gold.bars import SUPPORTED_TF_MIN
+    from app.gold.fibo_split import run_fibo_split
+
+    if body.level_1 >= body.level_2:
+        raise HTTPException(422, "level_1 (e.g. 0.50) must be less than level_2 (e.g. 0.618).")
+    tfs = sorted({int(tf) for tf in body.timeframes})
+    if any(tf not in SUPPORTED_TF_MIN for tf in tfs):
+        raise HTTPException(422, "Provide supported timeframes (e.g. 5, 15, 30, 60, 120, 240, 1440).")
+    inst = load_spec(body.symbol)
+    if inst is None:
+        raise HTTPException(404, "XAUTUSD contract specification not synced yet.")
+    snap_meta = data.latest_snapshot(body.symbol)
+    if snap_meta is None:
+        raise HTTPException(404, "No XAUTUSD historical snapshot stored yet.")
+    snap = data.load_snapshot(snap_meta["id"])
+
+    start_s = int(datetime.combine(body.start_date, time.min, UTC).timestamp())
+    end_s = int(datetime.combine(body.end_date + timedelta(days=1), time.min, UTC).timestamp())
+    warmup_start_s = start_s - 10 * 86400
+    rows = list(data.ReplaySeries(snap, "trade", warmup_start_s, end_s))
+    if not any(start_s <= r[0] < end_s for r in rows):
+        raise HTTPException(422, f"No 1-minute candle bars available between {body.start_date} and {body.end_date}.")
+
+    results = [
+        run_fibo_split(
+            inst,
+            rows,
+            start_s,
+            end_s,
+            tf_min=tf,
+            lookback=body.lookback,
+            level_1=body.level_1,
+            level_2=body.level_2,
+            sl_buffer_pct=body.sl_buffer_pct,
+            min_swing_pct=body.min_swing_pct,
+            direction_mode=body.direction,
+            capital_usd=body.capital_usd,
+            leverage=body.leverage,
+            risk_pct=body.risk_pct,
+            pending_expire_bars=body.pending_expire_bars,
+            slippage_ticks=body.slippage_ticks,
+            fee_multiplier=body.fee_multiplier,
+            maker_entry=body.maker_entry,
+        )
+        for tf in tfs
+    ]
+    return {
+        "symbol": body.symbol,
+        "snapshot_id": snap["id"],
+        "start_date": body.start_date.isoformat(),
+        "end_date": body.end_date.isoformat(),
+        "config": body.model_dump(mode="json"),
+        "results": results,
+    }

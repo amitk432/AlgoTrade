@@ -330,6 +330,92 @@ export interface GoldMtfResponse {
 
 export const runGoldMtfBacktest = async (payload: GoldBacktestRequest & { timeframes: number[] }) =>
   (await api.post<GoldMtfResponse>("/gold/backtest/mtf", payload)).data;
+
+export interface GoldFiboSplitRequest {
+  symbol?: string;
+  start_date: string;
+  end_date: string;
+  timeframes: number[];
+  lookback: number;
+  level_1: number;
+  level_2: number;
+  sl_buffer_pct: number;
+  min_swing_pct: number;
+  direction: GoldDirection;
+  capital_usd: number;
+  leverage: number;
+  risk_pct: number;
+  pending_expire_bars: number;
+  slippage_ticks: number;
+  fee_multiplier: number;
+  maker_entry: boolean;
+}
+
+export interface GoldFiboSplitTfResult {
+  tf_min: number;
+  lookback: number;
+  level_1: number;
+  level_2: number;
+  sl_buffer_pct: number;
+  capital_usd: number;
+  final_equity_usd: number;
+  risk_pct: number;
+  leverage: number;
+  theoretical_rr: { leg_1: number; leg_2: number; blended: number };
+  summary: {
+    setups_placed: number;
+    trades: number;
+    leg_1_fills: number;
+    leg_2_fills: number;
+    wins: number;
+    losses: number;
+    win_rate_pct: number | null;
+    profit_factor: number | null;
+    gross_pnl_usd: number;
+    fees_usd: number;
+    net_pnl_usd: number;
+    total_return_pct: number;
+    max_drawdown_pct: number;
+    avg_win_usd: number | null;
+    avg_loss_usd: number | null;
+    ambiguous_exits: number;
+    skips: Record<string, number>;
+  };
+  equity_curve: Array<{ time: number; equity_usd: number }>;
+  trades: Array<{
+    direction: "long" | "short";
+    leg: number;
+    tf_min: number;
+    qty: number;
+    entry_time: number;
+    entry_price: number;
+    exit_time: number;
+    exit_price: number;
+    stop_price: number;
+    target_price: number;
+    swing_high: number;
+    swing_low: number;
+    gross_usd: number;
+    fees_usd: number;
+    net_usd: number;
+    reason: string;
+    ambiguous: boolean;
+  }>;
+  bars_scanned: number;
+  last_timestamp_utc: string | null;
+}
+
+export interface GoldFiboSplitResponse {
+  symbol: string;
+  snapshot_id: string;
+  start_date: string;
+  end_date: string;
+  config: GoldFiboSplitRequest;
+  results: GoldFiboSplitTfResult[];
+}
+
+export const runGoldFiboSplit = async (payload: GoldFiboSplitRequest) =>
+  (await api.post<GoldFiboSplitResponse>("/gold/backtest/fibo-split", payload)).data;
 export const listGoldBacktests = async () =>
   (await api.get<SavedGoldBacktestSummary[]>("/gold/backtests")).data;
 export const getGoldBacktest = async (backtestId: string) =>

@@ -19,12 +19,14 @@ import {
   goldBacktestMeta,
   listGoldBacktests,
   runGoldBacktest,
+  runGoldFiboSplit,
   runGoldMtfBacktest,
   refreshGoldArchive,
   type GoldBacktestRequest,
   type GoldBacktestResponse,
   type GoldBacktestTrade,
   type GoldDirection,
+  type GoldFiboSplitResponse,
   type GoldFundingMode,
   type GoldMtfResponse,
   type GoldSessionPreset,
@@ -152,10 +154,22 @@ export function GoldBacktest() {
   const [feeMultiplier, setFeeMultiplier] = useState<number>(1);
   const [funding, setFunding] = useState<GoldFundingMode>("estimated");
 
-  const [view, setView] = useState<"configure" | "results" | "saved">("configure");
+  const [view, setView] = useState<"configure" | "fibo" | "results" | "saved">("configure");
   const [activeRun, setActiveRun] = useState<GoldBacktestResponse | null>(null);
   const [mtfTimeframes, setMtfTimeframes] = useState<number[]>([15, 60, 240, 1440]);
   const [mtfResult, setMtfResult] = useState<GoldMtfResponse | null>(null);
+  const [fiboTfs, setFiboTfs] = useState<number[]>([5, 15, 30, 60, 240]);
+  const [fiboLookback, setFiboLookback] = useState<number>(50);
+  const [fiboLvl1, setFiboLvl1] = useState<number>(0.5);
+  const [fiboLvl2, setFiboLvl2] = useState<number>(0.618);
+  const [fiboSlBuf, setFiboSlBuf] = useState<number>(0.05);
+  const [fiboMinSwing, setFiboMinSwing] = useState<number>(0.25);
+  const [fiboRiskPct, setFiboRiskPct] = useState<number>(1.0);
+  const [fiboLeverage, setFiboLeverage] = useState<number>(10);
+  const [fiboExpireBars, setFiboExpireBars] = useState<number>(12);
+  const [fiboMaker, setFiboMaker] = useState<boolean>(true);
+  const [fiboResult, setFiboResult] = useState<GoldFiboSplitResponse | null>(null);
+  const [fiboSelectedTf, setFiboSelectedTf] = useState<number | null>(null);
   const [showEquityTable, setShowEquityTable] = useState(false);
   const [outcomeFilter, setOutcomeFilter] = useState<"all" | "wins" | "losses">("all");
   const [formNotice, setFormNotice] = useState<{ kind: "error" | "success" | "info"; text: string } | null>(null);
@@ -307,6 +321,61 @@ export function GoldBacktest() {
       setFormNotice({ kind: "error", text: requestError(err, "Multi-timeframe comparison failed.") });
     },
   });
+
+  const fiboSplitMutation = useMutation({
+    mutationFn: runGoldFiboSplit,
+    onSuccess: (data) => {
+      setFiboResult(data);
+      setFiboSelectedTf(data.results[0]?.tf_min ?? null);
+      setFormNotice({
+        kind: "success",
+        text: `Fibo split (${data.config.level_1}/${data.config.level_2}) complete across ${data.results.length} timeframe(s).`,
+      });
+    },
+    onError: (err) => {
+      setFormNotice({ kind: "error", text: requestError(err, "Fibo split backtest failed.") });
+    },
+  });
+
+  function toggleFiboTf(tf: number) {
+    setFiboTfs((prev) =>
+      prev.includes(tf)
+        ? (prev.length > 1 ? prev.filter((x) => x !== tf) : prev)
+        : (prev.length < 6 ? [...prev, tf].sort((a, b) => a - b) : prev)
+    );
+  }
+
+  function handleRunFiboSplit(e: FormEvent) {
+    e.preventDefault();
+    setFormNotice(null);
+    if (!startDate || !endDate) {
+      setFormNotice({ kind: "error", text: "Select start and end dates first." });
+      return;
+    }
+    if (fiboLvl1 >= fiboLvl2) {
+      setFormNotice({ kind: "error", text: "First Fib level must be smaller than second level (e.g. 0.50 < 0.618)." });
+      return;
+    }
+    fiboSplitMutation.mutate({
+      symbol: "XAUTUSD",
+      start_date: startDate,
+      end_date: endDate,
+      timeframes: fiboTfs,
+      lookback: fiboLookback,
+      level_1: fiboLvl1,
+      level_2: fiboLvl2,
+      sl_buffer_pct: fiboSlBuf,
+      min_swing_pct: fiboMinSwing,
+      direction,
+      capital_usd: capitalUsd,
+      leverage: fiboLeverage,
+      risk_pct: fiboRiskPct,
+      pending_expire_bars: fiboExpireBars,
+      slippage_ticks: slippageTicks,
+      fee_multiplier: feeMultiplier,
+      maker_entry: fiboMaker,
+    });
+  }
 
   function toggleMtfTf(tf: number) {
     setMtfTimeframes((prev) =>
@@ -470,10 +539,10 @@ export function GoldBacktest() {
           apply: () => { handleTemplateChange(t.name); setView("configure"); },
         }))} />
       <nav className="gold-views" aria-label="Gold backtest workspace">
-        {(["configure", "results", "saved"] as const).map(item => (
+        {(["configure", "fibo", "results", "saved"] as const).map(item => (
           <button key={item} type="button" aria-pressed={view === item}
             disabled={item === "results" && !activeRun} onClick={() => setView(item)}>
-            {item === "configure" ? "Configure run" : item === "results" ? "Run results" : "Saved runs"}
+            {item === "configure" ? "Configure run" : item === "fibo" ? "Fibo 50/61.8 MTF" : item === "results" ? "Run results" : "Saved runs"}
             {item === "saved" && savedQuery.data && <small>{savedQuery.data.length}</small>}
           </button>
         ))}
@@ -1027,6 +1096,201 @@ export function GoldBacktest() {
             </table>
           </div>
         </Panel>
+      )}
+      {view === "fibo" && (
+        <div className="stack">
+          <form className="panel stack" onSubmit={handleRunFiboSplit}>
+            <Panel
+              id="gold-fibo-split-config"
+              title="Split-entry Fibonacci Golden Zone (50% + 61.8%)"
+              subtitle="Half order at level 1, half order at level 2 · TP at swing high/low · SL beyond opposite swing"
+            >
+              <div className="gold-field-grid">
+                <div className="field">
+                  <label htmlFor="fibo-start">Start date (UTC)</label>
+                  <DateField id="fibo-start" ariaLabel="Fibo start date" value={startDate}
+                    min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
+                    onChange={setStartDate} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-end">End date (UTC)</label>
+                  <DateField id="fibo-end" ariaLabel="Fibo end date" value={endDate}
+                    min={metaQuery.data?.start_date ?? undefined} max={metaQuery.data?.end_date ?? undefined}
+                    onChange={setEndDate} required />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-cap">Initial capital (USD)</label>
+                  <input id="fibo-cap" type="number" min={50} max={10000000} step="any"
+                    value={capitalUsd} onChange={(e) => setCapitalUsd(Number(e.target.value) || 1000)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-risk">Risk % per setup (both legs)</label>
+                  <input id="fibo-risk" type="number" min={0.1} max={5} step="0.1"
+                    value={fiboRiskPct} onChange={(e) => setFiboRiskPct(Number(e.target.value) || 1)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-lev">Leverage (1–20x)</label>
+                  <input id="fibo-lev" type="number" min={1} max={20} step="1"
+                    value={fiboLeverage} onChange={(e) => setFiboLeverage(Number(e.target.value) || 10)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-lookback">Swing lookback bars</label>
+                  <input id="fibo-lookback" type="number" min={5} max={300} step="1"
+                    value={fiboLookback} onChange={(e) => setFiboLookback(Number(e.target.value) || 50)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-l1">Leg 1 Fib level (half size)</label>
+                  <input id="fibo-l1" type="number" min={0.2} max={0.85} step="0.001"
+                    value={fiboLvl1} onChange={(e) => setFiboLvl1(Number(e.target.value) || 0.5)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-l2">Leg 2 Fib level (half size)</label>
+                  <input id="fibo-l2" type="number" min={0.25} max={0.92} step="0.001"
+                    value={fiboLvl2} onChange={(e) => setFiboLvl2(Number(e.target.value) || 0.618)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-slbuf">SL buffer past swing (× span)</label>
+                  <input id="fibo-slbuf" type="number" min={0} max={0.5} step="0.01"
+                    value={fiboSlBuf} onChange={(e) => setFiboSlBuf(Number(e.target.value) || 0)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-minsw">Min swing size (%)</label>
+                  <input id="fibo-minsw" type="number" min={0.01} max={10} step="0.05"
+                    value={fiboMinSwing} onChange={(e) => setFiboMinSwing(Number(e.target.value) || 0.25)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-exp">Expire unfilled after (bars)</label>
+                  <input id="fibo-exp" type="number" min={1} max={200} step="1"
+                    value={fiboExpireBars} onChange={(e) => setFiboExpireBars(Number(e.target.value) || 12)} />
+                </div>
+                <div className="field">
+                  <label htmlFor="fibo-dir">Direction</label>
+                  <CustomSelect
+                    value={direction}
+                    onChange={(v) => setDirection(v as GoldDirection)}
+                    options={[
+                      { value: "both", label: "Long & Short" },
+                      { value: "long", label: "Long Only" },
+                      { value: "short", label: "Short Only" },
+                    ]}
+                    ariaLabel="Fibo direction"
+                  />
+                </div>
+              </div>
+              <div style={{ marginTop: "var(--s3)", display: "flex", flexWrap: "wrap", gap: "var(--s3)", alignItems: "center", justifyContent: "space-between" }}>
+                <div>
+                  <span className="muted" style={{ fontSize: "var(--text-xs)", display: "block", marginBottom: "var(--s1)" }}>
+                    Timeframes to test (1–6)
+                  </span>
+                  <div className="chips">
+                    {[5, 15, 30, 60, 120, 240, 1440].map((tf) => {
+                      const selected = fiboTfs.includes(tf);
+                      return (
+                        <button key={tf} type="button" className={selected ? "chip-btn is-selected" : "chip-btn"}
+                          aria-pressed={selected} onClick={() => toggleFiboTf(tf)}>
+                          {TIMEFRAME_LABELS[tf] ?? `${tf}m`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <label className="algo-toggle-field">
+                  <input type="checkbox" checked={fiboMaker} onChange={(e) => setFiboMaker(e.target.checked)} />
+                  Maker limit entries
+                </label>
+                <button type="submit" disabled={fiboSplitMutation.isPending || !metaQuery.data?.snapshot_id}>
+                  {fiboSplitMutation.isPending ? "Running Fibo Split…" : `Run Fibo Split (${fiboTfs.length} TF)`}
+                </button>
+              </div>
+            </Panel>
+          </form>
+
+          {fiboResult && (
+            <Panel
+              id="gold-fibo-split-results"
+              title={`Fibo ${fiboResult.config.level_1}/${fiboResult.config.level_2} results · ${fiboResult.symbol}`}
+              subtitle={`${fiboResult.start_date} → ${fiboResult.end_date} · Capital ${maskMoney(fiboResult.config.capital_usd)} · Risk ${fiboResult.config.risk_pct}% · ${fiboResult.config.leverage}x`}
+            >
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Timeframe</th>
+                      <th className="num">Setups</th>
+                      <th className="num">L1 / L2 Fills</th>
+                      <th className="num">Win rate</th>
+                      <th className="num">R:R (L1/L2/Avg)</th>
+                      <th className="num">PF</th>
+                      <th className="num">Net P&amp;L</th>
+                      <th className="num">Return</th>
+                      <th className="num">Max DD</th>
+                      <th className="num">Fees</th>
+                      <th aria-label="Details" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {fiboResult.results.map((r) => (
+                      <tr key={r.tf_min}>
+                        <td><strong>{TIMEFRAME_LABELS[r.tf_min] ?? `${r.tf_min}m`}</strong></td>
+                        <td className="num">{r.summary.setups_placed}</td>
+                        <td className="num">{r.summary.leg_1_fills} / {r.summary.leg_2_fills}</td>
+                        <td className="num">{r.summary.win_rate_pct != null ? `${r.summary.win_rate_pct.toFixed(1)}%` : "—"}</td>
+                        <td className="num">{r.theoretical_rr.leg_1} / {r.theoretical_rr.leg_2} / {r.theoretical_rr.blended}</td>
+                        <td className="num">{r.summary.profit_factor != null ? r.summary.profit_factor.toFixed(2) : "—"}</td>
+                        <td className={`num ${r.summary.net_pnl_usd >= 0 ? "pnl-pos" : "pnl-neg"}`}>{maskMoney(r.summary.net_pnl_usd, true)}</td>
+                        <td className="num">{r.summary.total_return_pct.toFixed(2)}%</td>
+                        <td className="num">{r.summary.max_drawdown_pct.toFixed(2)}%</td>
+                        <td className="num">{maskMoney(r.summary.fees_usd)}</td>
+                        <td className="num">
+                          <button type="button" className="ghost" onClick={() => setFiboSelectedTf(r.tf_min)}>
+                            {fiboSelectedTf === r.tf_min ? "Viewing" : "Trades"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {(() => {
+                const detail = fiboResult.results.find((x) => x.tf_min === fiboSelectedTf);
+                if (!detail) return null;
+                return (
+                  <div style={{ marginTop: "var(--s4)" }}>
+                    <h3>{TIMEFRAME_LABELS[detail.tf_min] ?? `${detail.tf_min}m`} recent trades ({detail.trades.length})</h3>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Entry (UTC)</th>
+                            <th>Dir / Leg</th>
+                            <th className="num">Qty</th>
+                            <th className="num">Entry → Exit</th>
+                            <th className="num">SL / TP</th>
+                            <th>Reason</th>
+                            <th className="num">Net P&amp;L</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {detail.trades.slice(-50).reverse().map((t, idx) => (
+                            <tr key={`${t.entry_time}-${t.leg}-${idx}`}>
+                              <td>{formatUtcEpoch(t.entry_time)}</td>
+                              <td>{t.direction.toUpperCase()} · L{t.leg}</td>
+                              <td className="num">{t.qty}</td>
+                              <td className="num">{t.entry_price.toFixed(2)} → {t.exit_price.toFixed(2)}</td>
+                              <td className="num">{t.stop_price.toFixed(2)} / {t.target_price.toFixed(2)}</td>
+                              <td>{EXIT_REASON_LABELS[t.reason] ?? t.reason}</td>
+                              <td className={`num ${t.net_usd >= 0 ? "pnl-pos" : "pnl-neg"}`}>{maskMoney(t.net_usd, true)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                );
+              })()}
+            </Panel>
+          )}
+        </div>
       )}
       {view === "results" && activeRun && summary && (
         <>
