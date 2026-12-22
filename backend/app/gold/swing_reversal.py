@@ -496,14 +496,11 @@ def _analyze_timeframe(bars: list[Bar], req: SwingReversalRequest, fee_rate: flo
         r_mult = net / risk_usd if risk_usd > 0 else 0.0
 
         cash += net
-        if cash > peak:
-            peak = cash
+        peak = max(peak, cash)
         dd = peak - cash
         dd_pct = (dd / peak) * 100 if peak > 0 else 0.0
-        if dd > max_dd_usd:
-            max_dd_usd = dd
-        if dd_pct > max_dd_pct:
-            max_dd_pct = dd_pct
+        max_dd_usd = max(max_dd_usd, dd)
+        max_dd_pct = max(max_dd_pct, dd_pct)
 
         reg = regimes[i]
         rs = regime_stats.setdefault(reg, [0.0, 0.0, 0.0])  # [count, wins, net]
