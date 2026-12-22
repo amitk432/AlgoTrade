@@ -239,16 +239,6 @@ function usePersistentMotion() {
               return o ? { v: o.value, pre: o.pre } : undefined;
             })();
             if (host.closest(COUNTERS)) countTo(node, prev);
-            const cell = host.closest("td");
-            const next = parse(node.nodeValue ?? "");
-            if (cell && prev && next && next.value !== prev.v) {
-              gsap.fromTo(
-                cell,
-                { backgroundColor: next.value > prev.v ? "var(--gain-soft)" : "var(--loss-soft)" },
-                { backgroundColor: "rgba(0,0,0,0)", duration: 1.4, ease: "power2.out", clearProps: "backgroundColor" },
-              );
-              shown.set(node, { v: next.value, pre: next.pre });
-            }
             continue;
           }
           rec.addedNodes.forEach((n) => {
