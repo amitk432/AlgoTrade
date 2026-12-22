@@ -13,6 +13,7 @@ import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import "../design/pages/mt5.css";
 import "../design/pages/algo.css";
+import "../design/pages/delta-neutral.css";
 
 
 const StrategyIdeas = import.meta.env.VITE_APP_MODE === "algo"
@@ -58,6 +59,56 @@ function formatIst(iso?: string): string {
 
 function formatPrem(value?: number): string {
   return typeof value === "number" && Number.isFinite(value) ? `$${value.toFixed(2)}` : "—";
+}
+
+function reasonTone(reason: string): "gain" | "loss" | "accent" | "neutral" {
+  if (reason === "target") return "gain";
+  if (reason === "stop_loss") return "loss";
+  if (reason === "premium_3x") return "accent";
+  return "neutral";
+}
+
+function trades(rows: EnrichedTrade[], hidden: boolean) {
+  return (
+    <table className="dn-table">
+      <thead>
+        <tr>
+          <th>Contract</th>
+          <th>Entry (IST)</th>
+          <th className="is-num">Entry Prem</th>
+          <th>Close (IST)</th>
+          <th className="is-num">Close Prem</th>
+          <th>Re-enter (Roll)</th>
+          <th className="is-num">Booked Prem</th>
+          <th className="is-num">Cum. Booked</th>
+          <th className="is-num">Fees</th>
+          <th className="is-num">Net P&amp;L</th>
+          <th>Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row, i) => (
+          <tr key={i}>
+            <td className="dn-contract">{row.symbol}</td>
+            <td>{formatIst(row.opened_at)}</td>
+            <td className="is-num">{formatPrem(row.entry)}</td>
+            <td>{formatIst(row.closed_at)}</td>
+            <td className="is-num">{formatPrem(row.exit)}</td>
+            <td className="dn-roll-cell">
+              {row.reentry
+                ? <><strong>{row.reentry.symbol}</strong> @ {formatPrem(row.reentry.entry)} · {formatIst(row.reentry.opened_at)}</>
+                : "—"}
+            </td>
+            <td className="is-num">{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
+            <td className="is-num">{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
+            <td className="is-num">{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
+            <td className="is-num"><Money value={row.net} masked={hidden} /></td>
+            <td><Pill tone={reasonTone(row.reason)} dot={false}>{row.reason.replaceAll("_", " ")}</Pill></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 function enrichSessionEvents(events: Trade[]): EnrichedTrade[] {
@@ -202,50 +253,6 @@ export default function DeltaNeutralPage() {
       },
     });
   }
-  function trades(rows: EnrichedTrade[]) {
-    return (
-      <div className="mt5-table" style={{ overflowX: "auto" }}>
-        <table>
-          <thead>
-            <tr>
-              <th>Contract</th>
-              <th>Entry (IST)</th>
-              <th>Entry Prem</th>
-              <th>Close (IST)</th>
-              <th>Close Prem</th>
-              <th>Re-enter (Roll)</th>
-              <th>Booked Prem</th>
-              <th>Cum. Booked</th>
-              <th>Fees</th>
-              <th>Net P&amp;L</th>
-              <th>Reason</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, i) => (
-              <tr key={i}>
-                <td style={{ whiteSpace: "nowrap", fontWeight: 500 }}>{row.symbol}</td>
-                <td style={{ whiteSpace: "nowrap" }}>{formatIst(row.opened_at)}</td>
-                <td>{formatPrem(row.entry)}</td>
-                <td style={{ whiteSpace: "nowrap" }}>{formatIst(row.closed_at)}</td>
-                <td>{formatPrem(row.exit)}</td>
-                <td style={{ whiteSpace: "nowrap" }}>
-                  {row.reentry
-                    ? `${row.reentry.symbol} @ ${formatPrem(row.reentry.entry)} (${formatIst(row.reentry.opened_at)})`
-                    : "—"}
-                </td>
-                <td>{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
-                <td>{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
-                <td>{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
-                <td><Money value={row.net} masked={hidden} /></td>
-                <td style={{ whiteSpace: "nowrap" }}>{row.reason.replaceAll("_", " ")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
   return <div className="g-page algo-page mt5-workspace">
     <PageHero title="Delta Neutral" subtitle="Same-day BTC and Gold short options with 0.25 delta entry and single-leg premium rebalancing" actions={<>{APP_MODE === "full" && <div className="mode-tabs" role="tablist"><button role="tab" aria-selected={tab==="paper"} onClick={()=>setTab("paper")}>Algo trading</button><button role="tab" aria-selected={tab==="history"} onClick={()=>setTab("history")}>Historical replay</button></div>}
       {tab === "history" ? <StrategyIdeas key={asset} market={asset + " Delta Neutral"} context={{
@@ -262,7 +269,7 @@ export default function DeltaNeutralPage() {
       </>}/>
     <Panel title="Strategy configuration" subtitle="Sell a call and put; adjust the profitable cheaper leg when the other premium reaches 3×.">
       {error && <Notice kind="error">{error}</Notice>}
-      <form className="mt5-account-form" onSubmit={submit}>
+      <form className="mt5-account-form dn-form" onSubmit={submit}>
         <div className="mt5-fields">
           <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {
             setAsset(value);
@@ -281,15 +288,17 @@ export default function DeltaNeutralPage() {
           <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
           {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" value={startDate} onChange={setStartDate} min={EARLIEST_AVAILABLE_DATE[asset]} max={endDate || todayIstIso()} required/></label><label>End date<DateField name="end" ariaLabel="End date" value={endDate} onChange={setEndDate} min={startDate || EARLIEST_AVAILABLE_DATE[asset]} max={todayIstIso()} required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
-        <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
-        <button type="submit" className="primary" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
+        <div className="dn-form-footer">
+          <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
+          <button type="submit" className="primary dn-run-btn" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
+        </div>
       </form>
       {tab==="history" && <BacktestProgress busy={busy||job?.status==="running"} complete={job?.status==="completed"}
         progress={job ? {processed:job.processed,total:job.total,unit:job.unit ?? "sessions"} : null} label="Preparing historical replay…"/>}
       {tab==="history" && job?.status==="running" && <div className="mt5-account-detail"><button className="secondary" onClick={async()=>{try{setJob((await api.delete(`/delta-neutral/historical/${job.job_id}`)).data);}catch(e){setError(requestError(e,"Unable to cancel replay."));}}}>Cancel replay</button></div>}
     </Panel>
     {tab==="paper" && <><Panel title="Saved strategies">{strategies.length===0?<p>No strategies configured.</p>:strategies.map(item=><div key={item.id} className="mt5-connection-choice"><strong>{item.name}</strong><span>{item.symbol} · {item.entry_time_ist} IST · {item.lots_per_leg} lots · {item.execution_mode}</span><span>SL {item.combined_stop_loss_usd}{item.combined_sl_unit==="percent"?"%":" USD"} · Target {item.combined_tp_unit==="percent"&&item.combined_take_profit_usd>0?`${item.combined_take_profit_usd}%`:"Off"}</span><Pill tone={item.is_active?"gain":"neutral"}>{item.is_active?"Active":"Paused"}</Pill><span>{item.last_message}</span><button className="secondary" onClick={()=>void toggle(item)}>{item.is_active?"Pause":item.execution_mode==="live"?"Activate live":"Activate paper"}</button></div>)}</Panel>
-    <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}{trades(c.orders)}</div>)}</Panel></>}
+    <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}<div className="dn-session-body">{trades(c.orders, hidden)}</div></div>)}</Panel></>}
     {confirm.dialog}
     {tab==="history" && result && (() => {
       const cap = Number(initialCapital) || 100;
@@ -300,70 +309,86 @@ export default function DeltaNeutralPage() {
           title="Replay results"
           subtitle={`${result.closed_sessions} closed · ${result.incomplete_sessions} incomplete · ${result.rolls} adjustments · Click any session row below to view entry, exit & re-enter times and premiums.`}
         >
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
-            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
-              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Initial capital</div>
-              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>{formatPrem(metrics.start)}</div>
+          <div className="dn-kpi-grid">
+            <div className="dn-kpi">
+              <span className="dn-kpi-label">Initial capital</span>
+              <div className="dn-kpi-value">{formatPrem(metrics.start)}</div>
+              <span className="dn-kpi-sub">Starting balance</span>
             </div>
-            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
-              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Net profit / P&amp;L</div>
-              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}><Money value={result.net_pnl_usd} masked={hidden} /></div>
+            <div className="dn-kpi">
+              <span className="dn-kpi-label">Net profit / P&amp;L</span>
+              <div className={`dn-kpi-value ${result.net_pnl_usd >= 0 ? "is-gain" : "is-loss"}`}>
+                <Money value={result.net_pnl_usd} masked={hidden} />
+              </div>
+              <span className="dn-kpi-sub">{result.closed_sessions} closed sessions</span>
             </div>
-            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
-              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Return %</div>
-              <div style={{ fontSize: "1.15rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <div className="dn-kpi">
+              <span className="dn-kpi-label">Return %</span>
+              <div className="dn-kpi-value">
                 <Pill tone={returnTone}>{metrics.returnPct >= 0 ? "+" : ""}{metrics.returnPct.toFixed(2)}%</Pill>
               </div>
+              <span className="dn-kpi-sub">vs initial capital</span>
             </div>
-            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
-              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Max drawdown</div>
-              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>
-                {hidden ? "•••" : `-${formatPrem(metrics.maxDdUsd)} (${metrics.maxDdPct.toFixed(2)}%)`}
+            <div className="dn-kpi">
+              <span className="dn-kpi-label">Max drawdown</span>
+              <div className={`dn-kpi-value ${metrics.maxDdUsd > 0 ? "is-loss" : ""}`}>
+                {hidden ? "•••" : `−${formatPrem(metrics.maxDdUsd)}`}
               </div>
+              <span className="dn-kpi-sub">{hidden ? "•••" : `${metrics.maxDdPct.toFixed(2)}% from peak`}</span>
             </div>
-            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
-              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Ending equity</div>
-              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>{hidden ? "•••" : formatPrem(metrics.finalEquity)}</div>
+            <div className="dn-kpi">
+              <span className="dn-kpi-label">Ending equity</span>
+              <div className="dn-kpi-value">{hidden ? "•••" : formatPrem(metrics.finalEquity)}</div>
+              <span className="dn-kpi-sub">{result.rolls} roll adjustments</span>
             </div>
           </div>
-          {result.source && <p>{result.source}</p>}
+          {result.source && <div className="dn-source-note">{result.source}</div>}
           {!!result.missing_dates?.length && (
             <Notice kind="info">
               Missing historical coverage for {result.missing_dates.length} dates.
               <details><summary>View missing dates</summary>{result.missing_dates.join(", ")}</details>
             </Notice>
           )}
-          {result.sessions.map((session, idx) => {
-            const enriched = enrichSessionEvents(session.events ?? []);
-            const rollCount = enriched.filter(e => e.reason === "premium_3x").length;
-            const totalGross = typeof session.gross === "number"
-              ? session.gross
-              : enriched.reduce((sum, e) => sum + (typeof e.gross === "number" ? e.gross : 0), 0);
-            const totalFees = typeof session.fees === "number"
-              ? session.fees
-              : enriched.reduce((sum, e) => sum + (typeof e.fees === "number" ? e.fees : 0), 0);
-            const totalNet = typeof session.net === "number"
-              ? session.net
-              : enriched.reduce((sum, e) => sum + e.net, 0);
-            return (
-              <details key={session.expiry ?? idx} className="mt5-account-detail" style={{ marginTop: "0.6rem" }}>
-                <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", justifyContent: "space-between", padding: "0.4rem 0" }}>
-                  <span>
-                    <strong>Expiry {session.expiry ? formatIst(session.expiry) : `#${idx + 1}`}</strong>
-                    {typeof session.initial_credit_usd === "number" && <> · Initial credit {formatPrem(session.initial_credit_usd)}</>}
-                    <> · {rollCount} rolls · {enriched.length} legs</>
-                  </span>
-                  <span style={{ display: "inline-flex", gap: "0.75rem", alignItems: "center" }}>
-                    <span>Booked <Money value={totalGross} masked={hidden} /></span>
-                    <span>Fees {formatPrem(totalFees)}</span>
-                    <span>Net <Money value={totalNet} masked={hidden} /></span>
-                    {session.status && <Pill tone={session.status === "closed" ? "gain" : "neutral"}>{session.status}</Pill>}
-                  </span>
-                </summary>
-                {enriched.length > 0 ? trades(enriched) : <p>No executed legs recorded for this session.</p>}
-              </details>
-            );
-          })}
+          <div className="dn-sessions">
+            {result.sessions.map((session, idx) => {
+              const enriched = enrichSessionEvents(session.events ?? []);
+              const rollCount = enriched.filter(e => e.reason === "premium_3x").length;
+              const totalGross = typeof session.gross === "number"
+                ? session.gross
+                : enriched.reduce((sum, e) => sum + (typeof e.gross === "number" ? e.gross : 0), 0);
+              const totalFees = typeof session.fees === "number"
+                ? session.fees
+                : enriched.reduce((sum, e) => sum + (typeof e.fees === "number" ? e.fees : 0), 0);
+              const totalNet = typeof session.net === "number"
+                ? session.net
+                : enriched.reduce((sum, e) => sum + e.net, 0);
+              return (
+                <details key={session.expiry ?? idx} className="dn-session">
+                  <summary className="dn-session-summary">
+                    <div className="dn-session-left">
+                      <span className="dn-chevron" aria-hidden="true">▸</span>
+                      <span className="dn-session-title">
+                        Expiry {session.expiry ? formatIst(session.expiry) : `#${idx + 1}`}
+                      </span>
+                      <span className="dn-session-meta">
+                        {typeof session.initial_credit_usd === "number" && <>Credit {formatPrem(session.initial_credit_usd)} · </>}
+                        {rollCount} rolls · {enriched.length} legs
+                      </span>
+                    </div>
+                    <div className="dn-session-right">
+                      <span className="dn-metric"><span className="dn-metric-label">Booked</span><Money value={totalGross} masked={hidden} /></span>
+                      <span className="dn-metric"><span className="dn-metric-label">Fees</span>{formatPrem(totalFees)}</span>
+                      <span className="dn-metric"><span className="dn-metric-label">Net</span><Money value={totalNet} masked={hidden} /></span>
+                      {session.status && <Pill tone={session.status === "closed" ? "gain" : "neutral"}>{session.status}</Pill>}
+                    </div>
+                  </summary>
+                  <div className="dn-session-body">
+                    {enriched.length > 0 ? trades(enriched, hidden) : <p className="dn-empty">No executed legs recorded for this session.</p>}
+                  </div>
+                </details>
+              );
+            })}
+          </div>
         </Panel>
       );
     })()}

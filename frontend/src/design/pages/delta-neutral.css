@@ -1,0 +1,290 @@
+/* Warm Glass theme styling for Delta Neutral backtesting & replay workspace. */
+
+.dn-form .mt5-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 14px 16px;
+}
+
+.dn-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.dn-form-footer .notice {
+  flex: 1 1 420px;
+  margin: 0;
+}
+
+.dn-run-btn {
+  min-width: 170px;
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Replay summary KPI strip */
+.dn-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.dn-kpi {
+  background: var(--glass-row);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  border-radius: var(--radius);
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dn-kpi-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.dn-kpi-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.2;
+}
+
+.dn-kpi-value.is-gain {
+  color: var(--gain);
+}
+
+.dn-kpi-value.is-loss {
+  color: var(--loss);
+}
+
+.dn-kpi-sub {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dn-source-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  margin-bottom: 14px;
+}
+
+.dn-source-note::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Collapsible session accordion list */
+.dn-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dn-session {
+  background: var(--glass-row);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--glass-hi);
+  border-radius: var(--radius);
+  overflow: hidden;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.dn-session:hover {
+  border-color: var(--border-control);
+}
+
+.dn-session[open] {
+  background: var(--surface);
+  border-color: var(--border-control);
+}
+
+.dn-session-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 13px 16px;
+  user-select: none;
+}
+
+.dn-session-summary::-webkit-details-marker {
+  display: none;
+}
+
+.dn-session-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dn-chevron {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 0.72rem;
+  transition: transform 160ms ease, background 160ms ease, color 160ms ease;
+  flex-shrink: 0;
+}
+
+.dn-session[open] .dn-chevron {
+  transform: rotate(90deg);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.dn-session-title {
+  font-weight: 700;
+  font-size: 0.92rem;
+  letter-spacing: -0.01em;
+}
+
+.dn-session-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dn-session-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.dn-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 0.83rem;
+}
+
+.dn-metric-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Inner trade leg table */
+.dn-session-body {
+  border-top: 1px solid var(--border);
+  background: var(--glass-2);
+  padding: 4px 12px 12px;
+  overflow-x: auto;
+}
+
+.dn-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.81rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dn-table th {
+  text-align: left;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.dn-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.dn-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.dn-table tbody tr:hover td {
+  background: var(--glass-row);
+}
+
+.dn-table .is-num {
+  text-align: right;
+}
+
+.dn-contract {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.dn-roll-cell {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.dn-roll-cell strong {
+  color: inherit;
+  font-weight: 600;
+}
+
+.dn-empty {
+  padding: 14px 4px 6px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  margin: 0;
+}
+
+@media (max-width: 720px) {
+  .dn-session-right {
+    width: 100%;
+    margin-left: 28px;
+    gap: 10px;
+  }
+
+  .dn-run-btn {
+    width: 100%;
+  }
+}
