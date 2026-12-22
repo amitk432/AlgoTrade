@@ -62,6 +62,27 @@ function enrichSessionEvents(events: Trade[]): EnrichedTrade[] {
   });
 }
 
+function computeReplayMetrics(sessions: Session[], netPnlUsd: number, initialCapital: number) {
+  const start = Number.isFinite(initialCapital) && initialCapital > 0 ? initialCapital : 100;
+  let equity = start;
+  let peak = start;
+  let maxDdUsd = 0;
+  let maxDdPct = 0;
+  for (const session of sessions) {
+    const sNet = typeof session.net === "number"
+      ? session.net
+      : (session.events ?? []).reduce((sum, e) => sum + e.net, 0);
+    equity += sNet;
+    if (equity > peak) peak = equity;
+    const ddUsd = peak - equity;
+    const ddPct = peak > 0 ? (ddUsd / peak) * 100 : 0;
+    if (ddUsd > maxDdUsd) maxDdUsd = ddUsd;
+    if (ddPct > maxDdPct) maxDdPct = ddPct;
+  }
+  const returnPct = (netPnlUsd / start) * 100;
+  return { start, returnPct, maxDdUsd, maxDdPct, finalEquity: start + netPnlUsd };
+}
+
 export default function DeltaNeutralPage() {
   const [asset, setAsset] = useState("BTC");
   const [strategies, setStrategies] = useState<Strategy[]>([]);
@@ -77,6 +98,7 @@ export default function DeltaNeutralPage() {
   const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly">("daily");
   const [targetDelta, setTargetDelta] = useState("0.25");
   const [rollRatio, setRollRatio] = useState("3");
+  const [initialCapital, setInitialCapital] = useState("100");
   const [entry,setEntry] = useState("09:30");
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -192,7 +214,9 @@ export default function DeltaNeutralPage() {
                 <td style={{ whiteSpace: "nowrap" }}>{formatIst(row.closed_at)}</td>
                 <td>{formatPrem(row.exit)}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
-                  {row.reentry ? `${row.reentry.symbol} @ ${formatPrem(row.reentry.entry)}` : "—"}
+                  {row.reentry
+                    ? `${row.reentry.symbol} @ ${formatPrem(row.reentry.entry)} (${formatIst(row.reentry.opened_at)})`
+                    : "—"}
                 </td>
                 <td>{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
                 <td>{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
@@ -229,6 +253,7 @@ export default function DeltaNeutralPage() {
           <label>Target delta (each side)<input type="number" name="target_delta" min="0.05" max="0.50" step="0.01" required value={targetDelta} onChange={e=>setTargetDelta(e.target.value)}/></label>
           <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
           {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>}
+          <label>Initial capital (USD)<input type="number" name="initial_capital" min="1" step="0.01" required value={initialCapital} onChange={e=>setInitialCapital(e.target.value)}/></label>
           <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
           <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required value={loss} onChange={e=>setLoss(e.target.value)}/></label>
@@ -245,50 +270,81 @@ export default function DeltaNeutralPage() {
     {tab==="paper" && <><Panel title="Saved strategies">{strategies.length===0?<p>No strategies configured.</p>:strategies.map(item=><div key={item.id} className="mt5-connection-choice"><strong>{item.name}</strong><span>{item.symbol} · {item.entry_time_ist} IST · {item.lots_per_leg} lots · {item.execution_mode}</span><span>SL {item.combined_stop_loss_usd}{item.combined_sl_unit==="percent"?"%":" USD"} · Target {item.combined_tp_unit==="percent"&&item.combined_take_profit_usd>0?`${item.combined_take_profit_usd}%`:"Off"}</span><Pill tone={item.is_active?"gain":"neutral"}>{item.is_active?"Active":"Paused"}</Pill><span>{item.last_message}</span><button className="secondary" onClick={()=>void toggle(item)}>{item.is_active?"Pause":item.execution_mode==="live"?"Activate live":"Activate paper"}</button></div>)}</Panel>
     <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}{trades(c.orders)}</div>)}</Panel></>}
     {confirm.dialog}
-    {tab==="history" && result && (
-      <Panel title="Replay results">
-        {result.source && <p>{result.source}</p>}
-        {!!result.missing_dates?.length && (
-          <Notice kind="info">
-            Missing historical coverage for {result.missing_dates.length} dates.
-            <details><summary>View missing dates</summary>{result.missing_dates.join(", ")}</details>
-          </Notice>
-        )}
-        <p>
-          <strong>{result.closed_sessions}</strong> closed · <strong>{result.incomplete_sessions}</strong> incomplete · <strong>{result.rolls}</strong> adjustments · Net <Money value={result.net_pnl_usd} masked={hidden} />
-        </p>
-        {result.sessions.map((session, idx) => {
-          const enriched = enrichSessionEvents(session.events ?? []);
-          const rollCount = enriched.filter(e => e.reason === "premium_3x").length;
-          const totalGross = typeof session.gross === "number"
-            ? session.gross
-            : enriched.reduce((sum, e) => sum + (typeof e.gross === "number" ? e.gross : 0), 0);
-          const totalFees = typeof session.fees === "number"
-            ? session.fees
-            : enriched.reduce((sum, e) => sum + (typeof e.fees === "number" ? e.fees : 0), 0);
-          const totalNet = typeof session.net === "number"
-            ? session.net
-            : enriched.reduce((sum, e) => sum + e.net, 0);
-          return (
-            <details key={session.expiry ?? idx} className="mt5-account-detail" open={result.sessions.length <= 10 || idx < 3} style={{ marginTop: "0.75rem" }}>
-              <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", justifyContent: "space-between", padding: "0.35rem 0" }}>
-                <span>
-                  <strong>Expiry {session.expiry ? formatIst(session.expiry) : `#${idx + 1}`}</strong>
-                  {typeof session.initial_credit_usd === "number" && <> · Initial credit {formatPrem(session.initial_credit_usd)}</>}
-                  <> · {rollCount} rolls · {enriched.length} legs</>
-                </span>
-                <span style={{ display: "inline-flex", gap: "0.75rem", alignItems: "center" }}>
-                  <span>Booked <Money value={totalGross} masked={hidden} /></span>
-                  <span>Fees {formatPrem(totalFees)}</span>
-                  <span>Net <Money value={totalNet} masked={hidden} /></span>
-                  {session.status && <Pill tone={session.status === "closed" ? "gain" : "neutral"}>{session.status}</Pill>}
-                </span>
-              </summary>
-              {enriched.length > 0 ? trades(enriched) : <p>No executed legs recorded for this session.</p>}
-            </details>
-          );
-        })}
-      </Panel>
-    )}
+    {tab==="history" && result && (() => {
+      const cap = Number(initialCapital) || 100;
+      const metrics = computeReplayMetrics(result.sessions, result.net_pnl_usd, cap);
+      const returnTone = metrics.returnPct >= 0 ? "gain" : "loss";
+      return (
+        <Panel
+          title="Replay results"
+          subtitle={`${result.closed_sessions} closed · ${result.incomplete_sessions} incomplete · ${result.rolls} adjustments · Click any session row below to view entry, exit & re-enter times and premiums.`}
+        >
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "0.75rem", marginBottom: "1rem" }}>
+            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Initial capital</div>
+              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>{formatPrem(metrics.start)}</div>
+            </div>
+            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Net profit / P&amp;L</div>
+              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}><Money value={result.net_pnl_usd} masked={hidden} /></div>
+            </div>
+            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Return %</div>
+              <div style={{ fontSize: "1.15rem", fontWeight: 600, display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                <Pill tone={returnTone}>{metrics.returnPct >= 0 ? "+" : ""}{metrics.returnPct.toFixed(2)}%</Pill>
+              </div>
+            </div>
+            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Max drawdown</div>
+              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>
+                {hidden ? "•••" : `-${formatPrem(metrics.maxDdUsd)} (${metrics.maxDdPct.toFixed(2)}%)`}
+              </div>
+            </div>
+            <div className="mt5-account-detail" style={{ margin: 0, padding: "0.75rem 1rem" }}>
+              <div style={{ fontSize: "0.75rem", opacity: 0.7 }}>Ending equity</div>
+              <div style={{ fontSize: "1.15rem", fontWeight: 600 }}>{hidden ? "•••" : formatPrem(metrics.finalEquity)}</div>
+            </div>
+          </div>
+          {result.source && <p>{result.source}</p>}
+          {!!result.missing_dates?.length && (
+            <Notice kind="info">
+              Missing historical coverage for {result.missing_dates.length} dates.
+              <details><summary>View missing dates</summary>{result.missing_dates.join(", ")}</details>
+            </Notice>
+          )}
+          {result.sessions.map((session, idx) => {
+            const enriched = enrichSessionEvents(session.events ?? []);
+            const rollCount = enriched.filter(e => e.reason === "premium_3x").length;
+            const totalGross = typeof session.gross === "number"
+              ? session.gross
+              : enriched.reduce((sum, e) => sum + (typeof e.gross === "number" ? e.gross : 0), 0);
+            const totalFees = typeof session.fees === "number"
+              ? session.fees
+              : enriched.reduce((sum, e) => sum + (typeof e.fees === "number" ? e.fees : 0), 0);
+            const totalNet = typeof session.net === "number"
+              ? session.net
+              : enriched.reduce((sum, e) => sum + e.net, 0);
+            return (
+              <details key={session.expiry ?? idx} className="mt5-account-detail" style={{ marginTop: "0.6rem" }}>
+                <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", justifyContent: "space-between", padding: "0.4rem 0" }}>
+                  <span>
+                    <strong>Expiry {session.expiry ? formatIst(session.expiry) : `#${idx + 1}`}</strong>
+                    {typeof session.initial_credit_usd === "number" && <> · Initial credit {formatPrem(session.initial_credit_usd)}</>}
+                    <> · {rollCount} rolls · {enriched.length} legs</>
+                  </span>
+                  <span style={{ display: "inline-flex", gap: "0.75rem", alignItems: "center" }}>
+                    <span>Booked <Money value={totalGross} masked={hidden} /></span>
+                    <span>Fees {formatPrem(totalFees)}</span>
+                    <span>Net <Money value={totalNet} masked={hidden} /></span>
+                    {session.status && <Pill tone={session.status === "closed" ? "gain" : "neutral"}>{session.status}</Pill>}
+                  </span>
+                </summary>
+                {enriched.length > 0 ? trades(enriched) : <p>No executed legs recorded for this session.</p>}
+              </details>
+            );
+          })}
+        </Panel>
+      );
+    })()}
   </div>;
 }
