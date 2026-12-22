@@ -3,7 +3,7 @@ import { StrategyIdeas } from "./StrategyIdeas";
 import { OptionChainScene } from "../visuals/OptionChainScene";
 import { WorkspaceViews } from "../ui/WorkspaceViews";
 import { downloadCsv } from "../../utils/csv";
-import { displayDate } from "../../utils/date";
+import { displayDate, formatBacktestDuration } from "../../utils/date";
 import {
   BacktestDisplayCurrency, INR_PER_USD, backtestCurrency, convertBacktestAmount,
   type Currency,
@@ -666,7 +666,7 @@ export default function StraddleBacktest({
             <header className="g-panel-head">
               <div>
                 <h2 id="bt-run-heading">Run configuration</h2>
-                <p>{selectedDays.length} entry days · {entryTime} to {exitTime || expiryLabel} IST</p>
+                <p>{formatBacktestDuration(entrySelection.start_date, entrySelection.end_date) ? `${formatBacktestDuration(entrySelection.start_date, entrySelection.end_date)} · ` : ""}{selectedDays.length} entry days · {entryTime} to {exitTime || expiryLabel} IST</p>
               </div>
               <span className="g-chip-icon" aria-hidden="true"><Icon name="play" width="15" height="15" /></span>
             </header>

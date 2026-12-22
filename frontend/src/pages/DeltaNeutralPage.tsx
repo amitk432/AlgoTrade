@@ -11,6 +11,7 @@ import { Notice, requestError } from "../components/ui/Workspace";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
+import { formatBacktestDuration } from "../utils/date";
 import "../design/pages/mt5.css";
 import "../design/pages/algo.css";
 import "../design/pages/delta-neutral.css";
@@ -21,7 +22,8 @@ const StrategyIdeas = import.meta.env.VITE_APP_MODE === "algo"
   : lazy(() => import("../components/backtesting/StrategyIdeas").then(m => ({default: m.StrategyIdeas})));
 
 type Strategy = { id: number; name: string; symbol: string; is_active: boolean; entry_time_ist: string; lots_per_leg: number; last_message: string | null; execution_mode: string; combined_stop_loss_usd: number; combined_sl_unit: string; combined_take_profit_usd: number; combined_tp_unit: string };
-type Trade = { symbol: string; opened_at?: string; closed_at?: string; entry: number; exit: number; gross?: number; fees?: number; net: number; reason: string; method: string };
+type TradeGreeks = { delta?: number | null; gamma?: number | null; theta?: number | null; vega?: number | null };
+type Trade = { symbol: string; opened_at?: string; closed_at?: string; entry: number; exit: number; gross?: number; fees?: number; net: number; reason: string; method: string; entry_greeks?: TradeGreeks };
 type EnrichedTrade = Trade & { cumBooked?: number; reentry?: Trade | null };
 type Session = { expiry?: string; initial_credit_usd?: number; gross?: number; fees?: number; net?: number; status?: string; events: Trade[] };
 type Cycle = { id: number; algo_id:number; mode:string; algo_name: string; call_symbol: string; put_symbol: string; status: string; net_pnl_usd: number; orders: Trade[]; exit_thresholds?: { pending?: {symbol:string; client_order_id:string; filled_lots?:number; order_id?:number}[] } };
@@ -68,6 +70,16 @@ function reasonTone(reason: string): "gain" | "loss" | "accent" | "neutral" {
   return "neutral";
 }
 
+function formatGreeks(g?: TradeGreeks): string {
+  if (!g) return "—";
+  const parts: string[] = [];
+  if (typeof g.delta === "number") parts.push(`Δ ${g.delta.toFixed(2)}`);
+  if (typeof g.gamma === "number") parts.push(`Γ ${g.gamma.toFixed(4)}`);
+  if (typeof g.theta === "number") parts.push(`Θ ${g.theta.toFixed(2)}`);
+  if (typeof g.vega === "number") parts.push(`ν ${g.vega.toFixed(2)}`);
+  return parts.length ? parts.join(" · ") : "—";
+}
+
 function trades(rows: EnrichedTrade[], hidden: boolean) {
   return (
     <table className="dn-table">
@@ -79,6 +91,7 @@ function trades(rows: EnrichedTrade[], hidden: boolean) {
           <th>Close (IST)</th>
           <th className="is-num">Close Prem</th>
           <th>Re-enter (Roll)</th>
+          <th>Greeks (Δ · Γ · Θ · ν)</th>
           <th className="is-num">Booked Prem</th>
           <th className="is-num">Cum. Booked</th>
           <th className="is-num">Fees</th>
@@ -99,6 +112,7 @@ function trades(rows: EnrichedTrade[], hidden: boolean) {
                 ? <><strong>{row.reentry.symbol}</strong> @ {formatPrem(row.reentry.entry)} · {formatIst(row.reentry.opened_at)}</>
                 : "—"}
             </td>
+            <td className="dn-roll-cell">{formatGreeks(row.entry_greeks)}</td>
             <td className="is-num">{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
             <td className="is-num">{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
             <td className="is-num">{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
@@ -163,10 +177,12 @@ export default function DeltaNeutralPage() {
   const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly">("daily");
   const [targetDelta, setTargetDelta] = useState("0.25");
   const [rollRatio, setRollRatio] = useState("3");
-  const [initialCapital, setInitialCapital] = useState("100");
+  const [initialCapital, setInitialCapital] = useState("1000");
+  const [lots, setLots] = useState("100");
   const [startDate, setStartDate] = useState(EARLIEST_AVAILABLE_DATE.BTC);
   const [endDate, setEndDate] = useState(todayIstIso);
   const [entry,setEntry] = useState("09:30");
+  const durationLabel = formatBacktestDuration(startDate, endDate);
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [historySource, setHistorySource] = useState("exchange");
@@ -273,6 +289,7 @@ export default function DeltaNeutralPage() {
         <div className="mt5-fields">
           <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {
             setAsset(value);
+            setLots(value === "XAUT" ? "1000" : "100");
             setStartDate(EARLIEST_AVAILABLE_DATE[value] ?? EARLIEST_AVAILABLE_DATE.BTC);
             setEndDate(todayIstIso());
             setResult(null);
@@ -282,14 +299,14 @@ export default function DeltaNeutralPage() {
           <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
           {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>}
           <label>Initial capital (USD)<input type="number" name="initial_capital" min="1" step="0.01" required value={initialCapital} onChange={e=>setInitialCapital(e.target.value)}/></label>
-          <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
+          <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required value={lots} onChange={e=>setLots(e.target.value)}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
           <label>Stop loss ({stopUnit==="percent"?"%":"USD"})<input type="number" name="loss" min=".01" step=".01" required value={loss} onChange={e=>setLoss(e.target.value)}/></label>
           <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
           {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" value={startDate} onChange={setStartDate} min={EARLIEST_AVAILABLE_DATE[asset]} max={endDate || todayIstIso()} required/></label><label>End date<DateField name="end" ariaLabel="End date" value={endDate} onChange={setEndDate} min={startDate || EARLIEST_AVAILABLE_DATE[asset]} max={todayIstIso()} required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
         <div className="dn-form-footer">
-          <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
+          <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry{durationLabel ? <> · Duration: <strong>{durationLabel}</strong></> : null}. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
           <button type="submit" className="primary dn-run-btn" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
         </div>
       </form>
@@ -301,13 +318,13 @@ export default function DeltaNeutralPage() {
     <Panel title="Trade cycles">{cycles.map(c=><div key={c.id} className="mt5-account-detail"><h3>{c.algo_name} · {c.status}</h3><p>{c.call_symbol} / {c.put_symbol} · <Money value={c.net_pnl_usd} masked={hidden}/></p>{c.exit_thresholds?.pending&&<Notice kind="error">Execution requires review. Check actual exchange positions and orders. {c.exit_thresholds.pending.map(order=><div key={order.client_order_id}>{order.symbol} · {order.client_order_id} · filled {order.filled_lots??"unknown"}</div>)}</Notice>}{(c.status==="open"&&c.mode==="live"&&c.exit_thresholds?.pending)&&<button className="secondary" onClick={()=>confirm.ask({title:"Confirm exchange is flat",tone:"warning",description:"Verify related orders and positions on the exchange. The unresolved cycle will be archived without treating unverified P&L as realized.",requireText:"VERIFIED FLAT",confirmLabel:"Verify and archive",onConfirm:async()=>{await api.post(`/delta-neutral/${c.algo_id}/acknowledge-flat?confirmation=VERIFIED%20FLAT`);await refresh();}})}>Acknowledge flat</button>}<div className="dn-session-body">{trades(c.orders, hidden)}</div></div>)}</Panel></>}
     {confirm.dialog}
     {tab==="history" && result && (() => {
-      const cap = Number(initialCapital) || 100;
+      const cap = Number(initialCapital) || 1000;
       const metrics = computeReplayMetrics(result.sessions, result.net_pnl_usd, cap);
       const returnTone = metrics.returnPct >= 0 ? "gain" : "loss";
       return (
         <Panel
           title="Replay results"
-          subtitle={`${result.closed_sessions} closed · ${result.incomplete_sessions} incomplete · ${result.rolls} adjustments · Click any session row below to view entry, exit & re-enter times and premiums.`}
+          subtitle={`${durationLabel ? `Duration ${durationLabel} · ` : ""}${result.closed_sessions} closed · ${result.incomplete_sessions} incomplete · ${result.rolls} adjustments · Click any session row below to view entry, exit & re-enter times, premiums and Greeks.`}
         >
           <div className="dn-kpi-grid">
             <div className="dn-kpi">

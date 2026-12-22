@@ -1,7 +1,7 @@
 """Causal same-day short-option selection and single-leg adjustment."""
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, time, timedelta
-from math import erf, isfinite, log, sqrt
+from math import erf, exp, isfinite, log, pi, sqrt
 from zoneinfo import ZoneInfo
 
 from app.services.finance_math import option_fee_per_btc
@@ -23,6 +23,9 @@ class Quote:
     contract_value: float
     spot: float
     product_id: int | None = None
+    gamma: float | None = None
+    theta: float | None = None
+    vega: float | None = None
 
     @property
     def side(self):
@@ -75,10 +78,14 @@ def chain(tickers, asset, at, expiry=None):
         bid, ask = positive(q.get("best_bid")), positive(q.get("best_ask"))
         spot = positive(row.get("spot_price"))
         cv = positive(row.get("contract_value")) or 0.001
-        raw_delta = (row.get("greeks") or {}).get("delta")
+        raw_greeks = row.get("greeks") or {}
+        raw_delta = raw_greeks.get("delta")
         delta = abs(float(raw_delta)) if _valid_delta(raw_delta) else None
+        gamma = float(raw_greeks["gamma"]) if raw_greeks.get("gamma") is not None else None
+        theta = float(raw_greeks["theta"]) if raw_greeks.get("theta") is not None else None
+        vega = float(raw_greeks["vega"]) if raw_greeks.get("vega") is not None else None
         if bid and ask and ask >= bid and spot:
-            result[symbol] = Quote(symbol, bid, ask, delta, cv, spot, row.get("product_id"))
+            result[symbol] = Quote(symbol, bid, ask, delta, cv, spot, row.get("product_id"), gamma, theta, vega)
     return result
 
 
@@ -97,8 +104,8 @@ def bs_option_price(spot: float, strike: float, t_years: float, vol: float, side
     return strike * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
 
 
-def bs_implied_delta(spot: float, strike: float, t_years: float, price: float, side: str) -> float | None:
-    """Invert Black-Scholes (r=0) from an observed option mark price and return abs(delta)."""
+def bs_greeks(spot: float, strike: float, t_years: float, price: float, side: str) -> dict[str, float] | None:
+    """Invert Black-Scholes (r=0) from an observed option mark price and return Δ, Γ, Θ (/day), ν (/1% IV)."""
     if spot <= 0 or strike <= 0 or t_years <= 0 or price <= 0:
         return None
     intrinsic = max(0.0, spot - strike if side == "C" else strike - spot)
@@ -116,11 +123,29 @@ def bs_implied_delta(spot: float, strike: float, t_years: float, price: float, s
         else:
             hi = mid
     vol = 0.5 * (lo + hi)
-    s_rt = vol * sqrt(t_years)
+    sqrt_t = sqrt(t_years)
+    s_rt = vol * sqrt_t
     d1 = (log(spot / strike) + 0.5 * vol * vol * t_years) / s_rt
+    pdf = exp(-0.5 * d1 * d1) / sqrt(2.0 * pi)
     delta = _norm_cdf(d1) if side == "C" else _norm_cdf(d1) - 1.0
     abs_d = abs(delta)
-    return round(abs_d, 6) if 0 < abs_d <= 1 else None
+    if not (0 < abs_d <= 1):
+        return None
+    gamma = pdf / (spot * s_rt)
+    theta_per_day = -(spot * pdf * vol) / (2.0 * sqrt_t) / 365.0
+    vega_per_pct = (spot * pdf * sqrt_t) / 100.0
+    return {
+        "delta": round(delta, 4),
+        "gamma": round(gamma, 6),
+        "theta": round(theta_per_day, 4),
+        "vega": round(vega_per_pct, 4),
+    }
+
+
+def bs_implied_delta(spot: float, strike: float, t_years: float, price: float, side: str) -> float | None:
+    """Invert Black-Scholes (r=0) from an observed option mark price and return abs(delta)."""
+    greeks = bs_greeks(spot, strike, t_years, price, side)
+    return round(abs(greeks["delta"]), 6) if greeks else None
 
 
 def _valid_delta(value):
@@ -181,9 +206,17 @@ def close_leg(state, side, quote, lots, at, reason):
     gross, fees = close_value(leg, quote, lots)
     state["booked_gross"] += gross
     state["booked_fees"] += fees
-    state["events"].append({"symbol": leg["symbol"], "opened_at": leg["opened_at"], "closed_at": at.isoformat(),
-                            "entry": leg["entry"], "exit": quote.ask, "gross": gross, "fees": fees,
-                            "net": gross - fees, "reason": reason, "method": leg["method"]})
+    state["events"].append({
+        "symbol": leg["symbol"], "opened_at": leg["opened_at"], "closed_at": at.isoformat(),
+        "entry": leg["entry"], "exit": quote.ask, "gross": gross, "fees": fees,
+        "net": gross - fees, "reason": reason, "method": leg["method"],
+        "entry_greeks": {
+            "delta": leg.get("delta"),
+            "gamma": leg.get("gamma"),
+            "theta": leg.get("theta"),
+            "vega": leg.get("vega"),
+        },
+    })
 
 
 def step(state, quotes, lots, at, stop_loss, *, target=0., stop_unit="usd", target_unit="usd",

@@ -3,7 +3,7 @@ import asyncio
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
-from app.delta_neutral.engine import IST, bs_implied_delta, resolve_expiry
+from app.delta_neutral.engine import IST, bs_greeks, resolve_expiry
 from app.delta_neutral.service import replay, summarize_sessions
 from app.integrations.delta_exchange.client import public_history_candles
 from app.services import option_ticks
@@ -11,21 +11,21 @@ from app.services import option_ticks
 
 def _build_ticker(symbol: str, spot: float, price: float, t_years: float) -> dict:
     parts = symbol.split("-")
-    delta = None
+    greeks = None
     if len(parts) == 4 and parts[0] in ("C", "P"):
         try:
             strike = float(parts[2])
-            delta = bs_implied_delta(spot, strike, t_years, price, parts[0])
+            greeks = bs_greeks(spot, strike, t_years, price, parts[0])
         except ValueError:
-            delta = None
+            greeks = None
     ticker = {
         "symbol": symbol,
         "spot_price": spot,
         "contract_value": .001,
         "quotes": {"best_bid": price, "best_ask": price},
     }
-    if delta is not None:
-        ticker["greeks"] = {"delta": delta if parts[0] == "C" else -delta}
+    if greeks is not None:
+        ticker["greeks"] = greeks
     return ticker
 
 
@@ -140,7 +140,7 @@ async def historical_range(asset, start: date, end: date, entry: time, lots, sto
         "expiry_mode": expiry_mode,
         "target_delta": target_delta,
         "roll_ratio": roll_ratio,
-        "source": "BTC local archive or Delta observed mark candles; implied Black-Scholes delta (no historical bid/ask)",
+        "source": "BTC local archive or Delta observed mark candles; implied Black-Scholes Greeks Δ/Γ/Θ/ν (no historical bid/ask)",
         "missing_dates": missing,
         "settlement_model": "pre-expiry candle exit; missing final data remains incomplete",
     })

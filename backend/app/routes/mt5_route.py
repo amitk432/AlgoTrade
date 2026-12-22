@@ -98,7 +98,7 @@ def run_mt5_fibo_split(body: dict, account: Account):
         risk_pct: float = Field(default=1.0, gt=0.05, le=5.0)
         pending_expire_bars: int = Field(default=12, ge=1, le=200)
         slippage_ticks: float = Field(default=1.0, ge=0, le=100)
-        fee_multiplier: float = Field(default=1.0, ge=0, le=10)
+        fee_multiplier: float = Field(default=0.0, ge=0, le=10)
         maker_entry: bool = True
 
     enabled()
@@ -146,7 +146,7 @@ def run_mt5_fibo_split(body: dict, account: Account):
         contract_value=cv,
         tick_size=tick,
         maker_fee_rate=Decimal(0),
-        taker_fee_rate=Decimal("0.0001"),
+        taker_fee_rate=Decimal(0),
         default_leverage=Decimal(str(req.leverage)),
         initial_margin_pct=Decimal(100) / Decimal(str(req.leverage)),
         maintenance_margin_pct=Decimal("0.5"),
