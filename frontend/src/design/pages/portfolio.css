@@ -149,36 +149,36 @@
 .pf-page .pf-positions td.pf-pnl { font-size: .88rem; }
 .pf-page .pf-positions .actions {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: .35rem;
+  gap: .3rem;
 }
-.pf-page .pf-positions .row-action { padding-inline: .6rem; min-width: 0; white-space: nowrap; }
+.pf-page .pf-positions .row-action { padding-inline: .5rem; min-width: 0; white-space: nowrap; }
 .pf-page .pf-positions .pf-icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  min-height: 30px;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
   padding: 0;
   border-radius: 999px;
   flex: none;
 }
 @media (min-width: 1101px) {
-  .pf-page .pf-positions th:nth-child(1) { width: 17%; }
+  .pf-page .pf-positions th:nth-child(1) { width: 15.5%; }
   .pf-page .pf-positions th:nth-child(2) { width: 6.5%; }
   .pf-page .pf-positions th:nth-child(3) { width: 5.5%; }
   .pf-page .pf-positions th:nth-child(4),
   .pf-page .pf-positions th:nth-child(5),
   .pf-page .pf-positions th:nth-child(7) { width: 6.5%; }
   .pf-page .pf-positions th:nth-child(6) { width: 7.5%; }
-  .pf-page .pf-positions th:nth-child(8) { width: 9.5%; }
+  .pf-page .pf-positions th:nth-child(8) { width: 9%; }
   .pf-page .pf-positions th:nth-child(9) { width: 7.5%; }
   .pf-page .pf-positions th:nth-child(10) { width: 6%; }
   .pf-page .pf-positions th:nth-child(11) { width: 6.5%; }
   .pf-page .pf-positions th:nth-child(12) { width: 6.5%; }
-  .pf-page .pf-positions th:nth-child(13) { width: 8%; text-align: right; }
+  .pf-page .pf-positions th:nth-child(13) { width: 9.5%; text-align: right; }
 }
 @media (max-width: 1100px) {
   .pf-page .pf-positions thead { display: none; }
