@@ -8,7 +8,7 @@ from sqlalchemy import desc, select
 from app.core.security import Account
 from app.db.database import LOCK_ALGO, try_xact_lock
 from app.db.dependencies import Database
-from app.delta_neutral.engine import IST, STRATEGY, next_expiry
+from app.delta_neutral.engine import IST, STRATEGY, resolve_expiry
 from app.delta_neutral.service import replay
 from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 from app.services.algo_engine import serialize_algo, serialize_cycle
@@ -24,6 +24,12 @@ class RiskSettings(BaseModel):
     combined_sl_unit: Literal["usd", "percent"] = "usd"
     combined_take_profit_usd: float = Field(default=0, ge=0, le=100000)
     combined_tp_unit: Literal["percent"] = "percent"
+
+
+class BacktestOptions(RiskSettings):
+    expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
+    target_delta: float = Field(default=0.25, gt=0.05, le=0.50)
+    roll_ratio: float = Field(default=3.0, ge=1.2, le=10.0)
 
 
 class Settings(RiskSettings):
@@ -48,7 +54,7 @@ class Snapshot(BaseModel):
         return value
 
 
-class ReplayRequest(RiskSettings):
+class ReplayRequest(BacktestOptions):
     symbol: Literal["BTC", "XAUT"]
     lots_per_leg: int = Field(ge=1, le=10000)
     snapshots: list[Snapshot] = Field(min_length=1, max_length=2000)
@@ -62,12 +68,14 @@ async def backtest(payload: ReplayRequest, account: Account, prefer: str = Heade
         from app.delta_neutral import jobs
         return jobs.start(owner_key_for(account), payload)
     return replay(payload.snapshots, payload.symbol, payload.lots_per_leg, payload.combined_stop_loss_usd,
-                  target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit, target_unit=payload.combined_tp_unit)
+                  target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
+                  target_unit=payload.combined_tp_unit, expiry_mode=payload.expiry_mode,
+                  target_delta=payload.target_delta, roll_ratio=payload.roll_ratio)
 
 
 
 
-class DateReplay(RiskSettings):
+class DateReplay(BacktestOptions):
     symbol: Literal["BTC", "XAUT"]
     lots_per_leg: int = Field(ge=1, le=10000)
     start_date: date
@@ -81,14 +89,15 @@ async def historical(payload: DateReplay, account: Account, prefer: str = Header
     from app.delta_neutral.history import historical_range
     if payload.entry_time_ist.tzinfo is not None or payload.start_date > payload.end_date:
         raise HTTPException(422, "Choose an ordered date range and local IST entry time.")
-    if next_expiry(payload.symbol, datetime.combine(payload.end_date, payload.entry_time_ist, IST)) > datetime.now(IST):
+    if resolve_expiry(payload.symbol, datetime.combine(payload.end_date, payload.entry_time_ist, IST), payload.expiry_mode) > datetime.now(IST):
         raise HTTPException(422, "The selected final session has not expired yet.")
     if prefer == "respond-async" or payload.end_date - payload.start_date > timedelta(days=2):
         return jobs.start(owner_key_for(account), payload)
     return await historical_range(payload.symbol, payload.start_date, payload.end_date, payload.entry_time_ist,
                                   payload.lots_per_leg, payload.combined_stop_loss_usd,
                                   target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
-                                  target_unit=payload.combined_tp_unit)
+                                  target_unit=payload.combined_tp_unit, expiry_mode=payload.expiry_mode,
+                                  target_delta=payload.target_delta, roll_ratio=payload.roll_ratio)
 
 
 @research.get("/historical/{job_id}")

@@ -47,6 +47,9 @@ def start(owner, payload):
                     replay, tracked(), payload.symbol, payload.lots_per_leg, payload.combined_stop_loss_usd,
                     target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
                     target_unit=payload.combined_tp_unit,
+                    expiry_mode=getattr(payload, "expiry_mode", "daily"),
+                    target_delta=getattr(payload, "target_delta", 0.25),
+                    roll_ratio=getattr(payload, "roll_ratio", 3.0),
                 )
                 job["status"] = "completed"
                 return
@@ -54,7 +57,11 @@ def start(owner, payload):
                 payload.symbol, payload.start_date, payload.end_date, payload.entry_time_ist,
                 payload.lots_per_leg, payload.combined_stop_loss_usd,
                 target=payload.combined_take_profit_usd, stop_unit=payload.combined_sl_unit,
-                target_unit=payload.combined_tp_unit, progress=progress)
+                target_unit=payload.combined_tp_unit,
+                expiry_mode=getattr(payload, "expiry_mode", "daily"),
+                target_delta=getattr(payload, "target_delta", 0.25),
+                roll_ratio=getattr(payload, "roll_ratio", 3.0),
+                progress=progress)
             job["status"] = "completed"
         except asyncio.CancelledError:
             job["status"] = "cancelled"

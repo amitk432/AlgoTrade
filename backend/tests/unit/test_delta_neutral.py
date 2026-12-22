@@ -176,7 +176,7 @@ def test_historical_range_skips_dates_before_gold_options_listing(monkeypatch):
 
     from app.delta_neutral import history
     observed=[]
-    async def fetch(asset,day,entry):
+    async def fetch(asset, day, entry, expiry_mode="daily"):
         observed.append(day)
         return []
     monkeypatch.setattr(history,"historical_session",fetch)
@@ -186,3 +186,21 @@ def test_historical_range_skips_dates_before_gold_options_listing(monkeypatch):
     assert observed==[date(2026,7,22),date(2026,7,23),date(2026,7,24)]
     assert len(result["missing_dates"])==7
     assert progress[-1]==7
+
+
+def test_resolve_expiry_daily_next_day_and_weekly():
+    from datetime import datetime
+
+    from app.delta_neutral.engine import IST, resolve_expiry
+
+    # Tuesday 22 Dec 2026, 09:30 IST (before 17:30 BTC expiry)
+    tue = datetime(2026, 12, 22, 9, 30, tzinfo=IST)
+    assert resolve_expiry("BTC", tue, "daily").date().isoformat() == "2026-12-22"
+    assert resolve_expiry("BTC", tue, "next_day").date().isoformat() == "2026-12-23"
+    assert resolve_expiry("BTC", tue, "weekly").date().isoformat() == "2026-12-25"  # Friday
+
+    # Friday 25 Dec 2026, 18:00 IST (after 17:30 BTC expiry -> rolls to next Friday 1 Jan)
+    fri_late = datetime(2026, 12, 25, 18, 0, tzinfo=IST)
+    assert resolve_expiry("BTC", fri_late, "daily").date().isoformat() == "2026-12-26"
+    assert resolve_expiry("BTC", fri_late, "next_day").date().isoformat() == "2026-12-27"
+    assert resolve_expiry("BTC", fri_late, "weekly").date().isoformat() == "2027-01-01"

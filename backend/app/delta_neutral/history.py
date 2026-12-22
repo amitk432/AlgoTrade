@@ -3,16 +3,16 @@ import asyncio
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
-from app.delta_neutral.engine import IST, next_expiry
+from app.delta_neutral.engine import IST, resolve_expiry
 from app.delta_neutral.service import replay, summarize_sessions
 from app.integrations.delta_exchange.client import public_history_candles
 from app.services import option_ticks
 
 
-def btc_archive_session(day, entry):
+def btc_archive_session(day, entry, expiry_mode: str = "daily"):
     """Sample completed observed one-minute candles from the existing BTC archive."""
     start = datetime.combine(day, entry, IST).astimezone(UTC)
-    expiry = next_expiry("BTC", start)
+    expiry = resolve_expiry("BTC", start, expiry_mode)
     try:
         db = option_ticks.connect()
     except (option_ticks.InsufficientHistory, OSError):
@@ -43,13 +43,13 @@ def btc_archive_session(day, entry):
         db.close()
 
 
-async def historical_session(asset, day, entry):
+async def historical_session(asset, day, entry, expiry_mode: str = "daily"):
     if asset == "BTC":
-        local = await asyncio.to_thread(btc_archive_session, day, entry)
+        local = await asyncio.to_thread(btc_archive_session, day, entry, expiry_mode)
         if local:
             return local
     start = datetime.combine(day, entry, IST).astimezone(UTC)
-    expiry = next_expiry(asset, start)
+    expiry = resolve_expiry(asset, start, expiry_mode)
     # Completed 5-minute candles only. The last observed price is used for both sides
     # because the history endpoint has no historical order book or Greeks.
     start_ts, end_ts = int(start.timestamp()), int(expiry.timestamp())
@@ -85,26 +85,42 @@ async def historical_session(asset, day, entry):
 
 
 async def historical_range(asset, start: date, end: date, entry: time, lots, stop_loss, *,
-                           target=0., stop_unit="usd", target_unit="usd", progress=None):
+                           target=0., stop_unit="usd", target_unit="usd",
+                           expiry_mode: str = "daily", target_delta: float = 0.25, roll_ratio: float = 3.0,
+                           progress=None):
     from app.backtesting.gold_options_straddle import XAUT_OPTIONS_FIRST_EXPIRY_DATE
     sessions, missing = [], []
+    seen_expiries = set()
     day = start
     total = (end - start).days + 1
     while day <= end:
-        expiry = next_expiry(asset, datetime.combine(day, entry, IST))
+        expiry = resolve_expiry(asset, datetime.combine(day, entry, IST), expiry_mode)
+        if expiry_mode == "weekly" and expiry.date() in seen_expiries:
+            if progress:
+                progress((day - start).days + 1, total, day.isoformat())
+            day += timedelta(days=1)
+            continue
+        seen_expiries.add(expiry.date())
         if asset == "XAUT" and expiry.date() < XAUT_OPTIONS_FIRST_EXPIRY_DATE:
             missing.append(day.isoformat())
         else:
-            rows = await historical_session(asset, day, entry)
+            rows = await historical_session(asset, day, entry, expiry_mode)
             daily = replay(rows, asset, lots, stop_loss, target=target, stop_unit=stop_unit,
-                           target_unit=target_unit, expiry=expiry)
+                           target_unit=target_unit, expiry=expiry, expiry_mode=expiry_mode,
+                           target_delta=target_delta, roll_ratio=roll_ratio)
             if not daily["sessions"]:
                 missing.append(day.isoformat())
             sessions.extend(daily["sessions"])
         if progress:
-            progress((day-start).days+1, total, day.isoformat())
+            progress((day - start).days + 1, total, day.isoformat())
         day += timedelta(days=1)
     result = summarize_sessions(sessions)
-    result.update({"source": "BTC local archive or Delta observed mark candles; no historical bid/ask or Greeks",
-                   "missing_dates": missing, "settlement_model": "pre-expiry candle exit; missing final data remains incomplete"})
+    result.update({
+        "expiry_mode": expiry_mode,
+        "target_delta": target_delta,
+        "roll_ratio": roll_ratio,
+        "source": "BTC local archive or Delta observed mark candles; no historical bid/ask or Greeks",
+        "missing_dates": missing,
+        "settlement_model": "pre-expiry candle exit; missing final data remains incomplete",
+    })
     return result

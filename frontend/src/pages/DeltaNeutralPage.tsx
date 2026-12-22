@@ -34,9 +34,12 @@ export default function DeltaNeutralPage() {
   const confirm = useConfirmDialog();
   const [tab, setTab] = useState<"paper" | "history">(IS_BACKTEST_MODE ? "history" : "paper");
   const [error, setError] = useState("");
-  const [loss, setLoss] = useState("30");
+  const [loss, setLoss] = useState("50");
   const [target, setTarget] = useState("50");
   const [stopUnit, setStopUnit] = useState("percent");
+  const [expiryMode, setExpiryMode] = useState<"daily" | "next_day" | "weekly">("daily");
+  const [targetDelta, setTargetDelta] = useState("0.25");
+  const [rollRatio, setRollRatio] = useState("3");
   const [entry,setEntry] = useState("09:30");
   const [job, setJob] = useState<HistoricalJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,20 +80,32 @@ export default function DeltaNeutralPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const common = { symbol: asset, lots_per_leg: Number(data.get("lots")), combined_stop_loss_usd: Number(data.get("loss")), combined_sl_unit: stopUnit, combined_take_profit_usd: Number(data.get("target")), combined_tp_unit: "percent" };
+    const common = {
+      symbol: asset,
+      lots_per_leg: Number(data.get("lots")),
+      combined_stop_loss_usd: Number(data.get("loss")),
+      combined_sl_unit: stopUnit,
+      combined_take_profit_usd: Number(data.get("target")),
+      combined_tp_unit: "percent",
+    };
+    const backtestOpts = {
+      expiry_mode: expiryMode,
+      target_delta: Number(targetDelta) || 0.25,
+      roll_ratio: Number(rollRatio) || 3,
+    };
     setBusy(true); setError(""); setResult(null); setJob(null);
     try {
       if (tab === "paper") {
         await api.post("/delta-neutral", { ...common, name: data.get("name"), entry_time_ist: data.get("entry"), execution_mode: mode, confirmation: data.get("confirmation") ?? "" });
         await refresh();
       } else if (historySource === "exchange") {
-        const {data: response} = await api.post("/delta-neutral/historical", { ...common, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") }, {headers:{Prefer:"respond-async"}});
+        const {data: response} = await api.post("/delta-neutral/historical", { ...common, ...backtestOpts, start_date:data.get("start"), end_date:data.get("end"), entry_time_ist:data.get("entry") }, {headers:{Prefer:"respond-async"}});
         if (response.job_id) setJob(response);
         else setResult(response);
       } else {
         const file = data.get("file");
         if (!(file instanceof File) || !file.size) throw new Error("Choose a chronological JSON snapshot file.");
-        const {data: response} = await api.post("/delta-neutral/backtest", { ...common, snapshots: JSON.parse(await file.text()) }, {headers:{Prefer:"respond-async"}});
+        const {data: response} = await api.post("/delta-neutral/backtest", { ...common, ...backtestOpts, snapshots: JSON.parse(await file.text()) }, {headers:{Prefer:"respond-async"}});
         if (response.job_id) setJob(response);
         else setResult(response);
       }
@@ -120,10 +135,10 @@ export default function DeltaNeutralPage() {
       {tab === "history" ? <StrategyIdeas key={asset} market={asset + " Delta Neutral"} context={{
         historySource, sessions: result?.closed_sessions, incomplete: result?.incomplete_sessions,
         net_usd: result?.net_pnl_usd, rolls: result?.rolls,
-      }} candidates={[[20, 30], [30, 50], [40, 60]].map(([stop, take]) => ({
+      }} candidates={[[30, 50], [50, 50], [40, 60]].map(([stop, take]) => ({
         title: "Premium exits " + stop + "/" + take,
-        values: "Stop " + stop + "% · Target " + take + "% of initial premium",
-        apply: () => { setStopUnit("percent"); setLoss(String(stop)); setTarget(String(take)); },
+        values: "Stop " + stop + "% · Target " + take + "% of initial premium · 0.25Δ · 3× roll",
+        apply: () => { setStopUnit("percent"); setLoss(String(stop)); setTarget(String(take)); setTargetDelta("0.25"); setRollRatio("3"); },
       }))} /> : <AiAdvisorControl key={asset} module="delta_neutral" getContext={() => ({ asset, tab, liveEnabled, strategies: strategies.filter(row => row.symbol === asset)
             .map(({execution_mode, is_active, entry_time_ist, lots_per_leg, combined_stop_loss_usd, combined_sl_unit}) =>
               ({execution_mode, is_active, entry_time_ist, lots_per_leg, combined_stop_loss_usd, combined_sl_unit})),
@@ -134,6 +149,9 @@ export default function DeltaNeutralPage() {
       <form className="mt5-account-form" onSubmit={submit}>
         <div className="mt5-fields">
           <label>Asset<CustomSelect ariaLabel="Asset" value={asset} onChange={value => {setAsset(value); setResult(null);}} options={[{value:"BTC",label:"BTC options"},{value:"XAUT",label:"Gold options"}]}/></label>
+          {tab==="history" && <><label>Expiry cycle<CustomSelect ariaLabel="Expiry cycle" value={expiryMode} onChange={v => setExpiryMode(v as "daily" | "next_day" | "weekly")} options={[{value:"daily",label:"Daily (same-day)"},{value:"next_day",label:"Next day"},{value:"weekly",label:"Weekly (Friday)"}]}/></label>
+          <label>Target delta (each side)<input type="number" name="target_delta" min="0.05" max="0.50" step="0.01" required value={targetDelta} onChange={e=>setTargetDelta(e.target.value)}/></label>
+          <label>Roll ratio (× lower leg)<input type="number" name="roll_ratio" min="1.2" max="10" step="0.1" required value={rollRatio} onChange={e=>setRollRatio(e.target.value)}/></label></>}
           {tab==="paper" && <><label>Strategy name<input name="name" required maxLength={120} defaultValue="Same-day Delta Neutral"/></label><label>Execution mode<CustomSelect ariaLabel="Execution mode" value={mode} onChange={setMode} options={[{value:"paper",label:"Paper simulation"},...(liveEnabled?[{value:"live",label:"Live orders"}]:[])]}/></label>{mode==="live"&&<label>Type ENABLE DELTA NEUTRAL LIVE<input name="confirmation" required pattern="ENABLE DELTA NEUTRAL LIVE"/></label>}<label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>}
           <label>Lots per leg<input type="number" name="lots" min={1} max={10000} required defaultValue={1}/></label>
           <label>Stop loss unit<CustomSelect ariaLabel="Stop loss unit" value={stopUnit} onChange={setStopUnit} options={[{value:"percent",label:"% of initial premium"},{value:"usd",label:"USD"}]}/></label>
@@ -141,7 +159,7 @@ export default function DeltaNeutralPage() {
           <label>Target (% of initial premium)<input type="number" name="target" min="0" step=".01" required value={target} onChange={e=>setTarget(e.target.value)}/></label>
           {tab==="history" && <><label>Historical data<CustomSelect ariaLabel="Historical data" value={historySource} onChange={setHistorySource} options={[{value:"exchange",label:"Delta historical candles"},{value:"file",label:"Import quote snapshots"}]}/></label>{historySource==="exchange"?<><label>Start date<DateField name="start" ariaLabel="Start date" required/></label><label>End date<DateField name="end" ariaLabel="End date" required/></label><label>Entry time (IST)<CustomTimePicker name="entry" ariaLabel="Entry time (IST)" value={entry} onChange={setEntry} required/></label></>:<label>Historical snapshots (JSON)<input name="file" type="file" accept=".json,application/json" required/></label>}</>}
         </div>
-        <Notice kind="info">Stop loss and target percentages are based on the total initial CE + PE premium received, including lots and contract value. The cycle triggers on net P&L after fees and adjustments. Set target to 0 to disable it. Evening entries use the next daily expiry.</Notice>
+        <Notice kind="info">Sells ~{targetDelta}Δ Call &amp; Put on the <strong>{expiryMode === "weekly" ? "weekly (Friday)" : expiryMode === "next_day" ? "next-day" : "daily"}</strong> expiry. When one leg hits {rollRatio}× the cheaper profitable leg, buys back the cheaper leg and re-sells the same side at matching delta. Stop loss ({loss}{stopUnit === "percent" ? "%" : " USD"}) and take profit ({target}%) are measured against total initial CE + PE premium received (after fees).</Notice>
         <button type="submit" className="primary" disabled={busy||job?.status==="running"}>{busy?"Working…":job?.status==="running"?"Replay running…":tab==="paper"?"Save paused strategy":"Run replay"}</button>
       </form>
       {tab==="history" && <BacktestProgress busy={busy||job?.status==="running"} complete={job?.status==="completed"}
