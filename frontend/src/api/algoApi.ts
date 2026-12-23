@@ -15,6 +15,9 @@ export interface AlgoStrategy {
   exit_next_day: boolean;
   active_days: number[];
   lots_per_leg: number;
+  normalize_lots_enabled?: boolean;
+  total_lots?: number | null;
+  normalize_price_source?: "mark" | "bid";
   leverage: number;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
@@ -124,6 +127,8 @@ export interface AlgoTradeCycle {
   call_symbol: string;
   put_symbol: string;
   lots_per_leg: number;
+  call_lots?: number | null;
+  put_lots?: number | null;
   entry_combined_premium_usd: number | null;
   exit_combined_premium_usd: number | null;
   orders: AlgoTradeOrderItem[];
@@ -163,6 +168,9 @@ export interface AlgoPayload {
   exit_next_day: boolean;
   active_days: number[];
   lots_per_leg: number;
+  normalize_lots_enabled?: boolean;
+  total_lots?: number | null;
+  normalize_price_source?: "mark" | "bid";
   leverage: number;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;

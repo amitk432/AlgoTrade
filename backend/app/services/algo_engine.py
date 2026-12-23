@@ -45,6 +45,7 @@ from app.services.finance_math import (
     option_fee_per_btc,
 )
 from app.services.finance_math import option_exit_price as _option_exit_price
+from app.services.lot_balancer import expected_leg_lots, split_total_lots
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
@@ -209,6 +210,9 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "exit_next_day": algo.exit_time_ist <= algo.entry_time_ist,
         "active_days": days,
         "lots_per_leg": algo.lots_per_leg,
+        "normalize_lots_enabled": bool(getattr(algo, "normalize_lots_enabled", True)),
+        "total_lots": int(getattr(algo, "total_lots", None) or (algo.lots_per_leg * 2)),
+        "normalize_price_source": getattr(algo, "normalize_price_source", "mark") or "mark",
         "leverage": getattr(algo, "leverage", 100),
         "sideways_filter_enabled": algo.sideways_filter_enabled,
         "max_spot_move_pct": algo.max_spot_move_pct,
@@ -268,6 +272,8 @@ def serialize_cycle(cycle: AlgoTradeCycle) -> dict[str, Any]:
         "call_symbol": cycle.call_symbol,
         "put_symbol": cycle.put_symbol,
         "lots_per_leg": cycle.lots_per_leg,
+        "call_lots": int(getattr(cycle, "call_lots", None) or cycle.lots_per_leg),
+        "put_lots": int(getattr(cycle, "put_lots", None) or cycle.lots_per_leg),
         "entry_combined_premium_usd": cycle.entry_combined_premium_usd,
         "exit_combined_premium_usd": cycle.exit_combined_premium_usd,
         "orders": orders,
@@ -451,15 +457,16 @@ def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> lis
     if cycle is None:
         return []
     symbols = {cycle.call_symbol, cycle.put_symbol}
-    lots = abs(_num(cycle.lots_per_leg)) if getattr(cycle, "lots_per_leg", None) else None
     out = []
     try:
         entries = {o["symbol"]: o["price"] for o in loads(cycle.orders_json or "[]") if o.get("action") == "ENTRY" and o.get("price") is not None}
     except (ValueError, AttributeError, KeyError, TypeError):
         entries = {}
     for p in positions:
-        if p.get("symbol") not in symbols:
+        sym = str(p.get("symbol") or "")
+        if sym not in symbols:
             continue
+        lots = expected_leg_lots(cycle, sym) or None
         size = _num(p.get("size"))
         if lots and abs(size) > lots:
             # Same strike also held manually or by another algo: this cycle owns (and may close) only its lots.
@@ -536,16 +543,17 @@ async def _resolve_entry_fill(client, response: Any, order_id: str, lots: int) -
 
 
 def _legs_to_unwind(
-    legs: list[tuple[dict, Any]], lots: int, live_positions: list[dict], before_positions: list[dict],
+    legs: list[tuple[dict, Any]], lots: int | tuple[int, int], live_positions: list[dict], before_positions: list[dict],
 ) -> list[dict]:
     """Close confirmed fills or the increase in short lots since the entry was sent."""
     live_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in live_positions if _num(p.get("size")) < 0}
     before_short = {p.get("symbol"): abs(_num(p.get("size"))) for p in before_positions if _num(p.get("size")) < 0}
     out = []
-    for ticker, res in legs:
+    for idx, (ticker, res) in enumerate(legs):
+        target_lots = lots[idx] if isinstance(lots, tuple) else lots
         sym = ticker["symbol"]
-        filled = _filled_lots(res, lots)
-        qty = filled if filled is not None else min(lots, live_short.get(sym, 0) - before_short.get(sym, 0))
+        filled = _filled_lots(res, target_lots)
+        qty = filled if filled is not None else min(target_lots, live_short.get(sym, 0) - before_short.get(sym, 0))
         if qty > 0:
             out.append({"symbol": sym, "product_id": ticker["product_id"], "size": -qty, "abs_size": qty})
     return out
@@ -577,8 +585,13 @@ def _leverage_label(levs: tuple[int, int]) -> str:
     return f"{levs[0]}x (max)" if levs[0] == levs[1] else f"CALL {levs[0]}x / PUT {levs[1]}x (max)"
 
 
-def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, *, orders, leverage) -> AlgoTradeCycle:
+def _new_cycle(
+    algo, call_t, put_t, combined_prem, spot, now_utc, start_capital,
+    *, orders, leverage, call_lots: int | None = None, put_lots: int | None = None,
+) -> AlgoTradeCycle:
     paper = algo.execution_mode == "paper"
+    c_lots = int(call_lots) if call_lots is not None else int(algo.lots_per_leg)
+    p_lots = int(put_lots) if put_lots is not None else int(algo.lots_per_leg)
     return AlgoTradeCycle(
         algo_id=algo.id,
         algo_name=algo.name,
@@ -593,10 +606,29 @@ def _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital,
         capital_return_pct=0.0 if paper else None,
         call_symbol=call_t["symbol"],
         put_symbol=put_t["symbol"],
-        lots_per_leg=algo.lots_per_leg,
+        lots_per_leg=max(c_lots, p_lots) if c_lots != p_lots else c_lots,
+        call_lots=c_lots,
+        put_lots=p_lots,
         entry_combined_premium_usd=combined_prem,
         orders_json=dumps(orders, default=str),
     )
+
+
+def _resolve_algo_leg_lots(algo, call_t: dict, put_t: dict) -> tuple[int, int]:
+    """Compute (call_lots, put_lots) using equal-premium total-lots split when enabled."""
+    if not bool(getattr(algo, "normalize_lots_enabled", False)):
+        eq = int(algo.lots_per_leg)
+        return eq, eq
+    total = int(getattr(algo, "total_lots", None) or (int(algo.lots_per_leg) * 2))
+    source = getattr(algo, "normalize_price_source", "mark") or "mark"
+    ce_prem = _ticker_prem_for_balance(call_t, source)
+    pe_prem = _ticker_prem_for_balance(put_t, source)
+    cv = _num(call_t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+    if ce_prem > 0 and pe_prem > 0 and total >= 2:
+        res = split_total_lots(total, ce_prem, pe_prem, contract_value=cv)
+        return res.ce_lots, res.pe_lots
+    eq = max(1, total // 2)
+    return eq, total - eq
 
 
 def _sell_fill_price(ticker: dict, order: dict | None = None) -> float:
@@ -608,13 +640,19 @@ def _sell_fill_price(ticker: dict, order: dict | None = None) -> float:
     return _option_exit_price(1, _num(ticker.get("mark_price")), ticker.get("quotes"))
 
 
-async def _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, leverage) -> int:
+async def _commit_entry_intent(
+    algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, leverage,
+    *, call_lots: int | None = None, put_lots: int | None = None,
+) -> int:
     """Insert the open cycle in its own committed transaction (FK key-share lock is compatible with the caller's
     pending UPDATE of the algo row, so this cannot deadlock against the evaluating transaction)."""
     from app.db.database import sessions
 
     async with sessions.begin() as tx:
-        cycle = _new_cycle(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, orders=[], leverage=leverage)
+        cycle = _new_cycle(
+            algo, call_t, put_t, combined_prem, spot, now_utc, start_capital,
+            orders=[], leverage=leverage, call_lots=call_lots, put_lots=put_lots,
+        )
         tx.add(cycle)
         await tx.flush()
         return cycle.id
@@ -817,12 +855,12 @@ async def evaluate_algo_cycle(
         return {"status": "exit_pending", "message": "Awaiting exchange fill confirmation"}
     if manual_close and active_mode == "live" and positions:
         symbols = (open_cycle.call_symbol, open_cycle.put_symbol)
-        if any(p.get("symbol") in symbols and not -open_cycle.lots_per_leg <= _num(p.get("size")) < 0 for p in live_positions):
+        if any(p.get("symbol") in symbols and not -expected_leg_lots(open_cycle, str(p.get("symbol") or "")) <= _num(p.get("size")) < 0 for p in live_positions):
             raise HTTPException(409, "Shared or reversed live exposure detected. Close the intended position from Portfolio.")
     if active_mode == "live" and open_cycle is not None and positions and not manual_close:
         expected = {open_cycle.call_symbol, open_cycle.put_symbol}
         complete = all(
-            any(p.get("symbol") == symbol and _num(p.get("size")) == -open_cycle.lots_per_leg for p in positions)
+            any(p.get("symbol") == symbol and _num(p.get("size")) == -expected_leg_lots(open_cycle, symbol) for p in positions)
             for symbol in expected
         )
         if not complete:
@@ -1438,7 +1476,8 @@ async def evaluate_algo_cycle(
             algo.last_message = "A selected option leg already has live account exposure. Entry skipped to preserve independent cycle accounting."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        lots = algo.lots_per_leg
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+        leg_lots = (call_lots, put_lots)
         # Both legs need visible liquidity, regardless of their distance from mark.
         try:
             books = await asyncio.gather(public_l2_orderbook(call_t["symbol"]), public_l2_orderbook(put_t["symbol"]))
@@ -1448,8 +1487,8 @@ async def evaluate_algo_cycle(
         not_sent = None
         if None in books:
             not_sent = "order book unavailable"
-        elif min(depth) < lots:
-            not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{lots}, PUT {depth[1]:g}/{lots})"
+        elif depth[0] < call_lots or depth[1] < put_lots:
+            not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{call_lots}, PUT {depth[1]:g}/{put_lots})"
         if not_sent:
             # Nothing sent yet, so nothing to unwind; the next tick in the window retries (logged once).
             prev_status = algo.last_status
@@ -1470,7 +1509,10 @@ async def evaluate_algo_cycle(
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
         # Commit the intent before submitting either order, so recovery can manage any exchange fills.
-        intent_id = await _commit_entry_intent(algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs)
+        intent_id = await _commit_entry_intent(
+            algo, call_t, put_t, combined_prem, spot, now_utc, start_capital, levs,
+            call_lots=call_lots, put_lots=put_lots,
+        )
         if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             intent = await db.get(AlgoTradeCycle, intent_id)
             intent.status = "entry_failed"
@@ -1487,12 +1529,13 @@ async def evaluate_algo_cycle(
 
         async def send_leg(i: int) -> Any:
             ticker, oid = orders[i]
+            qty = leg_lots[i]
             try:
                 res = await client.place_order(
                     {
                         "product_id": int(ticker["product_id"]),
                         "side": "sell",
-                        "size": lots,
+                        "size": qty,
                         "order_type": "market_order",
                         "time_in_force": "ioc",
                         "client_order_id": oid,
@@ -1500,22 +1543,23 @@ async def evaluate_algo_cycle(
                 )
             except Exception as exc:  # noqa: BLE001 - any failure is resolved by order lookup / unwind below
                 res = exc
-            return await _resolve_entry_fill(client, res, oid, lots)
+            return await _resolve_entry_fill(client, res, oid, qty)
 
         # Sequential, thinner book first: the second leg is only sent once the first is fully filled,
         # so a failure on the first leg never leaves a single naked short open.
-        first = 0 if depth[0] <= depth[1] else 1
+        first = 0 if (depth[0] - call_lots) <= (depth[1] - put_lots) else 1
         results: list[Any] = [None, None]
         results[first] = await send_leg(first)
-        if _filled_lots(results[first], lots) == lots:
+        if _filled_lots(results[first], leg_lots[first]) == leg_lots[first]:
             results[1 - first] = await send_leg(1 - first)
         else:
-            results[1 - first] = {"size": lots, "unfilled_size": lots, "not_sent": True}
+            other_qty = leg_lots[1 - first]
+            results[1 - first] = {"size": other_qty, "unfilled_size": other_qty, "not_sent": True}
         call_res, put_res = results
-        fills = (_filled_lots(call_res, lots), _filled_lots(put_res, lots))
-        if fills != (lots, lots):
+        fills = (_filled_lots(call_res, call_lots), _filled_lots(put_res, put_lots))
+        if fills != leg_lots:
             legs, submitted, checked_positions = await _unwind_failed_entry(
-                client, call_t, put_t, lots, call_res, put_res, ticker_by_symbol, live_positions, tag=f"dr{intent_id}-u"
+                client, call_t, put_t, leg_lots, call_res, put_res, ticker_by_symbol, live_positions, tag=f"dr{intent_id}-u"
             )
             targets = {leg["symbol"]: int(leg["abs_size"]) for leg in legs}
             confirmed = [
@@ -1534,7 +1578,7 @@ async def evaluate_algo_cycle(
             algo.last_entered_date_ist = today_ist_str
             algo.last_status = "error"
             algo.last_message = (
-                f"Straddle entry failed (CALL: {_leg_outcome(call_res, lots)}; PUT: {_leg_outcome(put_res, lots)}; "
+                f"Straddle entry failed (CALL: {_leg_outcome(call_res, call_lots)}; PUT: {_leg_outcome(put_res, put_lots)}; "
                 f"market IOC). "
                 f"Unwind fills confirmed: {len(confirmed)}/{len(legs)} leg(s). "
                 f"Close requests accepted: {len(submitted)}. Verify positions and fills on Delta."
@@ -1561,8 +1605,8 @@ async def evaluate_algo_cycle(
                     "_kind": "entry_cancelled",
                     "_exposure_unconfirmed": not reconciled,
                     "Algo": algo.name,
-                    "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, lots)}",
-                    "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, lots)}",
+                    "Call leg": f"{call_t['symbol']}: {_leg_outcome(call_res, call_lots)}",
+                    "Put leg": f"{put_t['symbol']}: {_leg_outcome(put_res, put_lots)}",
                     "Entry order type": "Market IOC",
                     "Closing fills confirmed": f"{len(confirmed)} of {len(legs)}",
                 },
@@ -1570,10 +1614,11 @@ async def evaluate_algo_cycle(
             return {"status": "error", "message": algo.last_message}
         call_px, put_px = _sell_fill_price(call_t, call_res), _sell_fill_price(put_t, put_res)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "client_order_id": (call_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "client_order_id": (call_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
         if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
             algo.last_message = "Scheduled entry window elapsed during preparation; no paper trade opened."
@@ -1583,8 +1628,8 @@ async def evaluate_algo_cycle(
         start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         call_px, put_px = _sell_fill_price(call_t), _sell_fill_price(put_t)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": algo.lots_per_leg, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
         ]
 
     # The cycle records the credit actually received; combined_prem (mark) only gated the entry decision.
@@ -1598,16 +1643,17 @@ async def evaluate_algo_cycle(
         levs = await _entry_leverage(algo, call_t, put_t)
         entered_cycle = _new_cycle(
             algo, call_t, put_t, filled_prem, spot, now_utc, start_capital,
-            orders=entry_orders, leverage=levs,
+            orders=entry_orders, leverage=levs, call_lots=call_lots, put_lots=put_lots,
         )
         db.add(entered_cycle)
 
+    lots_desc = f"{call_lots} CE / {put_lots} PE" if call_lots != put_lots else f"{call_lots} lots/leg"
     algo.last_entered_date_ist = today_ist_str
     algo.total_runs += 1
     algo.last_status = "entered"
     algo.last_message = (
         f"[{algo.execution_mode.upper()}] Sold {asset} ATM straddle {call_t['symbol']} + {put_t['symbol']} "
-        f"({algo.lots_per_leg} lots/leg, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
+        f"({lots_desc}, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
     )
     await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
 
@@ -1616,12 +1662,12 @@ async def evaluate_algo_cycle(
         {
             "product_id": t.get("product_id"),
             "product_symbol": t["symbol"],
-            "size": -abs(int(algo.lots_per_leg)),
+            "size": -abs(int(leg_qty)),
             "entry_price": px,
             "mark_price": _num(t.get("mark_price")),
             "contract_value": _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE),
         }
-        for t, px in ((call_t, call_px), (put_t, put_px))
+        for t, px, leg_qty in ((call_t, call_px, call_lots), (put_t, put_px, put_lots))
     ]
     entry_positions = _enrich_positions(
         raw_entry_positions,
@@ -1662,7 +1708,7 @@ async def evaluate_algo_cycle(
             "Algo": algo.name,
             "Call Leg": call_t["symbol"],
             "Put Leg": put_t["symbol"],
-            "Lots Per Leg": algo.lots_per_leg,
+            "Lots (CE / PE)": lots_desc,
             "Leverage": _leverage_label(levs),
             "Fill vs mark": f"{filled_prem:.2f} pts filled vs {combined_prem:.2f} pts mark (${combined_credit_usd:,.2f} credit)",
             "Hard SL / TP": f"-${abs(hard_sl_usd):,.2f} / +${abs(hard_tp_usd):,.2f}",
@@ -1685,9 +1731,10 @@ async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float, *,
     """Approx. USD needed to open the straddle: Delta's order margin (lots x contract value x spot / leverage,
     per leg; matches Delta's order screen) plus entry fees."""
     levs = leverage if leverage is not None else await _entry_leverage(algo, call_t, put_t)
+    c_lots, p_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
     need = 0.0
-    for t, lev in zip((call_t, put_t), levs, strict=True):
-        qty = algo.lots_per_leg * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+    for t, lev, leg_qty in zip((call_t, put_t), levs, (c_lots, p_lots), strict=True):
+        qty = leg_qty * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
         need += qty * spot / max(lev, 1)
         need += option_fee_per_btc(spot, _num(t.get("mark_price"))) * qty
     return round(need, 2)

@@ -78,6 +78,9 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: (symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20")) <= (symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30")),
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
+  normalize_lots_enabled: true,
+  total_lots: defaultLots(symbol) * 2,
+  normalize_price_source: "mark" as "mark" | "bid",
   leverage: 100, // fallback only: entries use the max Delta allows per contract
   sideways_filter_enabled: false,
   max_spot_move_pct: 1.2,
@@ -453,6 +456,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       exit_next_day: a.exit_time_ist <= a.entry_time_ist,
       active_days: a.active_days,
       lots_per_leg: a.lots_per_leg,
+      normalize_lots_enabled: a.normalize_lots_enabled ?? true,
+      total_lots: a.total_lots ?? a.lots_per_leg * 2,
+      normalize_price_source: a.normalize_price_source ?? "mark",
       leverage: a.leverage ?? 100,
       sideways_filter_enabled: a.sideways_filter_enabled,
       max_spot_move_pct: a.max_spot_move_pct,
@@ -669,7 +675,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 setBuilderError("Select at least one weekday.");
                 return;
               }
-              if (form.lots_per_leg < 1) {
+              const totalQty = form.total_lots ?? form.lots_per_leg * 2;
+              if (form.normalize_lots_enabled ? totalQty < 2 : form.lots_per_leg < 1) {
                 setBuilderError("Lots per leg must be at least 1.");
                 return;
               }
@@ -833,22 +840,100 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
             <div className="algo-form-section">
               <h3>2. Sizing, Leverage &amp; Entry Filters</h3>
-              <div className="algo-form-grid">
-                <label>
-                  Lots per Leg (CE &amp; PE)
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={shownNumber(form.lots_per_leg)}
-                    onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e) })}
-                  />
-                </label>
-                <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
-                  Leverage
-                  <input type="text" readOnly value="Auto · max Delta allows" />
-                </label>
+              <div className={form.normalize_lots_enabled ? "algo-subcard" : "algo-subcard is-disabled"} style={{ marginBottom: "12px" }}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.normalize_lots_enabled)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const currentLots = Math.max(1, form.lots_per_leg || defaultLots(form.symbol));
+                        const currentTotal = Math.max(2, form.total_lots ?? currentLots * 2);
+                        setForm({
+                          ...form,
+                          normalize_lots_enabled: checked,
+                          total_lots: currentTotal,
+                          lots_per_leg: checked ? Math.max(1, Math.round(currentTotal / 2)) : currentLots,
+                        });
+                      }}
+                    />
+                    <span>Normalize CE/PE Lots (Equal Premium Value)</span>
+                  </label>
+                  <small className="muted">
+                    Splits Total Lots across CE &amp; PE using live mark prices so both legs carry equal premium value.
+                  </small>
+                </div>
+                {form.normalize_lots_enabled && (() => {
+                  const total = Math.max(2, Math.round(form.total_lots ?? form.lots_per_leg * 2));
+                  const ceMark = modalPreviewQuery.data?.atm?.call?.mark_price ?? 0;
+                  const peMark = modalPreviewQuery.data?.atm?.put?.mark_price ?? 0;
+                  const cv = modalPreviewQuery.data?.atm?.call?.contract_value ?? 0.001;
+                  let approxCe: number | null = null;
+                  let approxPe: number | null = null;
+                  if (ceMark > 0 && peMark > 0) {
+                    const rawCe = Math.round((total * peMark) / (ceMark + peMark));
+                    approxCe = Math.max(1, Math.min(rawCe, total - 1));
+                    approxPe = total - approxCe;
+                  }
+                  return (
+                    <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+                      <div className="algo-form-grid">
+                        <label>
+                          Total Lots (CE + PE)
+                          <input
+                            type="number"
+                            min="2"
+                            step="1"
+                            required
+                            value={shownNumber(total)}
+                            onChange={(e) => {
+                              const nextTotal = Math.max(2, Math.round(readNumber(e)));
+                              setForm({
+                                ...form,
+                                total_lots: nextTotal,
+                                lots_per_leg: Math.max(1, Math.round(nextTotal / 2)),
+                              });
+                            }}
+                          />
+                        </label>
+                        <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
+                          Leverage
+                          <input type="text" readOnly value="Auto · max Delta allows" />
+                        </label>
+                      </div>
+                      <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {approxCe != null && approxPe != null ? (
+                          <>
+                            Approx split (mark): <strong>{approxCe.toLocaleString("en-IN")} CE</strong> ({(approxCe * cv).toFixed(3)} {form.symbol} · ${(approxCe * cv * ceMark).toFixed(2)}) ·{" "}
+                            <strong>{approxPe.toLocaleString("en-IN")} PE</strong> ({(approxPe * cv).toFixed(3)} {form.symbol} · ${(approxPe * cv * peMark).toFixed(2)})
+                          </>
+                        ) : (
+                          "Live CE / PE lot split is calculated at entry using Delta Exchange mark prices."
+                        )}
+                      </small>
+                    </div>
+                  );
+                })()}
               </div>
+              {!form.normalize_lots_enabled && (
+                <div className="algo-form-grid">
+                  <label>
+                    Lots per Leg (CE &amp; PE)
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={shownNumber(form.lots_per_leg)}
+                      onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e) })}
+                    />
+                  </label>
+                  <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
+                    Leverage
+                    <input type="text" readOnly value="Auto · max Delta allows" />
+                  </label>
+                </div>
+              )}
               <div className={form.sideways_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
                 <div className="algo-toggle-row">
                   <label className="algo-toggle-check">
@@ -1533,7 +1618,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           onClick={e=>{e.stopPropagation(); setRename({id:a.id,name:a.name});}}>{a.name}</button>}
                         <small>
                           <span className="algo-window">{a.entry_time_ist} → {a.exit_time_ist}{a.exit_next_day ? " (+1d)" : ""}</span>
-                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.lots_per_leg} lots · {a.call_moneyness?.toUpperCase() ?? "ATM"} CE / {a.put_moneyness?.toUpperCase() ?? "ATM"} PE · {a.expiry_mode}
+                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.normalize_lots_enabled ? `${a.total_lots ?? a.lots_per_leg * 2} total (balanced)` : `${a.lots_per_leg} lots`} · {a.call_moneyness?.toUpperCase() ?? "ATM"} CE / {a.put_moneyness?.toUpperCase() ?? "ATM"} PE · {a.expiry_mode}
                         </small>
                       </span>
                       <span className="algo-row-end">
@@ -1773,7 +1858,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     </td>
                     <td data-label="Algo" className="mobile-span-2"><strong>{c.algo_name}</strong></td>
                     <td data-label="Mode"><Pill tone={c.mode === "live" ? "loss" : "accent"}>{c.mode === "live" ? "Live" : "Paper"}</Pill></td>
-                    <td data-label="Lots / leg" className="num">{c.lots_per_leg.toLocaleString("en-IN")}</td>
+                    <td data-label="Lots / leg" className="num">
+                      {c.call_lots != null && c.put_lots != null && c.call_lots !== c.put_lots
+                        ? `${c.call_lots.toLocaleString("en-IN")} / ${c.put_lots.toLocaleString("en-IN")}`
+                        : c.lots_per_leg.toLocaleString("en-IN")}
+                    </td>
                     <td data-label="Status">
                       <Pill tone={c.status === "open" || c.status === "paper" ? "gain" : "neutral"}
                         reason={hideBalances ? undefined : <>{cycleExitLabel(c) && <b>{cycleExitLabel(c)}. </b>}{cycleReason(c)}</>}>{c.status !== "closed" && c.close_reason?.startsWith("Manual leg intervention") ? "Review leg" : c.status}</Pill>
@@ -2043,7 +2132,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <div><dt>Active days</dt><dd>{(activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "—"}</dd></div>
                   <div><dt>Expiry mode</dt><dd>{activeInfoAlgo.expiry_mode}</dd></div>
                   <div><dt>Strikes</dt><dd>{activeInfoAlgo.call_moneyness?.toUpperCase() ?? "ATM"} CE / {activeInfoAlgo.put_moneyness?.toUpperCase() ?? "ATM"} PE</dd></div>
-                  <div><dt>Lots / leg</dt><dd>{activeInfoAlgo.lots_per_leg}</dd></div>
+                  <div><dt>Lot sizing</dt><dd>{activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} total (equal-premium split, ${activeInfoAlgo.normalize_price_source ?? "mark"})` : `${activeInfoAlgo.lots_per_leg} lots / leg (equal)`}</dd></div>
                   <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
                   <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>
                   <div><dt>Leg balance filter</dt><dd>{activeInfoAlgo.prem_diff_filter_enabled ? `On (≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%, ${activeInfoAlgo.prem_diff_scan_before_minutes ?? 30}m scan before entry, ${activeInfoAlgo.prem_diff_price_source ?? "mark"}, ${activeInfoAlgo.prem_diff_enter_on_timeout ? "enter on timeout" : "email & skip"})` : "Off"}</dd></div>

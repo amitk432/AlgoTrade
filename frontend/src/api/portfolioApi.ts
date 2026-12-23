@@ -277,6 +277,60 @@ export async function getTradeHistory(params?: {
   return (await api.get<TradeHistoryPayload>("/portfolio/history", { params })).data;
 }
 
+export interface LotBalancePreview {
+  mode: "total_split" | "ce_to_pe" | "pe_to_ce";
+  base_side: "CE" | "PE" | null;
+  ce_lots: number;
+  pe_lots: number;
+  total_lots: number;
+  ce_lots_raw: number;
+  pe_lots_raw: number;
+  ce_premium: number;
+  pe_premium: number;
+  contract_value: number;
+  ce_btc_qty: number;
+  pe_btc_qty: number;
+  ce_premium_value_usd: number;
+  pe_premium_value_usd: number;
+  total_premium_value_usd: number;
+  premium_imbalance_usd: number;
+  premium_imbalance_pct: number;
+  call_symbol?: string | null;
+  put_symbol?: string | null;
+  price_source?: "mark" | "bid";
+}
+
+export async function previewLotBalance(payload: {
+  mode?: "total_split" | "ce_to_pe" | "pe_to_ce";
+  total_lots?: number;
+  base_lots?: number;
+  call_product_id?: number;
+  put_product_id?: number;
+  ce_premium?: number;
+  pe_premium?: number;
+  price_source?: "mark" | "bid";
+  symbol?: "BTC" | "XAUT";
+}): Promise<LotBalancePreview> {
+  return (await api.post<LotBalancePreview>("/portfolio/lot-balance/preview", payload)).data;
+}
+
+export async function placeLiveStraddle(payload: {
+  call_product_id: number;
+  put_product_id: number;
+  side: "buy" | "sell";
+  size?: number;
+  normalize_lots?: boolean;
+  total_lots?: number;
+  normalize_price_source?: "mark" | "bid";
+  order_type: "market_order" | "limit_order";
+  call_limit_price?: string;
+  put_limit_price?: string;
+  reduce_only?: boolean;
+  leverage?: number;
+}) {
+  return (await api.post<{ call_order: Record<string, unknown>; put_order: Record<string, unknown>; lot_balance?: LotBalancePreview | null }>("/portfolio/straddle", payload)).data;
+}
+
 export async function placeLiveOrder(payload: {
   product_id: number;
   side: "buy" | "sell";
