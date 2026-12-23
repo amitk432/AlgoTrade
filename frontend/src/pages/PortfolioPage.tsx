@@ -308,7 +308,12 @@ export default function PortfolioPage({
   // Quick Order ticket (Active Trades)
   const [ticketProductId, setTicketProductId] = useState("");
   const [ticketPairProductId, setTicketPairProductId] = useState("");
-  const [ticketNormalize, setTicketNormalize] = useState(true);
+  const [ticketNormalize, setTicketNormalize] = useState<boolean>(() => user?.lot_balancing_enabled ?? true);
+  useEffect(() => {
+    if (user?.lot_balancing_enabled !== undefined) {
+      setTicketNormalize(Boolean(user.lot_balancing_enabled));
+    }
+  }, [user?.lot_balancing_enabled]);
   const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
   const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
   const [ticketSize, setTicketSize] = useState("200");
@@ -1819,7 +1824,12 @@ function formatExecutedIst(raw: string | null | undefined) {
 
             {activeView === "ticket" && (
               <Panel id="pf-ticket" className="pf-ticket" title="Place live order ticket" subtitle="Submit an order directly to Delta Exchange India using your saved API key."
-                action={<Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>}>
+                action={<>
+                  <Pill tone={ticketNormalize ? "accent" : "neutral"}>
+                    {ticketNormalize ? "Lot balancing: ON" : "Lot balancing: OFF (Fixed)"}
+                  </Pill>
+                  <Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>
+                </>}>
                 <form
                   className="form"
                   onSubmit={(e: FormEvent) => {

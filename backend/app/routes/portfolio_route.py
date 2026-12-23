@@ -373,8 +373,13 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             client.set_leverage(payload.call_product_id, payload.leverage),
             client.set_leverage(payload.put_product_id, payload.leverage),
         )
+    use_balancing = (
+        payload.normalize_lots
+        if "normalize_lots" in payload.model_fields_set
+        else bool(getattr(account, "lot_balancing_enabled", True))
+    )
     balanced_info: dict | None = None
-    if payload.normalize_lots:
+    if use_balancing:
         total = payload.total_lots if payload.total_lots is not None else int(payload.size or 0) * 2
         btc_tickers, xaut_tickers = await asyncio.gather(
             public_btc_option_tickers(),
@@ -496,7 +501,7 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     bp_on = bool(getattr(account, "balance_protection_enabled", False))
     bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
     bp_floor = -abs(bp_raw) if (bp_on and getattr(account, "balance_protection_max_loss_unit", "usd") == "usd" and bp_raw > 0) else None
-    size_desc = f"{call_size} CE / {put_size} PE" if call_size != put_size else f"{call_size} lots each"
+    size_desc = f"{call_size} CE / {put_size} PE (balanced)" if use_balancing else f"{call_size} lots each (fixed)"
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
@@ -513,7 +518,7 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             "Put Symbol": put_sym,
             "Side": payload.side.upper(),
             "Call / Put Lots": size_desc,
-            "Lot Balancing": "Equal premium (Mark)" if payload.normalize_lots else "Off",
+            "Lot Balancing": "Enabled (Equal premium · Mark)" if use_balancing else "Disabled (Fixed equal lots)",
             "Order Type": payload.order_type,
             "Entry Time (IST)": entry_ist,
             "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",

@@ -614,9 +614,10 @@ def _new_cycle(
     )
 
 
-def _resolve_algo_leg_lots(algo, call_t: dict, put_t: dict) -> tuple[int, int]:
-    """Compute (call_lots, put_lots) using equal-premium total-lots split when enabled."""
-    if not bool(getattr(algo, "normalize_lots_enabled", False)):
+def _resolve_algo_leg_lots(algo, call_t: dict, put_t: dict, account=None) -> tuple[int, int]:
+    """Compute (call_lots, put_lots) using equal-premium total-lots split when enabled on both profile & algo."""
+    profile_on = bool(getattr(account, "lot_balancing_enabled", True)) if account is not None else True
+    if not (profile_on and bool(getattr(algo, "normalize_lots_enabled", False))):
         eq = int(algo.lots_per_leg)
         return eq, eq
     total = int(getattr(algo, "total_lots", None) or (int(algo.lots_per_leg) * 2))
@@ -1476,7 +1477,7 @@ async def evaluate_algo_cycle(
             algo.last_message = "A selected option leg already has live account exposure. Entry skipped to preserve independent cycle accounting."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
         leg_lots = (call_lots, put_lots)
         # Both legs need visible liquidity, regardless of their distance from mark.
         try:
@@ -1618,7 +1619,7 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
         if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
             algo.last_message = "Scheduled entry window elapsed during preparation; no paper trade opened."
@@ -1647,7 +1648,12 @@ async def evaluate_algo_cycle(
         )
         db.add(entered_cycle)
 
-    lots_desc = f"{call_lots} CE / {put_lots} PE" if call_lots != put_lots else f"{call_lots} lots/leg"
+    balancing_on = bool(getattr(account, "lot_balancing_enabled", True)) and bool(getattr(algo, "normalize_lots_enabled", False))
+    lots_desc = (
+        f"{call_lots} CE / {put_lots} PE (balanced)"
+        if balancing_on
+        else f"{call_lots} lots/leg (fixed)"
+    )
     algo.last_entered_date_ist = today_ist_str
     algo.total_runs += 1
     algo.last_status = "entered"
@@ -1708,6 +1714,7 @@ async def evaluate_algo_cycle(
             "Algo": algo.name,
             "Call Leg": call_t["symbol"],
             "Put Leg": put_t["symbol"],
+            "Lot Balancing": "Enabled (Equal premium · Mark)" if balancing_on else "Disabled (Fixed equal lots)",
             "Lots (CE / PE)": lots_desc,
             "Leverage": _leverage_label(levs),
             "Fill vs mark": f"{filled_prem:.2f} pts filled vs {combined_prem:.2f} pts mark (${combined_credit_usd:,.2f} credit)",
@@ -1778,6 +1785,7 @@ def _email_low_margin(account, algo, need: float, avail: float, *, skipped: bool
         mode="LIVE",
         details={
             "Algo": algo.name,
+            "Lot Balancing": "Enabled (Equal premium · Mark)" if (bool(getattr(account, "lot_balancing_enabled", True)) and bool(getattr(algo, "normalize_lots_enabled", False))) else "Disabled (Fixed equal lots)",
             "Lots Per Leg": algo.lots_per_leg,
             "Margin needed (approx.)": f"${need:,.2f} (order margin + entry fees)",
             "Available balance": f"${avail:,.2f}",

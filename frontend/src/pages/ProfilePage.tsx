@@ -86,6 +86,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [currency, setCurrency] = useState<"INR" | "USD">("USD");
   const [lotSize, setLotSize] = useState("100");
+  const [lotBalancingEnabled, setLotBalancingEnabled] = useState(true);
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
@@ -120,6 +121,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTimezone(profile.data.timezone || "Asia/Kolkata");
     setCurrency(profile.data.preferred_currency || "USD");
     setLotSize(String(profile.data.default_lot_size ?? 100));
+    setLotBalancingEnabled(profile.data.lot_balancing_enabled ?? true);
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
@@ -143,6 +145,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   function refreshAll() {
     void qc.invalidateQueries({ queryKey: ["user-profile"] });
     void qc.invalidateQueries({ queryKey: ["session-status"] });
+    void qc.invalidateQueries({ queryKey: ["algo-strategies"] });
     onProfileUpdated?.();
   }
 
@@ -155,6 +158,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         timezone,
         preferred_currency: currency,
         default_lot_size: HAS_ALGO ? Number(lotSize) || 100 : undefined,
+        lot_balancing_enabled: HAS_ALGO ? lotBalancingEnabled : undefined,
         default_expiry_mode: expiryMode,
         default_entry_time_ist: entryTimeIst || "23:00",
         default_exit_time_ist: exitTimeIst || "09:00",
@@ -439,6 +443,26 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                       Default lot size
                       <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
                     </label>}
+                    {HAS_ALGO && (
+                      <div style={{ gridColumn: "1 / -1", padding: ".85rem 1rem", borderRadius: "16px", background: "var(--glass-row)", border: "1px solid var(--glass-edge)" }}>
+                        <label className="st-toggle" aria-label="Enable equal-premium lot balancing">
+                          <input
+                            type="checkbox"
+                            checked={lotBalancingEnabled}
+                            disabled={isVirtualOperator}
+                            onChange={(e) => setLotBalancingEnabled(e.target.checked)}
+                          />
+                          <span>
+                            <strong>Equal-premium lot balancing</strong>
+                            <small>
+                              {lotBalancingEnabled
+                                ? "ON — all algos and manual straddle orders automatically split Total Lots across CE & PE for equal mark-price premium value."
+                                : "OFF — all algos and manual orders use fixed equal lots per leg."}
+                            </small>
+                          </span>
+                        </label>
+                      </div>
+                    )}
                     <label>
                       Default expiry mode
                       <CustomSelect ariaLabel="Default Expiry Mode" value={expiryMode} options={EXPIRY_MODE_OPTS} onChange={(v) => setExpiryMode(v as "daily" | "weekly")} />

@@ -78,7 +78,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: (symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20")) <= (symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30")),
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
-  normalize_lots_enabled: true,
+  normalize_lots_enabled: user?.lot_balancing_enabled ?? true,
   total_lots: defaultLots(symbol) * 2,
   normalize_price_source: "mark" as "mark" | "bid",
   leverage: 100, // fallback only: entries use the max Delta allows per contract
@@ -1622,6 +1622,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         </small>
                       </span>
                       <span className="algo-row-end">
+                        <Pill tone={a.normalize_lots_enabled ? "accent" : "neutral"}>
+                          {a.normalize_lots_enabled ? "Balanced" : "Fixed"}
+                        </Pill>
                         <Pill tone={isLiveMode ? "loss" : "accent"}>{isLiveMode ? "Live" : "Paper"}</Pill>
                         <Pill tone={a.is_active ? "gain" : "neutral"} reason={algoReason(a)}>{a.is_active ? "Active" : "Paused"}</Pill>
                         <span className={`g-pill algo-activity ${waiting ? "is-accent" : ""}`} title={a.last_message || a.last_status || "saved"}>
