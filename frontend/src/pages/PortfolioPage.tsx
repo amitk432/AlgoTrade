@@ -310,7 +310,7 @@ export default function PortfolioPage({
   const [ticketPairProductId, setTicketPairProductId] = useState("");
   const [ticketNormalize, setTicketNormalize] = useState(true);
   const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
-  const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("market_order");
+  const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
   const [ticketSize, setTicketSize] = useState("200");
   const [ticketLeverage, setTicketLeverage] = useState("100");
   const [ticketLimit, setTicketLimit] = useState("");

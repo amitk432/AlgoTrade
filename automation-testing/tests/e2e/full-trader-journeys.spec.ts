@@ -52,8 +52,7 @@ test.describe("End-to-End Authenticated Trader Journeys", () => {
       await expect(page.getByRole("dialog")).toHaveCount(0);
 
       // Verify persisted in isolated SQLite
-      const algos = await trader.client.algo.list();
-      expect(algos.algos.length).toBe(1);
+      await expect.poll(async () => (await trader.client.algo.list()).algos.length, { timeout: 5_000 }).toBe(1);
 
       // 5. Profile settings protection save (confirm modal if shown)
       const profile = new ProfilePage(page);
