@@ -23,12 +23,14 @@ import {
 import {
   closeAlgoCycle,
   createAlgo,
+  deleteAlgo,
   evaluateAlgoNow,
   getAlgoCycleTimeline,
   getOptionsPreview,
   listAlgos,
   toggleAlgo,
   renameAlgo,
+  updateAlgo,
   type AlgoPayload,
   type AlgoStrategy,
   type AlgoTradeCycle,
@@ -287,6 +289,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const profileQuery = useQuery({ queryKey: ["user-profile"], queryFn: getProfile, staleTime: 60_000, retry: false });
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingAlgoId, setEditingAlgoId] = useState<number | null>(null);
   const [chainOpen, setChainOpen] = useState(false);
   const chainDialog = useRef<HTMLElement>(null);
   const closeChain = useCallback(() => setChainOpen(false), []);
@@ -346,8 +349,18 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }, []);
 
   function openCreateModal() {
+    setEditingAlgoId(null);
     setBuilderError(null);
     setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
+    setBuilderOpen(true);
+  }
+
+  function startEdit(a: AlgoStrategy) {
+    setEditingAlgoId(a.id);
+    setSelectedAlgo(null);
+    setInfoAlgo(null);
+    setBuilderError(null);
+    setForm(payloadFromStrategy(a));
     setBuilderOpen(true);
   }
 
@@ -377,15 +390,32 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }
 
   const saveMut = useMutation({
-    mutationFn: () => createAlgo({...form, exit_next_day: form.exit_time_ist <= form.entry_time_ist}),
+    mutationFn: () => {
+      const payload = { ...form, exit_next_day: form.exit_time_ist <= form.entry_time_ist };
+      return editingAlgoId != null ? updateAlgo(editingAlgoId, payload) : createAlgo(payload);
+    },
     onSuccess: (saved) => {
+      const wasEdit = editingAlgoId != null;
       setActionError(null);
-      onAction("Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
+      onAction(wasEdit ? "Algo updated" : "Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
       setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
+      setEditingAlgoId(null);
       setBuilderOpen(false);
       invalidate();
     },
     onError: (err) => setBuilderError(requestError(err, "Could not save algo.")),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: number) => deleteAlgo(id),
+    onSuccess: () => {
+      setActionError(null);
+      setSelectedAlgo(null);
+      setInfoAlgo(null);
+      onAction("Algo deleted", "Strategy removed.", "/algo-trade");
+      invalidate();
+    },
+    onError: (err) => setActionError(requestError(err, "Could not delete algo.")),
   });
 
   const toggleMut = useMutation({
@@ -486,6 +516,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }
 
   function startDuplicate(a: AlgoStrategy) {
+    setEditingAlgoId(null);
     setBuilderOpen(true);
     setSelectedAlgo(null);
     setForm(payloadFromStrategy(a, `${a.name} (Copy)`));
@@ -725,16 +756,16 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   tone: "danger",
                   icon: "zap",
                   badge: "LIVE STRATEGY",
-                  title: 'Create live strategy "' + form.name + '"?',
+                  title: editingAlgoId != null ? `Update live strategy "${form.name}"?` : 'Create live strategy "' + form.name + '"?',
                   description: "Active live strategies can submit real-money orders on Delta Exchange under your account permission.",
                   details: [
                     { label: "Asset / Type", value: `${form.symbol} ${form.call_moneyness?.toUpperCase()} CE / ${form.put_moneyness?.toUpperCase()} PE` },
                     { label: "Mode", value: form.execution_mode.toUpperCase(), tone: "loss" },
                     { label: "Window (IST)", value: `${form.entry_time_ist} -> ${form.exit_time_ist}${form.exit_next_day ? " (+1d)" : ""}` },
-                    { label: "Size / Risk", value: `${form.lots_per_leg} lots · -${slLabel} / +${tpLabel}` },
+                    { label: "Size / Risk", value: `${form.normalize_lots_enabled ? `${form.total_lots ?? form.lots_per_leg * 2} total (balanced)` : `${form.lots_per_leg} lots`} · -${slLabel} / +${tpLabel}` },
                   ],
                   note: "Orders will only fire automatically if topbar header trading mode is LIVE TRADING ON.",
-                  confirmLabel: "Create Strategy",
+                  confirmLabel: editingAlgoId != null ? "Update Strategy" : "Create Strategy",
                   onConfirm: () => saveMut.mutate(),
                 });
                 return;
@@ -1264,7 +1295,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             {builderError && <Notice kind="error">{builderError}</Notice>}
             <div className="actions end">
               <button type="submit" disabled={saveMut.isPending}>
-                {saveMut.isPending ? "Saving…" : "Save Algo Strategy"}
+                {saveMut.isPending ? "Saving…" : editingAlgoId != null ? "Update Algo Strategy" : "Save Algo Strategy"}
               </button>
             </div>
           </form>
@@ -1721,11 +1752,48 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           <button
                             type="button"
                             className="icon-button"
+                            title="Edit Algo Strategy"
+                            aria-label={`Edit ${a.name}`}
+                            onClick={() => startEdit(a)}
+                          >
+                            <Icon name="edit" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
                             title="Duplicate Algo Strategy"
                             aria-label={`Duplicate ${a.name}`}
                             onClick={() => startDuplicate(a)}
                           >
                             <Icon name="copy" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="Delete Algo Strategy"
+                            aria-label={`Delete ${a.name}`}
+                            disabled={deleteMut.isPending}
+                            onClick={() => {
+                              const openLive = (st?.open_cycles ?? 0) > 0 && a.execution_mode === "live";
+                              confirm.ask({
+                                tone: "danger",
+                                icon: "trash",
+                                badge: "DELETE ALGO",
+                                title: `Delete "${a.name}"?`,
+                                description: openLive
+                                  ? "This algo has an active live cycle. Close the open position first before deleting."
+                                  : "Permanently remove this strategy and its execution logs/history. This cannot be undone.",
+                                details: [
+                                  { label: "Asset", value: a.symbol === "XAUT" ? "Gold (XAUT)" : a.symbol },
+                                  { label: "Mode", value: a.execution_mode.toUpperCase(), tone: a.execution_mode === "live" ? "loss" : undefined },
+                                  { label: "Recorded cycles", value: String(st?.total_cycles ?? 0) },
+                                ],
+                                confirmLabel: "Delete Algo",
+                                onConfirm: () => deleteMut.mutate(a.id),
+                              });
+                            }}
+                          >
+                            <Icon name="trash" width="15" height="15" />
                           </button>
                         </span>
                       </span>
@@ -1806,7 +1874,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         <section ref={builderDialogRef} className="panel modal-dialog modal-wide algo-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
           <header className="modal-head">
             <div>
-              <h2 id="algo-builder-title">Create options strategy</h2>
+              <h2 id="algo-builder-title">{editingAlgoId != null ? "Edit options strategy" : "Create options strategy"}</h2>
               <p>Sells the selected Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
             </div>
             <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>

@@ -407,6 +407,103 @@ async def rename_algo(algo_id: int, payload: RenameAlgo, account: Account, db: D
     return serialize_algo(algo)
 
 
+@router.put("/{algo_id}")
+async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Account, db: Database):
+    algo = await _get_owned_algo(db, account, algo_id)
+    if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+        raise HTTPException(409, "Strategy is currently evaluating. Retry shortly.")
+    if algo.is_active and payload.execution_mode == "live" and resolve_user_delta_credentials(account) is None:
+        raise HTTPException(
+            400,
+            "Add and verify your Delta Exchange India API key in Profile before switching an active algo to Live.",
+        )
+    account_bal = bool(getattr(account, "lot_balancing_enabled", True))
+    normalize_on = (
+        payload.normalize_lots_enabled
+        if "normalize_lots_enabled" in payload.model_fields_set
+        else account_bal
+    ) and account_bal
+
+    algo.name = payload.name
+    algo.strategy_type = payload.strategy_type
+    algo.execution_mode = payload.execution_mode
+    algo.symbol = payload.symbol
+    algo.expiry_mode = payload.expiry_mode
+    algo.call_moneyness = payload.call_moneyness
+    algo.put_moneyness = payload.put_moneyness
+    algo.entry_time_ist = payload.entry_time_ist
+    algo.exit_time_ist = payload.exit_time_ist
+    algo.exit_next_day = payload.exit_next_day
+    algo.active_days_json = dumps(payload.active_days)
+    algo.lots_per_leg = payload.lots_per_leg
+    algo.normalize_lots_enabled = normalize_on
+    algo.total_lots = (
+        payload.total_lots
+        if payload.total_lots is not None
+        else (payload.lots_per_leg * 2 if normalize_on else None)
+    )
+    algo.normalize_price_source = payload.normalize_price_source
+    algo.leverage = payload.leverage
+    algo.sideways_filter_enabled = payload.sideways_filter_enabled
+    algo.max_spot_move_pct = payload.max_spot_move_pct
+    algo.prem_diff_filter_enabled = payload.prem_diff_filter_enabled
+    algo.max_prem_diff_pct = payload.max_prem_diff_pct
+    algo.prem_diff_scan_before_minutes = payload.prem_diff_scan_before_minutes
+    algo.prem_diff_enter_on_timeout = payload.prem_diff_enter_on_timeout
+    algo.prem_diff_price_source = payload.prem_diff_price_source
+    algo.min_combined_premium_usd = payload.min_combined_premium_usd
+    algo.combined_stop_loss_usd = payload.combined_stop_loss_usd
+    algo.combined_sl_unit = payload.combined_sl_unit
+    algo.combined_take_profit_usd = payload.combined_take_profit_usd
+    algo.combined_tp_unit = payload.combined_tp_unit
+    algo.trailing_sl_enabled = payload.trailing_sl_enabled
+    algo.trailing_sl_activate_usd = payload.trailing_sl_activate_usd
+    algo.trailing_activate_unit = payload.trailing_activate_unit
+    algo.trailing_sl_offset_usd = payload.trailing_sl_offset_usd
+    algo.trailing_offset_unit = payload.trailing_offset_unit
+    algo.disable_tp_on_trailing = payload.disable_tp_on_trailing
+    algo.breakeven_enabled = payload.breakeven_enabled
+    algo.move_sl_to_breakeven_usd = payload.move_sl_to_breakeven_usd
+    algo.breakeven_unit = payload.breakeven_unit
+    algo.breakeven_buffer_usd = payload.breakeven_buffer_usd
+    algo.edited_at = datetime.now(UTC)
+    algo.trailing_floor_pnl_usd = None
+    if not payload.trailing_sl_enabled and not payload.breakeven_enabled:
+        algo.trailing_peak_pnl_usd = None
+    db.add(
+        AlgoExecutionLog(
+            algo_id=algo.id,
+            owner_key=algo.owner_key,
+            event_type="updated",
+            mode=algo.execution_mode,
+            details=f"Strategy configuration updated ({algo.symbol}, {algo.entry_time_ist}->{algo.exit_time_ist} IST).",
+        )
+    )
+    await db.flush()
+    return serialize_algo(algo)
+
+
+@router.delete("/{algo_id}", status_code=204)
+async def delete_algo(algo_id: int, account: Account, db: Database):
+    algo = await _get_owned_algo(db, account, algo_id)
+    if not await try_xact_lock(db, LOCK_ALGO, algo.id):
+        raise HTTPException(409, "Strategy is currently evaluating. Retry shortly.")
+    open_live = await db.scalar(
+        select(AlgoTradeCycle.id).where(
+            AlgoTradeCycle.algo_id == algo.id,
+            AlgoTradeCycle.mode == "live",
+            AlgoTradeCycle.status == "open",
+        ).limit(1)
+    )
+    if open_live is not None:
+        raise HTTPException(
+            409,
+            "Cannot delete an algo with an open live trade. Close the active cycle first.",
+        )
+    await db.delete(algo)
+    await db.flush()
+
+
 class ProtectionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trailing_sl_enabled: bool

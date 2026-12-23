@@ -184,6 +184,18 @@ export interface PortfolioOverview {
   };
 }
 
+export interface DefaultSlTpGroup {
+  key: string;
+  label: string;
+  kind: "straddle" | "single";
+  symbols: string[];
+  entry_notional_usd: number;
+  sl_usd: number;
+  tp_usd: number;
+  upnl_usd: number;
+  realizable_pnl_usd: number;
+}
+
 export interface ActiveTradesPayload {
   inr_per_usd: number;
   btc_spot_usd: number | null;
@@ -193,6 +205,7 @@ export interface ActiveTradesPayload {
   estimated_fees_usd?: number;
   breakeven_active?: boolean;
   breakeven_floor_usd?: number | null;
+  default_sl_tp?: DefaultSlTpGroup[];
 }
 
 export interface FillRow {

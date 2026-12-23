@@ -394,6 +394,14 @@ function formatExecutedIst(raw: string | null | undefined) {
     enabled: hasDelta && (tab === "history" || tab === "active" || Boolean(selectedDay)),
     retry: false,
   });
+  const defaultSlTpBySymbol = useMemo(() => {
+    const map = new Map<string, NonNullable<typeof active.data>["default_sl_tp"] extends Array<infer T> | undefined ? T : never>();
+    for (const grp of active.data?.default_sl_tp ?? []) {
+      for (const sym of grp.symbols) map.set(sym, grp);
+    }
+    return map;
+  }, [active.data?.default_sl_tp]);
+
   const openCycleBySymbol = useMemo(() => {
     const result = new Map<string, AlgoTradeCycle>();
     for (const cycle of algoHistory.data?.cycles ?? []) {
@@ -1366,6 +1374,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                             const hasExchangeTp = triggers.tp.length > 0;
                             const slVal = thr ? (thr.protected_stop_usd != null ? thr.protected_stop_usd : thr.stop_loss_usd) : null;
                             const tpVal = thr && thr.tp_enabled !== false ? thr.take_profit_usd : null;
+                            const autoGrp = defaultSlTpBySymbol.get(pos.symbol);
                             return (
                               <tr
                                 key={isLeg ? `leg:${pos.symbol}` : pos.symbol}
@@ -1414,6 +1423,21 @@ function formatExecutedIst(raw: string | null | undefined) {
                                         <div>
                                           <span className="pf-sltp-k">TP</span>{" "}
                                           {thr.tp_enabled === false ? <span className="muted">Off</span> : <span className="gain">{tpVal != null ? fmtAcct(tpVal, true) : "—"}</span>}
+                                        </div>
+                                      </>
+                                    )
+                                  ) : autoGrp ? (
+                                    isLeg ? (
+                                      <div className="muted">Auto 50%</div>
+                                    ) : (
+                                      <>
+                                        <div>
+                                          <span className="pf-sltp-k">SL</span>{" "}
+                                          <span className="loss">{fmtAcct(autoGrp.sl_usd, true)}</span>
+                                        </div>
+                                        <div>
+                                          <span className="pf-sltp-k">TP</span>{" "}
+                                          <span className="gain">{fmtAcct(autoGrp.tp_usd, true)}</span>
                                         </div>
                                       </>
                                     )
@@ -1479,6 +1503,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                           const thr = cycle?.exit_thresholds;
                           const slVal = thr ? (thr.protected_stop_usd != null ? thr.protected_stop_usd : thr.stop_loss_usd) : null;
                           const tpVal = thr && thr.tp_enabled !== false ? thr.take_profit_usd : null;
+                          const autoGrp = defaultSlTpBySymbol.get(callLeg.symbol) ?? defaultSlTpBySymbol.get(putLeg.symbol);
 
                           const straddleRow = (
                             <tr
@@ -1541,6 +1566,18 @@ function formatExecutedIst(raw: string | null | undefined) {
                                       <span className="pf-sltp-k">TP</span>{" "}
                                       {thr.tp_enabled === false ? <span className="muted">Off</span> : <span className="gain">{tpVal != null ? fmtAcct(tpVal, true) : "—"}</span>}
                                     </div>
+                                  </>
+                                ) : autoGrp ? (
+                                  <>
+                                    <div>
+                                      <span className="pf-sltp-k">SL</span>{" "}
+                                      <span className="loss">{fmtAcct(autoGrp.sl_usd, true)}</span>
+                                    </div>
+                                    <div>
+                                      <span className="pf-sltp-k">TP</span>{" "}
+                                      <span className="gain">{fmtAcct(autoGrp.tp_usd, true)}</span>
+                                    </div>
+                                    <div className="muted" style={{ fontSize: "0.66rem" }}>Auto 50%</div>
                                   </>
                                 ) : (
                                   <>

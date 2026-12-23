@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import time as time_mod
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -20,6 +21,7 @@ from app.integrations.delta_exchange.client import (
     public_xaut_spot,
 )
 from app.integrations.delta_exchange.ws_feed import subscribe_market_symbols
+from app.models.algo_models import AlgoTradeCycle
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
@@ -1582,20 +1584,204 @@ async def evaluate_balance_protection(
         }
 
 
+_OPTION_SYM_RE = re.compile(r"^([CP])-([A-Z0-9]+)-([0-9.]+)-([0-9A-Za-z]+)$")
+
+
+def _symbols_with_exchange_stops(open_orders: list[dict]) -> set[str]:
+    out: set[str] = set()
+    for o in open_orders or []:
+        stop_type = str(o.get("stop_order_type") or "")
+        if stop_type not in ("stop_loss_order", "take_profit_order"):
+            continue
+        sym = str(o.get("symbol") or o.get("product_symbol") or (o.get("product") or {}).get("symbol") or "")
+        if sym:
+            out.add(sym)
+    return out
+
+
+async def _open_live_algo_symbols(db, account) -> set[str]:
+    if db is None or account is None:
+        return set()
+    owner_key = owner_key_for(account)
+    rows = (
+        await db.execute(
+            select(AlgoTradeCycle.call_symbol, AlgoTradeCycle.put_symbol).where(
+                AlgoTradeCycle.owner_key == owner_key,
+                AlgoTradeCycle.mode == "live",
+                AlgoTradeCycle.status == "open",
+            )
+        )
+    ).all()
+    syms: set[str] = set()
+    for call_sym, put_sym in rows:
+        if call_sym:
+            syms.add(call_sym)
+        if put_sym:
+            syms.add(put_sym)
+    return syms
+
+
+def default_50_sl_tp_groups(
+    positions: list[dict],
+    open_orders: list[dict],
+    algo_symbols: set[str],
+) -> list[dict]:
+    """Compute default 50% SL / 50% TP guards for open positions without exchange or algo SL/TP.
+
+    Matching Call + Put legs sharing (underlying, strike, expiry, side) are grouped so a short
+    straddle closes both legs together at combined +/-50% of total entry credit.
+    """
+    stop_syms = _symbols_with_exchange_stops(open_orders)
+    unprotected = [
+        p
+        for p in positions
+        if p.get("symbol")
+        and p["symbol"] not in stop_syms
+        and p["symbol"] not in algo_symbols
+    ]
+    if not unprotected:
+        return []
+
+    buckets: dict[str, dict[str, Any]] = {}
+    singles: list[dict] = []
+    for p in unprotected:
+        sym = str(p.get("symbol") or "")
+        m = _OPTION_SYM_RE.match(sym)
+        if not m:
+            singles.append(p)
+            continue
+        kind, underlying, strike, expiry = m.groups()
+        side = str(p.get("side") or ("short" if _num(p.get("size")) < 0 else "long"))
+        key = f"{underlying}-{strike}-{expiry}-{side}"
+        b = buckets.setdefault(key, {"label": f"{underlying}-{strike}-{expiry}", "side": side, "call": None, "put": None, "rest": []})
+        if kind == "C" and b["call"] is None:
+            b["call"] = p
+        elif kind == "P" and b["put"] is None:
+            b["put"] = p
+        else:
+            b["rest"].append(p)
+
+    groups: list[dict] = []
+
+    def _entry(key: str, label: str, legs: list[dict], kind: str) -> None:
+        entry_notional = sum(
+            _num(leg.get("entry_price")) * abs(_num(leg.get("size"))) * _num(leg.get("contract_value"), 0.001)
+            for leg in legs
+        )
+        if entry_notional <= 0:
+            return
+        upnl_mark = sum(_num(leg.get("unrealized_pnl_usd")) for leg in legs)
+        upnl_real = sum(
+            _num(leg.get("realizable_pnl_usd")) if leg.get("realizable_pnl_usd") is not None else _num(leg.get("unrealized_pnl_usd"))
+            for leg in legs
+        )
+        sl_usd = -round(0.50 * entry_notional, 2)
+        tp_usd = round(0.50 * entry_notional, 2)
+        groups.append(
+            {
+                "key": key,
+                "label": label,
+                "kind": kind,
+                "symbols": [str(leg.get("symbol") or "") for leg in legs],
+                "entry_notional_usd": round(entry_notional, 2),
+                "sl_usd": sl_usd,
+                "tp_usd": tp_usd,
+                "upnl_usd": round(upnl_mark, 4),
+                "realizable_pnl_usd": round(upnl_real, 4),
+                "legs": legs,
+            }
+        )
+
+    for key, b in buckets.items():
+        if b["call"] is not None and b["put"] is not None:
+            _entry(f"straddle:{key}", b["label"], [b["call"], b["put"]], "straddle")
+        else:
+            if b["call"] is not None:
+                singles.append(b["call"])
+            if b["put"] is not None:
+                singles.append(b["put"])
+        singles.extend(b["rest"])
+
+    for p in singles:
+        sym = str(p.get("symbol") or "")
+        _entry(f"single:{sym}", sym, [p], "single")
+    return groups
+
+
+def serialize_default_sl_tp(groups: list[dict]) -> list[dict]:
+    return [{k: v for k, v in g.items() if k != "legs"} for g in groups]
+
+
+async def check_default_50_sl_tp(
+    db,
+    account,
+    positions: list[dict],
+    client: DeltaClient,
+) -> dict | None:
+    """Enforce default 50% SL / 50% TP on any open position lacking exchange or algo SL/TP."""
+    if not positions or account is None:
+        return None
+    if getattr(account, "trading_mode", CLOSE_ONLY) == READ_ONLY:
+        return None
+    open_orders, algo_symbols = await asyncio.gather(
+        client.open_orders(),
+        _open_live_algo_symbols(db, account),
+    )
+    groups = default_50_sl_tp_groups(positions, open_orders, algo_symbols)
+    if not groups:
+        return None
+
+    for grp in groups:
+        sl_eval = min(grp["upnl_usd"], grp["realizable_pnl_usd"])
+        tp_eval = max(grp["upnl_usd"], grp["realizable_pnl_usd"]) if grp["kind"] == "single" else grp["realizable_pnl_usd"]
+        hit_sl = sl_eval <= grp["sl_usd"]
+        hit_tp = tp_eval >= grp["tp_usd"] and grp["upnl_usd"] >= grp["tp_usd"]
+        if not (hit_sl or hit_tp):
+            continue
+        reason_label = "DEFAULT 50% SL HIT" if hit_sl else "DEFAULT 50% TP HIT"
+        trigger_pnl = sl_eval if hit_sl else grp["upnl_usd"]
+        limit_val = grp["sl_usd"] if hit_sl else grp["tp_usd"]
+        reason_text = (
+            f"{grp['label']}: P&L ${trigger_pnl:.2f} hit default 50% "
+            f"{'SL' if hit_sl else 'TP'} (${limit_val:+.2f} on ${grp['entry_notional_usd']:.2f} entry)."
+        )
+        logger.warning("Default 50%% SL/TP triggered for user_id=%s: %s", account.id, reason_text)
+        submitted = await close_all_active_positions(client, grp["legs"])
+        account.balance_protection_last_triggered_at = datetime.now(UTC)
+        account.balance_protection_last_reason = reason_text[:500]
+        await db.flush()
+        est_fees = round(_estimate_positions_roundtrip_fee_usd(grp["legs"]), 2)
+        fire_action_email(
+            account,
+            event_type=reason_label,
+            title=f"{grp['label']} · {reason_label.title()}",
+            subtitle=reason_text,
+            mode="LIVE",
+            pnl_usd=round(trigger_pnl, 2),
+            fees_usd=est_fees,
+            floor_pnl_usd=grp["sl_usd"],
+            positions=grp["legs"],
+            details={
+                "Group": grp["label"],
+                "Legs": ", ".join(grp["symbols"]),
+                "Entry Notional / Credit": f"${grp['entry_notional_usd']:.2f}",
+                "Default SL (50%)": f"${grp['sl_usd']:+.2f}",
+                "Default TP (50%)": f"${grp['tp_usd']:+.2f}",
+                "Close Orders Submitted": str(len(submitted)),
+            },
+        )
+        return {"triggered": reason_label, "reason": reason_text, "closed": len(submitted)}
+    return None
+
+
 async def check_account_balance_protection(
     db,
     account,
     *,
     positions_raw: list[dict] | None = None,
 ) -> dict | None:
-    """Lightweight worker check for a single user's active positions against their protection, breakeven, and trailing SL limits."""
+    """Lightweight worker check for a single user's active positions against balance protection & default 50% SL/TP."""
     if account is None or not account.delta_key_encrypted:
-        return None
-    if not (
-        getattr(account, "balance_protection_enabled", False)
-        or getattr(account, "balance_protection_breakeven_enabled", False)
-        or getattr(account, "balance_protection_trailing_enabled", False)
-    ):
         return None
     if getattr(account, "trading_mode", CLOSE_ONLY) == READ_ONLY:
         return None  # strict read-only: app-managed exits cannot execute (surfaced as PROTECTION DEGRADED)
@@ -1619,7 +1805,17 @@ async def check_account_balance_protection(
     positions = _enrich_positions(positions_raw, ticker_by_symbol)
     await _attach_realizable_exit(positions)
     await _attach_position_entry_meta(db, account, positions, client)
-    return await evaluate_balance_protection(db, account, positions, client)
+
+    bp_on = bool(
+        getattr(account, "balance_protection_enabled", False)
+        or getattr(account, "balance_protection_breakeven_enabled", False)
+        or getattr(account, "balance_protection_trailing_enabled", False)
+    )
+    if bp_on:
+        res = await evaluate_balance_protection(db, account, positions, client)
+        if res is not None:
+            return res
+    return await check_default_50_sl_tp(db, account, positions, client)
 
 
 async def _attach_realizable_exit(positions: list[dict]) -> None:
@@ -1679,6 +1875,8 @@ async def active_trades(account, db=None) -> dict:
     est_fees = round(_estimate_positions_roundtrip_fee_usd(positions), 2) if positions else 0.0
     locked = getattr(account, "balance_protection_locked_floor_usd", None)
     be_floor = round(float(locked), 2) if (be_on and locked is not None) else (est_fees if (be_on and positions) else None)
+    algo_symbols = await _open_live_algo_symbols(db, account) if positions else set()
+    default_sl_tp = serialize_default_sl_tp(default_50_sl_tp_groups(positions, orders, algo_symbols)) if positions else []
     return {
         "inr_per_usd": INR_PER_USD,
         "btc_spot_usd": round(spot, 2) if spot is not None else None,
@@ -1689,6 +1887,7 @@ async def active_trades(account, db=None) -> dict:
         "estimated_fees_usd": est_fees,
         "breakeven_active": be_on and bool(positions),
         "breakeven_floor_usd": be_floor,
+        "default_sl_tp": default_sl_tp,
     }
 
 
