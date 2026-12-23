@@ -102,7 +102,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       expect(bulkCloses).toEqual([{positions:[{product_id:11,size:2}]}]);
 
       await portfolio.openOrderTicketTab();
-      await expect(page.getByRole("button", { name: "Submit Live Order" })).toBeDisabled();
+      await expect(page.getByRole("button", { name: /Submit (Balanced Straddle|Live Order)/ })).toBeDisabled();
 
       const risk = new RiskPage(page);
       await risk.goto("/risk");
@@ -155,7 +155,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
 
       await page.goto("/portfolio/active", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Order ticket", exact: true }).click();
-      const submit = page.getByRole("button", { name: "Submit Live Order" });
+      const submit = page.getByRole("button", { name: /Submit (Balanced Straddle|Live Order)/ });
       await expect(submit).toBeDisabled();
 
       await page.getByLabel("Reduce-only").check();

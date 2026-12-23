@@ -22,6 +22,9 @@ class AlgoStrategyPayload(BaseModel):
         default_factory=lambda data: 1000 if data.get("symbol") == "XAUT" else 100,
         ge=1, le=100_000,
     )
+    normalize_lots_enabled: bool = True
+    total_lots: int | None = Field(default=None, ge=2, le=1_000_000)
+    normalize_price_source: Literal["mark", "bid"] = "mark"
     leverage: int = Field(default=100, ge=1, le=200)
     sideways_filter_enabled: bool = False
     max_spot_move_pct: float = Field(default=1.2, gt=0.05, le=25.0)

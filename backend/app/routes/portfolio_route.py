@@ -22,11 +22,18 @@ from app.schemas.portfolio_schemas import (
     ClosePositionRequest,
     EditOrderRequest,
     LiveStraddleOrderRequest,
+    LotBalancePreviewRequest,
     PlaceOrderRequest,
 )
 from app.services import portfolio_services
 from app.services.algo_engine import record_live_exit_orders
 from app.services.email_notifications import fire_action_email
+from app.services.lot_balancer import (
+    balance_ce_to_pe,
+    balance_pe_to_ce,
+    expected_leg_lots,
+    split_total_lots,
+)
 from app.services.trading_permissions import TradingBlocked, allowed, permission_for
 
 router = APIRouter(prefix="/portfolio")
@@ -194,7 +201,7 @@ async def close_all_positions(payload: CloseAllPositionsRequest, account: Accoun
         overlap = any(other.id != cycle.id and (
             other.call_symbol in symbols or other.put_symbol in symbols
         ) for other in cycles)
-        if not overlap and all(-cycle.lots_per_leg <= p["size"] < 0 for p in own):
+        if not overlap and all(-expected_leg_lots(cycle, p["symbol"]) <= p["size"] < 0 for p in own):
             record_live_exit_orders(cycle, [p for p in submitted if p["symbol"] in symbols], datetime.now(UTC))
         if all(p["product_id"] in accepted for p in own):
             cycle.close_reason = "Manual close all positions requested from Portfolio."
@@ -310,6 +317,54 @@ async def close_position(payload: ClosePositionRequest, account: Account, db: Da
     return {"order": order}
 
 
+def _ticker_balance_price(ticker: dict, source: str = "mark") -> float:
+    q = ticker.get("quotes") or {}
+    bid = portfolio_services._num(q.get("best_bid"))
+    mark = portfolio_services._num(ticker.get("mark_price"))
+    return (bid if bid > 0 else mark) if source == "bid" else (mark if mark > 0 else bid)
+
+
+@router.post("/lot-balance/preview")
+async def preview_lot_balance(payload: LotBalancePreviewRequest, account: Account):
+    _ = account
+    ce_prem = payload.ce_premium
+    pe_prem = payload.pe_premium
+    contract_value = 0.001
+    call_symbol = None
+    put_symbol = None
+    if ce_prem is None or pe_prem is None:
+        tickers = await (public_option_tickers("XAUT") if payload.symbol == "XAUT" else public_btc_option_tickers())
+        by_pid = {int(t["product_id"]): t for t in tickers if t.get("product_id") is not None}
+        if payload.call_product_id and payload.call_product_id in by_pid:
+            ct = by_pid[payload.call_product_id]
+            call_symbol = ct.get("symbol")
+            ce_prem = ce_prem or _ticker_balance_price(ct, payload.price_source)
+            contract_value = portfolio_services._num(ct.get("contract_value"), contract_value)
+        if payload.put_product_id and payload.put_product_id in by_pid:
+            pt = by_pid[payload.put_product_id]
+            put_symbol = pt.get("symbol")
+            pe_prem = pe_prem or _ticker_balance_price(pt, payload.price_source)
+            contract_value = portfolio_services._num(pt.get("contract_value"), contract_value)
+    if not ce_prem or not pe_prem:
+        raise HTTPException(400, "Valid CE and PE premiums are required to calculate lot balance.")
+    try:
+        if payload.mode == "ce_to_pe":
+            if not payload.base_lots:
+                raise ValueError("base_lots is required for ce_to_pe preview.")
+            res = balance_ce_to_pe(payload.base_lots, ce_prem, pe_prem, contract_value=contract_value)
+        elif payload.mode == "pe_to_ce":
+            if not payload.base_lots:
+                raise ValueError("base_lots is required for pe_to_ce preview.")
+            res = balance_pe_to_ce(payload.base_lots, ce_prem, pe_prem, contract_value=contract_value)
+        else:
+            if not payload.total_lots:
+                raise ValueError("total_lots is required for total_split preview.")
+            res = split_total_lots(payload.total_lots, ce_prem, pe_prem, contract_value=contract_value)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {**res.to_dict(), "call_symbol": call_symbol, "put_symbol": put_symbol, "price_source": payload.price_source}
+
+
 @router.post("/straddle", status_code=201)
 async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     client = portfolio_services.require_delta_client(account)
@@ -318,17 +373,52 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             client.set_leverage(payload.call_product_id, payload.leverage),
             client.set_leverage(payload.put_product_id, payload.leverage),
         )
+    use_balancing = (
+        payload.normalize_lots
+        if "normalize_lots" in payload.model_fields_set
+        else bool(getattr(account, "lot_balancing_enabled", True))
+    )
+    balanced_info: dict | None = None
+    if use_balancing:
+        total = payload.total_lots if payload.total_lots is not None else int(payload.size or 0) * 2
+        btc_tickers, xaut_tickers = await asyncio.gather(
+            public_btc_option_tickers(),
+            public_option_tickers("XAUT"),
+            return_exceptions=True,
+        )
+        combined_tickers = []
+        if not isinstance(btc_tickers, BaseException):
+            combined_tickers.extend(btc_tickers)
+        if not isinstance(xaut_tickers, BaseException):
+            combined_tickers.extend(xaut_tickers)
+        by_pid = {int(t["product_id"]): t for t in combined_tickers if t.get("product_id") is not None}
+        ct = by_pid.get(payload.call_product_id)
+        pt = by_pid.get(payload.put_product_id)
+        if not ct or not pt:
+            raise HTTPException(400, "Could not fetch live option quotes for CE/PE lot balancing.")
+        ce_prem = _ticker_balance_price(ct, payload.normalize_price_source)
+        pe_prem = _ticker_balance_price(pt, payload.normalize_price_source)
+        cv = portfolio_services._num(ct.get("contract_value"), 0.001)
+        try:
+            res = split_total_lots(total, ce_prem, pe_prem, contract_value=cv)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        call_size, put_size = res.ce_lots, res.pe_lots
+        balanced_info = res.to_dict()
+    else:
+        call_size = put_size = int(payload.size or 0)
+
     call_body: dict = {
         "product_id": payload.call_product_id,
         "side": payload.side,
-        "size": payload.size,
+        "size": call_size,
         "order_type": payload.order_type,
         "reduce_only": payload.reduce_only,
     }
     put_body: dict = {
         "product_id": payload.put_product_id,
         "side": payload.side,
-        "size": payload.size,
+        "size": put_size,
         "order_type": payload.order_type,
         "reduce_only": payload.reduce_only,
     }
@@ -354,7 +444,7 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
                         {
                             "product_id": body["product_id"],
                             "side": "buy" if payload.side == "sell" else "sell",
-                            "size": payload.size,
+                            "size": body["size"],
                             "order_type": "market_order",
                             "reduce_only": True,
                         }
@@ -381,9 +471,12 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
         tickers = await (public_option_tickers("XAUT") if is_xaut else public_btc_option_tickers())
         by_pid = {int(t["product_id"]): t for t in tickers if t.get("product_id") is not None}
         straddle_spot = next((portfolio_services._num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
-        signed_sz = -abs(int(payload.size)) if payload.side == "sell" else abs(int(payload.size))
         raw_legs = []
-        for pid, ord_obj in ((payload.call_product_id, call_order), (payload.put_product_id, put_order)):
+        for pid, ord_obj, leg_lots in (
+            (payload.call_product_id, call_order, call_size),
+            (payload.put_product_id, put_order, put_size),
+        ):
+            signed_sz = -abs(int(leg_lots)) if payload.side == "sell" else abs(int(leg_lots))
             t = by_pid.get(pid, {})
             fill_px = portfolio_services._num(ord_obj.get("average_fill_price") or ord_obj.get("limit_price") or t.get("mark_price"))
             raw_legs.append(
@@ -408,11 +501,12 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
     bp_on = bool(getattr(account, "balance_protection_enabled", False))
     bp_raw = float(getattr(account, "balance_protection_max_loss_usd", 0) or 0)
     bp_floor = -abs(bp_raw) if (bp_on and getattr(account, "balance_protection_max_loss_unit", "usd") == "usd" and bp_raw > 0) else None
+    size_desc = f"{call_size} CE / {put_size} PE (balanced)" if use_balancing else f"{call_size} lots each (fixed)"
     fire_action_email(
         account,
         event_type="STRADDLE EXECUTED",
         title=f"Live straddle executed · {payload.side.upper()} {'XAUT' if is_xaut else 'BTC'}",
-        subtitle=f"Submitted {call_sym} and {put_sym} legs for {payload.size} lots each.",
+        subtitle=f"Submitted {call_sym} and {put_sym} legs ({size_desc}).",
         mode="LIVE",
         pnl_usd=0.0 if straddle_positions else None,
         fees_usd=straddle_fees,
@@ -423,7 +517,8 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             "Call Symbol": call_sym,
             "Put Symbol": put_sym,
             "Side": payload.side.upper(),
-            "Lots Per Leg": payload.size,
+            "Call / Put Lots": size_desc,
+            "Lot Balancing": "Enabled (Equal premium · Mark)" if use_balancing else "Disabled (Fixed equal lots)",
             "Order Type": payload.order_type,
             "Entry Time (IST)": entry_ist,
             "Leverage": f"{payload.leverage}x" if payload.leverage is not None else "Default",
@@ -431,4 +526,4 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
             "Put Order ID": put_order.get("id") or "—",
         },
     )
-    return {"call_order": call_order, "put_order": put_order}
+    return {"call_order": call_order, "put_order": put_order, "lot_balance": balanced_info}

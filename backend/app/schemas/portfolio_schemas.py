@@ -51,11 +51,26 @@ class CloseAllPositionsRequest(BaseModel):
     positions: list[PositionCloseSnapshot] = Field(min_length=1)
 
 
+class LotBalancePreviewRequest(BaseModel):
+    mode: Literal["total_split", "ce_to_pe", "pe_to_ce"] = "total_split"
+    total_lots: int | None = Field(default=None, ge=2, le=1_000_000)
+    base_lots: int | None = Field(default=None, ge=1, le=1_000_000)
+    call_product_id: int | None = Field(default=None, gt=0)
+    put_product_id: int | None = Field(default=None, gt=0)
+    ce_premium: float | None = Field(default=None, gt=0)
+    pe_premium: float | None = Field(default=None, gt=0)
+    price_source: Literal["mark", "bid"] = "mark"
+    symbol: Literal["BTC", "XAUT"] = "BTC"
+
+
 class LiveStraddleOrderRequest(BaseModel):
     call_product_id: int = Field(gt=0)
     put_product_id: int = Field(gt=0)
     side: Literal["sell", "buy"] = "sell"
-    size: int = Field(gt=0, le=1_000_000)
+    size: int | None = Field(default=None, gt=0, le=1_000_000)
+    normalize_lots: bool = True
+    total_lots: int | None = Field(default=None, ge=2, le=1_000_000)
+    normalize_price_source: Literal["mark", "bid"] = "mark"
     order_type: Literal["market_order", "limit_order"] = "limit_order"
     call_limit_price: Decimal | None = Field(default=None, gt=0)
     put_limit_price: Decimal | None = Field(default=None, gt=0)
@@ -64,6 +79,11 @@ class LiveStraddleOrderRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_straddle(self):
+        if self.normalize_lots:
+            if self.total_lots is None and self.size is None:
+                raise ValueError("Provide total_lots (or size) when lot balancing is enabled.")
+        elif self.size is None:
+            raise ValueError("Provide size when lot balancing is disabled.")
         if self.order_type == "limit_order" and (
             self.call_limit_price is None or self.put_limit_price is None
         ):

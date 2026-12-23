@@ -13,6 +13,7 @@ class ProfileUpdateRequest(BaseModel):
     timezone: str | None = Field(default=None, min_length=2, max_length=64)
     preferred_currency: Literal["INR", "USD"] | None = None
     default_lot_size: int | None = Field(default=None, ge=1, le=1_000_000)
+    lot_balancing_enabled: bool | None = None
     default_capital_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
     default_leverage: int | None = Field(default=None, ge=1, le=200)
     default_expiry_mode: Literal["daily", "weekly"] | None = None

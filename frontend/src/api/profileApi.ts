@@ -13,6 +13,7 @@ export async function updateProfile(payload: {
   timezone?: string;
   preferred_currency?: "INR" | "USD";
   default_lot_size?: number;
+  lot_balancing_enabled?: boolean;
   default_capital_usd?: string;
   default_leverage?: number;
   default_expiry_mode?: "daily" | "weekly";

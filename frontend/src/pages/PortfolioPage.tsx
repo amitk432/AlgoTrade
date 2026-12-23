@@ -30,6 +30,8 @@ import {
   getPortfolioOverview,
   getTradeHistory,
   placeLiveOrder,
+  placeLiveStraddle,
+  previewLotBalance,
   sendActiveTradeEmail,
   type DailyLedgerRow,
   type LivePosition,
@@ -305,11 +307,19 @@ export default function PortfolioPage({
 
   // Quick Order ticket (Active Trades)
   const [ticketProductId, setTicketProductId] = useState("");
+  const [ticketPairProductId, setTicketPairProductId] = useState("");
+  const [ticketNormalize, setTicketNormalize] = useState<boolean>(() => user?.lot_balancing_enabled ?? true);
+  useEffect(() => {
+    if (user?.lot_balancing_enabled !== undefined) {
+      setTicketNormalize(Boolean(user.lot_balancing_enabled));
+    }
+  }, [user?.lot_balancing_enabled]);
   const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
   const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
-  const [ticketSize, setTicketSize] = useState("100");
+  const [ticketSize, setTicketSize] = useState("200");
   const [ticketLeverage, setTicketLeverage] = useState("100");
   const [ticketLimit, setTicketLimit] = useState("");
+  const [ticketPairLimit, setTicketPairLimit] = useState("");
   const [ticketReduce, setTicketReduce] = useState(false);
 
   const closePosDialogRef = useRef<HTMLElement>(null);
@@ -365,12 +375,34 @@ export default function PortfolioPage({
     setSelectedDaySymbol("");
   }, [selectedDay]);
 
+function formatExecutedIst(raw: string | null | undefined) {
+  if (!raw) return "—";
+  const parts = raw.split(", ");
+  if (parts.length < 2) return raw;
+  const timePart = parts[1].replace(/\s+IST$/i, "");
+  return (
+    <>
+      <div>{parts[0]}</div>
+      <div className="pf-exec-time">{timePart}</div>
+    </>
+  );
+}
+
   const algoHistory = useQuery({
     queryKey: ["algo-strategies"],
     queryFn: listAlgos,
-    enabled: hasDelta && (tab === "history" || Boolean(selectedDay)),
+    enabled: hasDelta && (tab === "history" || tab === "active" || Boolean(selectedDay)),
     retry: false,
   });
+  const openCycleBySymbol = useMemo(() => {
+    const result = new Map<string, AlgoTradeCycle>();
+    for (const cycle of algoHistory.data?.cycles ?? []) {
+      if (cycle.mode !== "live" || cycle.status !== "open") continue;
+      if (cycle.call_symbol) result.set(cycle.call_symbol, cycle);
+      if (cycle.put_symbol) result.set(cycle.put_symbol, cycle);
+    }
+    return result;
+  }, [algoHistory.data]);
   const cycleByExitOrder = useMemo(() => {
     const result = new Map<string, AlgoTradeCycle>();
     for (const cycle of algoHistory.data?.cycles ?? []) {
@@ -429,6 +461,46 @@ export default function PortfolioPage({
       if (!status || status >= 500) setUnconfirmedTicket(true);
       setActionNotice({ kind: "error", text: orderError(error, "Order submission failed.") });
     },
+  });
+
+  const straddleMut = useMutation({
+    mutationFn: placeLiveStraddle,
+    onSuccess: (res) => {
+      const lb = res.lot_balance;
+      setActionNotice({
+        kind: "success",
+        text: lb
+          ? `Balanced straddle submitted (${lb.ce_lots} CE / ${lb.pe_lots} PE · $${lb.ce_premium_value_usd.toFixed(2)} vs $${lb.pe_premium_value_usd.toFixed(2)}).`
+          : "Straddle orders submitted to Delta Exchange India.",
+      });
+      setTicketLimit("");
+      setTicketPairLimit("");
+      invalidatePortfolio();
+    },
+    onError: (error) => {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if (!status || status >= 500) setUnconfirmedTicket(true);
+      setActionNotice({ kind: "error", text: orderError(error, "Straddle order submission failed.") });
+    },
+  });
+
+  const ticketIsBalanced = ticketNormalize && !ticketReduce;
+  const ticketCallPid = Number(ticketProductId) || 0;
+  const ticketPutPid = Number(ticketPairProductId) || 0;
+  const ticketTotalLots = Math.round(Number(ticketSize) || 0);
+  const ticketPreviewQuery = useQuery({
+    queryKey: ["lot-balance-preview", ticketCallPid, ticketPutPid, ticketTotalLots],
+    queryFn: () =>
+      previewLotBalance({
+        mode: "total_split",
+        total_lots: ticketTotalLots,
+        call_product_id: ticketCallPid,
+        put_product_id: ticketPutPid,
+        price_source: "mark",
+      }),
+    enabled: tab === "active" && activeView === "ticket" && ticketIsBalanced && ticketCallPid > 0 && ticketPutPid > 0 && ticketTotalLots >= 2,
+    retry: false,
+    staleTime: 10_000,
   });
 
   const closeMut = useMutation({
@@ -1274,13 +1346,13 @@ export default function PortfolioPage({
                           <SortTh label="Size" sortKey="size" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Entry" sortKey="entry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Mark" sortKey="mark" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                          <SortTh label="Unrealized P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
+                          <SortTh label="Open P&L" sortKey="pnl" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Margin" sortKey="margin" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
                           <SortTh label="Entry spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
-                          <SortTh label="Expiry left" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                          <th>SL / TP orders</th>
-                          <th>Greeks (Δ / Θ / ν)</th>
+                          <SortTh label="Expiry" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
+                          <th>SL / TP</th>
+                          <th>Greeks</th>
                           <th />
                         </tr>
                       </thead>
@@ -1288,6 +1360,12 @@ export default function PortfolioPage({
                         {positionsTable.pagedRows.flatMap((group) => {
                           const renderLegRow = (pos: LivePosition, isLeg = false) => {
                             const triggers = positionTriggers(pos, active.data.open_orders ?? []);
+                            const cycle = openCycleBySymbol.get(pos.symbol);
+                            const thr = cycle?.exit_thresholds;
+                            const hasExchangeSl = triggers.sl.length > 0;
+                            const hasExchangeTp = triggers.tp.length > 0;
+                            const slVal = thr ? (thr.protected_stop_usd != null ? thr.protected_stop_usd : thr.stop_loss_usd) : null;
+                            const tpVal = thr && thr.tp_enabled !== false ? thr.take_profit_usd : null;
                             return (
                               <tr
                                 key={isLeg ? `leg:${pos.symbol}` : pos.symbol}
@@ -1301,7 +1379,7 @@ export default function PortfolioPage({
                                 <td data-label="Contract" className="mobile-span-2">
                                   <span className={isLeg ? "pf-sym pf-sym-leg" : "pf-sym"}>
                                     {isLeg && <span className="pf-leg-connector" aria-hidden="true">└</span>}
-                                    <Avatar name={pos.symbol.startsWith("P-") || /put/i.test(pos.contract_type) ? "P" : pos.symbol.startsWith("C-") || /call/i.test(pos.contract_type) ? "C" : pos.symbol} size={isLeg ? 24 : 28} />
+                                    <Avatar name={pos.symbol.startsWith("P-") || /put/i.test(pos.contract_type) ? "P" : pos.symbol.startsWith("C-") || /call/i.test(pos.contract_type) ? "C" : pos.symbol} size={isLeg ? 22 : 26} />
                                     <strong>{pos.symbol}</strong>
                                   </span>
                                 </td>
@@ -1309,18 +1387,42 @@ export default function PortfolioPage({
                                 <td data-label="Size" className="num">{pos.abs_size}</td>
                                 <td data-label="Entry" className="num">{formatMoney(pos.entry_price, currency)}</td>
                                 <td data-label="Mark" className="num">{formatMoney(pos.mark_price, currency)}</td>
-                                <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
+                                <td data-label="Open P&L" className={["num pf-pnl", toneClass(pos.unrealized_pnl_usd)].join(" ")}>
                                   {fmtAcct(pos.unrealized_pnl_usd, true)}
                                 </td>
                                 <td data-label="Margin" className="num">{fmtAcct(pos.margin_usd)}</td>
-                                <td data-label="Executed (IST)" className="mono">{pos.entry_time_ist ? pos.entry_time_ist.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
-                                <td data-label="Entry spot" className="num mono">
+                                <td data-label="Executed (IST)" className="pf-exec">{formatExecutedIst(pos.entry_time_ist)}</td>
+                                <td data-label="Entry spot" className="num">
                                   {pos.entry_spot_usd != null ? `$${pos.entry_spot_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                                 </td>
-                                <td data-label="Expiry left">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
-                                <td data-label="SL / TP orders">
-                                  <div>SL {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
-                                  <div>TP {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                                <td data-label="Expiry">{pos.expiry_remaining || expiryCountdown(pos.minutes_to_expiry)}</td>
+                                <td data-label="SL / TP" className="pf-sltp">
+                                  {hasExchangeSl || hasExchangeTp ? (
+                                    <>
+                                      <div><span className="pf-sltp-k">SL</span> {triggers.sl.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                                      <div><span className="pf-sltp-k">TP</span> {triggers.tp.map((price) => formatMoney(price, currency)).join(", ") || "—"}</div>
+                                    </>
+                                  ) : thr ? (
+                                    isLeg ? (
+                                      <div className="muted">Combined</div>
+                                    ) : (
+                                      <>
+                                        <div>
+                                          <span className="pf-sltp-k">SL</span>{" "}
+                                          <span className={slVal != null && slVal >= 0 ? "gain" : "loss"}>{slVal != null ? fmtAcct(slVal, true) : "—"}</span>
+                                        </div>
+                                        <div>
+                                          <span className="pf-sltp-k">TP</span>{" "}
+                                          {thr.tp_enabled === false ? <span className="muted">Off</span> : <span className="gain">{tpVal != null ? fmtAcct(tpVal, true) : "—"}</span>}
+                                        </div>
+                                      </>
+                                    )
+                                  ) : (
+                                    <>
+                                      <div><span className="pf-sltp-k">SL</span> —</div>
+                                      <div><span className="pf-sltp-k">TP</span> —</div>
+                                    </>
+                                  )}
                                 </td>
                                 <td data-label="Greeks" className="mobile-span-2 pf-greeks">
                                   {pos.greeks ? <>
@@ -1341,7 +1443,7 @@ export default function PortfolioPage({
                                         openIntradayGraph(pos.symbol);
                                       }}
                                     >
-                                      <Icon name="activity" width="15" height="15" />
+                                      <Icon name="activity" width="14" height="14" />
                                     </button>
                                     <button
                                       type="button"
@@ -1373,6 +1475,10 @@ export default function PortfolioPage({
                           const putTrig = positionTriggers(putLeg, active.data.open_orders ?? []);
                           const slCount = callTrig.sl.length + putTrig.sl.length;
                           const tpCount = callTrig.tp.length + putTrig.tp.length;
+                          const cycle = openCycleBySymbol.get(callLeg.symbol) ?? openCycleBySymbol.get(putLeg.symbol);
+                          const thr = cycle?.exit_thresholds;
+                          const slVal = thr ? (thr.protected_stop_usd != null ? thr.protected_stop_usd : thr.stop_loss_usd) : null;
+                          const tpVal = thr && thr.tp_enabled !== false ? thr.take_profit_usd : null;
 
                           const straddleRow = (
                             <tr
@@ -1392,15 +1498,17 @@ export default function PortfolioPage({
                                       toggleStraddle(group.key);
                                     }}
                                   >
-                                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} width="14" height="14" />
+                                    <Icon name={isExpanded ? "chevronDown" : "chevronRight"} width="13" height="13" />
                                   </button>
                                   <span className="pf-straddle-avatars" aria-hidden="true">
-                                    <Avatar name="C" size={24} />
-                                    <Avatar name="P" size={24} />
+                                    <Avatar name="C" size={22} />
+                                    <Avatar name="P" size={22} />
                                   </span>
                                   <span className="pf-straddle-title">
                                     <strong>{group.label}</strong>
-                                    <span className="pf-straddle-badge">Straddle · 2 legs</span>
+                                    <span className="pf-straddle-badge">
+                                      {cycle ? `${cycle.algo_name} · 2 legs` : "Straddle · 2 legs"}
+                                    </span>
                                   </span>
                                 </span>
                               </td>
@@ -1408,18 +1516,38 @@ export default function PortfolioPage({
                               <td data-label="Size" className="num">{group.sizeLabel}</td>
                               <td data-label="Entry" className="num">{formatMoney(group.entryPrice, currency)}</td>
                               <td data-label="Mark" className="num">{formatMoney(group.markPrice, currency)}</td>
-                              <td data-label="Unrealized P&L" className={["num pf-pnl", toneClass(group.unrealizedPnl)].join(" ")}>
+                              <td data-label="Open P&L" className={["num pf-pnl", toneClass(group.unrealizedPnl)].join(" ")}>
                                 {fmtAcct(group.unrealizedPnl, true)}
                               </td>
                               <td data-label="Margin" className="num">{fmtAcct(group.marginUsd)}</td>
-                              <td data-label="Executed (IST)" className="mono">{group.entryTimeIst ? group.entryTimeIst.split(", ").map((part, index) => <div key={index}>{part}</div>) : "—"}</td>
-                              <td data-label="Entry spot" className="num mono">
+                              <td data-label="Executed (IST)" className="pf-exec">{formatExecutedIst(group.entryTimeIst)}</td>
+                              <td data-label="Entry spot" className="num">
                                 {group.entrySpotUsd != null ? `$${group.entrySpotUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"}
                               </td>
-                              <td data-label="Expiry left">{group.expiryRemaining || expiryCountdown(group.minutesToExpiry)}</td>
-                              <td data-label="SL / TP orders">
-                                <div>SL {slCount > 0 ? `${slCount} order${slCount === 1 ? "" : "s"}` : "—"}</div>
-                                <div>TP {tpCount > 0 ? `${tpCount} order${tpCount === 1 ? "" : "s"}` : "—"}</div>
+                              <td data-label="Expiry">{group.expiryRemaining || expiryCountdown(group.minutesToExpiry)}</td>
+                              <td data-label="SL / TP" className="pf-sltp">
+                                {slCount > 0 || tpCount > 0 ? (
+                                  <>
+                                    <div><span className="pf-sltp-k">SL</span> {slCount > 0 ? `${slCount} order${slCount === 1 ? "" : "s"}` : "—"}</div>
+                                    <div><span className="pf-sltp-k">TP</span> {tpCount > 0 ? `${tpCount} order${tpCount === 1 ? "" : "s"}` : "—"}</div>
+                                  </>
+                                ) : thr ? (
+                                  <>
+                                    <div>
+                                      <span className="pf-sltp-k">SL</span>{" "}
+                                      <span className={slVal != null && slVal >= 0 ? "gain" : "loss"}>{slVal != null ? fmtAcct(slVal, true) : "—"}</span>
+                                    </div>
+                                    <div>
+                                      <span className="pf-sltp-k">TP</span>{" "}
+                                      {thr.tp_enabled === false ? <span className="muted">Off</span> : <span className="gain">{tpVal != null ? fmtAcct(tpVal, true) : "—"}</span>}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div><span className="pf-sltp-k">SL</span> —</div>
+                                    <div><span className="pf-sltp-k">TP</span> —</div>
+                                  </>
+                                )}
                               </td>
                               <td data-label="Greeks" className="mobile-span-2 pf-greeks">
                                 {group.greeks ? <>
@@ -1440,7 +1568,7 @@ export default function PortfolioPage({
                                       openIntradayGraph(callLeg.symbol);
                                     }}
                                   >
-                                    <Icon name="activity" width="15" height="15" />
+                                    <Icon name="activity" width="14" height="14" />
                                   </button>
                                   <button
                                     type="button"
@@ -1696,15 +1824,69 @@ export default function PortfolioPage({
 
             {activeView === "ticket" && (
               <Panel id="pf-ticket" className="pf-ticket" title="Place live order ticket" subtitle="Submit an order directly to Delta Exchange India using your saved API key."
-                action={<Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>}>
+                action={<>
+                  <Pill tone={ticketNormalize ? "accent" : "neutral"}>
+                    {ticketNormalize ? "Lot balancing: ON" : "Lot balancing: OFF (Fixed)"}
+                  </Pill>
+                  <Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>
+                </>}>
                 <form
                   className="form"
                   onSubmit={(e: FormEvent) => {
                     e.preventDefault();
-                    if (ticketBlocked || placeMut.isPending) return;
+                    if (ticketBlocked || placeMut.isPending || straddleMut.isPending) return;
                     const pid = Number(ticketProductId);
                     if (!pid) {
-                      setActionNotice({ kind: "error", text: "Select an active BTC option or enter a numeric product ID." });
+                      setActionNotice({ kind: "error", text: "Select an active option or enter a numeric product ID." });
+                      return;
+                    }
+                    if (ticketIsBalanced) {
+                      const pairPid = Number(ticketPairProductId);
+                      const total = Math.round(Number(ticketSize) || 0);
+                      if (!pairPid) {
+                        setActionNotice({ kind: "error", text: "Select or enter the paired Put (PE) Product ID for equal-premium balancing." });
+                        return;
+                      }
+                      if (total < 2) {
+                        setActionNotice({ kind: "error", text: "Total lots must be at least 2 to split across CE and PE." });
+                        return;
+                      }
+                      const lb = ticketPreviewQuery.data;
+                      confirm.ask({
+                        tone: "danger",
+                        icon: "zap",
+                        badge: "BALANCED STRADDLE ORDER",
+                        title: "Submit Balanced CE/PE Straddle",
+                        description: `Splits ${total.toLocaleString("en-IN")} total lots across Call (#${pid}) and Put (#${pairPid}) using live Delta mark prices.`,
+                        details: [
+                          { label: "Call / Put IDs", value: `#${pid} / #${pairPid}`, tone: "mono" },
+                          {
+                            label: "Approx Split",
+                            value: lb
+                              ? `${lb.ce_lots} CE (${lb.ce_btc_qty.toFixed(3)} BTC · $${lb.ce_premium_value_usd.toFixed(2)}) / ${lb.pe_lots} PE (${lb.pe_btc_qty.toFixed(3)} BTC · $${lb.pe_premium_value_usd.toFixed(2)})`
+                              : `${total} total lots (balanced at submission)`,
+                          },
+                          { label: "Order Type", value: ticketType === "limit_order" ? `Limit ($${ticketLimit} / $${ticketPairLimit})` : "MARKET" },
+                          { label: "Leverage", value: `${ticketLeverage}×` },
+                        ],
+                        note: "Executes both legs with atomic rollback if either leg fails.",
+                        confirmLabel: `Submit ${ticketSide.toUpperCase()} Straddle`,
+                        onConfirm: () => {
+                          straddleMut.mutate({
+                            call_product_id: pid,
+                            put_product_id: pairPid,
+                            side: ticketSide,
+                            normalize_lots: true,
+                            total_lots: total,
+                            normalize_price_source: "mark",
+                            order_type: ticketType,
+                            call_limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
+                            put_limit_price: ticketType === "limit_order" ? ticketPairLimit : undefined,
+                            reduce_only: false,
+                            leverage: Number(ticketLeverage) || undefined,
+                          });
+                        },
+                      });
                       return;
                     }
                     const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
@@ -1760,7 +1942,7 @@ export default function PortfolioPage({
                   </div>
                   <div className="fields">
                     <label>
-                      Active position contract
+                      {ticketIsBalanced ? "Call (CE) contract" : "Active position contract"}
                       <CustomSelect
                         ariaLabel="Select active position contract"
                         value={ticketProductId}
@@ -1770,12 +1952,18 @@ export default function PortfolioPage({
                       />
                     </label>
                     <label>
-                      Or Product ID
+                      {ticketIsBalanced ? "Call (CE) Product ID" : "Or Product ID"}
                       <input type="number" min="1" value={ticketProductId} onChange={(e) => setTicketProductId(e.target.value)} placeholder="e.g. 162083" />
                     </label>
+                    {ticketIsBalanced && (
+                      <label>
+                        Put (PE) Product ID
+                        <input type="number" min="1" required value={ticketPairProductId} onChange={(e) => setTicketPairProductId(e.target.value)} placeholder="e.g. 162084" />
+                      </label>
+                    )}
                     <label>
-                      Size (contracts)
-                      <input type="number" min="1" required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
+                      {ticketIsBalanced ? "Total Lots (CE + PE)" : "Size (contracts)"}
+                      <input type="number" min={ticketIsBalanced ? "2" : "1"} required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
                     </label>
                     <label>
                       Leverage (1x–200x)
@@ -1783,12 +1971,40 @@ export default function PortfolioPage({
                     </label>
                     {ticketType === "limit_order" && (
                       <label>
-                        Limit Price (USD)
+                        {ticketIsBalanced ? "Call Limit Price (USD)" : "Limit Price (USD)"}
                         <input type="number" min="0.01" step="0.01" required value={ticketLimit} onChange={(e) => setTicketLimit(e.target.value)} />
                       </label>
                     )}
+                    {ticketIsBalanced && ticketType === "limit_order" && (
+                      <label>
+                        Put Limit Price (USD)
+                        <input type="number" min="0.01" step="0.01" required value={ticketPairLimit} onChange={(e) => setTicketPairLimit(e.target.value)} />
+                      </label>
+                    )}
                   </div>
+                  {ticketIsBalanced && (
+                    <div className="hint" style={{ fontVariantNumeric: "tabular-nums" }}>
+                      {ticketPreviewQuery.data ? (
+                        <>
+                          Approx split (mark):{" "}
+                          <strong>{ticketPreviewQuery.data.ce_lots.toLocaleString("en-IN")} CE</strong>{" "}
+                          ({ticketPreviewQuery.data.ce_btc_qty.toFixed(3)} BTC · ${ticketPreviewQuery.data.ce_premium_value_usd.toFixed(2)}) ·{" "}
+                          <strong>{ticketPreviewQuery.data.pe_lots.toLocaleString("en-IN")} PE</strong>{" "}
+                          ({ticketPreviewQuery.data.pe_btc_qty.toFixed(3)} BTC · ${ticketPreviewQuery.data.pe_premium_value_usd.toFixed(2)}) ·{" "}
+                          Diff ${ticketPreviewQuery.data.premium_imbalance_usd.toFixed(2)}
+                        </>
+                      ) : ticketPreviewQuery.isError ? (
+                        "Enter valid Call & Put Product IDs to preview the equal-premium lot split."
+                      ) : (
+                        "Equal-premium lot balancing is ON (default): enter Call & Put IDs and Total Lots to preview the split."
+                      )}
+                    </div>
+                  )}
                   <div className="actions spread pf-ticket-foot">
+                    <label className="check">
+                      <input type="checkbox" checked={ticketNormalize} disabled={ticketReduce} onChange={(e) => setTicketNormalize(e.target.checked)} />
+                      Normalize CE/PE lots (equal premium)
+                    </label>
                     <label className="check">
                       <input type="checkbox" checked={ticketReduce} onChange={(e) => setTicketReduce(e.target.checked)} />
                       Reduce-only
@@ -1831,8 +2047,12 @@ export default function PortfolioPage({
                         I checked the order outcome on Delta
                       </button>
                     )}
-                    <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending}>
-                      {placeMut.isPending ? "Submitting…" : "Submit Live Order"}
+                    <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending || straddleMut.isPending}>
+                      {placeMut.isPending || straddleMut.isPending
+                        ? "Submitting…"
+                        : ticketIsBalanced
+                          ? "Submit Balanced Straddle"
+                          : "Submit Live Order"}
                     </button>
                   </div>
                 </form>

@@ -4,10 +4,12 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import update
 
 from app.core.security import Account, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
+from app.models.algo_models import AlgoStrategy
 from app.models.user_models import AuditEvent
 from app.schemas.auth_schemas import (
     GoogleCallbackRequest,
@@ -78,6 +80,14 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.preferred_currency = payload.preferred_currency
     if payload.default_lot_size is not None:
         account.default_lot_size = payload.default_lot_size
+    if payload.lot_balancing_enabled is not None:
+        account.lot_balancing_enabled = payload.lot_balancing_enabled
+        # Sync all existing algos belonging to this account so UI, engine & emails match the profile toggle immediately.
+        await db.execute(
+            update(AlgoStrategy)
+            .where(AlgoStrategy.user_id == account.id)
+            .values(normalize_lots_enabled=payload.lot_balancing_enabled)
+        )
     if payload.default_capital_usd is not None:
         account.default_capital_usd = str(payload.default_capital_usd)
     if payload.default_leverage is not None:
