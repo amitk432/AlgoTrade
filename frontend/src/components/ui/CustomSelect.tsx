@@ -6,6 +6,7 @@ export interface SelectOption {
   value: string;
   label: string;
   description?: string;
+  group?: string;
 }
 
 export function CustomSelect({
@@ -166,22 +167,30 @@ export function CustomSelect({
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;
+            const prevGroup = idx > 0 ? options[idx - 1].group : undefined;
+            const showGroup = Boolean(opt.group && opt.group !== prevGroup);
             return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={isSelected}
-                className={`cselect-option${isSelected ? " is-selected" : ""}${idx === highlighted ? " is-active" : ""}`}
-                onMouseEnter={() => setHighlighted(idx)}
-                onClick={() => pick(opt.value)}
-              >
-                <span className="cselect-opt-main">
-                  <span>{opt.label}</span>
-                  {opt.description && <small>{opt.description}</small>}
-                </span>
-                {isSelected && <Icon name="check" width="14" height="14" className="cselect-check" />}
-              </button>
+              <div key={opt.value}>
+                {showGroup && (
+                  <div className="cselect-group" role="presentation">
+                    {opt.group}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  className={`cselect-option${isSelected ? " is-selected" : ""}${idx === highlighted ? " is-active" : ""}`}
+                  onMouseEnter={() => setHighlighted(idx)}
+                  onClick={() => pick(opt.value)}
+                >
+                  <span className="cselect-opt-main">
+                    <span>{opt.label}</span>
+                    {opt.description && <small>{opt.description}</small>}
+                  </span>
+                  {isSelected && <Icon name="check" width="14" height="14" className="cselect-check" />}
+                </button>
+              </div>
             );
           })}
         </div>,

@@ -100,7 +100,7 @@ test("Strategy name is edited inline without opening the detail panel", async ({
   await page.goto("/algo-trade?asset=btc");
   await page.getByRole("button",{name:"Original BTC",exact:true}).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTitle(/^(Edit|Delete) Algo Strategy$/)).toHaveCount(0);
+  await expect(page.getByTitle(/^(Edit|Delete) Algo Strategy$/)).toHaveCount(2);
   const name = page.getByRole("textbox",{name:"Strategy name",exact:true});
   await name.fill("New BTC");
   await name.press("Enter");

@@ -369,16 +369,11 @@ def _pick_atm_straddle(
     common = [k for k in calls if k in puts]
     if not common:
         return None
-    atm_strike = min(common, key=lambda k: abs(k - spot))
-    def strike_for(quotes, mode, is_call):
-        if mode == "atm":
-            return atm_strike
-        is_above = (mode == "otm") == is_call
-        candidates = [strike for strike in quotes if (strike > spot if is_above else strike < spot) and strike != atm_strike]
-        return min(candidates, key=lambda strike: abs(strike - spot), default=None)
+    from app.services.option_moneyness import select_leg_strike
 
-    call_strike = strike_for(calls, call_moneyness, True)
-    put_strike = strike_for(puts, put_moneyness, False)
+    atm_strike = min(common, key=lambda k: abs(k - spot))
+    call_strike = select_leg_strike(calls.keys(), atm_strike, spot, call_moneyness, is_call=True)
+    put_strike = select_leg_strike(puts.keys(), atm_strike, spot, put_moneyness, is_call=False)
     if call_strike is None or put_strike is None:
         return None
     call_t, put_t = calls[call_strike], puts[put_strike]
@@ -1384,10 +1379,14 @@ async def evaluate_algo_cycle(
         await db.flush()
         return {"status": "error", "message": algo.last_message}
 
-    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc, asset=asset, call_moneyness=getattr(algo, "call_moneyness", "atm") or "atm", put_moneyness=getattr(algo, "put_moneyness", "atm") or "atm")
+    call_mode = getattr(algo, "call_moneyness", "atm") or "atm"
+    put_mode = getattr(algo, "put_moneyness", "atm") or "atm"
+    picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc, asset=asset, call_moneyness=call_mode, put_moneyness=put_mode)
     if picked is None:
+        from app.services.option_moneyness import format_moneyness
+
         algo.last_status = "error"
-        algo.last_message = f"No matching {asset} ATM Call & Put pair found on Delta Exchange."
+        algo.last_message = f"No matching {asset} {format_moneyness(call_mode)} CE & {format_moneyness(put_mode)} PE pair found on Delta Exchange."
         await db.flush()
         return {"status": "error", "message": algo.last_message}
 
