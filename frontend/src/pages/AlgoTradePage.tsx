@@ -1,12 +1,10 @@
 import { CustomTimePicker } from "../components/ui/TimePicker";
 import {
-  buildLegOffsetOptions,
-  buildMoneynessValue,
+  buildLegMoneynessOptions,
+  formatLegLivePrice,
   formatMoneyness,
-  MONEYNESS_TYPE_OPTIONS,
-  parseMoneyness,
+  normalizeMoneyness,
   resolveLegFromChain,
-  type MoneynessBase,
 } from "../lib/optionMoneyness";
 import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
 import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS, type PerformanceFilters } from "../utils/performanceFilters";
@@ -89,7 +87,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: (symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20")) <= (symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30")),
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
-  normalize_lots_enabled: user?.lot_balancing_enabled ?? true,
+  normalize_lots_enabled: false,
   total_lots: defaultLots(symbol) * 2,
   normalize_price_source: "mark" as "mark" | "bid",
   leverage: 100, // fallback only: entries use the max Delta allows per contract
@@ -343,7 +341,21 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const detailDialogRef = useRef<HTMLElement>(null);
   const infoDialogRef = useRef<HTMLElement>(null);
   const cycleDialogRef = useRef<HTMLElement>(null);
-  const closeBuilder = useCallback(() => setBuilderOpen(false), []);
+  const closeBuilder = useCallback(() => {
+    confirm.ask({
+      tone: "warning",
+      icon: "warning",
+      badge: editingAlgoId != null ? "UNSAVED CHANGES" : "DISCARD STRATEGY",
+      title: editingAlgoId != null ? "Discard unsaved changes?" : "Cancel creating strategy?",
+      description: "Your changes in this form have not been saved and will be lost if you close now.",
+      confirmLabel: "Discard & Close",
+      cancelLabel: "Keep editing",
+      onConfirm: () => {
+        setBuilderOpen(false);
+        setBuilderError(null);
+      },
+    });
+  }, [confirm, editingAlgoId]);
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
   const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
@@ -387,7 +399,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     queryKey: ["algo-options-preview", form.symbol, form.expiry_mode],
     queryFn: () => getOptionsPreview(form.symbol, form.expiry_mode),
     enabled: builderOpen,
-    staleTime: 5_000,
+    staleTime: 1_000,
+    refetchInterval: builderOpen ? 2_000 : false,
+    refetchIntervalInBackground: false,
     retry: 1,
   });
 
@@ -495,7 +509,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       exit_next_day: a.exit_time_ist <= a.entry_time_ist,
       active_days: a.active_days,
       lots_per_leg: a.lots_per_leg,
-      normalize_lots_enabled: a.normalize_lots_enabled ?? true,
+      normalize_lots_enabled: a.normalize_lots_enabled ?? false,
       total_lots: a.total_lots ?? a.lots_per_leg * 2,
       normalize_price_source: a.normalize_price_source ?? "mark",
       leverage: a.leverage ?? 100,
@@ -853,30 +867,21 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   const isCall = leg === "call";
                   const field = isCall ? "call_moneyness" : "put_moneyness";
                   const legLabel = isCall ? "Call leg" : "Put leg";
-                  const { base, step } = parseMoneyness(form[field]);
+                  const normalizedVal = normalizeMoneyness(form[field]);
+                  const p = modalPreviewQuery.data;
+                  const activeLeg = resolveLegFromChain(p?.chain, p?.atm?.strike, p?.spot_usd, normalizedVal, isCall);
                   return (
                     <div key={leg} className="algo-leg-field">
                       <span className="algo-leg-label">{legLabel}</span>
-                      <div className="algo-leg-pair">
-                        <CustomSelect
-                          ariaLabel={`${legLabel} type`}
-                          value={base}
-                          onChange={(next) => {
-                            const nextBase = next as MoneynessBase;
-                            const nextStep = nextBase === "atm" ? 0 : (step >= 1 ? step : 1);
-                            setForm({ ...form, [field]: buildMoneynessValue(nextBase, nextStep) });
-                          }}
-                          options={MONEYNESS_TYPE_OPTIONS}
-                        />
-                        <CustomSelect
-                          ariaLabel={`${legLabel} offset`}
-                          value={String(step)}
-                          onChange={(next) => {
-                            setForm({ ...form, [field]: buildMoneynessValue(base, Number(next)) });
-                          }}
-                          options={buildLegOffsetOptions(base, isCall, modalPreviewQuery.data)}
-                        />
-                      </div>
+                      <CustomSelect
+                        ariaLabel={legLabel}
+                        value={normalizedVal}
+                        onChange={(v) => setForm({ ...form, [field]: v })}
+                        options={buildLegMoneynessOptions(isCall, p, normalizedVal)}
+                      />
+                      <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
+                        {p?.atm ? formatLegLivePrice(activeLeg) : "Loading live price…"}
+                      </small>
                     </div>
                   );
                 })}
@@ -1353,6 +1358,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </details>
             {builderError && <Notice kind="error">{builderError}</Notice>}
             <div className="actions end">
+              <button type="button" className="secondary" disabled={saveMut.isPending} onClick={closeBuilder}>
+                Cancel
+              </button>
               <button type="submit" disabled={saveMut.isPending}>
                 {saveMut.isPending ? "Saving…" : editingAlgoId != null ? "Update Algo Strategy" : "Save Algo Strategy"}
               </button>
@@ -1926,17 +1934,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         <ModalBackdrop
           className="algo-builder-backdrop"
           role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setBuilderOpen(false);
-          }}
         >
         <section ref={builderDialogRef} className="panel modal-dialog modal-wide algo-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
           <header className="modal-head">
             <div>
               <h2 id="algo-builder-title">{editingAlgoId != null ? "Edit options strategy" : "Create options strategy"}</h2>
-              <p>Sells the selected Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
+              <p>
+                Sells the selected Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}).
+                {modalPreviewQuery.data?.spot_usd != null && (
+                  <>{" "}· <strong>Live {form.symbol}: ${modalPreviewQuery.data.spot_usd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong> (auto-refreshes every 2s)</>
+                )}
+              </p>
             </div>
-            <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
+            <button type="button" className="icon-button" aria-label="Close" onClick={closeBuilder}>
               <Icon name="close" width="18" height="18" />
             </button>
           </header>

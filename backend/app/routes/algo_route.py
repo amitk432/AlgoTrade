@@ -359,9 +359,11 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         normalize_lots_enabled=(
             payload.normalize_lots_enabled
             if "normalize_lots_enabled" in payload.model_fields_set
-            else bool(getattr(account, "lot_balancing_enabled", True))
+            else False
         ) and bool(getattr(account, "lot_balancing_enabled", True)),
-        total_lots=payload.total_lots if payload.total_lots is not None else (payload.lots_per_leg * 2 if bool(getattr(account, "lot_balancing_enabled", True)) else None),
+        total_lots=payload.total_lots if payload.total_lots is not None else (
+            payload.lots_per_leg * 2 if payload.normalize_lots_enabled else None
+        ),
         normalize_price_source=payload.normalize_price_source,
         leverage=payload.leverage,
         sideways_filter_enabled=payload.sideways_filter_enabled,
@@ -421,7 +423,7 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     normalize_on = (
         payload.normalize_lots_enabled
         if "normalize_lots_enabled" in payload.model_fields_set
-        else account_bal
+        else False
     ) and account_bal
 
     algo.name = payload.name

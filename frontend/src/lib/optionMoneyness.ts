@@ -5,12 +5,6 @@ export type MoneynessBase = "atm" | "otm" | "itm";
 
 export const MONEYNESS_STEPS = [1, 2, 3, 4, 5] as const;
 
-export const MONEYNESS_TYPE_OPTIONS: SelectOption[] = [
-  { value: "atm", label: "ATM" },
-  { value: "otm", label: "OTM" },
-  { value: "itm", label: "ITM" },
-];
-
 export function normalizeMoneyness(mode?: string | null): string {
   const raw = (mode ?? "atm").trim().toLowerCase();
   if (raw === "atm+0" || raw === "atm-0" || raw === "") return "atm";
@@ -34,15 +28,6 @@ export function parseMoneyness(mode?: string | null): { base: MoneynessBase; ste
   const step = Number(m[3]);
   if (step === 0) return { base: "atm", step: 0 };
   return { base, step: m[2] === "-" ? -step : step };
-}
-
-export function buildMoneynessValue(base: MoneynessBase, step: number): string {
-  if (base === "atm") {
-    if (step === 0) return "atm";
-    return step > 0 ? `atm+${step}` : `atm${step}`;
-  }
-  const safeStep = Math.max(1, Math.min(5, Math.abs(step) || 1));
-  return `${base}+${safeStep}`;
 }
 
 /**
@@ -84,45 +69,71 @@ export function resolveLegFromChain(
   return pickLeg(candidates[Math.abs(step) - 1]);
 }
 
-function legHint(leg: OptionPreviewLeg | null, fallback: string, hasChain: boolean): string {
-  if (leg) {
-    const strikeStr = leg.strike_price.toLocaleString("en-US");
-    const markStr = Number.isFinite(leg.mark_price) ? `$${leg.mark_price.toFixed(2)}` : "—";
-    const deltaStr = leg.delta != null ? ` · Δ ${leg.delta.toFixed(2)}` : "";
-    return `${fallback} · $${strikeStr} (${markStr}${deltaStr})`;
-  }
-  return hasChain ? `${fallback} · unavailable on chain` : fallback;
+export function formatLegLivePrice(leg: OptionPreviewLeg | null): string {
+  if (!leg) return "Strike unavailable on current chain";
+  const strikeStr = `$${leg.strike_price.toLocaleString("en-US")}`;
+  const markStr = Number.isFinite(leg.mark_price) ? `$${leg.mark_price.toFixed(2)}` : "—";
+  const deltaStr = leg.delta != null ? ` · Δ ${leg.delta.toFixed(2)}` : "";
+  return `${strikeStr} · Mark ${markStr}${deltaStr}`;
 }
 
-export function buildLegOffsetOptions(
-  base: MoneynessBase,
+function legOption(
+  value: string,
+  label: string,
+  group: string,
+  fallback: string,
   isCall: boolean,
   preview?: OptionsPreviewResponse,
-): SelectOption[] {
+): SelectOption {
   const chain = preview?.chain;
   const atmStrike = preview?.atm?.strike ?? null;
   const spot = preview?.spot_usd ?? null;
   const hasChain = Boolean(chain?.length && atmStrike != null && spot != null);
+  const leg = resolveLegFromChain(chain, atmStrike, spot, value, isCall);
+  const liveLabel = leg && Number.isFinite(leg.mark_price)
+    ? `${label}  ($${leg.mark_price.toFixed(2)})`
+    : label;
+  const description = leg
+    ? formatLegLivePrice(leg)
+    : hasChain
+      ? `${fallback} · unavailable on chain`
+      : fallback;
+  return { value, label: liveLabel, group, description };
+}
 
-  const opt = (step: number, label: string, fallback: string): SelectOption => {
-    const token = buildMoneynessValue(base, step);
-    return {
-      value: String(step),
-      label,
-      description: legHint(resolveLegFromChain(chain, atmStrike, spot, token, isCall), fallback, hasChain),
-    };
-  };
+/**
+ * Single dropdown per leg with ATM, 5 ITM options (ITM+1..ITM+5), and 5 OTM options (OTM+1..OTM+5).
+ * Preserves any legacy `atm±N` saved on an existing strategy so editing never drops its value.
+ */
+export function buildLegMoneynessOptions(
+  isCall: boolean,
+  preview?: OptionsPreviewResponse,
+  currentValue?: string | null,
+): SelectOption[] {
+  const options: SelectOption[] = [
+    legOption("atm", "ATM", "At the money", "Nearest strike to spot", isCall, preview),
+  ];
 
-  if (base === "atm") {
-    return [
-      opt(0, "+0", "Nearest strike"),
-      ...MONEYNESS_STEPS.map((s) => opt(s, `+${s}`, `${s} ${s === 1 ? "strike" : "strikes"} above ATM`)),
-      ...MONEYNESS_STEPS.map((s) => opt(-s, `-${s}`, `${s} ${s === 1 ? "strike" : "strikes"} below ATM`)),
-    ];
+  const itmDir = isCall ? "below" : "above";
+  for (const s of MONEYNESS_STEPS) {
+    options.push(
+      legOption(`itm+${s}`, `ITM+${s}`, "In the money (ITM)", `${s} ${s === 1 ? "strike" : "strikes"} ${itmDir} spot`, isCall, preview),
+    );
   }
 
-  const dir = (base === "otm") === isCall ? "above" : "below";
-  return MONEYNESS_STEPS.map((s) =>
-    opt(s, `+${s}`, `${s} ${s === 1 ? "strike" : "strikes"} ${dir} spot`),
-  );
+  const otmDir = isCall ? "above" : "below";
+  for (const s of MONEYNESS_STEPS) {
+    options.push(
+      legOption(`otm+${s}`, `OTM+${s}`, "Out of the money (OTM)", `${s} ${s === 1 ? "strike" : "strikes"} ${otmDir} spot`, isCall, preview),
+    );
+  }
+
+  const norm = normalizeMoneyness(currentValue);
+  if (/^atm[+-][1-5]$/.test(norm)) {
+    options.push(
+      legOption(norm, formatMoneyness(norm), "Legacy ATM offset", "Existing strategy offset", isCall, preview),
+    );
+  }
+
+  return options;
 }
