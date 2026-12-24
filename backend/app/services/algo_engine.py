@@ -769,6 +769,7 @@ async def evaluate_algo_cycle(
     last_run_at = algo.last_run_at
     if last_run_at is not None and last_run_at.tzinfo is None:
         last_run_at = last_run_at.replace(tzinfo=UTC)
+    prev_last_run_at = last_run_at
     stale_heartbeat = last_run_at is None or (now_utc - last_run_at).total_seconds() >= 60
 
     now_mins = now_ist.hour * 60 + now_ist.minute
@@ -780,7 +781,7 @@ async def evaluate_algo_cycle(
     in_entry_window = (
         now_ist.weekday() in active_days
         and algo.last_entered_date_ist != today_ist_str
-        and now_mins == entry_mins
+        and _is_entry_moment_valid(algo, now_ist, today_ist_str)
     )
     open_cycle = await db.scalar(
         select(AlgoTradeCycle)
@@ -1359,10 +1360,15 @@ async def evaluate_algo_cycle(
         return {"status": "entered_today", "message": algo.last_message}
 
     # Throttle pre-entry balance scanning to a 5-second interval (never delay the final deadline check).
-    if not force_check and prem_filter_on and not is_at_deadline and algo.last_run_at is not None:
-        lr = algo.last_run_at if algo.last_run_at.tzinfo else algo.last_run_at.replace(tzinfo=UTC)
-        if (now_utc - lr).total_seconds() < 4.5:
-            return {"status": algo.last_status or "waiting_prem_balance", "message": algo.last_message or "Scanning"}
+    if (
+        not force_check
+        and prem_filter_on
+        and not is_at_deadline
+        and prev_last_run_at is not None
+        and (now_utc - prev_last_run_at).total_seconds() < 4.5
+    ):
+        algo.last_run_at = prev_last_run_at
+        return {"status": algo.last_status or "waiting_prem_balance", "message": algo.last_message or "Scanning"}
 
     # Sideways filter
     move_pct = await _recent_spot_move_pct(db, algo.owner_key, spot, asset=asset)

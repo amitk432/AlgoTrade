@@ -1,6 +1,8 @@
 from json import dumps
 from types import SimpleNamespace
 
+import pytest
+
 from app.services.algo_engine import _build_paper_positions, evaluate_trailing_stop_loss
 
 
@@ -375,6 +377,123 @@ def test_extended_moneyness_offsets_for_call_and_put():
     for bad in ("atm+6", "otm+6", "otm+0", "itm+0", "itm-1", "otm-2", "deep_otm"):
         with pytest.raises(ValidationError):
             AlgoStrategyPayload(name="Bad", call_moneyness=bad)
+
+
+def test_prem_diff_scan_window_is_honored_before_entry_time():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from app.services.algo_engine import _is_entry_moment_valid, _prem_scan_state
+
+    # 16:09 IST (10:39 UTC) is 21 minutes before 16:30 IST with a 30m scan window
+    now_ist = datetime(2026, 12, 24, 16, 9, 0, tzinfo=UTC)
+    algo = SimpleNamespace(
+        entry_time_ist="16:30",
+        prem_diff_filter_enabled=True,
+        prem_diff_scan_before_minutes=30,
+    )
+    assert _is_entry_moment_valid(algo, now_ist, "2026-12-24") is True
+    in_scan, at_deadline = _prem_scan_state(16 * 60 + 9, 16 * 60 + 30, 30)
+    assert in_scan is True and at_deadline is False
+
+    # Outside scan window (15:59 IST) -> False
+    assert _is_entry_moment_valid(algo, datetime(2026, 12, 24, 15, 59, 0, tzinfo=UTC), "2026-12-24") is False
+
+    # Filter disabled -> only exact entry minute (16:30)
+    algo_off = SimpleNamespace(entry_time_ist="16:30", prem_diff_filter_enabled=False, prem_diff_scan_before_minutes=30)
+    assert _is_entry_moment_valid(algo_off, now_ist, "2026-12-24") is False
+    assert _is_entry_moment_valid(algo_off, datetime(2026, 12, 24, 16, 30, 0, tzinfo=UTC), "2026-12-24") is True
+
+
+@pytest.mark.asyncio
+async def test_evaluate_algo_cycle_runs_prem_scan_before_entry_minute(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services import algo_engine
+
+    # 16:09 IST = 10:39 UTC (21 min before 16:30 IST entry)
+    fake_now_utc = datetime(2026, 12, 24, 10, 39, 0, tzinfo=UTC)
+
+    class FakeDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fake_now_utc.astimezone(tz) if tz else fake_now_utc.replace(tzinfo=None)
+
+    monkeypatch.setattr(algo_engine, "datetime", FakeDatetime)
+    monkeypatch.setattr(
+        algo_engine,
+        "public_btc_option_tickers",
+        AsyncMock(return_value=[
+            {"symbol": "C-BTC-48400-241226", "strike_price": 48400, "product_id": 1, "mark_price": 94.34, "spot_price": 48390.8},
+            {"symbol": "P-BTC-48400-241226", "strike_price": 48400, "product_id": 2, "mark_price": 103.11, "spot_price": 48390.8},
+        ]),
+    )
+    monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", AsyncMock(return_value=0.0))
+    monkeypatch.setattr(algo_engine, "_add_log", AsyncMock())
+    monkeypatch.setattr(algo_engine, "fire_action_email", lambda *a, **k: None)
+
+    algo = SimpleNamespace(
+        id=41,
+        owner_key="test",
+        user_id=1,
+        name="4:30 PM BTC Lot Balanced",
+        strategy_type="btc_atm_straddle",
+        is_active=True,
+        execution_mode="paper",
+        symbol="BTC",
+        expiry_mode="daily",
+        call_moneyness="atm",
+        put_moneyness="atm",
+        entry_time_ist="16:30",
+        exit_time_ist="17:30",
+        exit_next_day=False,
+        active_days_json="[0,1,2,3,4,5,6]",
+        lots_per_leg=400,
+        normalize_lots_enabled=True,
+        total_lots=800,
+        normalize_price_source="mark",
+        leverage=100,
+        sideways_filter_enabled=False,
+        max_spot_move_pct=1.2,
+        prem_diff_filter_enabled=True,
+        max_prem_diff_pct=20.0,
+        prem_diff_scan_before_minutes=30,
+        prem_diff_enter_on_timeout=True,
+        prem_diff_price_source="mark",
+        min_combined_premium_usd=0.0,
+        combined_stop_loss_usd=50.0,
+        combined_sl_unit="percent",
+        combined_take_profit_usd=50.0,
+        combined_tp_unit="percent",
+        trailing_sl_enabled=False,
+        trailing_sl_activate_usd=0.0,
+        trailing_activate_unit="usd",
+        trailing_sl_offset_usd=0.0,
+        trailing_offset_unit="usd",
+        disable_tp_on_trailing=False,
+        breakeven_enabled=False,
+        move_sl_to_breakeven_usd=0.0,
+        breakeven_unit="usd",
+        breakeven_buffer_usd=0.0,
+        last_status="waiting_window",
+        last_message="Waiting for 16:30 IST entry window.",
+        last_entered_date_ist=None,
+        last_run_at=fake_now_utc - timedelta(seconds=10),
+        total_pnl_usd=0.0,
+        total_runs=0,
+    )
+
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value=None),
+        add=lambda obj: setattr(obj, "id", 999),
+        flush=AsyncMock(),
+    )
+
+    res = await algo_engine.evaluate_algo_cycle(db, algo, None)
+    assert res["status"] == "entered", f"Expected entry inside scan window, got {res}"
+    assert algo.last_entered_date_ist == "2026-12-24"
 
 
 def test_exit_day_is_derived_for_new_strategies():
