@@ -1,5 +1,13 @@
 import { CustomTimePicker } from "../components/ui/TimePicker";
-import { buildLegMoneynessOptions, formatMoneyness, normalizeMoneyness, resolveLegFromChain } from "../lib/optionMoneyness";
+import {
+  buildLegOffsetOptions,
+  buildMoneynessValue,
+  formatMoneyness,
+  MONEYNESS_TYPE_OPTIONS,
+  parseMoneyness,
+  resolveLegFromChain,
+  type MoneynessBase,
+} from "../lib/optionMoneyness";
 import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
 import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS, type PerformanceFilters } from "../utils/performanceFilters";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
@@ -97,7 +105,7 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   combined_sl_unit: (user?.default_stop_loss?.unit as "usd" | "percent" | "points") || "percent",
   combined_take_profit_usd: Number(user?.default_take_profit?.value) || 50,
   combined_tp_unit: (user?.default_take_profit?.unit as "usd" | "percent" | "points") || "percent",
-  trailing_sl_enabled: true,
+  trailing_sl_enabled: false,
   trailing_sl_activate_usd: 20,
   trailing_activate_unit: "usd",
   trailing_sl_offset_usd: 10,
@@ -844,17 +852,32 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 {(["call", "put"] as const).map((leg) => {
                   const isCall = leg === "call";
                   const field = isCall ? "call_moneyness" : "put_moneyness";
-                  const normalizedVal = normalizeMoneyness(form[field]);
+                  const legLabel = isCall ? "Call leg" : "Put leg";
+                  const { base, step } = parseMoneyness(form[field]);
                   return (
-                    <label key={leg}>
-                      {isCall ? "Call leg" : "Put leg"}
-                      <CustomSelect
-                        ariaLabel={isCall ? "Call leg" : "Put leg"}
-                        value={normalizedVal}
-                        onChange={(v) => setForm({ ...form, [field]: v })}
-                        options={buildLegMoneynessOptions(isCall, modalPreviewQuery.data)}
-                      />
-                    </label>
+                    <div key={leg} className="algo-leg-field">
+                      <span className="algo-leg-label">{legLabel}</span>
+                      <div className="algo-leg-pair">
+                        <CustomSelect
+                          ariaLabel={`${legLabel} type`}
+                          value={base}
+                          onChange={(next) => {
+                            const nextBase = next as MoneynessBase;
+                            const nextStep = nextBase === "atm" ? 0 : (step >= 1 ? step : 1);
+                            setForm({ ...form, [field]: buildMoneynessValue(nextBase, nextStep) });
+                          }}
+                          options={MONEYNESS_TYPE_OPTIONS}
+                        />
+                        <CustomSelect
+                          ariaLabel={`${legLabel} offset`}
+                          value={String(step)}
+                          onChange={(next) => {
+                            setForm({ ...form, [field]: buildMoneynessValue(base, Number(next)) });
+                          }}
+                          options={buildLegOffsetOptions(base, isCall, modalPreviewQuery.data)}
+                        />
+                      </div>
+                    </div>
                   );
                 })}
                 <div className="hint">Exit {form.exit_time_ist <= form.entry_time_ist ? "next day" : "same day"} at {form.exit_time_ist} IST, or earlier at contract expiry.</div>

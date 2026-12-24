@@ -1,13 +1,22 @@
 import type { OptionPreviewChainRow, OptionPreviewLeg, OptionsPreviewResponse } from "../api/algoApi";
 import type { SelectOption } from "../components/ui/CustomSelect";
 
+export type MoneynessBase = "atm" | "otm" | "itm";
+
 export const MONEYNESS_STEPS = [1, 2, 3, 4, 5] as const;
+
+export const MONEYNESS_TYPE_OPTIONS: SelectOption[] = [
+  { value: "atm", label: "ATM" },
+  { value: "otm", label: "OTM" },
+  { value: "itm", label: "ITM" },
+];
 
 export function normalizeMoneyness(mode?: string | null): string {
   const raw = (mode ?? "atm").trim().toLowerCase();
+  if (raw === "atm+0" || raw === "atm-0" || raw === "") return "atm";
   if (raw === "otm") return "otm+1";
   if (raw === "itm") return "itm+1";
-  return raw || "atm";
+  return raw;
 }
 
 export function formatMoneyness(mode?: string | null): string {
@@ -16,14 +25,24 @@ export function formatMoneyness(mode?: string | null): string {
   return norm.toUpperCase();
 }
 
-export function parseMoneyness(mode?: string | null): { base: "atm" | "otm" | "itm"; step: number } {
+export function parseMoneyness(mode?: string | null): { base: MoneynessBase; step: number } {
   const norm = normalizeMoneyness(mode);
   if (norm === "atm") return { base: "atm", step: 0 };
-  const m = norm.match(/^(atm|otm|itm)([+-])([1-5])$/);
+  const m = norm.match(/^(atm|otm|itm)([+-])([0-5])$/);
   if (!m) return { base: "atm", step: 0 };
-  const base = m[1] as "atm" | "otm" | "itm";
+  const base = m[1] as MoneynessBase;
   const step = Number(m[3]);
+  if (step === 0) return { base: "atm", step: 0 };
   return { base, step: m[2] === "-" ? -step : step };
+}
+
+export function buildMoneynessValue(base: MoneynessBase, step: number): string {
+  if (base === "atm") {
+    if (step === 0) return "atm";
+    return step > 0 ? `atm+${step}` : `atm${step}`;
+  }
+  const safeStep = Math.max(1, Math.min(5, Math.abs(step) || 1));
+  return `${base}+${safeStep}`;
 }
 
 /**
@@ -72,10 +91,11 @@ function legHint(leg: OptionPreviewLeg | null, fallback: string, hasChain: boole
     const deltaStr = leg.delta != null ? ` · Δ ${leg.delta.toFixed(2)}` : "";
     return `${fallback} · $${strikeStr} (${markStr}${deltaStr})`;
   }
-  return hasChain ? `${fallback} · unavailable on current chain` : fallback;
+  return hasChain ? `${fallback} · unavailable on chain` : fallback;
 }
 
-export function buildLegMoneynessOptions(
+export function buildLegOffsetOptions(
+  base: MoneynessBase,
   isCall: boolean,
   preview?: OptionsPreviewResponse,
 ): SelectOption[] {
@@ -83,30 +103,26 @@ export function buildLegMoneynessOptions(
   const atmStrike = preview?.atm?.strike ?? null;
   const spot = preview?.spot_usd ?? null;
   const hasChain = Boolean(chain?.length && atmStrike != null && spot != null);
-  const opt = (value: string, label: string, group: string, fallback: string): SelectOption => ({
-    value,
-    label,
-    group,
-    description: legHint(resolveLegFromChain(chain, atmStrike, spot, value, isCall), fallback, hasChain),
-  });
 
-  const options: SelectOption[] = [
-    opt("atm", "ATM", "At the money", "Nearest strike to spot"),
-  ];
+  const opt = (step: number, label: string, fallback: string): SelectOption => {
+    const token = buildMoneynessValue(base, step);
+    return {
+      value: String(step),
+      label,
+      description: legHint(resolveLegFromChain(chain, atmStrike, spot, token, isCall), fallback, hasChain),
+    };
+  };
 
-  for (const s of MONEYNESS_STEPS) {
-    options.push(opt(`atm+${s}`, `ATM+${s}`, "ATM strike offset", `${s} ${s === 1 ? "strike" : "strikes"} above ATM`));
+  if (base === "atm") {
+    return [
+      opt(0, "+0", "Nearest strike"),
+      ...MONEYNESS_STEPS.map((s) => opt(s, `+${s}`, `${s} ${s === 1 ? "strike" : "strikes"} above ATM`)),
+      ...MONEYNESS_STEPS.map((s) => opt(-s, `-${s}`, `${s} ${s === 1 ? "strike" : "strikes"} below ATM`)),
+    ];
   }
-  for (const s of MONEYNESS_STEPS) {
-    options.push(opt(`atm-${s}`, `ATM-${s}`, "ATM strike offset", `${s} ${s === 1 ? "strike" : "strikes"} below ATM`));
-  }
-  for (const s of MONEYNESS_STEPS) {
-    const dir = isCall ? "above" : "below";
-    options.push(opt(`otm+${s}`, `OTM+${s}`, "Out of the money (OTM)", `${s} ${s === 1 ? "strike" : "strikes"} ${dir} spot`));
-  }
-  for (const s of MONEYNESS_STEPS) {
-    const dir = isCall ? "below" : "above";
-    options.push(opt(`itm+${s}`, `ITM+${s}`, "In the money (ITM)", `${s} ${s === 1 ? "strike" : "strikes"} ${dir} spot`));
-  }
-  return options;
+
+  const dir = (base === "otm") === isCall ? "above" : "below";
+  return MONEYNESS_STEPS.map((s) =>
+    opt(s, `+${s}`, `${s} ${s === 1 ? "strike" : "strikes"} ${dir} spot`),
+  );
 }
