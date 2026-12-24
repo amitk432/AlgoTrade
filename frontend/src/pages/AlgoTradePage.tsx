@@ -1,4 +1,5 @@
 import { CustomTimePicker } from "../components/ui/TimePicker";
+import { buildLegMoneynessOptions, formatMoneyness, normalizeMoneyness, resolveLegFromChain } from "../lib/optionMoneyness";
 import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
 import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS, type PerformanceFilters } from "../utils/performanceFilters";
 import { ModalBackdrop } from "../components/ui/ModalBackdrop";
@@ -23,12 +24,14 @@ import {
 import {
   closeAlgoCycle,
   createAlgo,
+  deleteAlgo,
   evaluateAlgoNow,
   getAlgoCycleTimeline,
   getOptionsPreview,
   listAlgos,
   toggleAlgo,
   renameAlgo,
+  updateAlgo,
   type AlgoPayload,
   type AlgoStrategy,
   type AlgoTradeCycle,
@@ -287,6 +290,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const profileQuery = useQuery({ queryKey: ["user-profile"], queryFn: getProfile, staleTime: 60_000, retry: false });
   const [form, setForm] = useState<AlgoPayload>(DEFAULT_FORM);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [editingAlgoId, setEditingAlgoId] = useState<number | null>(null);
   const [chainOpen, setChainOpen] = useState(false);
   const chainDialog = useRef<HTMLElement>(null);
   const closeChain = useCallback(() => setChainOpen(false), []);
@@ -346,8 +350,18 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }, []);
 
   function openCreateModal() {
+    setEditingAlgoId(null);
     setBuilderError(null);
     setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
+    setBuilderOpen(true);
+  }
+
+  function startEdit(a: AlgoStrategy) {
+    setEditingAlgoId(a.id);
+    setSelectedAlgo(null);
+    setInfoAlgo(null);
+    setBuilderError(null);
+    setForm(payloadFromStrategy(a));
     setBuilderOpen(true);
   }
 
@@ -377,15 +391,32 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }
 
   const saveMut = useMutation({
-    mutationFn: () => createAlgo({...form, exit_next_day: form.exit_time_ist <= form.entry_time_ist}),
+    mutationFn: () => {
+      const payload = { ...form, exit_next_day: form.exit_time_ist <= form.entry_time_ist };
+      return editingAlgoId != null ? updateAlgo(editingAlgoId, payload) : createAlgo(payload);
+    },
     onSuccess: (saved) => {
+      const wasEdit = editingAlgoId != null;
       setActionError(null);
-      onAction("Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
+      onAction(wasEdit ? "Algo updated" : "Algo saved", saved.name, `/algo-trade?asset=${saved.symbol === "XAUT" ? "gold" : "btc"}`);
       setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
+      setEditingAlgoId(null);
       setBuilderOpen(false);
       invalidate();
     },
     onError: (err) => setBuilderError(requestError(err, "Could not save algo.")),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: (id: number) => deleteAlgo(id),
+    onSuccess: () => {
+      setActionError(null);
+      setSelectedAlgo(null);
+      setInfoAlgo(null);
+      onAction("Algo deleted", "Strategy removed.", "/algo-trade");
+      invalidate();
+    },
+    onError: (err) => setActionError(requestError(err, "Could not delete algo.")),
   });
 
   const toggleMut = useMutation({
@@ -486,6 +517,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   }
 
   function startDuplicate(a: AlgoStrategy) {
+    setEditingAlgoId(null);
     setBuilderOpen(true);
     setSelectedAlgo(null);
     setForm(payloadFromStrategy(a, `${a.name} (Copy)`));
@@ -725,16 +757,16 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   tone: "danger",
                   icon: "zap",
                   badge: "LIVE STRATEGY",
-                  title: 'Create live strategy "' + form.name + '"?',
+                  title: editingAlgoId != null ? `Update live strategy "${form.name}"?` : 'Create live strategy "' + form.name + '"?',
                   description: "Active live strategies can submit real-money orders on Delta Exchange under your account permission.",
                   details: [
-                    { label: "Asset / Type", value: `${form.symbol} ${form.call_moneyness?.toUpperCase()} CE / ${form.put_moneyness?.toUpperCase()} PE` },
+                    { label: "Asset / Type", value: `${form.symbol} ${formatMoneyness(form.call_moneyness)} CE / ${formatMoneyness(form.put_moneyness)} PE` },
                     { label: "Mode", value: form.execution_mode.toUpperCase(), tone: "loss" },
                     { label: "Window (IST)", value: `${form.entry_time_ist} -> ${form.exit_time_ist}${form.exit_next_day ? " (+1d)" : ""}` },
-                    { label: "Size / Risk", value: `${form.lots_per_leg} lots · -${slLabel} / +${tpLabel}` },
+                    { label: "Size / Risk", value: `${form.normalize_lots_enabled ? `${form.total_lots ?? form.lots_per_leg * 2} total (balanced)` : `${form.lots_per_leg} lots`} · -${slLabel} / +${tpLabel}` },
                   ],
                   note: "Orders will only fire automatically if topbar header trading mode is LIVE TRADING ON.",
-                  confirmLabel: "Create Strategy",
+                  confirmLabel: editingAlgoId != null ? "Update Strategy" : "Create Strategy",
                   onConfirm: () => saveMut.mutate(),
                 });
                 return;
@@ -809,13 +841,22 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <CustomTimePicker ariaLabel="Exit Time (IST)" required value={form.exit_time_ist}
                     onChange={value=>setForm({ ...form, exit_time_ist: value, exit_next_day: value <= form.entry_time_ist })}/>
                 </label>
-                {(["call", "put"] as const).map(leg => (
-                  <label key={leg}>{leg === "call" ? "Call leg" : "Put leg"}
-                    <CustomSelect ariaLabel={leg === "call" ? "Call leg" : "Put leg"} value={form[leg === "call" ? "call_moneyness" : "put_moneyness"] ?? "atm"}
-                      onChange={v => setForm({...form, [leg === "call" ? "call_moneyness" : "put_moneyness"]: v})}
-                      options={[{value:"atm",label:"ATM — nearest strike"},{value:"otm",label:"OTM — first out-of-the-money strike"},{value:"itm",label:"ITM — first in-the-money strike"}]}/>
-                  </label>
-                ))}
+                {(["call", "put"] as const).map((leg) => {
+                  const isCall = leg === "call";
+                  const field = isCall ? "call_moneyness" : "put_moneyness";
+                  const normalizedVal = normalizeMoneyness(form[field]);
+                  return (
+                    <label key={leg}>
+                      {isCall ? "Call leg" : "Put leg"}
+                      <CustomSelect
+                        ariaLabel={isCall ? "Call leg" : "Put leg"}
+                        value={normalizedVal}
+                        onChange={(v) => setForm({ ...form, [field]: v })}
+                        options={buildLegMoneynessOptions(isCall, modalPreviewQuery.data)}
+                      />
+                    </label>
+                  );
+                })}
                 <div className="hint">Exit {form.exit_time_ist <= form.entry_time_ist ? "next day" : "same day"} at {form.exit_time_ist} IST, or earlier at contract expiry.</div>
               </div>
               <div>
@@ -866,9 +907,12 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 </div>
                 {form.normalize_lots_enabled && (() => {
                   const total = Math.max(2, Math.round(form.total_lots ?? form.lots_per_leg * 2));
-                  const ceMark = modalPreviewQuery.data?.atm?.call?.mark_price ?? 0;
-                  const peMark = modalPreviewQuery.data?.atm?.put?.mark_price ?? 0;
-                  const cv = modalPreviewQuery.data?.atm?.call?.contract_value ?? 0.001;
+                  const previewData = modalPreviewQuery.data;
+                  const resolvedCe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.call_moneyness, true);
+                  const resolvedPe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.put_moneyness, false);
+                  const ceMark = resolvedCe?.mark_price ?? previewData?.atm?.call?.mark_price ?? 0;
+                  const peMark = resolvedPe?.mark_price ?? previewData?.atm?.put?.mark_price ?? 0;
+                  const cv = resolvedCe?.contract_value ?? previewData?.atm?.call?.contract_value ?? 0.001;
                   let approxCe: number | null = null;
                   let approxPe: number | null = null;
                   if (ceMark > 0 && peMark > 0) {
@@ -1248,14 +1292,37 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               </div>
             </div>
 
-            {modalPreviewQuery.data?.atm && form.call_moneyness === "atm" && form.put_moneyness === "atm" && (
-              <Notice kind="info">
-                <strong>Live Delta {modalPreviewQuery.data.symbol} ATM Straddle:</strong>{" "}
-                Spot ${modalPreviewQuery.data.spot_usd?.toLocaleString() ?? "—"} · Strike ${modalPreviewQuery.data.atm.strike} ·{" "}
-                {modalPreviewQuery.data.atm.call?.symbol} + {modalPreviewQuery.data.atm.put?.symbol} ·{" "}
-                Combined Mark <strong>${modalPreviewQuery.data.atm.combined_mark_usd.toFixed(2)}</strong> ({form.lots_per_leg || defaultLots(form.symbol)} lots credit ${(modalPreviewQuery.data.atm.combined_mark_usd * (form.lots_per_leg || defaultLots(form.symbol)) * 0.001).toFixed(2)}) · Settles {modalPreviewQuery.data.settlement_ist}
-              </Notice>
-            )}
+            {modalPreviewQuery.data?.atm && (() => {
+              const p = modalPreviewQuery.data;
+              const ceLeg = resolveLegFromChain(p.chain, p.atm?.strike, p.spot_usd, form.call_moneyness, true);
+              const peLeg = resolveLegFromChain(p.chain, p.atm?.strike, p.spot_usd, form.put_moneyness, false);
+              const ceLabel = formatMoneyness(form.call_moneyness);
+              const peLabel = formatMoneyness(form.put_moneyness);
+              if (!ceLeg || !peLeg) {
+                return (
+                  <Notice kind="error">
+                    <strong>Selected strike unavailable:</strong>{" "}
+                    {!ceLeg ? `${ceLabel} CE` : ""}
+                    {!ceLeg && !peLeg ? " and " : ""}
+                    {!peLeg ? `${peLabel} PE` : ""} exceeds the currently listed {p.symbol} chain for {p.active_expiry ?? form.expiry_mode}. Pick a closer offset.
+                  </Notice>
+                );
+              }
+              const combinedMark = ceLeg.mark_price + peLeg.mark_price;
+              const cv = ceLeg.contract_value || 0.001;
+              const lotsRef = form.normalize_lots_enabled ? Math.round((form.total_lots ?? form.lots_per_leg * 2) / 2) : (form.lots_per_leg || defaultLots(form.symbol));
+              const strikeSummary = ceLeg.strike_price === peLeg.strike_price
+                ? `Strike $${ceLeg.strike_price.toLocaleString("en-US")}`
+                : `CE $${ceLeg.strike_price.toLocaleString("en-US")} / PE $${peLeg.strike_price.toLocaleString("en-US")}`;
+              return (
+                <Notice kind="info">
+                  <strong>Live Delta {p.symbol} ({ceLabel} CE / {peLabel} PE):</strong>{" "}
+                  Spot ${p.spot_usd?.toLocaleString() ?? "—"} · {strikeSummary} ·{" "}
+                  {ceLeg.symbol} + {peLeg.symbol} ·{" "}
+                  Combined Mark <strong>${combinedMark.toFixed(2)}</strong> ({lotsRef} lots/leg ref credit ${(combinedMark * lotsRef * cv).toFixed(2)}) · Settles {p.settlement_ist}
+                </Notice>
+              );
+            })()}
 
             <details><summary>Review strategy configuration</summary>
               <p>{form.symbol} · {form.execution_mode} · {form.lots_per_leg} lots per leg · {form.entry_time_ist} to {form.exit_time_ist} IST</p>
@@ -1264,7 +1331,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             {builderError && <Notice kind="error">{builderError}</Notice>}
             <div className="actions end">
               <button type="submit" disabled={saveMut.isPending}>
-                {saveMut.isPending ? "Saving…" : "Save Algo Strategy"}
+                {saveMut.isPending ? "Saving…" : editingAlgoId != null ? "Update Algo Strategy" : "Save Algo Strategy"}
               </button>
             </div>
           </form>
@@ -1618,7 +1685,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           onClick={e=>{e.stopPropagation(); setRename({id:a.id,name:a.name});}}>{a.name}</button>}
                         <small>
                           <span className="algo-window">{a.entry_time_ist} → {a.exit_time_ist}{a.exit_next_day ? " (+1d)" : ""}</span>
-                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.normalize_lots_enabled ? `${a.total_lots ?? a.lots_per_leg * 2} total (balanced)` : `${a.lots_per_leg} lots`} · {a.call_moneyness?.toUpperCase() ?? "ATM"} CE / {a.put_moneyness?.toUpperCase() ?? "ATM"} PE · {a.expiry_mode}
+                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.normalize_lots_enabled ? `${a.total_lots ?? a.lots_per_leg * 2} total (balanced)` : `${a.lots_per_leg} lots`} · {formatMoneyness(a.call_moneyness)} CE / {formatMoneyness(a.put_moneyness)} PE · {a.expiry_mode}
                         </small>
                       </span>
                       <span className="algo-row-end">
@@ -1721,11 +1788,48 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           <button
                             type="button"
                             className="icon-button"
+                            title="Edit Algo Strategy"
+                            aria-label={`Edit ${a.name}`}
+                            onClick={() => startEdit(a)}
+                          >
+                            <Icon name="edit" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
                             title="Duplicate Algo Strategy"
                             aria-label={`Duplicate ${a.name}`}
                             onClick={() => startDuplicate(a)}
                           >
                             <Icon name="copy" width="15" height="15" />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-button"
+                            title="Delete Algo Strategy"
+                            aria-label={`Delete ${a.name}`}
+                            disabled={deleteMut.isPending}
+                            onClick={() => {
+                              const openLive = (st?.open_cycles ?? 0) > 0 && a.execution_mode === "live";
+                              confirm.ask({
+                                tone: "danger",
+                                icon: "trash",
+                                badge: "DELETE ALGO",
+                                title: `Delete "${a.name}"?`,
+                                description: openLive
+                                  ? "This algo has an active live cycle. Close the open position first before deleting."
+                                  : "Permanently remove this strategy and its execution logs/history. This cannot be undone.",
+                                details: [
+                                  { label: "Asset", value: a.symbol === "XAUT" ? "Gold (XAUT)" : a.symbol },
+                                  { label: "Mode", value: a.execution_mode.toUpperCase(), tone: a.execution_mode === "live" ? "loss" : undefined },
+                                  { label: "Recorded cycles", value: String(st?.total_cycles ?? 0) },
+                                ],
+                                confirmLabel: "Delete Algo",
+                                onConfirm: () => deleteMut.mutate(a.id),
+                              });
+                            }}
+                          >
+                            <Icon name="trash" width="15" height="15" />
                           </button>
                         </span>
                       </span>
@@ -1806,7 +1910,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         <section ref={builderDialogRef} className="panel modal-dialog modal-wide algo-builder-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-builder-title">
           <header className="modal-head">
             <div>
-              <h2 id="algo-builder-title">Create options strategy</h2>
+              <h2 id="algo-builder-title">{editingAlgoId != null ? "Edit options strategy" : "Create options strategy"}</h2>
               <p>Sells the selected Call &amp; Put of {form.symbol === "XAUT" ? "Gold" : form.symbol} on Delta Exchange ({form.symbol === "XAUT" ? "21:30 IST settlement" : "17:30 IST settlement"}) and guards combined P&amp;L with trailing SL.</p>
             </div>
             <button type="button" className="icon-button" aria-label="Close" onClick={() => setBuilderOpen(false)}>
@@ -2134,7 +2238,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <div><dt>Entry → Exit (IST)</dt><dd>{activeInfoAlgo.entry_time_ist} → {activeInfoAlgo.exit_time_ist}{activeInfoAlgo.exit_next_day ? " (+1d)" : ""}</dd></div>
                   <div><dt>Active days</dt><dd>{(activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "—"}</dd></div>
                   <div><dt>Expiry mode</dt><dd>{activeInfoAlgo.expiry_mode}</dd></div>
-                  <div><dt>Strikes</dt><dd>{activeInfoAlgo.call_moneyness?.toUpperCase() ?? "ATM"} CE / {activeInfoAlgo.put_moneyness?.toUpperCase() ?? "ATM"} PE</dd></div>
+                  <div><dt>Strikes</dt><dd>{formatMoneyness(activeInfoAlgo.call_moneyness)} CE / {formatMoneyness(activeInfoAlgo.put_moneyness)} PE</dd></div>
                   <div><dt>Lot sizing</dt><dd>{activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} total (equal-premium split, ${activeInfoAlgo.normalize_price_source ?? "mark"})` : `${activeInfoAlgo.lots_per_leg} lots / leg (equal)`}</dd></div>
                   <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
                   <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>

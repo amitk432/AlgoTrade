@@ -318,6 +318,61 @@ def test_independent_option_legs_use_same_expiry():
     assert _pick_atm_straddle(tickers[:2], 100000, now_utc=now, call_moneyness="otm") is None
 
 
+def test_extended_moneyness_offsets_for_call_and_put():
+    from datetime import UTC, datetime
+
+    import pytest
+    from pydantic import ValidationError
+
+    from app.schemas.algo_schemas import AlgoStrategyPayload
+    from app.services.algo_engine import _pick_atm_straddle
+    from app.services.option_moneyness import format_moneyness, validate_moneyness
+
+    strikes = [94000, 95000, 96000, 97000, 98000, 99000, 100000, 101000, 102000, 103000, 104000, 105000, 106000]
+    tickers = [
+        {"symbol": f"{side}-BTC-{strike}-041226", "strike_price": strike, "product_id": i + 1, "mark_price": 10}
+        for i, (side, strike) in enumerate((side, s) for side in ("C", "P") for s in strikes)
+    ]
+    now = datetime(2026, 12, 4, 6, tzinfo=UTC)
+
+    # ATM+1..+5 and ATM-1..-5 move identically along the strike ladder for both legs
+    for step in range(1, 6):
+        c, p, _ = _pick_atm_straddle(tickers, 100000, now_utc=now, call_moneyness=f"atm+{step}", put_moneyness=f"atm+{step}")
+        assert (c["strike_price"], p["strike_price"]) == (100000 + step * 1000, 100000 + step * 1000)
+
+        c, p, _ = _pick_atm_straddle(tickers, 100000, now_utc=now, call_moneyness=f"atm-{step}", put_moneyness=f"atm-{step}")
+        assert (c["strike_price"], p["strike_price"]) == (100000 - step * 1000, 100000 - step * 1000)
+
+        # OTM+N: Call goes UP, Put goes DOWN
+        c, p, _ = _pick_atm_straddle(tickers, 100000, now_utc=now, call_moneyness=f"otm+{step}", put_moneyness=f"otm+{step}")
+        assert (c["strike_price"], p["strike_price"]) == (100000 + step * 1000, 100000 - step * 1000)
+
+        # ITM+N: Call goes DOWN, Put goes UP
+        c, p, _ = _pick_atm_straddle(tickers, 100000, now_utc=now, call_moneyness=f"itm+{step}", put_moneyness=f"itm+{step}")
+        assert (c["strike_price"], p["strike_price"]) == (100000 - step * 1000, 100000 + step * 1000)
+
+    # Asymmetric leg selection + off-center spot (ATM still 100000)
+    c, p, _ = _pick_atm_straddle(tickers, 100400, now_utc=now, call_moneyness="atm+2", put_moneyness="otm+3")
+    assert (c["strike_price"], p["strike_price"]) == (102000, 97000)
+
+    # Out-of-range offset returns None cleanly
+    short_tickers = [t for t in tickers if 99000 <= t["strike_price"] <= 101000]
+    assert _pick_atm_straddle(short_tickers, 100000, now_utc=now, call_moneyness="atm+2") is None
+    assert _pick_atm_straddle(short_tickers, 100000, now_utc=now, put_moneyness="otm+2") is None
+
+    # Formatting & schema validation
+    assert format_moneyness("otm") == "OTM+1"
+    assert format_moneyness("itm") == "ITM+1"
+    assert format_moneyness("atm-3") == "ATM-3"
+    assert validate_moneyness("ATM+5") == "atm+5"
+    p = AlgoStrategyPayload(name="Strangle", call_moneyness="otm+3", put_moneyness="itm+2")
+    assert (p.call_moneyness, p.put_moneyness) == ("otm+3", "itm+2")
+
+    for bad in ("atm+6", "otm+6", "itm-1", "otm-2", "deep_otm"):
+        with pytest.raises(ValidationError):
+            AlgoStrategyPayload(name="Bad", call_moneyness=bad)
+
+
 def test_exit_day_is_derived_for_new_strategies():
     from app.schemas.algo_schemas import AlgoStrategyPayload
 

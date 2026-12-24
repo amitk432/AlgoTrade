@@ -48,8 +48,16 @@ test.describe("Algo Strategies CRUD, Gold 1000-Lot Defaults, Disable TP on Trail
       for (const payload of [{name:" "},{name:"New label",lots_per_leg:20}]) {
         expect((await trader.client.algo.rename(btc.id,payload)).status()).toBe(422);
       }
-      expect([404,405]).toContain((await trader.client.algo.update(btc.id,buildSyntheticAlgoStrategy({}))).status());
-      expect([404,405]).toContain((await trader.client.algo.delete(btc.id)).status());
+      const updated = await trader.client.algo.update(
+        btc.id,
+        buildSyntheticAlgoStrategy({ name: "Updated BTC Straddle", lots_per_leg: 150 }),
+      );
+      expect(updated.status()).toBe(200);
+      expect(await updated.json()).toMatchObject({ name: "Updated BTC Straddle", lots_per_leg: 150 });
+      const deleted = await trader.client.algo.delete(btc.id);
+      expect(deleted.status()).toBe(204);
+      const afterDelete = await trader.client.algo.list();
+      expect(afterDelete.algos.some((a) => a.id === btc.id)).toBe(false);
       await trader.client.raw.dispose();
     },
   );
@@ -92,7 +100,7 @@ test("Strategy name is edited inline without opening the detail panel", async ({
   await page.goto("/algo-trade?asset=btc");
   await page.getByRole("button",{name:"Original BTC",exact:true}).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByTitle(/^(Edit|Delete) Algo Strategy$/)).toHaveCount(0);
+  await expect(page.getByTitle(/^(Edit|Delete) Algo Strategy$/)).toHaveCount(2);
   const name = page.getByRole("textbox",{name:"Strategy name",exact:true});
   await name.fill("New BTC");
   await name.press("Enter");

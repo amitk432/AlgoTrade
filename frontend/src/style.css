@@ -1804,6 +1804,22 @@ td.reasons b {
   right: 0;
 }
 
+.cselect-group {
+  padding: 6px var(--s2) 2px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  user-select: none;
+}
+
+.cselect-group:not(:first-child) {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
 .cselect-option {
   width: 100%;
   min-height: 2rem;

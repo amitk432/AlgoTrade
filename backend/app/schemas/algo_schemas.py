@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.services.option_moneyness import validate_moneyness
+
 TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
 
@@ -11,8 +13,8 @@ class AlgoStrategyPayload(BaseModel):
     strategy_type: Literal["btc_atm_straddle", "xaut_atm_straddle"] = "btc_atm_straddle"
     execution_mode: Literal["paper", "live"] = "paper"
     symbol: Literal["BTC", "XAUT"] = "BTC"
-    call_moneyness: Literal["atm", "itm", "otm"] = "atm"
-    put_moneyness: Literal["atm", "itm", "otm"] = "atm"
+    call_moneyness: str = "atm"
+    put_moneyness: str = "atm"
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily"
     entry_time_ist: str = Field(default="21:30")
     exit_time_ist: str = Field(default="17:20")
@@ -53,6 +55,11 @@ class AlgoStrategyPayload(BaseModel):
     @classmethod
     def clean_name(cls, v: str) -> str:
         return v.strip()
+
+    @field_validator("call_moneyness", "put_moneyness", mode="before")
+    @classmethod
+    def check_moneyness(cls, v: object) -> str:
+        return validate_moneyness(v)
 
     @field_validator("entry_time_ist", "exit_time_ist")
     @classmethod

@@ -246,6 +246,14 @@ export async function createAlgo(payload: AlgoPayload): Promise<AlgoStrategy> {
   return (await api.post<AlgoStrategy>("/algos", payload)).data;
 }
 
+export async function updateAlgo(id: number, payload: AlgoPayload): Promise<AlgoStrategy> {
+  return (await api.put<AlgoStrategy>(`/algos/${id}`, payload)).data;
+}
+
+export async function deleteAlgo(id: number): Promise<void> {
+  await api.delete(`/algos/${id}`);
+}
+
 export async function renameAlgo(id: number, name: string): Promise<AlgoStrategy> {
   return (await api.patch<AlgoStrategy>(`/algos/${id}/name`, { name })).data;
 }

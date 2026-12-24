@@ -11,7 +11,7 @@ from pathlib import Path
 from time import monotonic
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -80,11 +80,6 @@ async def _load_protected_accounts(sessions) -> list[_ProtectedAccount]:
                     User.balance_protection_locked_floor_usd,
                 ).where(
                     User.delta_key_encrypted.is_not(None),
-                    or_(
-                        User.balance_protection_enabled.is_(True),
-                        User.balance_protection_breakeven_enabled.is_(True),
-                        User.balance_protection_trailing_enabled.is_(True),
-                    ),
                 )
             )
         ).all()
