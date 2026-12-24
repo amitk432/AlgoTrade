@@ -34,7 +34,7 @@ class AlgoStrategy(Base):
     exit_next_day: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     active_days_json: Mapped[str] = mapped_column(String(64), default="[0,1,2,3,4,5,6]", nullable=False)
     lots_per_leg: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
-    normalize_lots_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    normalize_lots_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     total_lots: Mapped[int | None] = mapped_column(Integer, nullable=True)
     normalize_price_source: Mapped[str] = mapped_column(String(16), default="mark", nullable=False)
     leverage: Mapped[int] = mapped_column(Integer, default=100, nullable=False)

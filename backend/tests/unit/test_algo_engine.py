@@ -370,6 +370,7 @@ def test_extended_moneyness_offsets_for_call_and_put():
     p = AlgoStrategyPayload(name="Strangle", call_moneyness="otm+3", put_moneyness="itm+2")
     assert (p.call_moneyness, p.put_moneyness) == ("otm+3", "itm+2")
     assert p.trailing_sl_enabled is False
+    assert p.normalize_lots_enabled is False
 
     for bad in ("atm+6", "otm+6", "otm+0", "itm+0", "itm-1", "otm-2", "deep_otm"):
         with pytest.raises(ValidationError):
