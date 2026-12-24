@@ -365,10 +365,13 @@ def test_extended_moneyness_offsets_for_call_and_put():
     assert format_moneyness("itm") == "ITM+1"
     assert format_moneyness("atm-3") == "ATM-3"
     assert validate_moneyness("ATM+5") == "atm+5"
+    assert validate_moneyness("ATM+0") == "atm"
+    assert validate_moneyness("atm-0") == "atm"
     p = AlgoStrategyPayload(name="Strangle", call_moneyness="otm+3", put_moneyness="itm+2")
     assert (p.call_moneyness, p.put_moneyness) == ("otm+3", "itm+2")
+    assert p.trailing_sl_enabled is False
 
-    for bad in ("atm+6", "otm+6", "itm-1", "otm-2", "deep_otm"):
+    for bad in ("atm+6", "otm+6", "otm+0", "itm+0", "itm-1", "otm-2", "deep_otm"):
         with pytest.raises(ValidationError):
             AlgoStrategyPayload(name="Bad", call_moneyness=bad)
 

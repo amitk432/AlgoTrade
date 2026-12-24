@@ -50,7 +50,7 @@ class AlgoStrategy(Base):
     combined_sl_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     combined_take_profit_usd: Mapped[float] = mapped_column(Float, default=60.0, nullable=False)
     combined_tp_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
-    trailing_sl_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    trailing_sl_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     trailing_sl_activate_usd: Mapped[float] = mapped_column(Float, default=20.0, nullable=False)
     trailing_activate_unit: Mapped[str] = mapped_column(String(16), default="usd", nullable=False)
     trailing_sl_offset_usd: Mapped[float] = mapped_column(Float, default=10.0, nullable=False)

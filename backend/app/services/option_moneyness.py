@@ -14,7 +14,7 @@ from collections.abc import Iterable
 
 MAX_MONEYNESS_STEP = 5
 
-_MONEYNESS_RE = re.compile(r"^(atm|otm|itm)(?:([+-])([1-5]))?$")
+_MONEYNESS_RE = re.compile(r"^(atm|otm|itm)(?:([+-])([0-5]))?$")
 
 
 def validate_moneyness(value: object) -> str:
@@ -23,19 +23,20 @@ def validate_moneyness(value: object) -> str:
     m = _MONEYNESS_RE.match(raw)
     if not m:
         raise ValueError(
-            "Invalid leg moneyness. Use atm, atm+1..atm+5, atm-1..atm-5, "
+            "Invalid leg moneyness. Use atm (or atm+0), atm+1..atm+5, atm-1..atm-5, "
             "otm/otm+1..otm+5, or itm/itm+1..itm+5."
         )
     base, sign, step_str = m.groups()
-    if base in ("otm", "itm") and sign == "-":
+    step = int(step_str) if step_str is not None else None
+    if base in ("otm", "itm") and (sign == "-" or step == 0):
         raise ValueError(
-            f"Negative offset is not supported for {base.upper()}; use {base}+1..{base}+5 or atm-1..atm-5."
+            f"{base.upper()} offset must be +1..+5; use atm (or atm+0) for the nearest strike."
         )
-    if base == "atm" and sign is None:
+    if base == "atm" and (sign is None or step == 0):
         return "atm"
     if base in ("otm", "itm") and sign is None:
         return base  # preserve legacy stored values ("otm", "itm")
-    return f"{base}{sign}{int(step_str)}"
+    return f"{base}{sign}{step}"
 
 
 def parse_moneyness(mode: str | None) -> tuple[str, int]:

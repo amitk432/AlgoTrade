@@ -1804,6 +1804,16 @@ td.reasons b {
   right: 0;
 }
 
+.algo-leg-label {
+  font-size: var(--text-sm);
+}
+
+.algo-leg-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
 .cselect-group {
   padding: 6px var(--s2) 2px;
   font-size: 0.68rem;
