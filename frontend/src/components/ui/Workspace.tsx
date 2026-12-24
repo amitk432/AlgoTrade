@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { Icon, type IconName } from "./Icon";
@@ -20,6 +20,8 @@ export function useDialogA11y(
   dialogRef: RefObject<HTMLElement | null>,
   locked = false,
 ) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -38,7 +40,7 @@ export function useDialogA11y(
       if (event.key === "Escape") {
         if (!locked) {
           event.preventDefault();
-          onClose();
+          onCloseRef.current();
         }
         return;
       }
@@ -66,7 +68,7 @@ export function useDialogA11y(
       document.removeEventListener("keydown", onKeyDown);
       if (opener && opener.isConnected) opener.focus();
     };
-  }, [open, onClose, dialogRef, locked]);
+  }, [open, dialogRef, locked]);
 }
 
 export function Tabs({ label, items, current }: {
