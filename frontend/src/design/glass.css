@@ -790,7 +790,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .ccal-day { border-radius: 999px; box-shadow: none !important; }
 .ccal-day:is(.is-start, .is-end) { background: var(--action-fill) !important; color: var(--on-accent) !important; }
 .ccal-day.is-inrange { background: var(--accent-soft) !important; color: var(--text); border-radius: 0; }
-.ccal-trigger.is-active, .cselect.is-open .cselect-trigger { border-color: var(--accent) !important; box-shadow: 0 0 0 4px var(--accent-soft) !important; }
+.ccal-trigger.is-active, .cselect.is-open .cselect-trigger, .ctime.is-open .ctime-trigger.secondary { border-color: var(--accent) !important; box-shadow: 0 0 0 4px var(--accent-soft) !important; }
 .cselect-menu [role="option"], .cselect-menu li, .ctime-list :is(button, li) { border-radius: 12px; }
 .cselect-menu [aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
 
@@ -1139,15 +1139,19 @@ body { font-size: .875rem; }
 
 /* Fields: one translucent-white treatment for inputs and selects, pill-shaped like the reference search */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select,
-.cselect-trigger, .cselect-trigger.secondary, .ctime-trigger, .ccal-trigger {
+.cselect-trigger, .cselect-trigger.secondary, .ctime-trigger, .ctime-trigger.secondary, .ccal-trigger, .ccal-trigger.secondary {
   background: var(--field) !important;
   border: 1px solid var(--field-edge) !important;
   color: var(--text) !important;
   border-radius: 999px !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / .04) !important;
 }
+:is(.ctime-trigger.secondary, .ccal-trigger.secondary, .cselect-trigger.secondary):hover:not(:disabled) {
+  background: var(--field) !important;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--field-edge)) !important;
+}
 textarea { background: var(--field) !important; border: 1px solid var(--field-edge) !important; border-radius: 18px !important; }
-:is(input, select, textarea, .cselect-trigger):focus-visible { border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-soft) !important; }
+:is(input, select, textarea, .cselect-trigger, .ctime-trigger, .ccal-trigger):focus-visible { border-color: var(--accent) !important; box-shadow: 0 0 0 3px var(--accent-soft) !important; }
 
 /* Quick period presets: separate glass pills, not a merged block */
 .g-seg.bt-presets { display: flex; flex-wrap: wrap; gap: .4rem; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; }
@@ -1316,7 +1320,7 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
 }
 
 .anchored-popover {
-  position:fixed; z-index:300; max-width:calc(100vw - 20px); overflow:auto;
+  position:fixed; z-index:400; max-width:calc(100vw - 20px); overflow:auto;
   overscroll-behavior:contain; width:24rem; padding:16px; margin:0;
   background:linear-gradient(145deg,var(--glass-edge),transparent 50%),var(--glass-strong);
   backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px);
@@ -1324,8 +1328,15 @@ textarea { background: var(--field) !important; border: 1px solid var(--field-ed
   box-shadow:0 16px 45px -10px rgb(26 16 8 / .35);
 }
 .anchored-popover:focus { outline:none; }
-.anchored-popover.ctime-popover { width:18rem; }
-.anchored-popover.date-calendar { z-index:350; width:20rem; padding:12px; }
+.anchored-popover.ctime-popover { width:18.5rem; border:1px solid var(--border-control); }
+.ctime-popover .chip-btn { border-radius:999px !important; background:var(--field) !important; border:1px solid var(--field-edge) !important; color:var(--text) !important; }
+.ctime-popover .chip-btn:hover { background:var(--accent-soft) !important; border-color:var(--accent) !important; }
+.ctime-popover .chip-btn.is-selected { background:var(--action-fill) !important; border-color:var(--action-fill) !important; color:var(--on-accent) !important; }
+.ctime-popover .ctime-list { background:var(--field); border:1px solid var(--field-edge); border-radius:14px; padding:4px; }
+.ctime-popover .ctime-cell { border-radius:10px; }
+.ctime-popover .ctime-cell:hover { background:var(--accent-soft); }
+.ctime-popover .ctime-cell.is-selected { background:var(--action-fill); color:var(--on-accent); }
+.anchored-popover.date-calendar { z-index:450; width:20rem; padding:12px; }
 .anchored-popover.ccal-popover { width:21rem; }
 .date-calendar .ccal-nav { gap:2px; font-size:.825rem; margin-bottom:8px; }
 .date-calendar .ccal-nav button { width:30px; height:30px; min-height:30px; padding:0; }

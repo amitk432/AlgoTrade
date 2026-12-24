@@ -341,8 +341,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const detailDialogRef = useRef<HTMLElement>(null);
   const infoDialogRef = useRef<HTMLElement>(null);
   const cycleDialogRef = useRef<HTMLElement>(null);
+  const askConfirm = confirm.ask;
   const closeBuilder = useCallback(() => {
-    confirm.ask({
+    askConfirm({
       tone: "warning",
       icon: "warning",
       badge: editingAlgoId != null ? "UNSAVED CHANGES" : "DISCARD STRATEGY",
@@ -355,7 +356,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         setBuilderError(null);
       },
     });
-  }, [confirm, editingAlgoId]);
+  }, [askConfirm, editingAlgoId]);
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
   const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
@@ -853,16 +854,16 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     ]}
                   />
                 </label>
-                <label>
-                  Entry Time (IST)
+                <div className="algo-leg-field">
+                  <span className="algo-leg-label">Entry Time (IST)</span>
                   <CustomTimePicker ariaLabel="Entry Time (IST)" required value={form.entry_time_ist}
                     onChange={value=>setForm({ ...form, entry_time_ist: value, exit_next_day: form.exit_time_ist <= value })}/>
-                </label>
-                <label>
-                  Exit Time (IST)
+                </div>
+                <div className="algo-leg-field">
+                  <span className="algo-leg-label">Exit Time (IST)</span>
                   <CustomTimePicker ariaLabel="Exit Time (IST)" required value={form.exit_time_ist}
                     onChange={value=>setForm({ ...form, exit_time_ist: value, exit_next_day: value <= form.entry_time_ist })}/>
-                </label>
+                </div>
                 {(["call", "put"] as const).map((leg) => {
                   const isCall = leg === "call";
                   const field = isCall ? "call_moneyness" : "put_moneyness";
