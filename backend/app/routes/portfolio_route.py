@@ -81,6 +81,7 @@ async def track_now(account: Account, db: Database):
 @router.get("/history")
 async def get_history(
     account: Account,
+    db: Database,
     start_date: Annotated[date | None, Query()] = None,
     end_date: Annotated[date | None, Query()] = None,
     symbol: Annotated[str | None, Query(max_length=64)] = None,
@@ -94,6 +95,7 @@ async def get_history(
         symbol=symbol,
         side=side,
         contract_type=contract_type,
+        db=db,
     )
 
 
@@ -188,6 +190,7 @@ async def close_all_positions(payload: CloseAllPositionsRequest, account: Accoun
     if len(expected) != len(payload.positions) or len(actual) != len(positions) or actual != expected:
         raise HTTPException(409, "Open positions changed since confirmation. Refresh and confirm the current positions.")
     submitted = await portfolio_services.close_all_active_positions(client, positions, tag="manual-all")
+    portfolio_services.record_exit_reason(db, account, submitted, "Manual close all positions requested from Portfolio.")
     accepted = {p["product_id"] for p in submitted}
     failures = [p["symbol"] for p in positions if p["product_id"] not in accepted]
 
@@ -285,6 +288,7 @@ async def _close_position(payload: ClosePositionRequest, account, db: Database):
     if payload.limit_price is not None:
         body["limit_price"] = str(payload.limit_price)
     order = await client.place_order(body)
+    portfolio_services.record_exit_reason(db, account, [{"order": order}], "Manual close requested from Portfolio.")
     sym = str(order.get("product_symbol") or (matched_pos[0].get("symbol") if matched_pos else f"#{payload.product_id}"))
     is_xaut = "XAUT" in sym.upper() or "XAUUSD" in sym.upper()
     close_spot = matched_pos[0].get("spot_price") if matched_pos else None

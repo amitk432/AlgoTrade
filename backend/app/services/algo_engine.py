@@ -114,6 +114,7 @@ def evaluate_trailing_stop_loss(
     estimated_fees_usd: float = 0.0,
     disable_tp_on_trailing: bool = False,
     tp_pnl_usd: float | None = None,
+    locked_floor_usd: float | None = None,
 ) -> dict[str, Any]:
     """Evaluate portfolio-level hard SL/TP and trailing stop-loss on combined active P&L.
 
@@ -158,8 +159,12 @@ def evaluate_trailing_stop_loss(
     active_rule: str | None = None
     breakeven_superseded = False
     be_floor: float | None = None
-    if breakeven_enabled and new_peak >= breakeven_activate_usd:
-        be_floor = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
+    be_level = round(max(0.0, estimated_fees_usd) + max(0.0, breakeven_buffer_usd), 4)
+    # A stop the trade has never been above would close it at once, at a loss after fees. Once locked it
+    # stays locked, because estimated fees can grow past the peak while the trade falls.
+    be_reached = new_peak > be_level or (locked_floor_usd or 0.0) > 0
+    if breakeven_enabled and new_peak >= breakeven_activate_usd and be_reached:
+        be_floor = be_level
         floor = be_floor
         active_rule = "breakeven"
     if trailing_triggered:
@@ -1176,6 +1181,7 @@ async def evaluate_algo_cycle(
             breakeven_buffer_usd=float(be_buf_val) if be_buf_val is not None else 1.0,
             estimated_fees_usd=est_fees_usd,
             disable_tp_on_trailing=bool(getattr(algo, "disable_tp_on_trailing", False)),
+            locked_floor_usd=prev_floor,
         )
         if open_cycle is not None and not manual_close and not paper_expired:
             was_held = open_cycle.id in _SPIKE_SINCE

@@ -37,6 +37,7 @@ from app.services.portfolio_services import (
     cancel_opening_orders,
     close_all_active_positions,
     owner_key_for,
+    record_exit_reason,
 )
 from app.services.trading_permissions import TradingBlocked, allowed, permission_for
 
@@ -765,6 +766,7 @@ async def emergency_stop_all(account: Account, db: Database, body: EmergencyStop
                     es_fees = _estimate_positions_roundtrip_fee_usd(positions)
                     es_spot = next((float(p["spot_price"]) for p in positions if p.get("spot_price")), None)
                 closed = await close_all_active_positions(client, positions, tag="es")
+                record_exit_reason(db, account, closed, "Emergency stop closed every open position.")
                 if len(closed) < len(positions):
                     errors.append(f"Closed {len(closed)}/{len(positions)} positions; close the rest on Delta now.")
             except HTTPException as exc:

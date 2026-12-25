@@ -37,7 +37,7 @@
   :root:root .g-top .notif-wrap > .pill-btn { color: var(--on-photo); padding-inline: .6rem; width: auto; max-width: none; }
   :root .pagination .secondary { min-height: 2.75rem !important; padding-inline: .9rem !important; }
   :root:root td.actions-cell button.row-action { min-height: 2.75rem; min-width: 2.75rem; }
-  :root:root .pf-positions .pf-expand-btn { width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
+  :root:root :is(.pf-positions, .pf-trades) .pf-expand-btn { width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
   :root .g-kpi a { display: inline-flex; align-items: center; min-height: 2.75rem; }
   :root .confirm-dialog .fields { grid-template-columns: minmax(0, 1fr); }
 
@@ -72,6 +72,7 @@
   :root table.mobile-cards tbody tr td { padding: 0; border: 0; border-radius: 0; background: transparent; font-family: inherit; }
   :root table.mobile-cards tbody tr td.actions-cell { padding-top: .5rem; border-top: 1px solid var(--glass-edge); }
   :root table.mobile-cards td::before { font-family: inherit; }
+  :root:root table.pf-trades tr.pf-leg-row td { background: transparent; }
 
   /* Two-column stat grids: no hole after an odd last tile, and long values wrap. */
   :root .kpis > div:last-child:nth-child(odd) { grid-column: 1 / -1; }

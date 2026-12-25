@@ -156,6 +156,17 @@ def test_btc_atm_straddle_breakeven_superseded_by_trailing():
     assert trades[0].reason == "trailing_stop_loss"
 
 
+def test_btc_backtest_breakeven_waits_until_pnl_has_been_above_its_floor():
+    rules = StraddleRules(
+        stop_loss={"unit": "percent", "value": Decimal(50)}, take_profit={"unit": "percent", "value": Decimal(80)},
+        breakeven_enabled=True, breakeven_activation_points=Decimal(20), breakeven_buffer_points=Decimal(40),
+    )
+    # Entry 600: +30 passes the activation but not the +40 floor, +50 locks it, +35 falls back through it.
+    quotes = [(1000, Decimal(285), Decimal(285)), (1060, Decimal(275), Decimal(275)), (1120, Decimal(282), Decimal(283))]
+    trades = list(trades_at_exits(Decimal(300), Decimal(300), {2000}, quotes, rules, spot=Decimal(50000)))
+    assert [(t.reason, t.exit_at) for t in trades] == [("breakeven_stop", 1120)]
+
+
 def test_validation_bounds_across_schemas():
     with pytest.raises(ValidationError):
         AlgoStrategyPayload(name="Bad BE", breakeven_unit="percent", move_sl_to_breakeven_usd=105)

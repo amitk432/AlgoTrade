@@ -145,3 +145,21 @@ def test_percent_day_capital_includes_today_realized_loss():
     assert res["trigger_kind"] == "max_loss"
     assert "day capital $500.00 (-$50.00)" in account.balance_protection_last_reason
     client.place_order.assert_awaited_once()
+
+
+def test_breakeven_waits_until_pnl_has_been_above_its_floor():
+    client = SimpleNamespace(place_order=AsyncMock(return_value={"id": 1}))
+    position = {"product_id": 1, "symbol": "C-BTC-44500", "size": -200, "abs_size": 200, "entry_price": 300.0,
+                "mark_price": 285.0, "spot_price": 44800.0, "unrealized_pnl_usd": 3.0, "realizable_pnl_usd": 3.0}
+    be = {"balance_protection_enabled": False, "balance_protection_breakeven_enabled": True,
+          "balance_protection_breakeven_activation_usd": "2", "balance_protection_breakeven_profit_usd": "1",
+          "balance_protection_position_key": "C-BTC-44500:-200"}
+
+    def run(**state):
+        account = _make_account(**be, **state)
+        return asyncio.run(evaluate_balance_protection(_make_db(), account, [position], client))
+
+    assert run() is None  # activation $2 is passed, but fees + $1 is above the $3 made so far
+    client.place_order.assert_not_awaited()
+    # Already locked, by an earlier high or by the user's own Breakeven button: still closes.
+    assert run(balance_protection_locked_floor_usd=4.0, balance_protection_peak_pnl_usd=3.5)["trigger_kind"] == "breakeven_sl"

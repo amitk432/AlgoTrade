@@ -463,6 +463,7 @@ async def _simulate_one_session(
             breakeven_buffer_usd=cfg.breakeven_buffer_usd,
             estimated_fees_usd=est_fees,
             disable_tp_on_trailing=cfg.disable_tp_on_trailing,
+            locked_floor_usd=protected_sl_usd,
         )
         peak_pnl_usd = decision["peak_pnl_usd"]
         protected_sl_usd = decision["floor_pnl_usd"] if decision["active_rule"] in ("breakeven", "trailing") else None

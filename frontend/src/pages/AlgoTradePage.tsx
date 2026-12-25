@@ -163,7 +163,7 @@ function cycleThresholds(cycle: AlgoTradeCycle, masked: boolean, algo?: AlgoStra
   const reason = cycle.close_reason ?? "";
   const legacySl = reason.match(/hit hard stop-loss -\$(\d+(?:\.\d+)?)/i);
   const legacyTp = reason.match(/hit take-profit \+\$(\d+(?:\.\d+)?)/i);
-  const legacyFloor = reason.match(/(?:trailing|breakeven) SL floor \$(-?\d+(?:\.\d+)?)/i);
+  const legacyFloor = reason.match(/(trailing|breakeven) SL floor \$(-?\d+(?:\.\d+)?)/i);
   const format = (value: number | null) => value == null ? "Unavailable" : masked ? "••••••" : THRESHOLD_FORMAT.format(value);
   // Cycles opened before thresholds were recorded only name the rule that fired; estimate the other from current settings.
   const est = (value: number | null) => value == null ? "Unavailable" : `≈ ${format(value)}`;
@@ -177,8 +177,9 @@ function cycleThresholds(cycle: AlgoTradeCycle, masked: boolean, algo?: AlgoStra
     estimated: (sl == null && estSl != null) || (tp == null && estTp != null),
     tpPaused: snapshot?.tp_enabled === false,
     protectedStop: snapshot?.protected_stop_usd != null || legacyFloor
-      ? format(snapshot?.protected_stop_usd ?? Number(legacyFloor?.[1]))
+      ? format(snapshot?.protected_stop_usd ?? Number(legacyFloor?.[2]))
       : null,
+    protectedBy: legacyFloor ? (legacyFloor[1].toLowerCase() === "breakeven" ? "Breakeven" : "Trailing SL") : "Protected SL",
   };
 }
 
@@ -222,6 +223,8 @@ function CycleAlgo({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }
     return usd == null || masked ? "" : ` (${sign}${fmtUsd(usd)})`;
   };
   const rows = s ? algoRules(s) : [["Stop loss", recorded.sl], ["Take profit", recorded.tp]];
+  // The trade itself proves this rule was on, even when its settings were not saved.
+  if (!s && recorded.protectedStop) rows.push([recorded.protectedBy, `On, stop moved to ${recorded.protectedStop}`]);
   if (s) {
     rows[0][1] += inUsd(s.combined_stop_loss_usd, s.combined_sl_unit, "−");
     rows[1][1] += inUsd(s.combined_take_profit_usd, s.combined_tp_unit, "+");
@@ -230,7 +233,7 @@ function CycleAlgo({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }
   const tip = useReasonTip(<span className="cycle-tip">
     <b>Settings at entry</b>
     {rows.map(([label, value]) => <span key={label}><i>{label}</i> <span>{value}</span></span>)}
-    {!s && <small>Trailing SL and breakeven were not saved for this trade.</small>}
+    {!s && <small>{recorded.protectedStop ? "Its other settings" : "Trailing SL and breakeven settings"} were not saved for this trade.</small>}
   </span>, 230);
   return <strong className="has-reason" tabIndex={0} {...tip.props}>{cycle.algo_name}{tip.node}</strong>;
 }
@@ -391,7 +394,15 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   const infoDialogRef = useRef<HTMLElement>(null);
   const cycleDialogRef = useRef<HTMLElement>(null);
   const askConfirm = confirm.ask;
+  // The form as it was opened: closing asks first only when something differs from it.
+  const openedForm = useRef("");
+  const formChanged = JSON.stringify(form) !== openedForm.current;
   const closeBuilder = useCallback(() => {
+    const close = () => {
+      setBuilderOpen(false);
+      setBuilderError(null);
+    };
+    if (!formChanged) return close();
     askConfirm({
       tone: "warning",
       icon: "warning",
@@ -400,12 +411,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       description: "Your changes in this form have not been saved and will be lost if you close now.",
       confirmLabel: "Discard & Close",
       cancelLabel: "Keep editing",
-      onConfirm: () => {
-        setBuilderOpen(false);
-        setBuilderError(null);
-      },
+      onConfirm: close,
     });
-  }, [askConfirm, editingAlgoId]);
+  }, [askConfirm, editingAlgoId, formChanged]);
   const closeSelectedAlgo = useCallback(() => setSelectedAlgo(null), []);
   const closeViewCycle = useCallback(() => setSelectedCycle(null), []);
 
@@ -419,11 +427,16 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     return () => window.clearInterval(id);
   }, []);
 
+  function openBuilder(next: typeof form) {
+    openedForm.current = JSON.stringify(next);
+    setForm(next);
+    setBuilderOpen(true);
+  }
+
   function openCreateModal() {
     setEditingAlgoId(null);
     setBuilderError(null);
-    setForm(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
-    setBuilderOpen(true);
+    openBuilder(defaultFormFor(assetTab === "gold" ? "XAUT" : "BTC", profileQuery.data));
   }
 
   function startEdit(a: AlgoStrategy) {
@@ -431,8 +444,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     setSelectedAlgo(null);
     setInfoAlgo(null);
     setBuilderError(null);
-    setForm(payloadFromStrategy(a));
-    setBuilderOpen(true);
+    openBuilder(payloadFromStrategy(a));
   }
 
   const activeFeedSymbol: "BTC" | "XAUT" = assetTab === "gold" ? "XAUT" : "BTC";
@@ -590,9 +602,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   function startDuplicate(a: AlgoStrategy) {
     setEditingAlgoId(null);
-    setBuilderOpen(true);
     setSelectedAlgo(null);
-    setForm(payloadFromStrategy(a, `${a.name} (Copy)`));
+    openBuilder(payloadFromStrategy(a, `${a.name} (Copy)`));
     setBuilderError(null);
   }
 

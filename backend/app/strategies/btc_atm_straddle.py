@@ -278,6 +278,7 @@ def trades_at_exits(
         peak_now = raw_pnl if favourable is None else max(favourable, raw_pnl)
         favourable = peak_now
 
+        be_level: Decimal | None = None
         be_floor: Decimal | None = None
         trail_floor: Decimal | None = None
         if rules.breakeven_enabled and not be_disabled_by_trail and peak_now >= be_activation_pts:
@@ -294,7 +295,9 @@ def trades_at_exits(
                 if (rules.fee_bps > 0 or rules.slippage_points > 0)
                 else Decimal(0)
             )
-            be_floor = cost_pts + rules.breakeven_buffer_points
+            be_level = cost_pts + rules.breakeven_buffer_points
+            if locked_floor is not None or peak_now > be_level:  # same rule as the live engine
+                be_floor = be_level
         if (
             rules.trailing_sl_enabled
             and peak_now >= trail_activation_pts
@@ -309,7 +312,7 @@ def trades_at_exits(
                 trail_offset_pts = rules.trailing_offset_points
             trail_floor = peak_now - trail_offset_pts
             best_trail_step = 1
-            if be_floor is None or trail_floor >= be_floor:
+            if be_level is None or trail_floor >= be_level:
                 be_disabled_by_trail = True
 
         candidates = [f for f in (locked_floor, be_floor, trail_floor) if f is not None]
