@@ -48,8 +48,8 @@
 }
 
 .terminal-logo-mark, .sidebar-brand svg {
-  background: linear-gradient(145deg, #368578, #0a3e3b 75%);
-  box-shadow: inset 0 1px 0 rgb(225 255 240 / .36), 0 3px 9px rgb(7 49 42 / .28);
+  background: linear-gradient(45deg, #6b4e36, #3a281c); /* same tile as favicon.svg */
+  box-shadow: inset 0 1px 0 rgb(255 236 214 / .3), 0 3px 9px rgb(40 24 12 / .28);
 }
 
 .terminal-logo-text strong { font-size: .98rem; }

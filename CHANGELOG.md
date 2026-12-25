@@ -1,5 +1,10 @@
 # Changelog — Delta Research
 
+## 2026-12-26 — New icon and update page
+
+- The Delta mark is now the browser tab icon, phone home screen icon, sign-in and menu logo, and email logo.
+- The page shown during a release is redesigned to match the app. It says what happens to open positions, and opens the app when the update is done. `deploy/release.sh` now also installs this page on the server.
+
 ## 2026-12-26 — Breakeven stop fix, combined trade history
 
 - Breakeven now locks only after P&L has been above the breakeven level (fees + buffer). Before, a low activation level could close a trade at once for being "below" a floor it had never reached. Applies to live and paper algos, account balance protection and both backtests.

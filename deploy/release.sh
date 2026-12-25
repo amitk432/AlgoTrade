@@ -108,6 +108,8 @@ else
 fi
 # Leave Postgres, Redis, Caddy and persistent mounts running. Migrations are additive, so the previous code still
 # works on the new schema and a rollback never touches the database.
+# Caddy keeps running and serves this folder, so the page is current before the first restart.
+if [ "$platform" = oci ]; then cp deploy/oci/maintenance/index.html "$root/deploy/oci/maintenance/index.html"; fi
 trap rollback ERR
 start backend --wait --wait-timeout 120
 start frontend
