@@ -1763,8 +1763,8 @@ async def check_default_50_sl_tp(
     positions: list[dict],
     client: DeltaClient,
 ) -> dict | None:
-    """Enforce default 50% SL / 50% TP on any open position lacking exchange or algo SL/TP."""
-    if not positions or account is None:
+    """Enforce default 50% SL / 50% TP on any open position lacking exchange or algo SL/TP, if the user turned it on."""
+    if not positions or not getattr(account, "default_sl_tp_enabled", False):
         return None
     if getattr(account, "trading_mode", CLOSE_ONLY) == READ_ONLY:
         return None
@@ -1921,8 +1921,10 @@ async def active_trades(account, db=None) -> dict:
     est_fees = round(_estimate_positions_roundtrip_fee_usd(positions), 2) if positions else 0.0
     locked = getattr(account, "balance_protection_locked_floor_usd", None)
     be_floor = round(float(locked), 2) if (be_on and locked is not None) else (est_fees if (be_on and positions) else None)
-    algo_symbols = await _open_live_algo_symbols(db, account) if positions else set()
-    default_sl_tp = serialize_default_sl_tp(default_50_sl_tp_groups(positions, orders, algo_symbols)) if positions else []
+    default_sl_tp = []
+    if positions and getattr(account, "default_sl_tp_enabled", False):
+        algo_symbols = await _open_live_algo_symbols(db, account)
+        default_sl_tp = serialize_default_sl_tp(default_50_sl_tp_groups(positions, orders, algo_symbols))
     return {
         "inr_per_usd": INR_PER_USD,
         "btc_spot_usd": round(spot, 2) if spot is not None else None,

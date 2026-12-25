@@ -26,6 +26,7 @@ export interface UserProfile {
   delta_configured: boolean;
   delta_key_hint: string | null;
   trading_mode?: "read_only" | "close_only" | "live";
+  default_sl_tp_enabled?: boolean;
   balance_protection_enabled?: boolean;
   balance_protection_max_loss_usd?: string;
   balance_protection_max_loss_unit?: "usd" | "percent";

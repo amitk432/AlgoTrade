@@ -100,6 +100,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [breakevenUnit, setBreakevenUnit] = useState<"usd" | "percent">("percent");
   const [breakevenProfitUsd, setBreakevenProfitUsd] = useState("1");
   const [trailingEnabled, setTrailingEnabled] = useState(false);
+  const [defaultSlTpEnabled, setDefaultSlTpEnabled] = useState(false);
   const [trailActivationUsd, setTrailActivationUsd] = useState("20");
   const [trailActivateUnit, setTrailActivateUnit] = useState<"usd" | "percent">("percent");
   const [trailOffsetUsd, setTrailOffsetUsd] = useState("50");
@@ -136,6 +137,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setBreakevenUnit(profile.data.balance_protection_breakeven_unit || "percent");
     setBreakevenProfitUsd(profile.data.balance_protection_breakeven_profit_usd || "1");
     setTrailingEnabled(Boolean(profile.data.balance_protection_trailing_enabled));
+    setDefaultSlTpEnabled(Boolean(profile.data.default_sl_tp_enabled));
     setTrailActivationUsd(profile.data.balance_protection_trail_activation_usd || "20");
     setTrailActivateUnit(profile.data.balance_protection_trail_activate_unit || "percent");
     setTrailOffsetUsd(profile.data.balance_protection_trail_offset_usd || "50");
@@ -183,6 +185,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         balance_protection_breakeven_unit: breakevenUnit,
         balance_protection_breakeven_profit_usd: breakevenProfitUsd || "1",
         balance_protection_trailing_enabled: trailingEnabled,
+        default_sl_tp_enabled: defaultSlTpEnabled,
         balance_protection_trail_activation_usd: trailActivationUsd || "20",
         balance_protection_trail_activate_unit: trailActivateUnit,
         balance_protection_trail_offset_usd: trailOffsetUsd || "10",
@@ -212,6 +215,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
           : `$${updated.balance_protection_trail_offset_usd}`;
         parts.push(`Trailing SL at ${trActTxt} (-${trOffTxt} trail)`);
       }
+      if (updated.default_sl_tp_enabled) parts.push("Automatic 50% SL / TP");
       setMsg({
         kind: "success",
         text: parts.length ? `Portfolio protection saved: ${parts.join(" · ")}.` : "Portfolio protection rules disabled.",
@@ -634,6 +638,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                         breakevenUnit,
                         breakevenProfit: breakevenProfitUsd,
                         trailingEnabled,
+                        defaultSlTpEnabled,
                         trailActivation: trailActivationUsd,
                         trailActivateUnit,
                         trailOffset: trailOffsetUsd,
@@ -833,6 +838,21 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                   )}
                 </div>
 
+                <div className={defaultSlTpEnabled ? "st-rule is-on" : "st-rule"}>
+                  <label className="st-toggle">
+                    <input
+                      type="checkbox"
+                      checked={defaultSlTpEnabled}
+                      disabled={!p?.delta_configured || isVirtualOperator}
+                      onChange={(e) => setDefaultSlTpEnabled(e.target.checked)}
+                    />
+                    <span>
+                      <strong>Enable automatic 50% SL / TP</strong>
+                      <small>Closes a live position or straddle at a profit or loss of 50% of its entry premium. Applies only to positions with no exchange stop and no algo managing them.</small>
+                    </span>
+                  </label>
+                </div>
+
                 {(((breakevenEnabled || trailingEnabled) && p?.balance_protection_locked_floor_usd != null) ||
                   p?.balance_protection_last_triggered_at) && (
                   <details className="st-details">
@@ -854,7 +874,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
                 {!isVirtualOperator && (
                   <div className="actions end">
-                    <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled))}>
+                    <button type="submit" disabled={saveProtection.isPending || (!p?.delta_configured && (protectionEnabled || breakevenEnabled || trailingEnabled || defaultSlTpEnabled))}>
                       {saveProtection.isPending ? "Saving…" : "Save protection settings"}
                     </button>
                   </div>

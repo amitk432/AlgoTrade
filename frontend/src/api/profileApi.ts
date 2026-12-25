@@ -22,6 +22,7 @@ export async function updateProfile(payload: {
   default_fee_bps?: string;
   default_stop_loss?: PremiumThreshold;
   default_take_profit?: PremiumThreshold;
+  default_sl_tp_enabled?: boolean;
   balance_protection_enabled?: boolean;
   balance_protection_max_loss_usd?: string;
   balance_protection_max_loss_unit?: "usd" | "percent";

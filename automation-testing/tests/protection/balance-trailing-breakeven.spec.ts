@@ -105,6 +105,11 @@ test.describe("Balance Protection, 50% Peak Trailing SL & Fee-Adjusted Breakeven
       expect(putPct.status()).toBe(200);
       expect((await putPct.json()).balance_protection_max_loss_unit).toBe("percent");
 
+      // Automatic 50% SL / TP is off until the user turns it on.
+      expect((await (await trader.client.profile.get()).json()).default_sl_tp_enabled).toBe(false);
+      const auto = await trader.client.profile.update({ default_sl_tp_enabled: true });
+      expect((await auto.json()).default_sl_tp_enabled).toBe(true);
+
       await trader.client.raw.dispose();
     },
   );

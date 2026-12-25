@@ -68,6 +68,19 @@ test.describe("Profile Settings, Encrypted Credentials, Trading Mode & Alert Con
       await profile.selectSection(/Delta Exchange API/i);
       await expect(page.getByPlaceholder(/Paste Delta India API key/i)).toBeVisible();
 
+      // Automatic 50% SL / TP: off by default, saved once the user turns it on.
+      await trader.client.profile.setDeltaKey("qaMockDeltaKey001", "qaMockDeltaSecret001");
+      const saved = async () => (await trader.client.profile.get()).json();
+      await expect.poll(async () => (await saved()).delta_configured).toBe(true);
+      await page.reload();
+      await profile.selectSection(/Balance protection/i);
+      const auto = page.getByRole("checkbox", { name: /automatic 50% SL \/ TP/i });
+      await expect(auto).not.toBeChecked();
+      await auto.check();
+      await page.getByRole("button", { name: "Save protection settings" }).click();
+      await page.getByRole("button", { name: "Save Risk Rules" }).click();
+      await expect.poll(async () => (await saved()).default_sl_tp_enabled).toBe(true);
+
       await profile.expectNoRuntimeErrors();
       await trader.client.raw.dispose();
       await ctx.close();

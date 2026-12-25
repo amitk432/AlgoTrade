@@ -6,6 +6,7 @@
 - The settings card in Execution history shows the breakeven or trailing stop that closed the trade, so it no longer contradicts the exit reason.
 - Trade & order history combines a call and put placed together into one straddle or strangle row that opens to its legs. The CSV still has one line per order.
 - Closes sent through the API now save their reason with the order (migration 041 links the latest one already recorded per user). Older ones show "Closed by API".
+- The automatic 50% SL / 50% TP on live positions is now optional and off for everyone (migration 042). Turn it on in Settings → Balance protection. While it is off, a manual position with no exchange stop has no automatic stop.
 - The algo form asks to discard changes only when something was changed.
 
 ## 2026-12-26 — Faster live stop checks

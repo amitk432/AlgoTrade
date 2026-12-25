@@ -143,6 +143,10 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
                 "Add and activate your Delta Exchange India API key before enabling Portfolio Trailing Stop Loss.",
             )
         account.balance_protection_trailing_enabled = payload.balance_protection_trailing_enabled
+    if payload.default_sl_tp_enabled is not None:
+        if payload.default_sl_tp_enabled and not account.delta_key_encrypted:
+            raise HTTPException(400, "Add and activate your Delta Exchange India API key before enabling the automatic 50% SL / TP.")
+        account.default_sl_tp_enabled = payload.default_sl_tp_enabled
     if payload.balance_protection_enabled is not None:
         if payload.balance_protection_enabled and not account.delta_key_encrypted:
             raise HTTPException(

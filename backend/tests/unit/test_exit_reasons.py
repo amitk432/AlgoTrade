@@ -36,7 +36,7 @@ def test_default_take_profit_reason_reaches_history(monkeypatch):
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
-        account = SimpleNamespace(id=None, trading_mode="live", owner_key="user:3")
+        account = SimpleNamespace(id=None, trading_mode="live", owner_key="user:3", default_sl_tp_enabled=True)
         monkeypatch.setattr(ps, "owner_key_for", lambda a: a.owner_key)
         async with sessions.begin() as db:
             res = await ps.check_default_50_sl_tp(db, account, [leg("C", 1, 6.6), leg("P", 2, 17.7)], FakeDelta())
