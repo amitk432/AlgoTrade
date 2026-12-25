@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from json import dumps, loads
 from time import monotonic
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
@@ -22,8 +23,10 @@ from app.integrations.delta_exchange.client import (
     public_l2_orderbook,
     public_max_leverage,
     public_option_tickers,
+    public_settlement_price,
     public_spot_history_move_pct,
     public_xaut_spot,
+    streamed_leg_tickers,
 )
 from app.integrations.delta_exchange.ws_feed import (
     market_feed,
@@ -110,6 +113,7 @@ def evaluate_trailing_stop_loss(
     breakeven_buffer_usd: float = 1.0,
     estimated_fees_usd: float = 0.0,
     disable_tp_on_trailing: bool = False,
+    tp_pnl_usd: float | None = None,
 ) -> dict[str, Any]:
     """Evaluate portfolio-level hard SL/TP and trailing stop-loss on combined active P&L.
 
@@ -138,7 +142,8 @@ def evaluate_trailing_stop_loss(
             "reason": f"Combined P&L ${pnl:.2f} hit hard stop-loss -${abs(hard_sl_usd):.2f}",
         }
 
-    if tp_enabled and pnl >= abs(hard_tp_usd):
+    tp_pnl = max(pnl, round(float(tp_pnl_usd), 4)) if tp_pnl_usd is not None else pnl
+    if tp_enabled and tp_pnl >= abs(hard_tp_usd):
         return {
             "action": "close_tp",
             "peak_pnl_usd": new_peak,
@@ -146,7 +151,7 @@ def evaluate_trailing_stop_loss(
             "active_rule": "take_profit",
             "breakeven_superseded": False,
             "tp_enabled": tp_enabled,
-            "reason": f"Combined P&L ${pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
+            "reason": f"Combined P&L ${tp_pnl:.2f} hit take-profit +${abs(hard_tp_usd):.2f}",
         }
 
     floor: float | None = None
@@ -188,6 +193,29 @@ def evaluate_trailing_stop_loss(
         "tp_enabled": tp_enabled,
         "reason": "Monitoring active trades",
     }
+
+
+TP_MIN_EXECUTABLE_RATIO = 0.8
+
+
+def take_profit_pnl(positions: list[dict], quoted_pnl: float, executable_pnl: float, tp_usd: float) -> float:
+    """P&L to compare with the take-profit.
+
+    Stops use the pessimistic executable value, but wide asks near expiry kept take-profit from firing while Delta
+    showed a mark P&L well past it. So a mark-price hit also counts, provided closing now still banks most of the
+    target (never on a mark that cannot be traded).
+    """
+    mark_pnl_usd = sum(
+        _to_usd(
+            mark_pnl(_num(p.get("entry_price")), _num(p.get("mark_price")), _num(p.get("size")),
+                     _num(p.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)),
+            str(p.get("settlement_asset") or "USD"),
+        )
+        for p in positions
+    )
+    if tp_usd > 0 and mark_pnl_usd >= tp_usd and executable_pnl >= tp_usd * TP_MIN_EXECUTABLE_RATIO:
+        return round(max(quoted_pnl, mark_pnl_usd), 4)
+    return quoted_pnl
 
 
 def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
@@ -255,6 +283,7 @@ def serialize_cycle(cycle: AlgoTradeCycle) -> dict[str, Any]:
         orders = loads(cycle.orders_json or "[]")
     except ValueError:
         orders = []
+    orders = [{k: v for k, v in o.items() if k != "order_uid"} for o in orders]  # UUIDs stay in the backend
     return {
         "id": cycle.id,
         "algo_id": cycle.algo_id,
@@ -295,9 +324,11 @@ async def _add_log(
     *,
     btc_spot_usd: float | None = None,
     combined_pnl_usd: float | None = None,
+    cycle: AlgoTradeCycle | None = None,
 ) -> None:
     db.add(
         AlgoExecutionLog(
+            trade_uid=getattr(cycle, "trade_uid", None),
             algo_id=algo.id,
             owner_key=algo.owner_key,
             event_type=event_type,
@@ -429,9 +460,11 @@ def _build_paper_positions(cycle: AlgoTradeCycle, ticker_by_symbol: dict[str, di
         if not sym:
             continue
         t = ticker_by_symbol.get(sym)
-        if t is None:
-            any_missing_ticker = True
         entry_px = _num(leg.get("price"))
+        if t is None:
+            # Settled contracts leave the chain: value them at their payoff, never at the entry price.
+            any_missing_ticker = True
+            t = _settled_ticker(sym, ticker_by_symbol)
         raw_positions.append(
             {
                 "product_id": (t or {}).get("product_id"),
@@ -444,7 +477,132 @@ def _build_paper_positions(cycle: AlgoTradeCycle, ticker_by_symbol: dict[str, di
         )
     enriched = _enrich_positions(raw_positions, ticker_by_symbol)
     all_expired = bool(enriched) and all(p.get("expiry_remaining") == "Expired" for p in enriched)
-    return enriched, (any_missing_ticker or all_expired)
+    if any_missing_ticker and not all_expired:
+        return [], False  # a live contract briefly missing from the feed is not an expiry
+    return enriched, all_expired
+
+
+def _settled_ticker(symbol: str, ticker_by_symbol: dict[str, dict]) -> dict:
+    """Synthetic ticker marking an option at intrinsic value on the current spot."""
+    spot = next((_num(t.get("spot_price")) for t in ticker_by_symbol.values() if t.get("spot_price")), 0.0)
+    parts = symbol.split("-")
+    strike = _num(parts[2]) if len(parts) == 4 else 0.0
+    if spot <= 0 or strike <= 0:
+        return {}
+    payoff = max(0.0, spot - strike) if parts[0] == "C" else max(0.0, strike - spot)
+    return {"mark_price": max(payoff, 0.0001), "spot_price": spot}  # 0 would read as "no price"
+
+
+EXIT_RETRY_AFTER = timedelta(seconds=5)
+EXIT_REJECTED_PAUSE_SECONDS = 1.0  # retrying a rejected exit every tick would burn the quota other stops need
+_EXIT_REJECTED_AT: dict[int, float] = {}
+
+
+def _exit_paused(cycle) -> bool:
+    return monotonic() - _EXIT_REJECTED_AT.get(cycle.id, float("-inf")) < EXIT_REJECTED_PAUSE_SECONDS
+
+
+def _note_exit_result(cycle, *, rejected: bool) -> None:
+    if rejected:
+        _EXIT_REJECTED_AT[cycle.id] = monotonic()
+    else:
+        _EXIT_REJECTED_AT.pop(cycle.id, None)
+
+
+def _recorded_exits(cycle) -> list[dict]:
+    """Exit orders Delta accepted for this cycle. Persisted, so a pending exit survives restarts and API errors."""
+    try:
+        orders = loads(cycle.orders_json or "[]")
+    except ValueError:
+        return []
+    return [o for o in orders if isinstance(o, dict) and o.get("action") == "EXIT" and o.get("order_id")]
+
+
+async def _exit_progress(client, cycle, positions: list[dict], now_utc: datetime) -> tuple[list[dict], bool]:
+    """Once an exit has been sent, return (legs that still need a close order, whether to keep waiting).
+
+    An accepted order is not a fill: a market order can be cancelled part-filled on a thin book. Without a resend
+    the leg stayed open with every stop suspended.
+    """
+    exits = _recorded_exits(cycle)
+    if not exits:
+        return [], False
+    due: list[dict] = []
+    waiting = False
+    for p in positions:
+        symbol = str(p.get("symbol") or "")
+        sent = [o for o in exits if o.get("symbol") == symbol]
+        remaining = expected_leg_lots(cycle, symbol)
+        if sent:
+            newest = max(datetime.fromisoformat(o["time_utc"]) for o in sent)
+            if now_utc - newest < EXIT_RETRY_AFTER:
+                waiting = True
+                continue
+            try:
+                results = await asyncio.gather(*(client.order_by_id(o["order_id"]) for o in sent))
+            except (httpx.HTTPError, HTTPException):
+                waiting = True
+                continue
+            if any(r.get("state") in ("open", "pending") for r in results):
+                waiting = True
+                continue
+            # Size what is left from the orders, not the account: the rest may be a manual position.
+            filled = [_filled_lots(r, 10**9) for r in results]
+            if None in filled:
+                waiting = True
+                continue
+            remaining -= sum(filled)
+        size = min(remaining, abs(_num(p.get("size"))))
+        if size > 0:
+            due.append({**p, "size": -size, "abs_size": size})
+    return due, waiting
+
+
+async def _resend_exit(db, algo, cycle, client, due: list[dict], now_utc: datetime, spot) -> dict[str, Any]:
+    if _exit_paused(cycle):
+        return {"status": "exit_failed", "message": algo.last_message}
+    submitted = await close_all_active_positions(client, due, tag=f"dr{cycle.id}-x")
+    _note_exit_result(cycle, rejected=len(submitted) < len(due))
+    record_live_exit_orders(cycle, submitted, now_utc)
+    failed = len(due) - len(submitted)
+    prev_status = algo.last_status
+    algo.last_status = "exit_failed" if failed else "exit_pending"
+    algo.last_message = (
+        f"[LIVE] {cycle.close_reason or 'Exit'} — resent close orders for {len(submitted)}/{len(due)} unfilled leg(s)."
+    )[:500]
+    if submitted or prev_status != "exit_failed":
+        await _add_log(db, algo, "error" if failed else "exit_retry", algo.last_message, btc_spot_usd=spot, cycle=cycle)
+    await db.flush()
+    return {"status": algo.last_status, "message": algo.last_message}
+
+
+async def _exit_books(positions: list[dict], *, live: bool) -> dict[str, dict]:
+    """Order books for valuing an exit. Live trades fall back to REST; paper uses the free stream only."""
+    symbols = [str(p["symbol"]) for p in positions if p.get("symbol")]
+    if not live:
+        books = [market_feed().fresh_l2_orderbook(s, max_age=2.0) for s in symbols]
+    else:
+        books = await asyncio.gather(*(public_l2_orderbook(s) for s in symbols), return_exceptions=True)
+    return {s: b for s, b in zip(symbols, books, strict=True) if isinstance(b, dict)}
+
+
+async def _settlements(cycle, now_utc: datetime) -> dict[str, tuple[float, datetime]]:
+    """Official payoff of each expired leg, so a cycle held to expiry can be closed exactly."""
+    from app.services.portfolio_services import (
+        _parse_symbol_expiry,
+        _symbol_settlement_utc,
+    )
+
+    out = {}
+    for symbol in (cycle.call_symbol, cycle.put_symbol):
+        expiry = _parse_symbol_expiry(symbol)
+        settled_at = datetime.combine(expiry, _symbol_settlement_utc(symbol), UTC) if expiry else None
+        if settled_at is None or now_utc < settled_at:
+            continue
+        price = await public_settlement_price(symbol)
+        if price is not None:
+            out[symbol] = (price, settled_at)
+    return out
 
 
 def _cycle_positions(cycle: AlgoTradeCycle | None, positions: list[dict]) -> list[dict]:
@@ -588,6 +746,7 @@ def _new_cycle(
     c_lots = int(call_lots) if call_lots is not None else int(algo.lots_per_leg)
     p_lots = int(put_lots) if put_lots is not None else int(algo.lots_per_leg)
     return AlgoTradeCycle(
+        trade_uid=str(uuid4()),  # set here, not at flush, so the entry log can carry it
         algo_id=algo.id,
         algo_name=algo.name,
         owner_key=algo.owner_key,
@@ -742,7 +901,7 @@ def record_live_exit_orders(cycle: AlgoTradeCycle, submitted: list[dict], now_ut
     for item in submitted:
         order = item.get("order") or {}
         recorded.append({
-            "action": "EXIT", "symbol": item["symbol"], "order_id": order.get("id"),
+            "action": "EXIT", "symbol": item["symbol"], "order_id": order.get("id"), "order_uid": str(uuid4()),
             "side": order.get("side"), "size": order.get("size"), "price": order.get("price"),
             "time_utc": now_utc.isoformat(), "status": "submitted",
         })
@@ -812,7 +971,10 @@ async def evaluate_algo_cycle(
     if open_cycle is not None:
         subscribe_market_symbols((open_cycle.call_symbol, open_cycle.put_symbol))
 
-    tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
+    # An open trade only needs its two legs: read them from the stream and skip the full-chain download.
+    tickers = streamed_leg_tickers(asset, (open_cycle.call_symbol, open_cycle.put_symbol)) if open_cycle is not None else None
+    if tickers is None:
+        tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
     if spot is None:
@@ -826,9 +988,13 @@ async def evaluate_algo_cycle(
             if manual_close and any(symbol not in ticker_by_symbol for symbol in (open_cycle.call_symbol, open_cycle.put_symbol)):
                 raise HTTPException(409, "Current option quotes are unavailable. Retry when market data is available.")
             positions, paper_expired = _build_paper_positions(open_cycle, ticker_by_symbol)
+            if not positions:
+                algo.last_message = "[PAPER] Option quotes briefly unavailable; retrying."
+                return {"status": "quotes_unavailable", "message": algo.last_message}
     elif client is not None:
         try:
-            positions_raw = await client.margined_positions()
+            monitoring = open_cycle is not None and not manual_close
+            positions_raw = await (client.monitored_positions() if monitoring else client.margined_positions())
             live_positions = _enrich_positions(positions_raw, ticker_by_symbol)
             positions = _cycle_positions(open_cycle, live_positions)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
@@ -848,8 +1014,16 @@ async def evaluate_algo_cycle(
                 )
             return {"status": "error", "message": algo.last_message}
 
-    if active_mode == "live" and open_cycle is not None and positions and (algo.last_status == "exit_pending" or (open_cycle.close_reason and algo.last_status == "error")):
-        return {"status": "exit_pending", "message": "Awaiting exchange fill confirmation"}
+    if active_mode == "live" and open_cycle is not None and positions and not manual_close:
+        due, waiting = await _exit_progress(client, open_cycle, positions, now_utc)
+        if due:
+            return await _resend_exit(db, algo, open_cycle, client, due, now_utc, spot)
+        if waiting:
+            algo.last_status = "exit_pending"
+            return {"status": "exit_pending", "message": "Awaiting exchange fill confirmation"}
+        if _recorded_exits(open_cycle):
+            # Every leg's exit filled. Anything still showing is feed lag or exposure this cycle does not own.
+            positions = []
     if manual_close and active_mode == "live" and positions:
         symbols = (open_cycle.call_symbol, open_cycle.put_symbol)
         if any(p.get("symbol") in symbols and not -expected_leg_lots(open_cycle, str(p.get("symbol") or "")) <= _num(p.get("size")) < 0 for p in live_positions):
@@ -865,22 +1039,25 @@ async def evaluate_algo_cycle(
             # Leave the remaining position under the user's manual control.
             message = "A leg was closed or reduced outside the strategy. Combined algo exits suspended; manage remaining legs in Portfolio."
             if algo.last_status != "manual_intervention":
-                await _add_log(db, algo, "manual_intervention", message, btc_spot_usd=spot)
+                await _add_log(db, algo, "manual_intervention", message, btc_spot_usd=spot, cycle=open_cycle)
             algo.last_status = "manual_intervention"
             open_cycle.close_reason = ("Manual leg intervention: " + message)[:256]
             algo.last_message = message
             await db.flush()
             return {"status": "manual_intervention", "message": message}
+        if (open_cycle.close_reason or "").startswith("Manual leg intervention"):
+            open_cycle.close_reason = None  # both legs are back at full size, so combined exits apply again
 
     # 1. If positions are open, enforce portfolio balance trailing SL / hard SL / TP / exit time
     if positions:
         total_upnl = round(sum(_num(p.get("unrealized_pnl_usd")) for p in positions), 4)
         # Walk streamed WS L2 book depth in memory when available so thin asks trigger exits before slippage compounds.
         realizable_sum = 0.0
+        books = await _exit_books(positions, live=active_mode == "live")
         for p in positions:
             sym = str(p.get("symbol") or "")
             pos_pnl = _num(p.get("unrealized_pnl_usd"))
-            ws_book = market_feed().fresh_l2_orderbook(sym, max_age=2.0) if sym else None
+            ws_book = books.get(sym)
             if ws_book is not None:
                 walked_px = book_exit_price(_num(p.get("size")), ws_book)
                 if walked_px is not None:
@@ -894,6 +1071,7 @@ async def evaluate_algo_cycle(
             realizable_sum += pos_pnl
         eval_upnl = round(min(total_upnl, realizable_sum), 4)
         hard_sl_usd, hard_tp_usd = resolve_algo_sl_tp_usd(algo, positions)
+        tp_pnl = take_profit_pnl(positions, total_upnl, eval_upnl, hard_tp_usd)
         est_fees_usd = _estimate_positions_roundtrip_fee_usd(positions)
         prev_peak = algo.trailing_peak_pnl_usd
         prev_floor = algo.trailing_floor_pnl_usd
@@ -921,6 +1099,7 @@ async def evaluate_algo_cycle(
             hard_tp_usd=hard_tp_usd,
             peak_pnl_usd=algo.trailing_peak_pnl_usd,
             current_pnl_usd=eval_upnl,
+            tp_pnl_usd=tp_pnl,
             breakeven_enabled=bool(getattr(algo, "breakeven_enabled", False)),
             breakeven_activate_usd=be_act_usd,
             breakeven_buffer_usd=float(be_buf_val) if be_buf_val is not None else 1.0,
@@ -981,11 +1160,14 @@ async def evaluate_algo_cycle(
         if action != "hold" and (active_mode == "paper" or (active_mode == "live" and client is not None)):
             end_bal: float | None = None
             if active_mode == "live" and client is not None:
+                if open_cycle is not None and not manual_close and _exit_paused(open_cycle):
+                    return {"status": "exit_failed", "message": algo.last_message}
                 closed = await close_all_active_positions(
                     client, positions, tag=f"dr{open_cycle.id}-x" if open_cycle is not None else None
                 )
                 if open_cycle is not None:
                     record_live_exit_orders(open_cycle, closed, now_utc)
+                    _note_exit_result(open_cycle, rejected=len(closed) < len(positions))
                 if open_cycle is not None:
                     open_cycle.close_reason = decision["reason"][:256]
                 if len(closed) < len(positions):
@@ -998,7 +1180,7 @@ async def evaluate_algo_cycle(
                         f"{len(positions) - len(closed)}/{len(positions)} legs; retrying. Check Delta and trading mode."
                     )[:500]
                     if prev_status != "exit_failed":
-                        await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=total_upnl)
+                        await _add_log(db, algo, "error", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=total_upnl, cycle=open_cycle)
                         fire_action_email(
                             account,
                             event_type="ALGO ERROR",
@@ -1053,6 +1235,7 @@ async def evaluate_algo_cycle(
                             "action": "EXIT",
                             "symbol": c.get("symbol"),
                             "order_id": ord_obj.get("id"),
+                            "order_uid": str(uuid4()),
                             "side": ord_obj.get("side"),
                             "size": ord_obj.get("size"),
                             "price": ord_obj.get("price"),
@@ -1091,6 +1274,7 @@ async def evaluate_algo_cycle(
                 algo.last_message,
                 btc_spot_usd=spot,
                 combined_pnl_usd=total_upnl,
+                cycle=open_cycle,
             )
             await db.flush()
             exit_event_map = {
@@ -1275,8 +1459,9 @@ async def evaluate_algo_cycle(
                     ).limit(1)
                 )
                 if overlapping is None:
-                    result = reconcile_fills(open_cycle, fills)
-
+                    result = reconcile_fills(open_cycle, fills) or reconcile_fills(
+                        open_cycle, fills, settlements=await _settlements(open_cycle, now_utc)
+                    )
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError):
             result = None
         if result is None:
@@ -1296,7 +1481,7 @@ async def evaluate_algo_cycle(
         algo.total_pnl_usd = round(algo.total_pnl_usd + open_cycle.net_pnl_usd, 2)
         algo.last_status = "reconciled"
         algo.last_message = f"Cycle #{open_cycle.id} reconciled from actual exchange fills. Net P&L ${open_cycle.net_pnl_usd:.2f}."
-        await _add_log(db, algo, "reconciled", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=open_cycle.net_pnl_usd)
+        await _add_log(db, algo, "reconciled", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=open_cycle.net_pnl_usd, cycle=open_cycle)
         await db.flush()
         rec_entry_ist = None
         if open_cycle.entry_time_utc is not None:
@@ -1459,7 +1644,7 @@ async def evaluate_algo_cycle(
                 _entry_leverage(algo, call_t, put_t),
                 client.wallet_balances(),
             )
-            need = await estimate_entry_margin(algo, call_t, put_t, spot, leverage=levs)
+            need = await estimate_entry_margin(algo, call_t, put_t, spot, leverage=levs, account=account)
             avail = await available_margin_usd(client, balances=balances)
             short = avail < need
             why = f"about ${need:,.2f} margin needed, ${avail:,.2f} available"
@@ -1620,8 +1805,8 @@ async def evaluate_algo_cycle(
             return {"status": "error", "message": algo.last_message}
         call_px, put_px = _sell_fill_price(call_t, call_res), _sell_fill_price(put_t, put_res)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "client_order_id": (call_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": (call_res or {}).get("id"), "client_order_id": (call_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
         call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
@@ -1634,8 +1819,8 @@ async def evaluate_algo_cycle(
         start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         call_px, put_px = _sell_fill_price(call_t), _sell_fill_price(put_t)
         entry_orders = [
-            {"action": "ENTRY", "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
-            {"action": "ENTRY", "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
+            {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": "PAPER-PE", "time_utc": now_utc.isoformat()},
         ]
 
     # The cycle records the credit actually received; combined_prem (mark) only gated the entry decision.
@@ -1666,7 +1851,7 @@ async def evaluate_algo_cycle(
         f"[{algo.execution_mode.upper()}] Sold {asset} ATM straddle {call_t['symbol']} + {put_t['symbol']} "
         f"({lots_desc}, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
     )
-    await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0)
+    await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0, cycle=entered_cycle)
 
     entry_ist_str = now_ist.strftime("%d-%b-%Y %H:%M IST")
     raw_entry_positions = [
@@ -1732,18 +1917,35 @@ async def evaluate_algo_cycle(
     return {"status": "entered", "message": algo.last_message}
 
 
-TICK_CONCURRENCY = 8
+# Separate lanes so paper work can never hold up a live stop. Together they stay below the worker's six DB
+# connections, leaving one for the permission check every exit order makes.
+LIVE_CONCURRENCY = 3
+PAPER_CONCURRENCY = 2
+ALGO_TIMEOUT_SECONDS = 20.0
+TICK_WAIT_SECONDS = 0.25
+_RUNNING: dict[tuple[str, int], asyncio.Task] = {}
+_LANES: tuple[Any, asyncio.Semaphore, asyncio.Semaphore] | None = None
+
+
+def _lanes() -> tuple[asyncio.Semaphore, asyncio.Semaphore]:
+    """(live, paper) limits for the running event loop."""
+    global _LANES
+    loop = asyncio.get_running_loop()
+    if _LANES is None or _LANES[0] is not loop:
+        _LANES = (loop, asyncio.Semaphore(LIVE_CONCURRENCY), asyncio.Semaphore(PAPER_CONCURRENCY))
+        _RUNNING.clear()
+    return _LANES[1], _LANES[2]
 
 
 _ENTRY_MARGIN_CHECKED: set[tuple[int, str]] = set()  # (algo_id, IST date) already pre-checked
 _MARGIN_SHORT_EMAILED: set[tuple[int, str]] = set()  # (algo_id, IST date) already emailed about low balance
 
 
-async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float, *, leverage: tuple[int, int] | None = None) -> float:
+async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float, *, leverage: tuple[int, int] | None = None, account=None) -> float:
     """Approx. USD needed to open the straddle: Delta's order margin (lots x contract value x spot / leverage,
     per leg; matches Delta's order screen) plus entry fees."""
     levs = leverage if leverage is not None else await _entry_leverage(algo, call_t, put_t)
-    c_lots, p_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+    c_lots, p_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
     need = 0.0
     for t, lev, leg_qty in zip((call_t, put_t), levs, (c_lots, p_lots), strict=True):
         qty = leg_qty * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
@@ -1761,7 +1963,7 @@ async def available_margin_usd(client, *, balances: list[dict] | None = None) ->
     )
 
 
-async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], now_utc) -> tuple[float, float] | None:
+async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], now_utc, account=None) -> tuple[float, float] | None:
     """(needed, available) for the straddle this algo would enter now; None when it cannot be worked out."""
     picked = _pick_atm_straddle(tickers, spot, getattr(algo, "expiry_mode", "daily") or "daily", now_utc,
                                 asset=(algo.symbol or "BTC").upper(), call_moneyness=getattr(algo, "call_moneyness", "atm") or "atm", put_moneyness=getattr(algo, "put_moneyness", "atm") or "atm")
@@ -1770,7 +1972,7 @@ async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], no
     subscribe_market_symbols((picked[0]["symbol"], picked[1]["symbol"]))
     # Warm the market stream and leverage cache ahead of the scheduled entry.
     need, available = await asyncio.gather(
-        estimate_entry_margin(algo, picked[0], picked[1], spot),
+        estimate_entry_margin(algo, picked[0], picked[1], spot, account=account),
         available_margin_usd(client),
     )
     return need, available
@@ -1818,7 +2020,7 @@ async def _precheck_entry_margin(algo_id: int, today_ist_str: str) -> None:
             tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
             spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
             spot = spot or await (public_xaut_spot() if asset == "XAUT" else public_btc_spot())
-            check = await _check_entry_margin(algo, client, spot, tickers, datetime.now(UTC))
+            check = await _check_entry_margin(algo, client, spot, tickers, datetime.now(UTC), account)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
             check = None
             await _add_log(db, algo, "info", f"Pre-entry check: margin estimate unavailable ({type(exc).__name__}); checked again at entry.")
@@ -1861,8 +2063,12 @@ _IDLE_SCAN_UNTIL: float = 0.0
 _IDLE_SCAN_INTERVAL_SEC = 10.0
 
 
-async def run_active_algos_tick() -> int:
-    """Periodic worker pass: evaluates open cycles and entry windows every 1s; sleeps 10s when all active algos are idle."""
+async def run_active_algos_tick(*, wait_all: bool = True) -> int:
+    """Evaluate every due algo, live trades first; sleeps 10s when all active algos are idle.
+
+    The persistent loop passes wait_all=False: one slow algo keeps running in the background and is skipped until it
+    finishes, instead of delaying everyone else's stop-loss check.
+    """
     global _IDLE_SCAN_UNTIL
     from app.db.database import sessions
 
@@ -1892,13 +2098,13 @@ async def run_active_algos_tick() -> int:
                 ).where(AlgoStrategy.is_active.is_(True))
             )
         ).all()
-        with_open_cycle = set(
-            (
-                await db.scalars(
-                    select(AlgoTradeCycle.algo_id).where(AlgoTradeCycle.status.in_(("open", "paper"))).distinct()
-                )
-            ).all()
-        )
+        open_modes = (
+            await db.execute(
+                select(AlgoTradeCycle.algo_id, AlgoTradeCycle.mode).where(AlgoTradeCycle.status.in_(("open", "paper")))
+            )
+        ).all()
+        with_open_cycle = {row.algo_id for row in open_modes}
+        live_ids = {row.algo_id for row in open_modes if row.mode == "live"}
 
     due_ids: set[int] = set(with_open_cycle)
     heartbeat_ids: list[int] = []
@@ -1928,6 +2134,8 @@ async def run_active_algos_tick() -> int:
                 presync_ids.append(aid)
         if in_window or row.last_status != "waiting_window":
             due_ids.add(aid)
+            if row.execution_mode == "live":
+                live_ids.add(aid)
             continue
         last_run = row.last_run_at
         if last_run is not None and last_run.tzinfo is None:
@@ -1947,25 +2155,36 @@ async def run_active_algos_tick() -> int:
     if not due_ids and not presync_ids:
         return 0
 
-    sem = asyncio.Semaphore(TICK_CONCURRENCY)
+    live_lane, paper_lane = _lanes()
 
     async def guarded(algo_id: int) -> bool:
-        async with sem:
+        async with live_lane if algo_id in live_ids else paper_lane:
             try:
-                return await _run_one_algo(algo_id)
+                return await asyncio.wait_for(_run_one_algo(algo_id), ALGO_TIMEOUT_SECONDS)
             except Exception:
                 logger.warning("Algo tick failed for algo_id=%s", algo_id, exc_info=True)
                 return False
 
-    async def precheck(algo_id: int) -> None:
-        async with sem:
+    async def precheck(algo_id: int) -> bool:
+        async with paper_lane:
             try:
-                await _precheck_entry_margin(algo_id, today_ist_str)
+                await asyncio.wait_for(_precheck_entry_margin(algo_id, today_ist_str), ALGO_TIMEOUT_SECONDS)
             except Exception:
                 logger.warning("Pre-entry margin check failed for algo_id=%s", algo_id, exc_info=True)
+            return False
 
-    results, _ = await asyncio.gather(
-        asyncio.gather(*(guarded(i) for i in sorted(due_ids))),
-        asyncio.gather(*(precheck(i) for i in presync_ids)),
-    )
-    return sum(results)
+    started = []
+    jobs = [("algo", i, guarded) for i in sorted(due_ids, key=lambda i: (i not in live_ids, i))]
+    jobs += [("precheck", i, precheck) for i in presync_ids]
+    for kind, algo_id, run in jobs:
+        key = (kind, algo_id)
+        if key in _RUNNING:
+            continue
+        task = asyncio.create_task(run(algo_id))
+        _RUNNING[key] = task
+        task.add_done_callback(lambda _t, k=key: _RUNNING.pop(k, None))
+        started.append(task)
+    if started:
+        await asyncio.wait(started, timeout=None if wait_all else TICK_WAIT_SECONDS)
+    # Anything still running counts as activity, so the loop keeps its fast pace.
+    return len(jobs) - len(started) + sum(1 for t in started if not t.done() or t.result())

@@ -4,7 +4,11 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from json import dumps, loads
 
-from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
+from app.services.finance_math import (
+    DEFAULT_BTC_OPTION_CONTRACT_VALUE,
+    option_fee_per_btc,
+)
+from app.services.lot_balancer import expected_leg_lots
 
 
 def _utc(value):
@@ -13,13 +17,15 @@ def _utc(value):
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def reconcile_fills(cycle, fills, *, allow_manual=True):
+def reconcile_fills(cycle, fills, *, allow_manual=True, settlements=None):
     """Return complete accounting only if both entry IDs and exit quantities are supported by fills.
 
     An untagged exit may be attributed only when the interval has no other entry orders
     for that symbol and the total closing quantity exactly matches the cycle.
+    `settlements` maps an expired symbol to (payoff price, settlement time); lots never bought back are closed there.
     """
     orders = loads(cycle.orders_json or "[]")
+    order_uids = {str(o["order_id"]): o["order_uid"] for o in orders if o.get("order_id") and o.get("order_uid")}
     symbols = (cycle.call_symbol, cycle.put_symbol)
     start = _utc(cycle.entry_time_utc) - timedelta(seconds=5)
     end = (
@@ -66,7 +72,7 @@ def reconcile_fills(cycle, fills, *, allow_manual=True):
                 for f in rows
                 if str(f.get("order_id")) in exits and f["side"] == "buy"
             ]
-            lots = Decimal(str(cycle.lots_per_leg))
+            lots = Decimal(expected_leg_lots(cycle, symbol))  # legs differ when lots are balanced
 
             def quantity(items):
                 return sum((Decimal(str(f["size"])) for f in items), Decimal(0))
@@ -90,6 +96,15 @@ def reconcile_fills(cycle, fills, *, allow_manual=True):
                     for f in rows
                     if f["side"] == "buy" and _utc(f["created_at"]) >= first_entry
                 ]
+                remaining = lots - quantity(closing)
+                if remaining > 0 and symbol in (settlements or {}):
+                    price, settled_at = settlements[symbol]
+                    qty = float(remaining) * DEFAULT_BTC_OPTION_CONTRACT_VALUE
+                    closing.append({
+                        "id": None, "order_id": None, "side": "buy", "size": str(remaining), "price": str(price),
+                        "commission": str(option_fee_per_btc(float(cycle.entry_spot_usd or 0), price) * qty),
+                        "created_at": settled_at.isoformat(), "role": "settlement",
+                    })
                 if quantity(closing) != lots:
                     return None
             leg_value = Decimal(str(DEFAULT_BTC_OPTION_CONTRACT_VALUE))
@@ -119,6 +134,7 @@ def reconcile_fills(cycle, fills, *, allow_manual=True):
                             "leg": "CALL" if symbol == symbols[0] else "PUT",
                             "symbol": symbol,
                             "order_id": f["order_id"],
+                            "order_uid": order_uids.get(str(f["order_id"])),
                             "fill_id": f["id"],
                             "side": f["side"],
                             "size": float(f["size"]),

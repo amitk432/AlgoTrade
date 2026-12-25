@@ -78,6 +78,8 @@ class AlgoExecutionLog(Base):
     __tablename__ = "algo_execution_logs"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # trade_uid of the cycle this event belongs to; empty for events with no trade (skips, edits).
+    trade_uid: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     algo_id: Mapped[int] = mapped_column(ForeignKey("algo_strategies.id", ondelete="CASCADE"), nullable=False, index=True)
     owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -92,6 +94,10 @@ class AlgoTradeCycle(Base):
     __tablename__ = "algo_trade_cycles"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Backend-only identity of the executed trade (UUID4), paper and live. Never serialized to the frontend.
+    trade_uid: Mapped[str] = mapped_column(
+        String(36), unique=True, nullable=False, default=lambda: str(uuid4())
+    )
     algo_id: Mapped[int] = mapped_column(ForeignKey("algo_strategies.id", ondelete="CASCADE"), nullable=False, index=True)
     algo_name: Mapped[str] = mapped_column(String(120), nullable=False)
     owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)

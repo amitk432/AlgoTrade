@@ -40,6 +40,13 @@ _public_tokens = [_PUBLIC_BOOK_UNITS_PER_SEC, monotonic()]
 _HISTORY_TTL_SECONDS = 60.0
 _HISTORY_CACHE: dict[tuple, tuple[float, list[dict]]] = {}
 
+# Stop checks for live trades: 3 units per call, so 250ms spends about 18% of a user's quota however many algos run.
+_POSITIONS_TTL_SECONDS = 0.25
+_POSITIONS_MAX_STALE_SECONDS = 5.0
+_POSITIONS_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_POSITIONS_INFLIGHT: dict[str, asyncio.Task] = {}
+_POSITIONS_PAUSED_UNTIL: dict[str, float] = {}
+
 # Opt-in keep-alive client for long-running loops (one event loop); per-call clients elsewhere.
 _shared_client: httpx.AsyncClient | None = None
 
@@ -169,6 +176,28 @@ async def public_option_tickers(asset: str = "BTC", *, force: bool = False) -> l
     rows = data.get("result") or []
     _TICKER_CACHE[cache_key] = (monotonic(), rows)
     return market_feed().overlay_tickers(rows)
+
+
+def streamed_leg_tickers(asset: str, symbols: tuple[str, ...]) -> list[dict] | None:
+    """Tickers for an open trade's legs straight from the WebSocket, or None when REST is needed.
+
+    Skips the ~850 KB option-chain download on every stop check. Static fields (contract value, product id)
+    come from the last downloaded chain, so the first check of a new symbol still uses REST.
+    """
+    if not symbols or not market_feed().has_live_legs(symbols):
+        return None
+    cached = _TICKER_CACHE.get(f"options:{asset.strip().upper()}")
+    static = {row.get("symbol"): row for row in cached[1]} if cached else {}  # type: ignore[attr-defined]
+    if any(symbol not in static for symbol in symbols):
+        return None
+    return market_feed().overlay_tickers([static[s] for s in symbols], max_age=10.0)
+
+
+async def public_settlement_price(symbol: str) -> float | None:
+    """Payoff per unit at which an expired option settled; None until Delta publishes it."""
+    data = await _request("GET", f"/v2/products/{symbol}")
+    raw = (data.get("result") or {}).get("settlement_price")
+    return float(raw) if raw not in (None, "") else None
 
 
 async def public_btc_option_tickers(*, force: bool = False) -> list[dict]:
@@ -364,6 +393,39 @@ class DeltaClient:
     async def margined_positions(self) -> list[dict]:
         data = await _request("GET", "/v2/positions/margined", auth=self.auth)
         return data.get("result") or []
+
+    async def monitored_positions(self) -> list[dict]:
+        """Positions for stop checks: algos on one account share a request, at most one per 250ms.
+
+        Rides out a failed poll on the last snapshot for up to 5s. Exits are reduce-only, so a slightly old
+        snapshot cannot open exposure. Anything verifying a fill must call `margined_positions` instead.
+        """
+        key = self.auth.key
+        now = monotonic()
+        cached = _POSITIONS_CACHE.get(key)
+        if cached and now - cached[0] < _POSITIONS_TTL_SECONDS:
+            return cached[1]
+        try:
+            if now < _POSITIONS_PAUSED_UNTIL.get(key, 0.0):
+                raise RateLimited(_POSITIONS_PAUSED_UNTIL[key] - now)
+            task = _POSITIONS_INFLIGHT.get(key)
+            if task is None:
+                task = asyncio.ensure_future(self.margined_positions())
+                _POSITIONS_INFLIGHT[key] = task
+                task.add_done_callback(lambda _t: _POSITIONS_INFLIGHT.pop(key, None))
+            rows = await asyncio.shield(task)
+        except (httpx.HTTPError, HTTPException) as exc:
+            if isinstance(exc, RateLimited):
+                _POSITIONS_PAUSED_UNTIL[key] = now + exc.reset_seconds
+            if cached and now - cached[0] <= _POSITIONS_MAX_STALE_SECONDS:
+                return cached[1]
+            raise
+        _POSITIONS_CACHE[key] = (now, rows)
+        return rows
+
+    async def order_by_id(self, order_id: int | str) -> dict:
+        data = await _request("GET", f"/v2/orders/{quote(str(order_id), safe='')}", auth=self.auth)
+        return data.get("result") or {}
 
     async def open_orders(self, *, page_size: int = 100) -> list[dict]:
         data = await _request(

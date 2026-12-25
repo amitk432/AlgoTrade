@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     delta_api_key: SecretStr | None = None
     delta_api_secret: SecretStr | None = None
-    delta_ws_url: str = "wss://socket.india.delta.exchange"
+    delta_ws_url: str = "wss://public-socket.india.delta.exchange"
     delta_url: str = "https://api.india.delta.exchange"
     delta_credentials_path: Path = Path("options-data/delta-settings/credentials")
 
@@ -96,6 +96,12 @@ class Settings(BaseSettings):
     nvidia_nim_model: str = "nvidia/nemotron-3-ultra-550b-a55b"
     nvidia_nim_url: str = "https://integrate.api.nvidia.com/v1"
     nvidia_nim_credentials_path: Path = Path("options-data/delta-settings/nvidia-nim-credentials")
+
+    @model_validator(mode="after")
+    def _retired_ws_host(self) -> "Settings":
+        # Deployed .env files still pin the host Delta retired on 31 Oct 2026; it rejects order-book channels.
+        self.delta_ws_url = self.delta_ws_url.replace("//socket.india.", "//public-socket.india.")
+        return self
 
     @model_validator(mode="after")
     def _resolve_database_url(self) -> "Settings":

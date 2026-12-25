@@ -46,7 +46,7 @@ async def _drain_emails() -> None:
 
 async def run_once(*, drain_emails: bool = True) -> int:
     """One-shot runs drain emails before their loop exits. Persistent runs leave them scheduled."""
-    ran = await asyncio.wait_for(run_active_algos_tick(), timeout=TICK_TIMEOUT_SECONDS)
+    ran = await asyncio.wait_for(run_active_algos_tick(wait_all=drain_emails), timeout=TICK_TIMEOUT_SECONDS)
     if drain_emails:
         await _drain_emails()
     return ran

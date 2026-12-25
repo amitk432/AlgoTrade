@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from uuid import uuid4
 
 from sqlalchemy import (
     Date,
@@ -88,6 +89,10 @@ class DeltaTradeRecord(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # Backend-only UUID4 per exchange order, including orders placed in the Delta app. Kept across re-syncs.
+    trade_uid: Mapped[str] = mapped_column(
+        String(36), unique=True, nullable=False, default=lambda: str(uuid4())
+    )
     owner_key: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
     delta_order_id: Mapped[str] = mapped_column(String(64), nullable=False)
