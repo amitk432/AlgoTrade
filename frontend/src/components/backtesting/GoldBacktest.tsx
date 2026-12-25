@@ -55,6 +55,7 @@ import {
   Avatar, Bento, Delta, Empty, Gauge, KpiCard, Panel, Pill, Row, Rows, SegBar, Sparkline, ThinBars, toneOf,
 } from "../../design/Glass";
 import { exitReason } from "../../design/statusReasons";
+import { readNumber, shownNumber } from "../../utils/numberField";
 import "../../design/pages/gold-backtest.css";
 
 const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -633,12 +634,13 @@ export function GoldBacktest() {
                     min={bounds.min}
                     max={bounds.max}
                     step={bounds.max <= 10 ? "any" : "1"}
-                    value={params[key] ?? bounds.default}
+                    required
+                    value={shownNumber(params[key] ?? bounds.default)}
                     onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
                     onChange={(e) =>
                       setParams((prev) => ({
                         ...prev,
-                        [key]: e.target.value === "" ? bounds.default : Number(e.target.value),
+                        [key]: readNumber(e),
                       }))
                     }
                   />
@@ -659,9 +661,10 @@ export function GoldBacktest() {
               min={10}
               max={10000000}
               step="any"
-              value={capitalUsd}
+              required
+              value={shownNumber(capitalUsd)}
               onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-              onChange={(e) => setCapitalUsd(Number(e.target.value) || 1000)}
+              onChange={(e) => setCapitalUsd(readNumber(e))}
             />
           </div>
           <div className="field">
@@ -672,9 +675,10 @@ export function GoldBacktest() {
               min={1}
               max={20}
               step="1"
-              value={leverage}
+              required
+              value={shownNumber(leverage)}
               onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-              onChange={(e) => setLeverage(Math.min(20, Math.max(1, Number(e.target.value) || 1)))}
+              onChange={(e) => setLeverage(readNumber(e))}
             />
           </div>
           <div className="field">
@@ -700,9 +704,10 @@ export function GoldBacktest() {
               min={sizingMode === "fixed_contracts" ? 1 : 0.05}
               max={sizingMode === "fixed_contracts" ? 100000 : 100}
               step={sizingMode === "fixed_contracts" ? "1" : "0.05"}
-              value={sizingValue}
+              required
+              value={shownNumber(sizingValue)}
               onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-              onChange={(e) => setSizingValue(Number(e.target.value) || 1)}
+              onChange={(e) => setSizingValue(readNumber(e))}
             />
           </div>
           </div>
@@ -731,9 +736,10 @@ export function GoldBacktest() {
               min={0}
               step="any"
               disabled={stopKind === "none"}
-              value={stopKind === "none" ? 0 : stopValue}
+              required
+              value={shownNumber(stopKind === "none" ? 0 : stopValue)}
               onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-              onChange={(e) => setStopValue(Number(e.target.value) || 0)}
+              onChange={(e) => setStopValue(readNumber(e))}
             />
           </div>
           <div className="field">
@@ -758,9 +764,10 @@ export function GoldBacktest() {
               min={0}
               step="any"
               disabled={targetKind === "none"}
-              value={targetKind === "none" ? 0 : targetValue}
+              required
+              value={shownNumber(targetKind === "none" ? 0 : targetValue)}
               onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-              onChange={(e) => setTargetValue(Number(e.target.value) || 0)}
+              onChange={(e) => setTargetValue(readNumber(e))}
             />
           </div>
           </div>
@@ -790,9 +797,10 @@ export function GoldBacktest() {
                   min={5}
                   max={250}
                   disabled={confirmTfMin == null}
-                  value={confirmEma}
+                  required
+                  value={shownNumber(confirmEma)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setConfirmEma(Number(e.target.value) || 50)}
+                  onChange={(e) => setConfirmEma(readNumber(e))}
                 />
               </div>
 
@@ -818,9 +826,10 @@ export function GoldBacktest() {
                   min={0}
                   step="any"
                   disabled={trailingKind === "none"}
-                  value={trailingKind === "none" ? 0 : trailingValue}
+                  required
+                  value={shownNumber(trailingKind === "none" ? 0 : trailingValue)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setTrailingValue(Number(e.target.value) || 0)}
+                  onChange={(e) => setTrailingValue(readNumber(e))}
                 />
               </div>
 
@@ -832,9 +841,10 @@ export function GoldBacktest() {
                   min={0}
                   step="any"
                   disabled={trailingKind === "none"}
-                  value={trailingActivateR}
+                  required
+                  value={shownNumber(trailingActivateR)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setTrailingActivateR(Number(e.target.value) || 0)}
+                  onChange={(e) => setTrailingActivateR(readNumber(e))}
                 />
               </div>
 
@@ -890,9 +900,10 @@ export function GoldBacktest() {
                   min={0}
                   max={20}
                   step="any"
-                  value={halfSpreadTicks}
+                  required
+                  value={shownNumber(halfSpreadTicks)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setHalfSpreadTicks(Number(e.target.value) || 0)}
+                  onChange={(e) => setHalfSpreadTicks(readNumber(e))}
                 />
               </div>
 
@@ -904,9 +915,10 @@ export function GoldBacktest() {
                   min={0}
                   max={20}
                   step="any"
-                  value={slippageTicks}
+                  required
+                  value={shownNumber(slippageTicks)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setSlippageTicks(Number(e.target.value) || 0)}
+                  onChange={(e) => setSlippageTicks(readNumber(e))}
                 />
               </div>
 
@@ -918,9 +930,10 @@ export function GoldBacktest() {
                   min={0}
                   max={5}
                   step="any"
-                  value={feeMultiplier}
+                  required
+                  value={shownNumber(feeMultiplier)}
                   onWheel={(e) => (e.currentTarget as HTMLInputElement).blur()}
-                  onChange={(e) => setFeeMultiplier(Number(e.target.value) || 0)}
+                  onChange={(e) => setFeeMultiplier(readNumber(e))}
                 />
               </div>
 
@@ -1041,7 +1054,7 @@ export function GoldBacktest() {
             type="button"
             className="secondary"
             disabled={mtfMutation.isPending || runMutation.isPending || refreshArchive.isPending || !metaQuery.data?.snapshot_id}
-            onClick={handleRunMtf}
+            onClick={(e) => { if (e.currentTarget.form?.reportValidity()) handleRunMtf(); }}
           >
             {mtfMutation.isPending ? "Comparing Timeframes…" : `Compare ${mtfTimeframes.length} Timeframes`}
           </button>
@@ -1077,16 +1090,16 @@ export function GoldBacktest() {
             <table>
               <thead>
                 <tr>
-                  <th>Timeframe</th>
-                  <th className="num">Trades</th>
-                  <th className="num">Win rate</th>
-                  <th className="num">Profit factor</th>
-                  <th className="num">Net P&amp;L</th>
-                  <th className="num">Return</th>
-                  <th className="num">Max DD</th>
-                  <th className="num">Sharpe</th>
-                  <th className="num">Fees + Funding</th>
-                  <th aria-label="Action" />
+                  <th scope="col">Timeframe</th>
+                  <th scope="col" className="num">Trades</th>
+                  <th scope="col" className="num">Win rate</th>
+                  <th scope="col" className="num">Profit factor</th>
+                  <th scope="col" className="num">Net P&amp;L</th>
+                  <th scope="col" className="num">Return</th>
+                  <th scope="col" className="num">Max DD</th>
+                  <th scope="col" className="num">Sharpe</th>
+                  <th scope="col" className="num">Fees + funding</th>
+                  <th scope="col" aria-label="Action" />
                 </tr>
               </thead>
               <tbody>
@@ -1176,32 +1189,38 @@ export function GoldBacktest() {
                   <div className="field">
                     <label htmlFor="fibo-lookback">Swing lookback bars</label>
                     <input id="fibo-lookback" type="number" min={5} max={300} step="1"
-                      value={fiboLookback} onChange={(e) => setFiboLookback(Number(e.target.value) || 50)} />
+                      required
+                      value={shownNumber(fiboLookback)} onChange={(e) => setFiboLookback(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-l1">Leg 1 Fib level (half size)</label>
                     <input id="fibo-l1" type="number" min={0.2} max={0.85} step="0.001"
-                      value={fiboLvl1} onChange={(e) => setFiboLvl1(Number(e.target.value) || 0.5)} />
+                      required
+                      value={shownNumber(fiboLvl1)} onChange={(e) => setFiboLvl1(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-l2">Leg 2 Fib level (half size)</label>
                     <input id="fibo-l2" type="number" min={0.25} max={0.92} step="0.001"
-                      value={fiboLvl2} onChange={(e) => setFiboLvl2(Number(e.target.value) || 0.618)} />
+                      required
+                      value={shownNumber(fiboLvl2)} onChange={(e) => setFiboLvl2(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-slbuf">SL buffer past swing (× span)</label>
                     <input id="fibo-slbuf" type="number" min={0} max={0.5} step="0.01"
-                      value={fiboSlBuf} onChange={(e) => setFiboSlBuf(Number(e.target.value) || 0)} />
+                      required
+                      value={shownNumber(fiboSlBuf)} onChange={(e) => setFiboSlBuf(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-minsw">Min swing size (%)</label>
-                    <input id="fibo-minsw" type="number" min={0.01} max={10} step="0.05"
-                      value={fiboMinSwing} onChange={(e) => setFiboMinSwing(Number(e.target.value) || 0.25)} />
+                    <input id="fibo-minsw" type="number" min={0.01} max={10} step="0.01"
+                      required
+                      value={shownNumber(fiboMinSwing)} onChange={(e) => setFiboMinSwing(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-exp">Expire unfilled after (bars)</label>
                     <input id="fibo-exp" type="number" min={1} max={200} step="1"
-                      value={fiboExpireBars} onChange={(e) => setFiboExpireBars(Number(e.target.value) || 12)} />
+                      required
+                      value={shownNumber(fiboExpireBars)} onChange={(e) => setFiboExpireBars(readNumber(e))} />
                   </div>
                 </div>
               </Panel>
@@ -1215,17 +1234,20 @@ export function GoldBacktest() {
                   <div className="field">
                     <label htmlFor="fibo-cap">Initial capital (USD)</label>
                     <input id="fibo-cap" type="number" min={50} max={10000000} step="any"
-                      value={capitalUsd} onChange={(e) => setCapitalUsd(Number(e.target.value) || 1000)} />
+                      required
+                      value={shownNumber(capitalUsd)} onChange={(e) => setCapitalUsd(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-risk">Risk % per setup (both legs)</label>
                     <input id="fibo-risk" type="number" min={0.1} max={5} step="0.1"
-                      value={fiboRiskPct} onChange={(e) => setFiboRiskPct(Number(e.target.value) || 1)} />
+                      required
+                      value={shownNumber(fiboRiskPct)} onChange={(e) => setFiboRiskPct(readNumber(e))} />
                   </div>
                   <div className="field">
                     <label htmlFor="fibo-lev">Leverage (1–20x)</label>
                     <input id="fibo-lev" type="number" min={1} max={20} step="1"
-                      value={fiboLeverage} onChange={(e) => setFiboLeverage(Number(e.target.value) || 10)} />
+                      required
+                      value={shownNumber(fiboLeverage)} onChange={(e) => setFiboLeverage(readNumber(e))} />
                   </div>
                   <label className="gold-bt-check">
                     <input type="checkbox" checked={fiboMaker} onChange={(e) => setFiboMaker(e.target.checked)} />
@@ -1306,17 +1328,17 @@ export function GoldBacktest() {
                 <table>
                   <thead>
                     <tr>
-                      <th>Timeframe</th>
-                      <th className="num">Setups</th>
-                      <th className="num">L1 / L2 Fills</th>
-                      <th className="num">Win rate</th>
-                      <th className="num">R:R (L1/L2/Avg)</th>
-                      <th className="num">PF</th>
-                      <th className="num">Net P&amp;L</th>
-                      <th className="num">Return</th>
-                      <th className="num">Max DD</th>
-                      <th className="num">Fees</th>
-                      <th aria-label="Details" />
+                      <th scope="col">Timeframe</th>
+                      <th scope="col" className="num">Setups</th>
+                      <th scope="col" className="num">L1 / L2 fills</th>
+                      <th scope="col" className="num">Win rate</th>
+                      <th scope="col" className="num">R:R (L1/L2/Avg)</th>
+                      <th scope="col" className="num">PF</th>
+                      <th scope="col" className="num">Net P&amp;L</th>
+                      <th scope="col" className="num">Return</th>
+                      <th scope="col" className="num">Max DD</th>
+                      <th scope="col" className="num">Fees</th>
+                      <th scope="col" aria-label="Details" />
                     </tr>
                   </thead>
                   <tbody>
@@ -1352,13 +1374,13 @@ export function GoldBacktest() {
                       <table>
                         <thead>
                           <tr>
-                            <th>Entry (UTC)</th>
-                            <th>Dir / Leg</th>
-                            <th className="num">Qty</th>
-                            <th className="num">Entry → Exit</th>
-                            <th className="num">SL / TP</th>
-                            <th>Reason</th>
-                            <th className="num">Net P&amp;L</th>
+                            <th scope="col">Entry (UTC)</th>
+                            <th scope="col">Dir / Leg</th>
+                            <th scope="col" className="num">Qty</th>
+                            <th scope="col" className="num">Entry → Exit</th>
+                            <th scope="col" className="num">SL / TP</th>
+                            <th scope="col">Reason</th>
+                            <th scope="col" className="num">Net P&amp;L</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1614,13 +1636,13 @@ export function GoldBacktest() {
                     <thead>
                       <tr>
                         <SortTh label="Side" sortKey="direction" sort={tradeTable.sort} onSort={tradeTable.toggleSort} />
-                        <SortTh label="Entry UTC" sortKey="entry_time" sort={tradeTable.sort} onSort={tradeTable.toggleSort} />
-                        <th scope="col">Exit UTC</th>
+                        <SortTh label="Entry (UTC)" sortKey="entry_time" sort={tradeTable.sort} onSort={tradeTable.toggleSort} />
+                        <th scope="col">Exit (UTC)</th>
                         <SortTh label="Qty" sortKey="qty" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Entry $" sortKey="entry_price" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Exit $" sortKey="exit_price" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <th scope="col">SL / TP at exit</th>
-                        <SortTh label="Fees+Fund" sortKey="fees_usd" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
+                        <SortTh label="Fees + funding" sortKey="fees_usd" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Net P&L" sortKey="net_usd" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Bars" sortKey="bars_held" sort={tradeTable.sort} onSort={tradeTable.toggleSort} num />
                         <SortTh label="Exit reason" sortKey="reason" sort={tradeTable.sort} onSort={tradeTable.toggleSort} />

@@ -6,6 +6,12 @@
 - Clicking outside a pop-up no longer closes it. Use its buttons or Escape. Menus and date, time and select lists still close.
 - Shorter algo info pop-up. Table rows no longer show through the column headers, the daily ledger has no inner scroll box, and the trading-mode badge is readable.
 
+## 2026-12-26 — One table header theme, number field fix
+
+- Total Lots keeps what you type. It used to turn "1" into "2" at once, so "15" became "25". Clearing a Gold backtest field no longer refills its default.
+- Every table header now has the same size, weight, color, case and spacing, and number columns line up with their headers. The rules are in `Design.md`, and `frontend/tests/tableHeaders.test.ts` enforces them.
+- The Fibonacci "Min swing size" field now accepts its own default (0.25).
+
 ## 2026-12-25 — Production readiness
 
 - Repeated order, straddle and close requests are recognised by `Idempotency-Key` (migration 039). Delta 5xx errors are treated as unknown outcomes and no longer pause balance protection for 5 minutes.

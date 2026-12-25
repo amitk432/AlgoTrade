@@ -1191,17 +1191,6 @@ td {
   padding-right: var(--pad);
 }
 
-thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: .02em;
-}
-
 tbody th {
   font-weight: 700;
 }
@@ -3765,10 +3754,8 @@ body:has(> .modal-backdrop) {
   table.mobile-cards td::before {
     content: attr(data-label);
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: .04em;
   }
 
   table.mobile-cards td.mobile-span-2 {
@@ -3873,13 +3860,6 @@ body:has(> .modal-backdrop) {
 .timeline-scroll table {
   width: 100%;
   margin: 0;
-}
-
-.timeline-scroll thead th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--surface-2);
 }
 
 .timeline-row-highlight > td {
@@ -4457,8 +4437,6 @@ label, .field > label, legend { color: var(--text-secondary); font-size: var(--t
 /* Data tables: dense, scannable, numbers right-aligned in tabular figures */
 table { font-size: var(--text-sm); }
 th, td { padding: .55rem .75rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
-thead th { background: var(--surface-2); color: var(--muted); font-size: .6875rem; font-weight: 600; text-transform: uppercase;
-  letter-spacing: .05em; }
 tbody tr:hover { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 tbody tr[aria-selected="true"] { background: var(--accent-soft); }
 td.gain, td .gain, .gain { color: var(--gain); }
@@ -4786,21 +4764,6 @@ button:not(.secondary):not(.ghost):not(.icon-button):not(.sidebar-backdrop):not(
   border: 1px solid var(--border);
   background: var(--surface);
 }
-thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface-2);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: .01em;
-  padding: .65rem .85rem;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-
 thead th.num {
   text-align: right;
 }
@@ -4820,11 +4783,6 @@ thead th button.sort {
   border-radius: 6px;
   box-shadow: none;
   white-space: nowrap;
-}
-
-thead th button.sort:hover:not(:disabled) {
-  background: var(--surface-3);
-  color: var(--text);
 }
 
 thead th[aria-sort] button.sort {

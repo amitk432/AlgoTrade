@@ -1,4 +1,5 @@
 import { expect, test } from "../../src/fixtures/tradingFixture";
+import { expectTableHeaderTheme } from "../../src/assertions/tableHeaders";
 import { tagCase } from "../../src/core/testMeta";
 import { bootstrapVerifiedTrader } from "../../src/workflows/apiSetupHelper";
 import { PortfolioPage } from "../../src/pages/portfolioPage";
@@ -77,6 +78,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       const portfolio = new PortfolioPage(page);
       await portfolio.goto("/portfolio");
       await portfolio.openDailyLedgerTab();
+      await expectTableHeaderTheme(page);
       await portfolio.openWalletsTab();
       await page.goBack();
       await expect(page.getByRole("button", { name: "Daily ledger", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -90,7 +92,10 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
         expect(await positions.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
         await expect(page.getByRole("button",{name:"Close",exact:true})).toBeVisible();
       }
-      await page.setViewportSize({width:1280,height:900});
+      for (const width of [1110, 1280]) {
+        await page.setViewportSize({width,height:900});
+        await expectTableHeaderTheme(page);
+      }
       await page.getByRole("button",{name:"Close all trades",exact:true}).click();
       const closeDialog = page.getByRole("alertdialog");
       await expect(closeDialog).toBeVisible();

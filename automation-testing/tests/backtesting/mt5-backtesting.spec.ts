@@ -1,4 +1,5 @@
 import { expect, test } from '../../src/fixtures/tradingFixture';
+import { expectTableHeaderTheme } from "../../src/assertions/tableHeaders";
 
 // Browser fixture exercises the existing workspace against deterministic MT5 API responses.
 // The backend unit integration suite independently exercises the real replay and persistence.
@@ -43,6 +44,7 @@ test('MT5 tab, disabled feature, fixture replay, saved run and masking', async (
   await expect(page.getByRole('button', {name:'Export trades CSV'})).toBeEnabled();
   await page.getByRole('button', {name:'Open',exact:true}).click();
   await expect(page.getByRole('cell', {name:'9.20',exact:true})).toBeVisible();
+  await expectTableHeaderTheme(page);
   await page.getByRole('button', {name:'Mask account balances'}).click();
   await expect(page.getByRole('button', {name:'Export trades CSV'})).toBeDisabled();
   await expect(page.getByRole('cell', {name:'9.20',exact:true})).toHaveCount(0);

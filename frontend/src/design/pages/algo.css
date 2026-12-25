@@ -206,15 +206,13 @@
 }
 
 .algo-cycle-scroll { margin-inline: 0; min-width: 0; }
-.algo-cycle-table th, .algo-cycle-table td { padding: .7rem .5rem; font-size: .79rem; }
+.algo-cycle-table :is(th, td) { padding-inline: .5rem; }
+.algo-cycle-table td { padding-block: .7rem; font-size: .79rem; }
 .algo-cycle-table td[data-label="Entry (IST)"], .algo-cycle-table td[data-label="Exit (IST)"] { min-width: 8.6rem; }
 .algo-cycle-table td[data-label="P&L"] { white-space: nowrap; }
 .algo-cycle-table td[data-label="P&L"] strong { font-size: .9rem; }
 .cycle-gross { display: block; color: var(--muted); font-size: .72rem; margin-top: .2rem; }
 
-.algo-cycle-table th { text-align:left; vertical-align:middle; }
-.algo-cycle-table th.num { text-align:right; }
-.algo-cycle-table th button { font-weight:600; text-align:inherit; padding: .25rem .15rem; background:transparent; border:0; box-shadow:none; border-radius:4px; }
 .algo-cycle-table td[data-label="Entry (IST)"], .algo-cycle-table td[data-label="Exit (IST)"] { white-space:nowrap; min-width:7rem; }
 .algo-cycle-table td[data-label="Entry (IST)"] div + div, .algo-cycle-table td[data-label="Exit (IST)"] div:nth-child(2) { color:var(--muted); }
 
