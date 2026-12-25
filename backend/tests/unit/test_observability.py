@@ -2,6 +2,7 @@ import json
 import logging
 
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core import observability
 from app.core.logging import StructuredFormatter, redact
@@ -57,5 +58,6 @@ def test_unhandled_error_returns_json_with_the_request_id(monkeypatch):
 
 
 def test_ready_reports_a_missing_database(monkeypatch):
-    monkeypatch.setattr(observability, "READY_TIMEOUT_SECONDS", 0.5)
+    # Port 1 refuses connections, so this holds even where a real database is running (CI).
+    monkeypatch.setattr(observability, "engine", create_async_engine("postgresql+asyncpg://nobody@127.0.0.1:1/none"))
     assert TestClient(app).get("/api/ready").status_code == 503
