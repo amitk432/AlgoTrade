@@ -180,14 +180,15 @@ export function Rows({ children, label }: { children: ReactNode; label?: string 
   return <div className="g-rows" role="group" aria-label={label}>{children}</div>;
 }
 
-/** Fixed-position tooltip in a portal, so no parent (a display heading, a clipped panel) can restyle or cut it off. */
-export function useReasonTip(reason: ReactNode) {
+/** Fixed-position tooltip in a portal, so no parent (a display heading, a clipped panel) can restyle or cut it off.
+    It opens below the trigger when there is less than `room` px above. */
+export function useReasonTip(reason: ReactNode, room = 110) {
   const id = useId();
   const [at, setAt] = useState<{ x: number; y: number; below: boolean } | null>(null);
   const show = (el: HTMLElement) => {
     if (!reason) return;
     const r = el.getBoundingClientRect();
-    setAt({ x: Math.min(Math.max(r.left + r.width / 2, 150), innerWidth - 150), y: r.top < 110 ? r.bottom + 8 : r.top - 8, below: r.top < 110 });
+    setAt({ x: Math.min(Math.max(r.left + r.width / 2, 150), innerWidth - 150), y: r.top < room ? r.bottom + 8 : r.top - 8, below: r.top < room });
   };
   const hide = () => setAt(null);
   return {

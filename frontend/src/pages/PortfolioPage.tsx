@@ -1098,7 +1098,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                   <Empty icon="calendar" title="No daily records yet" />
                 ) : (
                   <>
-                  <div className="scroll compact">
+                  <div className="scroll">
                     <table className="mobile-cards">
                       <thead>
                         <tr>
@@ -1131,7 +1131,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                             <td data-label="Date (IST)"><strong>{displayDate(d.date)}</strong></td>
                             <td data-label="Opening bal" className="num">{fmtAcct(d.opening_balance_usd)}</td>
                             <td data-label="Deposits" className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
-                            <td data-label="Withdrawals" className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
+                            <td data-label="Withdrawals" className={d.withdrawals_usd ? "num loss" : "num"}>{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
                             <td data-label="Gross trade P&L" className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
                             <td data-label="Fees" className="num">{fmtAcct(d.fees_usd)}</td>
                             <td data-label="Net P&L" className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
@@ -2268,7 +2268,6 @@ function formatExecutedIst(raw: string | null | undefined) {
       {/* Close Position Confirmation Modal */}
       {closeModal && (
         <ModalBackdrop>
-          <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss close confirmation" onClick={() => setCloseModal(null)} />
           <section ref={closePosDialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="dialog" aria-modal="true" aria-labelledby="close-pos-title">
             <header className="modal-head confirm-head">
               <div className="confirm-head-main">
@@ -2338,7 +2337,6 @@ function formatExecutedIst(raw: string | null | undefined) {
       {/* Day-Wise Balance & Trade Breakdown Modal */}
       {selectedDay && modalDay && (
         <ModalBackdrop>
-          <button className="modal-dismiss" type="button" tabIndex={-1} aria-label="Dismiss day details" onClick={() => setSelectedDay(null)} />
           <section ref={dayDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="day-detail-title">
             <header className="modal-head">
               <div>
@@ -2466,7 +2464,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                 <DataState title="No closed orders recorded on this day" detail="Wallet balance changed via settlement, funding, or deposit/withdrawal transfer." />
               ) : (
                 <>
-                <div className="scroll compact">
+                <div className="scroll">
                   <table className="mobile-cards">
                     <thead>
                       <tr>

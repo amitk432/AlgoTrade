@@ -21,7 +21,7 @@ export function FilterDialog<T>({ title, summary, value, defaults, apply, valida
       onClick={() => { setDraft(value); setOpen(!open); }}>
       <Icon name="sliders" width="15" height="15" /> Filters{summary && " · " + summary}
     </button>
-    {open && <AnchoredPopover anchor={trigger} label={title} dismiss={()=>setOpen(false)} className="filter-dialog stack">
+    {open && <AnchoredPopover anchor={trigger} label={title} dismiss={()=>setOpen(false)} stayOpen className="filter-dialog stack">
         <header className="modal-head">
           <h2>{title}</h2>
           <button className="icon-button" type="button" aria-label="Close filters" onClick={close}><Icon name="close" /></button>

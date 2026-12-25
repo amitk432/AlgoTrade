@@ -101,9 +101,6 @@ export function ConfirmDialog({
     <ModalBackdrop
       className="confirm-backdrop"
       role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onCancel();
-      }}
     >
       <section
         ref={dialogRef}

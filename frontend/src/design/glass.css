@@ -682,7 +682,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* Tables: header quiet, rows as soft glass strips. */
 :is(.terminal-main, .modal-backdrop) table { border-collapse: separate; border-spacing: 0 .35rem; }
-:is(.terminal-main, .modal-backdrop) thead th { font-weight: 500; color: var(--muted); background: transparent; border-bottom: 0; }
+:is(.terminal-main, .modal-backdrop) thead th { position: static; font-weight: 500; color: var(--muted); background: transparent; border-bottom: 0; }
+/* Only tables with their own scroll box pin the header, and then it must be opaque so rows never show through. */
+:is(.terminal-main, .modal-backdrop) :is(.timeline-scroll, .pnl-data) thead th { position: sticky; background: var(--surface); }
+/* Sortable headers read as plain labels, not as a row of buttons. */
+:is(.terminal-main, .modal-backdrop) thead th button.sort { background: transparent; border: 0; box-shadow: none !important; border-radius: 8px; }
+:is(.terminal-main, .modal-backdrop) thead th button.sort:hover:not(:disabled) { background: var(--accent-soft); }
+/* Rows line up with the panel heading instead of running into the panel edge. */
+.g-panel > .scroll { margin-inline: 0; border-top: 0; }
 :is(.terminal-main, .modal-backdrop) tbody tr { transition: background-color .15s var(--ease-out); }
 :is(.terminal-main, .modal-backdrop) tbody td { background: var(--glass-row); border-top: 1px solid var(--glass-edge); border-bottom: 1px solid var(--glass-edge); }
 :is(.terminal-main, .modal-backdrop) tbody td:first-child { border-left: 1px solid var(--glass-edge); border-radius: 14px 0 0 14px; }
@@ -809,6 +816,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 /* Trading mode badge + Stop: the Stop control is always solid, high-contrast and never translucent. */
 .g-top .pill-btn { min-height: 2.6rem; border-radius: 999px; }
+/* The header floats over the photo, so the trading mode sits on solid white in both themes to stay readable. */
+.g-top .pill-btn.pill { background: #fff !important; color: #3d3833 !important; border: 0 !important; font-weight: 700; }
+.g-top .pill-btn.pill-loss { color: #b3261e !important; }
+.g-top .pill-btn.pill-accent { color: #0b5f4d !important; }
+.g-top .pill-btn.pill-warn { color: #7a4a00 !important; }
 .emergency-trigger {
   min-height: 2.6rem;
   border-radius: 999px !important;

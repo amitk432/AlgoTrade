@@ -1,13 +1,15 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
-export function AnchoredPopover({ anchor, label, className, dismiss, children, align = "right" }: {
+export function AnchoredPopover({ anchor, label, className, dismiss, children, align = "right", stayOpen = false }: {
   anchor: RefObject<HTMLElement>;
   label: string;
   className: string;
   dismiss: () => void;
   children: ReactNode;
   align?: "left" | "right";
+  /** Ignore clicks and focus outside; the content must offer its own close button. */
+  stayOpen?: boolean;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const onDismiss = useRef(dismiss);
@@ -29,9 +31,9 @@ export function AnchoredPopover({ anchor, label, className, dismiss, children, a
       el.style.top = Math.max(10, Math.min(top, window.innerHeight - el.offsetHeight - 10)) + "px";
     };
     const outside = (event: Event) => {
+      if (stayOpen) return;
       const node = event.target;
       if (!(node instanceof Element) || trigger.contains(node) || el.contains(node) || node.closest(".cselect-portal")) return;
-      if (el.classList.contains("filter-dialog") && node.closest(".date-calendar")) return;
       onDismiss.current();
     };
     const escape = (event: KeyboardEvent) => {
@@ -60,7 +62,7 @@ export function AnchoredPopover({ anchor, label, className, dismiss, children, a
       document.removeEventListener("focusin", outside);
       document.removeEventListener("keydown", escape, true);
     };
-  }, [anchor, align]);
+  }, [anchor, align, stayOpen]);
   return createPortal(<div ref={panel} role="dialog" tabIndex={-1} aria-label={label}
     className={"anchored-popover " + className}>{children}</div>, document.body);
 }

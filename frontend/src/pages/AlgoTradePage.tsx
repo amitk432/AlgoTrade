@@ -40,6 +40,7 @@ import {
   updateAlgo,
   type AlgoPayload,
   type AlgoStrategy,
+  type AlgoRules,
   type AlgoTradeCycle,
 } from "../api/algoApi";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
@@ -54,6 +55,7 @@ import { DataError, DataState, Notice, requestError, useDialogA11y } from "../co
 import {
   Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, Money, PageHero, Panel, Pill, SegBar, Sparkline, todayLine, toneOf,
   type Tone,
+  useReasonTip,
 } from "../design/Glass";
 import { algoReason, cycleExitLabel, cycleReason } from "../design/statusReasons";
 import "../design/pages/algo.css";
@@ -193,6 +195,43 @@ function CycleProtection({ cycle, masked, algo }: { cycle: AlgoTradeCycle; maske
     {protectedStop && <div>Protected SL {protectedStop}</div>}
     <div>TP {tp}{tpPaused ? " (paused)" : ""}</div>
   </div>;
+}
+
+/** The exit rules in plain words, for the info pop-up and the history hover card. */
+function algoRules(s: AlgoRules): [string, string][] {
+  const ofTp = (value: number, unit?: "usd" | "percent") => formatAlgoThreshold(value, unit) + (unit === "percent" ? " of TP" : "");
+  return [
+    ["Stop loss", `−${formatAlgoThreshold(s.combined_stop_loss_usd, s.combined_sl_unit)}`],
+    ["Take profit", `+${formatAlgoThreshold(s.combined_take_profit_usd, s.combined_tp_unit)}`],
+    ["Trailing SL", s.trailing_sl_enabled
+      ? `From ${ofTp(s.trailing_sl_activate_usd, s.trailing_activate_unit)}, trails ${formatAlgoThreshold(s.trailing_sl_offset_usd, s.trailing_offset_unit)}${s.trailing_offset_unit === "percent" ? " of peak" : ""}${s.disable_tp_on_trailing ? ", TP off" : ""}`
+      : "Off"],
+    ["Breakeven", s.breakeven_enabled
+      ? `At ${ofTp(s.move_sl_to_breakeven_usd, s.breakeven_unit)}, +$${s.breakeven_buffer_usd} buffer`
+      : "Off"],
+  ];
+}
+
+/** Algo name in the history table; hover, focus or tap shows the settings this trade was opened with. */
+function CycleAlgo({ cycle, masked }: { cycle: AlgoTradeCycle; masked: boolean }) {
+  const s = cycle.entry_settings;
+  const recorded = cycleThresholds(cycle, masked);
+  const inUsd = (value: number, unit: string, sign: string) => {
+    const usd = unit === "usd" ? null : thresholdFromSettings(cycle, value, unit);
+    return usd == null || masked ? "" : ` (${sign}${fmtUsd(usd)})`;
+  };
+  const rows = s ? algoRules(s) : [["Stop loss", recorded.sl], ["Take profit", recorded.tp]];
+  if (s) {
+    rows[0][1] += inUsd(s.combined_stop_loss_usd, s.combined_sl_unit, "−");
+    rows[1][1] += inUsd(s.combined_take_profit_usd, s.combined_tp_unit, "+");
+    rows.push(["Window", `${s.entry_time_ist} → ${s.exit_time_ist} IST`]);
+  }
+  const tip = useReasonTip(<span className="cycle-tip">
+    <b>Settings at entry</b>
+    {rows.map(([label, value]) => <span key={label}><i>{label}</i> <span>{value}</span></span>)}
+    {!s && <small>Trailing SL and breakeven were not saved for this trade.</small>}
+  </span>, 230);
+  return <strong className="has-reason" tabIndex={0} {...tip.props}>{cycle.algo_name}{tip.node}</strong>;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -1462,7 +1501,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       {actionError && <Notice kind="error">{actionError}</Notice>}
 
       {assetTab !== "all" && chainOpen && (
-        <ModalBackdrop onClick={event => { if (event.target === event.currentTarget) closeChain(); }}>
+        <ModalBackdrop>
           <section ref={chainDialog} className="panel modal-dialog option-chain-dialog" role="dialog"
             aria-modal="true" aria-labelledby="algo-chain-title" aria-describedby="algo-chain-description">
             <header className="modal-head">
@@ -2010,7 +2049,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         return <div className="hint" style={{ margin: 0 }}>Held {lbl}</div>;
                       })()}
                     </td>
-                    <td data-label="Algo" className="mobile-span-2"><strong>{c.algo_name}</strong></td>
+                    <td data-label="Algo" className="mobile-span-2"><CycleAlgo cycle={c} masked={hideBalances} /></td>
                     <td data-label="Mode"><Pill tone={c.mode === "live" ? "loss" : "accent"}>{c.mode === "live" ? "Live" : "Paper"}</Pill></td>
                     <td data-label="Lots / leg" className="num">
                       {c.call_lots != null && c.put_lots != null && c.call_lots !== c.put_lots
@@ -2118,7 +2157,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       </>}
       {/* POPUP 1: CLICKED ALGO STRATEGY DETAILS, P&L STATEMENT & EQUITY GRAPH */}
       {activeModalAlgo && (
-        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setSelectedAlgo(null); }}>
+        <ModalBackdrop role="presentation">
           <section ref={detailDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-detail-title">
             <header className="modal-head">
               <div>
@@ -2261,8 +2300,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
       {/* POPUP 1B: FULL ALGO CONFIGURATION DETAILS (INFO BUTTON) */}
       {activeInfoAlgo && (
-        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) setInfoAlgo(null); }}>
-          <section ref={infoDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="algo-info-title">
+        <ModalBackdrop role="presentation">
+          <section ref={infoDialogRef} className="panel modal-dialog algo-info-dialog" role="dialog" aria-modal="true" aria-labelledby="algo-info-title">
             <header className="modal-head">
               <div>
                 <h2 id="algo-info-title">{activeInfoAlgo.name}</h2>
@@ -2274,54 +2313,17 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <Icon name="close" width="18" height="18" />
               </button>
             </header>
-            <div className="modal-body stack">
-              <div className="algo-subcard">
-                <h3>Schedule &amp; sizing</h3>
-                <dl className="g-facts">
-                  <div><dt>Asset</dt><dd>{activeInfoAlgo.symbol === "XAUT" ? "Gold (XAUT)" : activeInfoAlgo.symbol}</dd></div>
-                  <div><dt>Strategy</dt><dd>{activeInfoAlgo.strategy_type}</dd></div>
-                  <div><dt>Mode</dt><dd><Pill tone={activeInfoAlgo.execution_mode === "live" ? "loss" : "accent"}>{activeInfoAlgo.execution_mode.toUpperCase()}</Pill></dd></div>
-                  <div><dt>Status</dt><dd><Pill tone={activeInfoAlgo.is_active ? "gain" : "neutral"}>{activeInfoAlgo.is_active ? "Active" : "Paused"}</Pill></dd></div>
-                  <div><dt>Entry → Exit (IST)</dt><dd>{activeInfoAlgo.entry_time_ist} → {activeInfoAlgo.exit_time_ist}{activeInfoAlgo.exit_next_day ? " (+1d)" : ""}</dd></div>
-                  <div><dt>Active days</dt><dd>{(activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "—"}</dd></div>
-                  <div><dt>Expiry mode</dt><dd>{activeInfoAlgo.expiry_mode}</dd></div>
-                  <div><dt>Strikes</dt><dd>{formatMoneyness(activeInfoAlgo.call_moneyness)} CE / {formatMoneyness(activeInfoAlgo.put_moneyness)} PE</dd></div>
-                  <div><dt>Lot sizing</dt><dd>{activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} total (equal-premium split, ${activeInfoAlgo.normalize_price_source ?? "mark"})` : `${activeInfoAlgo.lots_per_leg} lots / leg (equal)`}</dd></div>
-                  <div><dt>Leverage</dt><dd>{activeInfoAlgo.leverage ? `${activeInfoAlgo.leverage}x` : "Auto (max)"}</dd></div>
-                  <div><dt>Sideways filter</dt><dd>{activeInfoAlgo.sideways_filter_enabled ? `On (≤ ${activeInfoAlgo.max_spot_move_pct}% spot move)` : "Off"}</dd></div>
-                  <div><dt>Leg balance filter</dt><dd>{activeInfoAlgo.prem_diff_filter_enabled ? `On (≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%, ${activeInfoAlgo.prem_diff_scan_before_minutes ?? 30}m scan before entry, ${activeInfoAlgo.prem_diff_price_source ?? "mark"}, ${activeInfoAlgo.prem_diff_enter_on_timeout ? "enter on timeout" : "email & skip"})` : "Off"}</dd></div>
-                  <div><dt>Min combined premium</dt><dd>{fmtUsd(activeInfoAlgo.min_combined_premium_usd)}</dd></div>
-                </dl>
-              </div>
-              <div className="algo-subcard">
-                <h3>SL, TP, trailing &amp; breakeven</h3>
-                <dl className="g-facts">
-                  <div><dt>Hard SL</dt><dd className="loss">−{formatAlgoThreshold(activeInfoAlgo.combined_stop_loss_usd, activeInfoAlgo.combined_sl_unit)}</dd></div>
-                  <div><dt>Take profit (TP)</dt><dd className="gain">+{formatAlgoThreshold(activeInfoAlgo.combined_take_profit_usd, activeInfoAlgo.combined_tp_unit)}</dd></div>
-                  <div><dt>Trailing stop</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? "Enabled" : "Disabled"}</dd></div>
-                  <div><dt>Trailing activation</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? formatAlgoThreshold(activeInfoAlgo.trailing_sl_activate_usd, activeInfoAlgo.trailing_activate_unit) : "—"}</dd></div>
-                  <div><dt>Trailing offset</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? formatAlgoThreshold(activeInfoAlgo.trailing_sl_offset_usd, activeInfoAlgo.trailing_offset_unit) : "—"}</dd></div>
-                  <div><dt>Disable TP on trailing</dt><dd>{activeInfoAlgo.trailing_sl_enabled ? (activeInfoAlgo.disable_tp_on_trailing ? "Yes" : "No") : "—"}</dd></div>
-                  <div><dt>Breakeven</dt><dd>{activeInfoAlgo.breakeven_enabled ? "Enabled" : "Disabled"}</dd></div>
-                  <div><dt>Breakeven activation</dt><dd>{activeInfoAlgo.breakeven_enabled ? formatAlgoThreshold(activeInfoAlgo.move_sl_to_breakeven_usd ?? 0, activeInfoAlgo.breakeven_unit) : "—"}</dd></div>
-                  <div><dt>Breakeven buffer</dt><dd>{activeInfoAlgo.breakeven_enabled ? `${fmtUsd(activeInfoAlgo.breakeven_buffer_usd ?? 0)} + est. fees` : "—"}</dd></div>
-                </dl>
-              </div>
-              <div className="algo-subcard">
-                <h3>Runtime state</h3>
-                <dl className="g-facts">
-                  <div><dt>Last status</dt><dd>{(activeInfoAlgo.last_status || "saved").replace(/_/g, " ")}</dd></div>
-                  <div><dt>Last entered (IST)</dt><dd>{activeInfoAlgo.last_entered_date_ist || "—"}</dd></div>
-                  <div><dt>Last run (IST)</dt><dd>{activeInfoAlgo.last_run_at ? fmtIstDateTime(activeInfoAlgo.last_run_at) : "—"}</dd></div>
-                  <div><dt>Cycles / win rate</dt><dd>{activeInfoAlgo.stats?.total_cycles ?? 0} cycles · {activeInfoAlgo.stats?.win_rate_pct != null ? `${activeInfoAlgo.stats.win_rate_pct}%` : "—"}</dd></div>
-                  <div><dt>Net P&amp;L</dt><dd className={(activeInfoAlgo.stats?.net_pnl_usd ?? 0) >= 0 ? "gain" : "loss"}>{fmtSignedUsd(activeInfoAlgo.stats?.net_pnl_usd ?? 0, true)}</dd></div>
-                  <div><dt>Last message</dt><dd>{activeInfoAlgo.last_message || "—"}</dd></div>
-                </dl>
-              </div>
-              <div className="actions end" style={{ borderTop: "1px solid var(--border)", paddingTop: "12px" }}>
-                <button type="button" onClick={() => setInfoAlgo(null)}>Close</button>
-              </div>
-            </div>
+            <dl className="algo-brief">
+              <div><dt>Schedule</dt><dd>{activeInfoAlgo.entry_time_ist} → {activeInfoAlgo.exit_time_ist}{activeInfoAlgo.exit_next_day ? " (+1d)" : ""} IST · {activeInfoAlgo.active_days?.length === 7 ? "Every day" : (activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "No days"}</dd></div>
+              <div><dt>Strikes</dt><dd>{formatMoneyness(activeInfoAlgo.call_moneyness)} CE / {formatMoneyness(activeInfoAlgo.put_moneyness)} PE</dd></div>
+              <div><dt>Size</dt><dd>{activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} lots, balanced` : `${activeInfoAlgo.lots_per_leg} lots / leg`} · max leverage</dd></div>
+              {algoRules(activeInfoAlgo).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+              <div><dt>Entry filters</dt><dd>{[
+                activeInfoAlgo.sideways_filter_enabled && `Spot move ≤ ${activeInfoAlgo.max_spot_move_pct}%`,
+                activeInfoAlgo.prem_diff_filter_enabled && `Leg gap ≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%`,
+                activeInfoAlgo.min_combined_premium_usd > 0 && `Premium ≥ ${fmtUsd(activeInfoAlgo.min_combined_premium_usd)}`,
+              ].filter(Boolean).join(" · ") || "None"}</dd></div>
+            </dl>
           </section>
         </ModalBackdrop>
       )}
@@ -2348,7 +2350,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
         const ceEntry = ceOrder?.price != null ? fmtUsd(ceOrder.price) : "—";
         const peEntry = peOrder?.price != null ? fmtUsd(peOrder.price) : "—";
         return (
-        <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) closeViewCycle(); }}>
+        <ModalBackdrop role="presentation">
           <section ref={cycleDialogRef} className="panel modal-dialog modal-xl" role="dialog" aria-modal="true" aria-labelledby="cycle-detail-title">
             <header className="modal-head">
               <div>
