@@ -185,7 +185,7 @@ export function AiAdvisorModal({
                 disabled={adviseMut.isPending}
                 onClick={() => adviseMut.mutate({ q: question })}
               >
-                <Icon name="refresh" width="14" height="14" /> {adviseMut.isPending ? "Analyzing…" : "Re-analyze"}
+                <Icon name="refresh" width="14" height="14" className={adviseMut.isPending ? "is-spinning" : undefined} /> {adviseMut.isPending ? "Analyzing…" : "Re-analyze"}
               </button>
             </div>
 

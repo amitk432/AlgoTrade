@@ -20,6 +20,7 @@
 /* Order ticket */
 .pf-ticket .form { display: grid; gap: 1.1rem; }
 .pf-ticket-switches { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; }
+@media (min-width: 900px) { .pf-ticket-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .pf-field { display: grid; gap: .4rem; }
 .pf-field > span { font-size: .875rem; color: var(--text-secondary); font-weight: 500; }
 .pf-ticket-foot { padding-top: 1rem; border-top: 1px solid var(--glass-edge); }

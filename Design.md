@@ -83,6 +83,14 @@ Open **MT5 market data** for the selected broker in Algos → MT5. Keep instrume
 
 Show exactly what is typed. Do not clamp, round or refill a value while someone is typing, or "1" turns into "2" and "15" into "25". Use `readNumber` and `shownNumber` from `frontend/src/utils/numberField.ts`. Let `required`, `min` and `max` stop the form from saving a bad value.
 
+### Refresh buttons
+
+Use `RefreshButton`. Its icon turns from the click until the data arrives and always finishes the turn. Automatic background refreshes never turn it. For another action that uses the refresh icon, add `is-spinning` to the icon while it runs.
+
+### Live order ticket
+
+Offer only what the running strategies use: short BTC or Gold straddles and strangles. Choose strikes from the live chain with the same ATM, OTM and ITM names as the algo form, never by product ID. Show the resolved contracts, lots and premium before submission, and repeat them in the confirmation. Clear a limit price when its contract changes. Block submission when quotes fail to refresh. Closing belongs to Positions.
+
 ### Pop-ups
 
 Ask to discard changes only when the form differs from how it opened. An untouched form closes at once.

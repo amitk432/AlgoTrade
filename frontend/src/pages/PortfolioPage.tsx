@@ -29,21 +29,22 @@ import {
   getPortfolioIntraday,
   getPortfolioOverview,
   getTradeHistory,
-  placeLiveOrder,
   placeLiveStraddle,
-  previewLotBalance,
   sendActiveTradeEmail,
   type DailyLedgerRow,
   type LivePosition,
   type OpenOrder,
 } from "../api/portfolioApi";
-import { listAlgos, type AlgoTradeCycle } from "../api/algoApi";
+import { getOptionsPreview, listAlgos, type AlgoTradeCycle } from "../api/algoApi";
+import { defaultLots } from "../components/backtesting/straddleAsset";
+import { buildLegMoneynessOptions, resolveLegFromChain, splitTotalLots } from "../lib/optionMoneyness";
 import type { UserProfile } from "../api/authApi";
 import { INR_PER_USD } from "../utils/finance";
 import { premiumPointsToUsd, profileThresholds } from "../components/forms/premiumThresholds";
 import { ReplayCalendar } from "../components/ui/Calendar";
 import { displayDate, displayDateTime } from "../utils/date";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { RefreshButton } from "../components/ui/RefreshButton";
 import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 import { Icon } from "../components/ui/Icon";
 import { SortTh, TablePagination, useTableData } from "../components/ui/TableControls";
@@ -305,17 +306,14 @@ export default function PortfolioPage({
   const [closeType, setCloseType] = useState<"market_order" | "limit_order">("market_order");
   const [closeLimit, setCloseLimit] = useState("");
 
-  // Quick Order ticket (Active Trades)
-  const [ticketProductId, setTicketProductId] = useState("");
-  const [ticketPairProductId, setTicketPairProductId] = useState("");
-  const [ticketNormalize, setTicketNormalize] = useState(false);
-  const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
-  const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
-  const [ticketSize, setTicketSize] = useState("200");
-  const [ticketLeverage, setTicketLeverage] = useState("100");
-  const [ticketLimit, setTicketLimit] = useState("");
-  const [ticketPairLimit, setTicketPairLimit] = useState("");
-  const [ticketReduce, setTicketReduce] = useState(false);
+  // Order ticket: sells a call and a put together, like the algos.
+  const [ticketAsset, setTicketAsset] = useState<"BTC" | "XAUT">("BTC");
+  const [ticketExpiry, setTicketExpiry] = useState<"daily" | "next_day" | "weekly">("daily");
+  const [ticketStrikes, setTicketStrikes] = useState({ call: "atm", put: "atm" });
+  const [ticketBalanced, setTicketBalanced] = useState(false);
+  const [ticketLots, setTicketLots] = useState(String(defaultLots("BTC")));
+  const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("market_order");
+  const [ticketLimits, setTicketLimits] = useState({ call: "", put: "" });
 
   const closePosDialogRef = useRef<HTMLElement>(null);
   const dayDialogRef = useRef<HTMLElement>(null);
@@ -444,7 +442,7 @@ function formatExecutedIst(raw: string | null | undefined) {
   const [unconfirmedTicket, setUnconfirmedTicket] = useState(false);
   const ticketBlocked = unconfirmedTicket ? "Reconcile the previous submission before placing another order." : !user?.delta_configured ? "Connect Delta credentials to submit an order."
     : user.trading_mode === "read_only" ? "Read Only blocks order submission."
-    : user.trading_mode !== "live" && !ticketReduce ? "Close Only permits reduce-only orders." : "";
+    : user.trading_mode !== "live" ? "Close Only blocks new trades. Close open ones from Positions." : "";
   function orderError(error: unknown, fallback: string) {
     invalidatePortfolio();
     const status = isAxiosError(error) ? error.response?.status : undefined;
@@ -452,11 +450,17 @@ function formatExecutedIst(raw: string | null | undefined) {
       ? "Order outcome unconfirmed. Reconcile orders, fills and open positions on Delta before another submission."
       : requestError(error, fallback);
   }
-  const placeMut = useMutation({
-    mutationFn: placeLiveOrder,
-    onSuccess: () => {
-      setActionNotice({ kind: "success", text: "Order submitted to Delta Exchange India." });
-      setTicketLimit("");
+  const straddleMut = useMutation({
+    mutationFn: placeLiveStraddle,
+    onSuccess: (res) => {
+      const lb = res.lot_balance;
+      setActionNotice({
+        kind: "success",
+        text: lb
+          ? `Balanced order submitted (${lb.ce_lots} CE / ${lb.pe_lots} PE · $${lb.ce_premium_value_usd.toFixed(2)} vs $${lb.pe_premium_value_usd.toFixed(2)}).`
+          : "Call and put orders submitted to Delta Exchange India.",
+      });
+      setTicketLimits({ call: "", put: "" });
       invalidatePortfolio();
     },
     onError: (error) => {
@@ -466,45 +470,62 @@ function formatExecutedIst(raw: string | null | undefined) {
     },
   });
 
-  const straddleMut = useMutation({
-    mutationFn: placeLiveStraddle,
-    onSuccess: (res) => {
-      const lb = res.lot_balance;
-      setActionNotice({
-        kind: "success",
-        text: lb
-          ? `Balanced straddle submitted (${lb.ce_lots} CE / ${lb.pe_lots} PE · $${lb.ce_premium_value_usd.toFixed(2)} vs $${lb.pe_premium_value_usd.toFixed(2)}).`
-          : "Straddle orders submitted to Delta Exchange India.",
-      });
-      setTicketLimit("");
-      setTicketPairLimit("");
-      invalidatePortfolio();
-    },
-    onError: (error) => {
-      const status = isAxiosError(error) ? error.response?.status : undefined;
-      if (!status || status >= 500) setUnconfirmedTicket(true);
-      setActionNotice({ kind: "error", text: orderError(error, "Straddle order submission failed.") });
-    },
+  const ticketQuery = useQuery({
+    queryKey: ["algo-options-preview", ticketAsset, ticketExpiry],
+    queryFn: () => getOptionsPreview(ticketAsset, ticketExpiry),
+    enabled: tab === "active" && activeView === "ticket",
+    refetchInterval: 5_000,
+    retry: 1,
   });
+  // A failed refresh hides the last quotes, so an order is never built on old ones.
+  const ticketChain = ticketQuery.isError ? undefined : ticketQuery.data;
+  const ticketLeg = (leg: "call" | "put") =>
+    resolveLegFromChain(ticketChain?.chain, ticketChain?.atm?.strike, ticketChain?.spot_usd, ticketStrikes[leg], leg === "call");
+  const ticketCall = ticketLeg("call");
+  const ticketPut = ticketLeg("put");
+  const ticketName = ticketCall && ticketPut && ticketCall.strike_price !== ticketPut.strike_price ? "strangle" : "straddle";
+  const ticketSize = Number(ticketLots) || 0;
+  const ticketSplit = !ticketCall || !ticketPut ? null
+    : ticketBalanced ? splitTotalLots(ticketSize, ticketCall.mark_price, ticketPut.mark_price)
+    : ticketSize >= 1 ? { ce: ticketSize, pe: ticketSize } : null;
+  const ticketPremium = ticketCall && ticketPut && ticketSplit
+    ? (ticketSplit.ce * ticketCall.mark_price + ticketSplit.pe * ticketPut.mark_price) * ticketCall.contract_value : null;
+  // A limit price belongs to one contract: clear it when the spot or a choice moves the ticket to another strike.
+  useEffect(() => setTicketLimits({ call: "", put: "" }), [ticketCall?.product_id, ticketPut?.product_id]);
 
-  const ticketIsBalanced = ticketNormalize && !ticketReduce;
-  const ticketCallPid = Number(ticketProductId) || 0;
-  const ticketPutPid = Number(ticketPairProductId) || 0;
-  const ticketTotalLots = Math.round(Number(ticketSize) || 0);
-  const ticketPreviewQuery = useQuery({
-    queryKey: ["lot-balance-preview", ticketCallPid, ticketPutPid, ticketTotalLots],
-    queryFn: () =>
-      previewLotBalance({
-        mode: "total_split",
-        total_lots: ticketTotalLots,
-        call_product_id: ticketCallPid,
-        put_product_id: ticketPutPid,
-        price_source: "mark",
-      }),
-    enabled: tab === "active" && activeView === "ticket" && ticketIsBalanced && ticketCallPid > 0 && ticketPutPid > 0 && ticketTotalLots >= 2,
-    retry: false,
-    staleTime: 10_000,
-  });
+  function submitTicket(e: FormEvent) {
+    e.preventDefault();
+    if (ticketBlocked || straddleMut.isPending || !ticketCall || !ticketPut || !ticketSplit) return;
+    const limit = ticketType === "limit_order";
+    const asset = ticketAsset === "XAUT" ? "Gold" : "BTC";
+    // Fixed here, so a price move while the dialog is open cannot change what was confirmed.
+    const order = {
+      call_product_id: ticketCall.product_id,
+      put_product_id: ticketPut.product_id,
+      side: "sell" as const,
+      ...(ticketBalanced ? { normalize_lots: true, total_lots: ticketSize } : { size: ticketSize }),
+      order_type: ticketType,
+      call_limit_price: limit ? ticketLimits.call : undefined,
+      put_limit_price: limit ? ticketLimits.put : undefined,
+      max_leverage: true,
+    };
+    confirm.ask({
+      tone: "danger",
+      icon: "zap",
+      badge: "REAL MONEY ORDER",
+      title: `Sell live ${asset} ${ticketName}`,
+      description: "Sends both orders to Delta Exchange India now.",
+      details: [
+        { label: "Call", value: `${ticketSplit.ce} lots · ${ticketCall.symbol}`, tone: "mono" },
+        { label: "Put", value: `${ticketSplit.pe} lots · ${ticketPut.symbol}`, tone: "mono" },
+        { label: "Price", value: limit ? `Limit $${ticketLimits.call} / $${ticketLimits.put}` : "Market", tone: "mono" },
+        { label: "Premium at mark", value: formatMoney(ticketPremium, "USD"), tone: "mono" },
+      ],
+      note: `${ticketBalanced ? "The lot split is worked out again from live prices when you submit. " : ""}If one leg is rejected, the app tries to undo the other.`,
+      confirmLabel: `Sell ${ticketName}`,
+      onConfirm: () => straddleMut.mutate(order),
+    });
+  }
 
   const closeMut = useMutation({
     mutationFn: closeLivePosition,
@@ -555,15 +576,6 @@ function formatExecutedIst(raw: string | null | undefined) {
     },
     onError: (e) => setActionNotice({ kind: "error", text: requestError(e, "Could not send active trade AI email.") }),
   });
-
-  const activeContractOptions = useMemo(
-    () =>
-      (active.data?.positions ?? []).map((pos) => ({
-        value: String(pos.product_id),
-        label: `${pos.symbol} (${pos.side.toUpperCase()} ${pos.abs_size} @ $${pos.mark_price.toFixed(2)})`,
-      })),
-    [active.data?.positions],
-  );
 
   const isRefreshing =
     (tab === "overview" && overview.isFetching) ||
@@ -995,15 +1007,15 @@ function formatExecutedIst(raw: string | null | undefined) {
               >
                 <Icon name={hideBalances ? "eyeOff" : "eye"} width="16" height="16" />
               </button>
-              <button
-                type="button"
+              <RefreshButton
                 className="button g-btn-glass pf-refresh"
+                busy={isRefreshing}
                 onClick={refreshActiveTab}
                 title={hasSyncError ? "Sync error, click to retry" : isRefreshing ? "Syncing live data…" : "Live data synced, click to refresh"}
               >
                 <span aria-hidden="true" className={`pf-sync ${hasSyncError ? "is-error" : isRefreshing ? "is-busy" : ""}`} />
-                <Icon name="refresh" width="14" height="14" /> Refresh
-              </button>
+                Refresh
+              </RefreshButton>
               <AiAdvisorControl key={aiModule} module={aiModule} getContext={getAiContext} />
             </div>
           </>
@@ -1906,209 +1918,79 @@ function formatExecutedIst(raw: string | null | undefined) {
             )}
 
             {activeView === "ticket" && (
-              <Panel id="pf-ticket" className="pf-ticket" title="Place live order ticket" subtitle="Submit an order directly to Delta Exchange India using your saved API key."
-                action={<>
-                  <Pill tone={ticketNormalize ? "accent" : "neutral"}>
-                    {ticketNormalize ? "Lot balancing: ON" : "Lot balancing: OFF (Fixed)"}
-                  </Pill>
-                  <Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>
-                </>}>
-                <form
-                  className="form"
-                  onSubmit={(e: FormEvent) => {
-                    e.preventDefault();
-                    if (ticketBlocked || placeMut.isPending || straddleMut.isPending) return;
-                    const pid = Number(ticketProductId);
-                    if (!pid) {
-                      setActionNotice({ kind: "error", text: "Select an active option or enter a numeric product ID." });
-                      return;
-                    }
-                    if (ticketIsBalanced) {
-                      const pairPid = Number(ticketPairProductId);
-                      const total = Math.round(Number(ticketSize) || 0);
-                      if (!pairPid) {
-                        setActionNotice({ kind: "error", text: "Select or enter the paired Put (PE) Product ID for equal-premium balancing." });
-                        return;
-                      }
-                      if (total < 2) {
-                        setActionNotice({ kind: "error", text: "Total lots must be at least 2 to split across CE and PE." });
-                        return;
-                      }
-                      const lb = ticketPreviewQuery.data;
-                      confirm.ask({
-                        tone: "danger",
-                        icon: "zap",
-                        badge: "BALANCED STRADDLE ORDER",
-                        title: "Submit Balanced CE/PE Straddle",
-                        description: `Splits ${total.toLocaleString("en-IN")} total lots across Call (#${pid}) and Put (#${pairPid}) using live Delta mark prices.`,
-                        details: [
-                          { label: "Call / Put IDs", value: `#${pid} / #${pairPid}`, tone: "mono" },
-                          {
-                            label: "Approx Split",
-                            value: lb
-                              ? `${lb.ce_lots} CE (${lb.ce_btc_qty.toFixed(3)} BTC · $${lb.ce_premium_value_usd.toFixed(2)}) / ${lb.pe_lots} PE (${lb.pe_btc_qty.toFixed(3)} BTC · $${lb.pe_premium_value_usd.toFixed(2)})`
-                              : `${total} total lots (balanced at submission)`,
-                          },
-                          { label: "Order Type", value: ticketType === "limit_order" ? `Limit ($${ticketLimit} / $${ticketPairLimit})` : "MARKET" },
-                          { label: "Leverage", value: `${ticketLeverage}×` },
-                        ],
-                        note: "Executes both legs with atomic rollback if either leg fails.",
-                        confirmLabel: `Submit ${ticketSide.toUpperCase()} Straddle`,
-                        onConfirm: () => {
-                          straddleMut.mutate({
-                            call_product_id: pid,
-                            put_product_id: pairPid,
-                            side: ticketSide,
-                            normalize_lots: true,
-                            total_lots: total,
-                            normalize_price_source: "mark",
-                            order_type: ticketType,
-                            call_limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
-                            put_limit_price: ticketType === "limit_order" ? ticketPairLimit : undefined,
-                            reduce_only: false,
-                            leverage: Number(ticketLeverage) || undefined,
-                          });
-                        },
-                      });
-                      return;
-                    }
-                    const contract = activeContractOptions.find(option => option.value === ticketProductId)?.label.split(" (")[0];
-                    const priceText = ticketType === "limit_order" ? `Limit $${ticketLimit}` : "MARKET";
-                    confirm.ask({
-                      tone: "danger",
-                      icon: "zap",
-                      badge: "REAL MONEY ORDER",
-                      title: "Submit Live Order to Delta Exchange",
-                      description: `Confirm live ${ticketSide.toUpperCase()} execution for ${contract || `product #${pid}`}.`,
-                      details: [
-                        { label: "Contract", value: contract ? `${contract} (#${pid})` : `#${pid}`, tone: "mono" },
-                        {
-                          label: "Side & Size",
-                          value: `${ticketSide.toUpperCase()} ${ticketSize} lots`,
-                          tone: ticketSide === "buy" ? "gain" : "loss",
-                        },
-                        { label: "Order Type", value: priceText, tone: "mono" },
-                        {
-                          label: "Leverage / Mode",
-                          value: `${ticketLeverage}×${ticketReduce ? " · Reduce-only" : " · Exposure"}`,
-                        },
-                      ],
-                      note: ticketReduce
-                        ? "Reduce-only order will only decrease existing exposure and cannot open a reverse position."
-                        : "Warning: Live order executes with real account margin on api.india.delta.exchange.",
-                      confirmLabel: `Submit ${ticketSide.toUpperCase()} Order`,
-                      onConfirm: () => {
-                        placeMut.mutate({
-                          product_id: pid,
-                          side: ticketSide,
-                          size: Number(ticketSize),
-                          order_type: ticketType,
-                          limit_price: ticketType === "limit_order" ? ticketLimit : undefined,
-                          reduce_only: ticketReduce,
-                          leverage: Number(ticketLeverage) || undefined,
-                        });
-                      },
-                    });
-                  }}
-                >
+              <Panel id="pf-ticket" className="pf-ticket" title="Live order ticket" subtitle="Sell a call and a put together on Delta Exchange India."
+                action={<Pill tone={ticketBlocked ? "warn" : "loss"}>{ticketBlocked ? "Submission locked" : "Real money"}</Pill>}>
+                <form className="form" onSubmit={submitTicket}>
                   <div className="pf-ticket-switches">
                     <div className="pf-field">
-                      <span>Side</span>
-                      <Segmented label="Order side" value={ticketSide} onChange={setTicketSide}
-                        options={[{ value: "sell", label: "Sell (short)" }, { value: "buy", label: "Buy (long)" }]} />
+                      <span>Asset</span>
+                      <Segmented label="Asset" value={ticketAsset}
+                        onChange={(asset) => { setTicketAsset(asset); setTicketLots(String(defaultLots(asset) * (ticketBalanced ? 2 : 1))); }}
+                        options={[{ value: "BTC", label: "BTC" }, { value: "XAUT", label: "Gold" }]} />
+                    </div>
+                    <div className="pf-field">
+                      <span>Expiry</span>
+                      <Segmented label="Expiry" value={ticketExpiry} onChange={setTicketExpiry}
+                        options={[{ value: "daily", label: "Nearest" }, { value: "next_day", label: "Next day" }, { value: "weekly", label: "Weekly" }]} />
                     </div>
                     <div className="pf-field">
                       <span>Order type</span>
                       <Segmented label="Order type" value={ticketType} onChange={setTicketType}
-                        options={[{ value: "limit_order", label: "Limit" }, { value: "market_order", label: "Market" }]} />
+                        options={[{ value: "market_order", label: "Market" }, { value: "limit_order", label: "Limit" }]} />
                     </div>
                   </div>
                   <div className="fields">
-                    <label>
-                      {ticketIsBalanced ? "Call (CE) contract" : "Active position contract"}
-                      <CustomSelect
-                        ariaLabel="Select active position contract"
-                        value={ticketProductId}
-                        options={activeContractOptions}
-                        placeholder={activeContractOptions.length ? "Select open position…" : "No open positions, enter ID"}
-                        onChange={setTicketProductId}
-                      />
-                    </label>
-                    <label>
-                      {ticketIsBalanced ? "Call (CE) Product ID" : "Or Product ID"}
-                      <input type="number" min="1" value={ticketProductId} onChange={(e) => setTicketProductId(e.target.value)} placeholder="e.g. 162083" />
-                    </label>
-                    {ticketIsBalanced && (
-                      <label>
-                        Put (PE) Product ID
-                        <input type="number" min="1" required value={ticketPairProductId} onChange={(e) => setTicketPairProductId(e.target.value)} placeholder="e.g. 162084" />
+                    {(["call", "put"] as const).map((leg) => (
+                      <label key={leg}>
+                        {leg === "call" ? "Call strike" : "Put strike"}
+                        <CustomSelect
+                          ariaLabel={leg === "call" ? "Call strike" : "Put strike"}
+                          value={ticketStrikes[leg]}
+                          options={buildLegMoneynessOptions(leg === "call", ticketChain)}
+                          onChange={(value) => setTicketStrikes((prev) => ({ ...prev, [leg]: value }))}
+                        />
                       </label>
-                    )}
+                    ))}
                     <label>
-                      {ticketIsBalanced ? "Total Lots (CE + PE)" : "Size (contracts)"}
-                      <input type="number" min={ticketIsBalanced ? "2" : "1"} required value={ticketSize} onChange={(e) => setTicketSize(e.target.value)} />
+                      {ticketBalanced ? "Total lots (call + put)" : "Lots per leg"}
+                      <input type="number" min={ticketBalanced ? "2" : "1"} step="1" required value={ticketLots} onChange={(e) => setTicketLots(e.target.value)} />
                     </label>
-                    <label>
-                      Leverage (1x–200x)
-                      <input type="number" min="1" max="200" value={ticketLeverage} onChange={(e) => setTicketLeverage(e.target.value)} />
-                    </label>
-                    {ticketType === "limit_order" && (
-                      <label>
-                        {ticketIsBalanced ? "Call Limit Price (USD)" : "Limit Price (USD)"}
-                        <input type="number" min="0.01" step="0.01" required value={ticketLimit} onChange={(e) => setTicketLimit(e.target.value)} />
-                      </label>
-                    )}
-                    {ticketIsBalanced && ticketType === "limit_order" && (
-                      <label>
-                        Put Limit Price (USD)
-                        <input type="number" min="0.01" step="0.01" required value={ticketPairLimit} onChange={(e) => setTicketPairLimit(e.target.value)} />
-                      </label>
-                    )}
+                    {ticketType === "limit_order" && (["call", "put"] as const).map((leg) => {
+                      const quote = leg === "call" ? ticketCall : ticketPut;
+                      const tick = quote?.tick_size || 0.01;
+                      return (
+                        <label key={`${leg}-limit`}>
+                          {leg === "call" ? "Call limit price (USD)" : "Put limit price (USD)"}
+                          <input type="number" min={tick} step={tick} required value={ticketLimits[leg]}
+                            placeholder={quote?.best_bid ? `Bid ${quote.best_bid}` : undefined}
+                            onChange={(e) => setTicketLimits((prev) => ({ ...prev, [leg]: e.target.value }))} />
+                        </label>
+                      );
+                    })}
                   </div>
-                  {ticketIsBalanced && (
-                    <div className="hint" style={{ fontVariantNumeric: "tabular-nums" }}>
-                      {ticketPreviewQuery.data ? (
-                        <>
-                          Approx split (mark):{" "}
-                          <strong>{ticketPreviewQuery.data.ce_lots.toLocaleString("en-IN")} CE</strong>{" "}
-                          ({ticketPreviewQuery.data.ce_btc_qty.toFixed(3)} BTC · ${ticketPreviewQuery.data.ce_premium_value_usd.toFixed(2)}) ·{" "}
-                          <strong>{ticketPreviewQuery.data.pe_lots.toLocaleString("en-IN")} PE</strong>{" "}
-                          ({ticketPreviewQuery.data.pe_btc_qty.toFixed(3)} BTC · ${ticketPreviewQuery.data.pe_premium_value_usd.toFixed(2)}) ·{" "}
-                          Diff ${ticketPreviewQuery.data.premium_imbalance_usd.toFixed(2)}
-                        </>
-                      ) : ticketPreviewQuery.isError ? (
-                        "Enter valid Call & Put Product IDs to preview the equal-premium lot split."
-                      ) : (
-                        "Equal-premium lot balancing is on: enter Call & Put IDs and Total Lots to preview the split."
-                      )}
-                    </div>
+                  <label className="check">
+                    <input type="checkbox" checked={ticketBalanced} onChange={(e) => {
+                      setTicketBalanced(e.target.checked);
+                      if (ticketSize) setTicketLots(String(e.target.checked ? ticketSize * 2 : Math.max(1, Math.round(ticketSize / 2))));
+                    }} />
+                    Normalize CE/PE lots (equal premium)
+                  </label>
+                  {ticketQuery.isError ? (
+                    <DataError error={ticketQuery.error} title="Live option prices are unavailable" retry={() => void ticketQuery.refetch()} />
+                  ) : (
+                    <dl className="g-facts pf-ticket-facts">
+                      <div><dt>Selling</dt><dd>{ticketCall && ticketPut ? `${ticketCall.strike_price.toLocaleString("en-US")} CE / ${ticketPut.strike_price.toLocaleString("en-US")} PE` : "—"}</dd></div>
+                      <div><dt>Expiry</dt><dd>{ticketChain?.active_expiry ? displayDate(ticketChain.active_expiry) : "—"}</dd></div>
+                      <div><dt>{ticketBalanced ? "Approx. lots" : "Lots"}</dt><dd>{ticketSplit ? `${ticketSplit.ce.toLocaleString("en-IN")} CE / ${ticketSplit.pe.toLocaleString("en-IN")} PE` : "—"}</dd></div>
+                      <div><dt>Premium at mark</dt><dd>{formatMoney(ticketPremium, "USD")}</dd></div>
+                    </dl>
                   )}
                   <div className="actions spread pf-ticket-foot">
-                    <label className="check">
-                      <input type="checkbox" checked={ticketNormalize} disabled={ticketReduce} onChange={(e) => setTicketNormalize(e.target.checked)} />
-                      Normalize CE/PE lots (equal premium)
-                    </label>
-                    <label className="check">
-                      <input type="checkbox" checked={ticketReduce} onChange={(e) => setTicketReduce(e.target.checked)} />
-                      Reduce-only
-                    </label>
-                    {(() => {
-                      const pid = Number(ticketProductId);
-                      const qty = Math.max(0, Number(ticketSize) || 0);
-                      const matched = Number.isFinite(pid)
-                        ? active.data?.positions?.find((p) => p.product_id === pid)
-                        : undefined;
-                      if (ticketReduce && matched && qty > 0) {
-                        const remaining = Math.max(0, matched.abs_size - qty);
-                        return (
-                          <span className="hint">
-                            Intended remaining position on {matched.symbol}:{" "}
-                            <strong>{remaining === 0 ? "0 (Flat)" : `${matched.side} ${remaining}`}</strong>
-                          </span>
-                        );
-                      }
-                      return null;
-                    })()}
+                    <span className="hint">
+                      {ticketChain && (!ticketCall || !ticketPut)
+                        ? "That strike is not listed for this expiry. Pick a closer one."
+                        : "Leverage is the highest Delta allows, same as your algos."}
+                    </span>
                     {ticketBlocked && <span className="hint">{ticketBlocked}</span>}
                     {unconfirmedTicket && (
                       <button
@@ -2130,12 +2012,8 @@ function formatExecutedIst(raw: string | null | undefined) {
                         I checked the order outcome on Delta
                       </button>
                     )}
-                    <button type="submit" disabled={Boolean(ticketBlocked) || placeMut.isPending || straddleMut.isPending}>
-                      {placeMut.isPending || straddleMut.isPending
-                        ? "Submitting…"
-                        : ticketIsBalanced
-                          ? "Submit Balanced Straddle"
-                          : "Submit Live Order"}
+                    <button type="submit" disabled={Boolean(ticketBlocked) || straddleMut.isPending || !ticketSplit}>
+                      {straddleMut.isPending ? "Submitting…" : `Sell ${ticketName}`}
                     </button>
                   </div>
                 </form>

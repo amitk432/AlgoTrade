@@ -64,8 +64,11 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       };
 
       const bulkCloses: unknown[] = [];
+      let release = () => {};
+      let holdOverview: Promise<void> = Promise.resolve();
       await page.route("**/api/portfolio/**", async (route) => {
         const pathname = new URL(route.request().url()).pathname;
+        if (pathname === "/api/portfolio/overview") await holdOverview;
         if (pathname === "/api/portfolio/overview") return route.fulfill({ json: overview });
         if (pathname === "/api/portfolio/active") return route.fulfill({ json: { positions: [position], open_orders: [], btc_spot_usd: 75000 } });
         if (pathname === "/api/portfolio/positions/close-all") {
@@ -79,6 +82,18 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       await portfolio.goto("/portfolio");
       await portfolio.openDailyLedgerTab();
       await expectTableHeaderTheme(page);
+      const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+      await expect(refresh.locator(".is-spinning")).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      holdOverview = new Promise((done) => { release = done; });
+      await refresh.click();
+      await page.waitForTimeout(1_000); // longer than one turn: still turning while the data is on its way
+      await expect(refresh.locator(".is-spinning")).toHaveCount(1);
+      release();
+      await expect(refresh.locator(".is-spinning")).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await refresh.click();
+      await expect(refresh.locator(".is-spinning")).toHaveCount(0);
       await portfolio.openWalletsTab();
       await page.goBack();
       await expect(page.getByRole("button", { name: "Daily ledger", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -107,7 +122,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       expect(bulkCloses).toEqual([{positions:[{product_id:11,size:2}]}]);
 
       await portfolio.openOrderTicketTab();
-      await expect(page.getByRole("button", { name: /Submit (Balanced Straddle|Live Order)/ })).toBeDisabled();
+      await expect(page.getByRole("button", { name: /^Sell (straddle|strangle)$/ })).toBeDisabled();
 
       const risk = new RiskPage(page);
       await risk.goto("/risk");
@@ -121,7 +136,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
   );
 
   test(
-    "TC-ORDER-UI-001 | Close Only gates non-reduce orders & unconfirmed HTTP failure requires reconciliation",
+    "TC-ORDER-UI-001 | Order ticket sells the chosen straddle, Close Only blocks it & unconfirmed failure requires reconciliation",
     tagCase({
       tcId: "TC-ORDER-UI-001",
       reqId: "FR-5.3",
@@ -133,6 +148,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       const stack = await createIsolatedStack({ withWeb: true }, "order-ui");
       const trader = await bootstrapVerifiedTrader(stack, "order");
       await trader.client.profile.setTradingMode("close_only");
+      let mode = "close_only";
 
       const ctx = await stack.openUiContext(browser);
       const page = await ctx.newPage();
@@ -143,8 +159,8 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
           json: {
             role: "user",
             is_operator: false,
-            execution: "close_only",
-            user: { name: trader.trader.name, delta_configured: true, trading_mode: "close_only" },
+            execution: mode,
+            user: { name: trader.trader.name, delta_configured: true, trading_mode: mode },
           },
         });
       });
@@ -152,31 +168,67 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
         await route.fulfill({ json: { positions: [], open_orders: [], btc_spot_usd: 50750, xaut_spot_usd: 3760 } });
       });
 
-      const reduceOnlySent: boolean[] = [];
-      await page.route("**/api/portfolio/orders", async (route) => {
-        reduceOnlySent.push(Boolean(route.request().postDataJSON()?.reduce_only));
+      const leg = (kind: "C" | "P", strike: number, id: number, mark: number) => ({
+        product_id: id, symbol: `${kind}-BTC-${strike}-271226`, strike_price: strike, mark_price: mark, best_bid: mark - 1, best_ask: mark + 1,
+        bid_size: 1000, ask_size: 1000, mark_iv: 40, delta: 0.5, theta: 0, vega: 0, oi: 0, volume: 0, tick_size: 0.1, contract_value: 0.001,
+      });
+      const chain = [50600, 50800, 51000].map((strike, i) => ({ strike, call: leg("C", strike, 10 + i, 300 - i * 100), put: leg("P", strike, 20 + i, 50 + i * 50) }));
+      let spot = 50750;
+      await page.route("**/api/algos/options-preview**", async (route) => {
+        const atm = spot > 50900 ? chain[2] : chain[1];
+        await route.fulfill({ json: {
+          symbol: "BTC", spot_usd: spot, settlement_ist: "17:30 IST", contract_count: 6, expiries: ["2026-12-27"], active_expiry: "2026-12-27",
+          atm: { expiry_date: "2026-12-27", strike: atm.strike, combined_mark_usd: 300, combined_bid_usd: 298, credit_100_lots_usd: 30, est_fee_100_lots_usd: 1, call: atm.call, put: atm.put },
+          chain, fetched_at_utc: new Date().toISOString(),
+        } });
+      });
+      const sent: Record<string, unknown>[] = [];
+      await page.route("**/api/portfolio/straddle", async (route) => {
+        sent.push(route.request().postDataJSON());
         await route.abort();
       });
 
       await page.goto("/portfolio/active", { waitUntil: "domcontentloaded" });
       await page.getByRole("button", { name: "Order ticket", exact: true }).click();
-      const submit = page.getByRole("button", { name: /Submit (Balanced Straddle|Live Order)/ });
+      const ticket = page.locator(".pf-ticket");
+      const submit = ticket.getByRole("button", { name: /^Sell (straddle|strangle)$/ });
+      await expect(ticket.getByText("50,800 CE / 50,800 PE")).toBeVisible();
+      await expect(ticket.getByText("Close Only blocks new trades.", { exact: false })).toBeVisible();
       await expect(submit).toBeDisabled();
 
-      await page.getByLabel("Reduce-only").check();
-      await page.getByLabel("Or Product ID").fill("1");
-      await page.getByLabel("Limit Price (USD)").fill("1");
+      mode = "live";
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByRole("button", { name: "Order ticket", exact: true }).click();
+      await expect(submit).toHaveText("Sell straddle");
+      await expect(submit).toBeEnabled();
 
-      const confirm = new ConfirmationModal(page, "Submit Live Order to Delta Exchange");
+      // Equal premium: call 200, put 100 on 300 lots is 100 / 200.
+      await ticket.getByLabel("Normalize CE/PE lots (equal premium)").check();
+      await expect(ticket.getByLabel("Total lots (call + put)")).toHaveValue("200");
+      await ticket.getByLabel("Total lots (call + put)").fill("300");
+      await expect(ticket.getByText("100 CE / 200 PE")).toBeVisible();
+
+      // A limit price is dropped when the spot moves the ticket to another strike.
+      await ticket.getByRole("button", { name: "Limit", exact: true }).click();
+      await ticket.getByLabel("Call limit price (USD)").fill("200.5");
+      await ticket.getByLabel("Put limit price (USD)").fill("100.5");
+      spot = 51000;
+      await expect(ticket.getByText("51,000 CE / 51,000 PE")).toBeVisible({ timeout: 15_000 });
+      await expect(ticket.getByLabel("Call limit price (USD)")).toHaveValue("");
+      await ticket.getByRole("button", { name: "Market", exact: true }).click();
+      await ticket.getByLabel("Normalize CE/PE lots (equal premium)").uncheck();
+      await ticket.getByLabel("Lots per leg").fill("250");
+
+      const confirm = new ConfirmationModal(page, "Sell live BTC straddle");
       await submit.click();
       await confirm.cancel();
-      expect(reduceOnlySent).toEqual([]);
+      expect(sent).toEqual([]);
 
       await submit.click();
-      await confirm.confirm("Submit SELL Order");
+      await confirm.confirm("Sell straddle");
       await expect(page.getByText(/Order outcome unconfirmed/)).toBeVisible();
       await expect(submit).toBeDisabled();
-      expect(reduceOnlySent).toEqual([true]);
+      expect(sent).toEqual([{ call_product_id: 12, put_product_id: 22, side: "sell", size: 250, order_type: "market_order", max_leverage: true }]);
 
       await trader.client.raw.dispose();
       await ctx.close();

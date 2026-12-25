@@ -1,3 +1,4 @@
+import { RefreshButton } from "../components/ui/RefreshButton";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { cycleExitLabel } from "../design/statusReasons";
 import { OptionChainScene } from "../components/visuals/OptionChainScene";
@@ -199,10 +200,8 @@ export default function DashboardPage() {
               strategies: strategies.length, active: strategies.filter(a => a.is_active).length,
               market_data: market === "btc" ? sideways : { spot: goldChain.data?.spot_usd, atm: goldChain.data?.atm },
             })} />
-            <button type="button" className="g-round" disabled={summary.isFetching} onClick={() => void summary.refetch()}
-              aria-label={summary.isFetching ? "Syncing" : "Sync dashboard"} title="Sync dashboard">
-              <Icon name="refresh" width="16" height="16" />
-            </button>
+            <RefreshButton className="g-round" iconSize={16} busy={summary.isFetching} disabled={summary.isFetching}
+              onClick={() => void summary.refetch()} aria-label={summary.isFetching ? "Syncing" : "Sync dashboard"} title="Sync dashboard" />
           </>
         }
         strip={[

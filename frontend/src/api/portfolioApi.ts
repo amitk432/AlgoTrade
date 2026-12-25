@@ -316,20 +316,6 @@ export interface LotBalancePreview {
   price_source?: "mark" | "bid";
 }
 
-export async function previewLotBalance(payload: {
-  mode?: "total_split" | "ce_to_pe" | "pe_to_ce";
-  total_lots?: number;
-  base_lots?: number;
-  call_product_id?: number;
-  put_product_id?: number;
-  ce_premium?: number;
-  pe_premium?: number;
-  price_source?: "mark" | "bid";
-  symbol?: "BTC" | "XAUT";
-}): Promise<LotBalancePreview> {
-  return (await api.post<LotBalancePreview>("/portfolio/lot-balance/preview", payload)).data;
-}
-
 /** One key per submission: if the network repeats the request, the server returns the first result instead of a second order. */
 function submission() {
   // randomUUID exists only on https and localhost.
@@ -348,22 +334,10 @@ export async function placeLiveStraddle(payload: {
   order_type: "market_order" | "limit_order";
   call_limit_price?: string;
   put_limit_price?: string;
-  reduce_only?: boolean;
-  leverage?: number;
+  /** Highest leverage Delta allows for each contract, as the algos use. */
+  max_leverage?: boolean;
 }) {
   return (await api.post<{ call_order: Record<string, unknown>; put_order: Record<string, unknown>; lot_balance?: LotBalancePreview | null }>("/portfolio/straddle", payload, submission())).data;
-}
-
-export async function placeLiveOrder(payload: {
-  product_id: number;
-  side: "buy" | "sell";
-  size: number;
-  order_type: "market_order" | "limit_order";
-  limit_price?: string;
-  reduce_only?: boolean;
-  leverage?: number;
-}) {
-  return (await api.post<{ order: Record<string, unknown> }>("/portfolio/orders", payload, submission())).data;
 }
 
 export async function editLiveOrder(

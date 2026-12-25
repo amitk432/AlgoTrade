@@ -1,5 +1,15 @@
 # Changelog — Delta Research
 
+## 2026-12-26 — Simpler live order ticket
+
+- The ticket now sells a BTC or Gold straddle or strangle, like the algos: pick the asset, expiry, call and put strike, lots, and market or limit. It shows the exact contracts, lot split and premium before you submit.
+- Removed product IDs, the open position list, Buy, Reduce-only and Leverage. Close or reduce a trade from Positions. Leverage is set to the highest Delta allows for each contract, as algo entries do.
+- Market is now the default order type.
+
+## 2026-12-26 — Refresh animation
+
+- Refresh, sync and retry icons turn while the data loads.
+
 ## 2026-12-26 — Lot balancing is set per algo
 
 - Removed "Equal-premium lot balancing" from Settings. The "Normalize CE/PE Lots" option in each algo now decides by itself. The manual order ticket keeps its own switch, off by default. The old `users.lot_balancing_enabled` column is no longer used.
