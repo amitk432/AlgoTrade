@@ -1740,7 +1740,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         <Pill tone={isLiveMode ? "loss" : "accent"}>{isLiveMode ? "Live" : "Paper"}</Pill>
                         <Pill tone={a.is_active ? "gain" : "neutral"} reason={algoReason(a)}>{a.is_active ? "Active" : "Paused"}</Pill>
                         <span className={`g-pill algo-activity ${waiting ? "is-accent" : ""}`} title={a.last_message || a.last_status || "saved"}>
-                          {waiting ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick) : a.last_status || "saved"}
+                          {waiting ? formatTimeUntilNextEntry(a.entry_time_ist, a.active_days, nowTick) : (a.last_status || "saved").replace(/_/g, " ")}
                         </span>
                         <b
                           className={`algo-pnl ${net > 0 ? "is-gain" : net < 0 ? "is-loss" : ""}`}
@@ -2310,7 +2310,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <div className="algo-subcard">
                 <h3>Runtime state</h3>
                 <dl className="g-facts">
-                  <div><dt>Last status</dt><dd>{activeInfoAlgo.last_status || "saved"}</dd></div>
+                  <div><dt>Last status</dt><dd>{(activeInfoAlgo.last_status || "saved").replace(/_/g, " ")}</dd></div>
                   <div><dt>Last entered (IST)</dt><dd>{activeInfoAlgo.last_entered_date_ist || "—"}</dd></div>
                   <div><dt>Last run (IST)</dt><dd>{activeInfoAlgo.last_run_at ? fmtIstDateTime(activeInfoAlgo.last_run_at) : "—"}</dd></div>
                   <div><dt>Cycles / win rate</dt><dd>{activeInfoAlgo.stats?.total_cycles ?? 0} cycles · {activeInfoAlgo.stats?.win_rate_pct != null ? `${activeInfoAlgo.stats.win_rate_pct}%` : "—"}</dd></div>

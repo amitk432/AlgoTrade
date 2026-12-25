@@ -54,6 +54,8 @@
   --glass-hi: rgb(255 255 255 / .85);
   --glass-shadow: 0 30px 60px -30px rgb(30 15 5 / .55);
   --tip-bg: #15110e;
+  --tip-gain: #7fe0b0;
+  --tip-loss: #ff8e86;
   --tip-text: #fbf6f0;
   --surface-depth: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
 
@@ -119,6 +121,8 @@
   --glass-hi: rgb(255 240 222 / .1);
   --glass-shadow: 0 32px 70px -30px rgb(0 0 0 / .85);
   --tip-bg: #f6efe8;
+  --tip-gain: #0b6b45;
+  --tip-loss: #b3261e;
   --tip-text: #15110e;
 
   --photo-glass: rgb(255 255 255 / .09);
@@ -582,7 +586,7 @@ h2 { letter-spacing: -.025em; }
   transition: left .2s var(--ease-out);
 }
 .g-tip strong { font: 650 1.125rem/1 var(--display); letter-spacing: -.03em; }
-.g-tip strong.is-loss { color: #ff8e86; }
+.g-tip strong.is-loss { color: var(--tip-loss); }
 .g-tip small { font-size: .75rem; opacity: .75; }
 .g-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: .75rem; }
 
@@ -989,14 +993,14 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 :root[data-color="dark"] .g-join { background: var(--text); color: var(--bg); }
 
 /* Ranked list (top performers) */
-.g-rank { display: grid; gap: .9rem; margin: 0; padding: 0; list-style: none; }
-.g-rank li { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .65rem; }
+.g-rank { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; margin: 0; padding: 0; list-style: none; }
+.g-rank li { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: .65rem; }
 .g-rank-no { display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: .75rem; font-weight: 700; color: var(--muted); background: var(--glass-row); border: 1px solid var(--glass-edge); }
 .g-rank-no.is-first { background: color-mix(in srgb, var(--accent-2) 30%, transparent); color: var(--warn); border-color: transparent; }
-.g-rank-main { display: grid; gap: .3rem; min-width: 0; }
+.g-rank-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; min-width: 0; }
 .g-rank-main > div { display: flex; justify-content: space-between; gap: .5rem; }
 .g-rank-main strong { font-weight: 600; font-size: .875rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.g-rank-main b { font-variant-numeric: tabular-nums; font-weight: 650; }
+.g-rank-main b { flex: none; font-variant-numeric: tabular-nums; font-weight: 650; }
 .g-rank-main small { color: var(--muted); font-size: .8125rem; }
 
 /* Checklist */
@@ -1118,7 +1122,7 @@ body { font-size: .875rem; }
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
 }
 .g-hero :is(.g-seg, [role="tablist"], .workspace-views, .gold-views, .mode-tabs) :is(button, a) { color: rgb(255 255 255 / .86) !important; background: transparent !important; }
-.g-hero :is(.g-seg, [role="tablist"], .workspace-views, .gold-views, .mode-tabs) :is(button, a):hover { background: rgb(255 255 255 / .12) !important; color: #fff !important; }
+.g-hero :is(.g-seg, [role="tablist"], .workspace-views, .gold-views, .mode-tabs) :is(button, a):where(:hover) { background: rgb(255 255 255 / .12) !important; color: #fff !important; }
 .g-hero :is(.g-seg, [role="tablist"], .workspace-views, .gold-views, .mode-tabs) :is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"], .is-active) {
   background: #fff !important; color: #2a2521 !important; box-shadow: 0 8px 18px -10px rgb(0 0 0 / .5) !important;
 }

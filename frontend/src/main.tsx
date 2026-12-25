@@ -5,6 +5,7 @@ import App from "./App";
 import "./style.css";
 import "./spatial.css";
 import "./design/glass.css";
+import "./design/mobile.css";
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={new QueryClient()}>
     <BrowserRouter>
