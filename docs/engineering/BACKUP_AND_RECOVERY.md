@@ -24,7 +24,7 @@ sudo systemctl start algo-backup.service  # run now
 sudo journalctl -u algo-backup.service    # results
 ```
 
-- **Store the key and the server's `.env` in a password manager.** Without the key the backups cannot be read. Without `AUTH_SECRET` the saved exchange keys inside them cannot be decrypted.
+- **Store the key and the server's `.env` in a password manager.** Without the key the backups cannot be read. The saved exchange keys inside them are encrypted with `AUTH_SECRET`, or with `API_TOKEN` when `AUTH_SECRET` is empty, as it is on the Oracle server. Without that value they cannot be decrypted, and changing it makes the stored keys unreadable.
 - `BACKUP_COPY_TO` sends each backup to a second machine. Without it, losing the VM loses the backups too.
 - `BACKUP_PING_URL` is called after success, and with `/fail` appended after a failure. Point it at a monitor that also alerts when no call arrives.
 - For the HP server set `COMPOSE_PROJECT=delta-research`.
