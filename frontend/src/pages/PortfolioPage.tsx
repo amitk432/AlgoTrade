@@ -308,7 +308,7 @@ export default function PortfolioPage({
   // Quick Order ticket (Active Trades)
   const [ticketProductId, setTicketProductId] = useState("");
   const [ticketPairProductId, setTicketPairProductId] = useState("");
-  const [ticketNormalize, setTicketNormalize] = useState<boolean>(() => user?.lot_balancing_enabled ?? true);
+  const [ticketNormalize, setTicketNormalize] = useState<boolean>(() => user?.lot_balancing_enabled ?? false);
   useEffect(() => {
     if (user?.lot_balancing_enabled !== undefined) {
       setTicketNormalize(Boolean(user.lot_balancing_enabled));

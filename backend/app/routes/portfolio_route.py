@@ -393,7 +393,7 @@ async def _place_straddle(payload: LiveStraddleOrderRequest, account):
     use_balancing = (
         payload.normalize_lots
         if "normalize_lots" in payload.model_fields_set
-        else bool(getattr(account, "lot_balancing_enabled", True))
+        else bool(getattr(account, "lot_balancing_enabled", False))
     )
     balanced_info: dict | None = None
     if use_balancing:

@@ -74,3 +74,4 @@ def test_default_50_sl_tp_never_closes_unless_the_user_turned_it_on():
     for account in (SimpleNamespace(trading_mode="live"), SimpleNamespace(trading_mode="live", default_sl_tp_enabled=False)):
         assert asyncio.run(check_default_50_sl_tp(None, account, positions, NoCalls())) is None
     assert User.__table__.c.default_sl_tp_enabled.default.arg is False
+    assert User.__table__.c.lot_balancing_enabled.default.arg is False

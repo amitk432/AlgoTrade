@@ -86,7 +86,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [currency, setCurrency] = useState<"INR" | "USD">("USD");
   const [lotSize, setLotSize] = useState("100");
-  const [lotBalancingEnabled, setLotBalancingEnabled] = useState(true);
+  const [lotBalancingEnabled, setLotBalancingEnabled] = useState(false);
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
@@ -122,7 +122,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTimezone(profile.data.timezone || "Asia/Kolkata");
     setCurrency(profile.data.preferred_currency || "USD");
     setLotSize(String(profile.data.default_lot_size ?? 100));
-    setLotBalancingEnabled(profile.data.lot_balancing_enabled ?? true);
+    setLotBalancingEnabled(profile.data.lot_balancing_enabled ?? false);
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
