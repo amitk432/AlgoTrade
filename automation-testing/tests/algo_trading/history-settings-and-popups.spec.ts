@@ -29,6 +29,7 @@ test("History shows the settings a trade opened with, and pop-ups ignore outside
         trailing_activate_unit: "percent", trailing_sl_offset_usd: 10, trailing_offset_unit: "percent", disable_tp_on_trailing: true,
         breakeven_enabled: true, move_sl_to_breakeven_usd: 40, breakeven_unit: "percent", breakeven_buffer_usd: 1 } }),
       cycle(4, {}),
+      cycle(3, { close_reason: "Combined P&L $4.00 dropped below breakeven SL floor $4.05 (peak $9.00)" }),
     ] } });
   });
   await page.goto("/algo-trade?asset=btc");
@@ -51,6 +52,9 @@ test("History shows the settings a trade opened with, and pop-ups ignore outside
   await expect(tip).not.toContainText("90%");
   await names.nth(1).hover();
   await expect(tip).toContainText("not saved for this trade");
+  await names.nth(2).hover();
+  await expect(tip).toContainText("On, stop moved to +$4.05"); // agrees with the reason on its status pill
+  await expect(tip).toContainText("Its other settings were not saved");
   await expect(tip).not.toContainText("90%"); // never passes today's settings off as the trade's own
 
   await page.getByRole("button", { name: /^Filters/ }).click();

@@ -141,6 +141,7 @@ export interface IntradayPayload {
 
 export interface PortfolioDayDetail extends DailyLedgerRow {
   intraday: IntradayPayload | null;
+  exit_reasons?: Record<string, string>;
 }
 
 export interface PortfolioOverview {
@@ -258,6 +259,8 @@ export interface TradeHistoryPayload {
   };
   fills: FillRow[];
   orders: HistoricalOrderRow[];
+  /** Order id -> why the app closed it. */
+  exit_reasons?: Record<string, string>;
 }
 
 export async function getPortfolioOverview(): Promise<PortfolioOverview> {

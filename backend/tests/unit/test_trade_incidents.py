@@ -285,3 +285,15 @@ def test_a_trade_keeps_the_settings_it_was_opened_with():
     cycle.gross_pnl_usd = cycle.fees_usd = cycle.net_pnl_usd = 0.0
     saved = algo_engine.serialize_cycle(cycle)["entry_settings"]
     assert (saved["combined_stop_loss_usd"], saved["combined_sl_unit"], saved["trailing_sl_enabled"]) == (40.0, "percent", True)
+
+
+def test_breakeven_never_locks_above_the_best_pnl_like_cycle_177():
+    be = {"breakeven_enabled": True, "breakeven_activate_usd": 3.0, "breakeven_buffer_usd": 1.0, "estimated_fees_usd": 3.05}
+    early = _stop(3.0, peak=3.0, **be)  # was closed here: "$3.00 dropped below $4.05 (peak $3.00)"
+    assert (early["action"], early["floor_pnl_usd"], early["active_rule"]) == ("hold", None, None)
+    assert _stop(-34.68, peak=3.0, **be)["action"] == "close_sl"  # the hard stop still guards it
+    assert _stop(5.0, peak=5.0, **be)["floor_pnl_usd"] == 4.05
+    assert _stop(4.0, peak=5.0, **be)["action"] == "close_trailing_sl"
+    # Fees grew past the peak while falling: a stop that was already locked must still fire.
+    be["estimated_fees_usd"] = 4.2
+    assert _stop(4.0, peak=5.0, locked_floor_usd=4.05, **be)["action"] == "close_trailing_sl"

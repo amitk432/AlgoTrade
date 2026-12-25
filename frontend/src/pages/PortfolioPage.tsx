@@ -3,7 +3,7 @@ import { ModalBackdrop } from "../components/ui/ModalBackdrop";
 import { WorkspaceViews } from "../components/ui/WorkspaceViews";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { isAxiosError } from "axios";
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,17 +52,30 @@ import type { AiModule } from "../api/aiApi";
 import { DataError, DataState, Notice, requestError, useDialogA11y } from "../components/ui/Workspace";
 import type { PortfolioTab } from "../navigation";
 import { downloadCsv } from "../utils/csv";
+import { groupTrades, parseOptionSymbol, type TradeGroup, type TradeRow } from "../utils/tradeGroups";
 import {
   Avatar, Bento, Delta, Empty, Gauge, HeroCard, KpiCard, MiniBars, PageHero, Panel, Pill, Row, Rows,
   SegBar, Segmented, toneOf, todayLine, type StripItem,
 } from "../design/Glass";
-import { cycleExitLabel, orderReason } from "../design/statusReasons";
+import { cycleExitLabel, cycleReason, exitLabel, orderReason } from "../design/statusReasons";
 import "../design/pages/portfolio.css";
 
-function exchangeExitLabel(order?: { stop_order_type?: string | null; filled?: boolean }) {
+type HistoryRow = TradeRow & {
+  stop_order_type?: string | null;
+  stop_price?: number | null;
+  filled?: boolean;
+  average_fill_price?: number | null;
+  cancellation_reason?: string | null;
+};
+
+/** What Delta itself reports about a closing order. */
+function exchangeExit(order?: Pick<HistoryRow, "stop_order_type" | "filled" | "gross" | "source">): { label: string; detail: string } | null {
   if (!order?.filled) return null;
-  if (order.stop_order_type === "take_profit_order") return "TP hit";
-  if (order.stop_order_type === "stop_loss_order") return "SL hit";
+  if (order.stop_order_type === "take_profit_order") return { label: "TP hit", detail: "The take-profit order on Delta was triggered." };
+  if (order.stop_order_type === "stop_loss_order") return { label: "SL hit", detail: "The stop-loss order on Delta was triggered." };
+  if (!order.gross) return null; // opened a position, so there is no exit to explain
+  if (/^(mobile|desktop|web)/.test(order.source)) return { label: "Manual close", detail: "Closed by hand in Delta's app or website." };
+  if (order.source === "api") return { label: "Closed by API", detail: "Sent through the API key. The app did not save a reason for this older trade." };
   return null;
 }
 
@@ -104,19 +117,6 @@ function expiryCountdown(mins: number | null) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`;
-}
-
-type ParsedOptionSymbol = {
-  kind: "C" | "P";
-  underlying: string;
-  strike: string;
-  expiry: string;
-};
-
-function parseOptionSymbol(symbol: string): ParsedOptionSymbol | null {
-  const m = symbol.match(/^([CP])-([A-Z0-9]+)-([0-9.]+)-([0-9A-Za-z]+)$/);
-  if (!m) return null;
-  return { kind: m[1] as "C" | "P", underlying: m[2], strike: m[3], expiry: m[4] };
 }
 
 type PositionGroup =
@@ -655,40 +655,30 @@ function formatExecutedIst(raw: string | null | undefined) {
     },
   });
 
-  const orderRows = history.data?.orders ?? [];
-  const ordersTable = useTableData(orderRows, {
-    defaultSort: { key: "time", dir: "desc" },
-    accessors: {
-      time: (o) => o.created_at,
-      symbol: (o) => o.symbol,
-      side: (o) => o.side ?? "",
-      source: (o) => o.source || o.order_type,
-      state: (o) => o.state,
-      size: (o) => o.size,
-      price: (o) => o.average_fill_price ?? o.limit_price ?? null,
-      cashflow: (o) => o.cashflow_usd ?? null,
-      gross: (o) => o.gross_pnl_usd ?? null,
-      fees: (o) => o.fees_usd ?? null,
-      net: (o) => o.net_pnl_usd ?? null,
-    },
-  });
+  const tradeAccessors = {
+    time: (g: TradeRow) => g.time,
+    symbol: (g: TradeRow) => g.symbol,
+    side: (g: TradeRow) => g.side,
+    source: (g: TradeRow) => g.source,
+    state: (g: TradeRow) => g.state ?? "",
+    size: (g: TradeRow) => g.size,
+    price: (g: TradeRow) => g.price,
+    cashflow: (g: TradeRow) => g.cashflow,
+    gross: (g: TradeRow) => g.gross,
+    fees: (g: TradeRow) => g.fees,
+    net: (g: TradeRow) => g.net,
+  };
+  const orderGroups = useMemo(() => groupTrades((history.data?.orders ?? []).map((o): HistoryRow => ({
+    ...o, time: o.created_at, source: o.source || o.order_type, price: o.average_fill_price ?? o.limit_price,
+    cashflow: o.cashflow_usd ?? null, gross: o.gross_pnl_usd ?? null, fees: o.fees_usd ?? null, net: o.net_pnl_usd ?? null,
+  }))), [history.data]);
+  const ordersTable = useTableData(orderGroups, { defaultSort: { key: "time", dir: "desc" }, accessors: tradeAccessors });
 
-  const dayTradeRows = modalDay?.trades ?? [];
-  const dayTradesTable = useTableData(dayTradeRows, {
-    defaultSort: { key: "time", dir: "desc" },
-    accessors: {
-      time: (t) => t.time_ist,
-      symbol: (t) => t.symbol,
-      side: (t) => t.side,
-      source: (t) => t.source || t.order_type,
-      size: (t) => t.size ?? null,
-      price: (t) => t.fill_price,
-      cashflow: (t) => t.cashflow_usd,
-      gross: (t) => t.gross_pnl_usd,
-      fees: (t) => t.fees_usd,
-      net: (t) => t.net_pnl_usd,
-    },
-  });
+  const dayTradeGroups = useMemo(() => groupTrades((modalDay?.trades ?? []).map((t): HistoryRow => ({
+    ...t, time: t.time_ist, source: t.source || t.order_type, price: t.fill_price,
+    cashflow: t.cashflow_usd, gross: t.gross_pnl_usd, fees: t.fees_usd, net: t.net_pnl_usd,
+  }))), [modalDay]);
+  const dayTradesTable = useTableData(dayTradeGroups, { defaultSort: { key: "time", dir: "desc" }, accessors: tradeAccessors });
 
   const activeSeriesRaw = intradaySymbol
     ? (intraday.data?.trade_series ?? [])
@@ -757,13 +747,74 @@ function formatExecutedIst(raw: string | null | undefined) {
     return positions.reduce((sum, p) => sum + p.unrealized_pnl_usd, 0);
   }, [active.data?.positions]);
 
-  function historyExit(id: string | number | null, order?: Parameters<typeof exchangeExitLabel>[0] & { stop_price?: number | null }) {
+  const orderById = useMemo(() => new Map(orderGroups.flatMap((g) => g.legs).map((o) => [String(o.id), o])), [orderGroups]);
+
+  function exitOf(id: string | number | null, order?: Parameters<typeof exchangeExit>[0]) {
     const cycle = id == null ? undefined : cycleByExitOrder.get(String(id));
-    const label = (cycle && cycleExitLabel(cycle)) ?? exchangeExitLabel(order);
+    const cycleLabel = cycle && cycleExitLabel(cycle);
+    if (cycle && cycleLabel) return { label: cycleLabel, detail: cycleReason(cycle) };
+    const recorded = id == null ? undefined : history.data?.exit_reasons?.[String(id)] ?? dayDetail.data?.exit_reasons?.[String(id)];
+    return recorded ? { label: exitLabel(recorded), detail: recorded } : exchangeExit(order);
+  }
+
+  /** Exit reasons for one or more orders: the short label, with the full reason on hover. */
+  function historyExit(orders: { id: string | number | null; order?: HistoryRow }[]) {
+    const exits = orders.flatMap(({ id, order }) => exitOf(id, order) ?? []);
+    const labels = [...new Set(exits.map((e) => e.label))];
+    const stops = [...new Set(orders.flatMap(({ order }) => order?.stop_price ?? []))];
     return <>
-      {label ?? "—"}
-      {order?.stop_price != null && <div className="hint">Trigger {formatMoney(order.stop_price, currency)}</div>}
+      {labels.length ? (
+        <Pill dot={false} reason={hideBalances ? undefined : [...new Set(exits.map((e) => e.detail))].join(" ")}>{labels.join(", ")}</Pill>
+      ) : "—"}
+      {stops.map((stop) => <div className="hint" key={stop}>Trigger {formatMoney(stop, currency)}</div>)}
     </>;
+  }
+
+  /** Rows for combined trades: a straddle or strangle is one row that opens into its legs. */
+  function tradeRows(groups: TradeGroup<HistoryRow>[], { inDay = false } = {}) {
+    const cells = (t: TradeRow, legs: HistoryRow[], size: string, name: ReactNode) => <>
+      <td data-label="Time (IST)">{inDay ? t.time.slice(11, 19) : displayDateTime(t.time)}</td>
+      <td data-label="Symbol" className="mobile-span-2">{name}</td>
+      <td data-label="Side">{t.side ? <Pill tone={t.side === "sell" ? "loss" : "gain"}>{t.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
+      <td data-label="Source">{t.source}</td>
+      {!inDay && <td data-label="State"><Pill dot={false} reason={orderReason({ ...legs[0], state: t.state ?? "" })}>{t.state}</Pill></td>}
+      <td data-label="Exit reason / trigger">{historyExit(legs.map((order) => ({ id: order.id, order })))}</td>
+      <td data-label="Size" className="num">{size}</td>
+      <td data-label="Fill / limit" className="num">{t.price != null ? formatMoney(t.price, currency) : "—"}</td>
+      <td data-label="Cashflow" className={["num", toneClass(t.cashflow)].join(" ")}>{t.cashflow != null ? fmtAcct(t.cashflow, true) : "—"}</td>
+      <td data-label="Gross P&L" className={["num", toneClass(t.gross)].join(" ")}>{t.gross != null ? fmtAcct(t.gross, true) : "—"}</td>
+      <td data-label="Fees" className="num">{t.fees != null ? fmtAcct(t.fees) : "—"}</td>
+      <td data-label="Net P&L" className={["num", toneClass(t.net)].join(" ")}><strong>{t.net != null ? fmtAcct(t.net, true) : "—"}</strong></td>
+    </>;
+    return groups.flatMap((g) => {
+      if (!g.kind) return [<tr key={g.key}>{cells(g, g.legs, g.sizeLabel, <strong>{g.symbol}</strong>)}</tr>];
+      const open = Boolean(expandedStraddles[g.key]);
+      const toggle = () => toggleStraddle(g.key);
+      return [
+        <tr key={g.key} className="clickable-row" onClick={toggle}>
+          {cells(g, g.legs, g.sizeLabel, (
+            <span className="pf-sym">
+              <button type="button" className="pf-expand-btn" aria-expanded={open}
+                aria-label={`${open ? "Hide" : "Show"} legs of ${g.symbol}`}
+                onClick={(e) => { e.stopPropagation(); toggle(); }}>
+                <Icon name={open ? "chevronDown" : "chevronRight"} width="13" height="13" />
+              </button>
+              <span className="pf-straddle-title">
+                <strong>{g.symbol}</strong>
+                <span className="pf-straddle-badge">{g.kind} · 2 legs</span>
+              </span>
+            </span>
+          ))}
+        </tr>,
+        ...(open ? g.legs.map((leg) => (
+          <tr key={`${g.key}:${leg.id}`} className="pf-leg-row">
+            {cells(leg, [leg], String(leg.size ?? "—"), (
+              <span className="pf-sym pf-sym-leg"><span className="pf-leg-connector" aria-hidden="true">└</span><strong>{leg.symbol}</strong></span>
+            ))}
+          </tr>
+        )) : []),
+      ];
+    });
   }
 
   const slTpSummary = useMemo(() => {
@@ -2116,7 +2167,7 @@ function formatExecutedIst(raw: string | null | undefined) {
             <Panel
               id="pf-history"
               title="Trade & order history"
-              subtitle="Filter executed fills and closed orders synced from Delta Exchange India, and export to CSV."
+              subtitle="Call and put orders placed together are combined into one straddle or strangle. Click a row to see its legs."
               action={
                 history.data && (
                   <button
@@ -2124,7 +2175,9 @@ function formatExecutedIst(raw: string | null | undefined) {
                     className="secondary"
                     onClick={() =>
                       downloadCsv(
-                        (histTab === "fills" ? history.data.fills : history.data.orders) as unknown as Record<string, unknown>[],
+                        (histTab === "fills" ? history.data.fills : history.data.orders.map((o) => ({
+                          ...o, exit_reason: exitOf(o.id, orderById.get(String(o.id)))?.detail ?? "",
+                        }))) as unknown as Record<string, unknown>[],
                         `delta-${histTab}-history.csv`,
                       )
                     }
@@ -2185,7 +2238,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                             <td data-label="Size" className="num">{f.size}</td>
                             <td data-label="Price" className="num">{formatMoney(f.price, currency)}</td>
                             <td data-label="Role">{f.role || f.fill_type || "—"}</td>
-                            <td data-label="Exit reason / trigger">{historyExit(f.order_id, history.data.orders.find((order) => String(order.id) === String(f.order_id)))}</td>
+                            <td data-label="Exit reason / trigger">{historyExit([{ id: f.order_id, order: orderById.get(String(f.order_id)) }])}</td>
                             <td data-label="Commission fee" className="num">{fmtAcct(f.fee_usd)}</td>
                           </tr>
                         ))}
@@ -2204,7 +2257,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                 ) : (
                   <>
                   <div className="scroll">
-                    <table className="mobile-cards">
+                    <table className="mobile-cards pf-trades">
                       <thead>
                         <tr>
                           <SortTh label="Time (IST)" sortKey="time" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
@@ -2222,30 +2275,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                         </tr>
                       </thead>
                       <tbody>
-                        {ordersTable.pagedRows.map((o) => (
-                          <tr key={o.id}>
-                            <td data-label="Time (IST)">{displayDateTime(o.created_at)}</td>
-                            <td data-label="Symbol"><strong>{o.symbol}</strong></td>
-                            <td data-label="Side">{o.side ? <Pill tone={o.side === "sell" ? "loss" : "gain"}>{o.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
-                            <td data-label="Source">{o.source || o.order_type}</td>
-                            <td data-label="State"><Pill dot={false} reason={orderReason(o)}>{o.state}</Pill></td>
-                            <td data-label="Exit reason / trigger">{historyExit(o.id, o)}</td>
-                            <td data-label="Size" className="num">{o.size}</td>
-                            <td data-label="Fill / limit" className="num">
-                              {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
-                            </td>
-                            <td data-label="Cashflow" className={["num", toneClass(o.cashflow_usd)].join(" ")}>
-                              {o.cashflow_usd != null ? fmtAcct(o.cashflow_usd, true) : "—"}
-                            </td>
-                            <td data-label="Gross P&L" className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
-                              {o.gross_pnl_usd != null ? fmtAcct(o.gross_pnl_usd, true) : "—"}
-                            </td>
-                            <td data-label="Fees" className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
-                            <td data-label="Net P&L" className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
-                              <strong>{o.net_pnl_usd != null ? fmtAcct(o.net_pnl_usd, true) : "—"}</strong>
-                            </td>
-                          </tr>
-                        ))}
+                        {tradeRows(ordersTable.pagedRows)}
                       </tbody>
                     </table>
                   </div>
@@ -2465,7 +2495,7 @@ function formatExecutedIst(raw: string | null | undefined) {
               ) : (
                 <>
                 <div className="scroll">
-                  <table className="mobile-cards">
+                  <table className="mobile-cards pf-trades">
                     <thead>
                       <tr>
                         <SortTh label="Time (IST)" sortKey="time" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
@@ -2474,7 +2504,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                         <SortTh label="Source" sortKey="source" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
                         <th scope="col">Exit reason / trigger</th>
                         <SortTh label="Size" sortKey="size" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
-                        <SortTh label="Fill price" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Fill / limit" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Cashflow" sortKey="cashflow" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Gross P&L" sortKey="gross" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Fees" sortKey="fees" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
@@ -2482,23 +2512,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                       </tr>
                     </thead>
                     <tbody>
-                      {dayTradesTable.pagedRows.map((t, idx) => (
-                        <tr key={`${t.id ?? idx}`}>
-                          <td data-label="Time (IST)">{t.time_ist.slice(11, 19)}</td>
-                          <td data-label="Symbol"><strong>{t.symbol}</strong></td>
-                          <td data-label="Side"><span className={t.side === "sell" ? "loss" : "gain"}>{t.side.toUpperCase()}</span></td>
-                          <td data-label="Source">{t.source || t.order_type}</td>
-                          <td data-label="Exit reason / trigger">{historyExit(t.id, t)}</td>
-                          <td data-label="Size" className="num">{t.size ?? "—"}</td>
-                          <td data-label="Fill price" className="num">{formatMoney(t.fill_price, currency)}</td>
-                          <td data-label="Cashflow" className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
-                          <td data-label="Gross P&L" className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtAcct(t.gross_pnl_usd, true)}</td>
-                          <td data-label="Fees" className="num">{fmtAcct(t.fees_usd)}</td>
-                          <td data-label="Net P&L" className={["num", toneClass(t.net_pnl_usd)].join(" ")}>
-                            <strong>{fmtAcct(t.net_pnl_usd, true)}</strong>
-                          </td>
-                        </tr>
-                      ))}
+                      {tradeRows(dayTradesTable.pagedRows, { inDay: true })}
                     </tbody>
                   </table>
                 </div>

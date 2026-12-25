@@ -120,7 +120,24 @@ test("Total Lots keeps what is typed and cannot be saved below one CE and one PE
   const page = await context.newPage();
   await page.addInitScript(token=>localStorage.setItem("auth_token",token),trader.accessToken);
   await page.goto("/algo-trade?asset=btc");
-  await page.getByRole("button",{name:/New BTC.*Algo/}).first().click();
+  const create = page.getByRole("button",{name:/New BTC.*Algo/}).first();
+  const discard = page.getByRole("alertdialog",{name:/Cancel creating strategy/});
+  const nameField = page.getByLabel("Algo Name");
+  // Untouched, or changed back: closes at once. Changed: asks first.
+  await create.click();
+  await expect(nameField).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(nameField).toHaveCount(0);
+  await expect(discard).toHaveCount(0);
+  await create.click();
+  const original = await nameField.inputValue();
+  await nameField.fill("Changed");
+  await page.keyboard.press("Escape");
+  await discard.getByRole("button",{name:"Keep editing"}).click();
+  await nameField.fill(original);
+  await page.keyboard.press("Escape");
+  await expect(nameField).toHaveCount(0);
+  await create.click();
   await page.getByRole("checkbox",{name:/Normalize CE\/PE Lots/}).check();
   const total = page.getByLabel("Total Lots (CE + PE)");
   const save = page.getByRole("button",{name:"Save Algo Strategy"});

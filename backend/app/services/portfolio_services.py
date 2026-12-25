@@ -24,6 +24,7 @@ from app.integrations.delta_exchange.client import (
 from app.integrations.delta_exchange.ws_feed import subscribe_market_symbols
 from app.models.algo_models import AlgoTradeCycle
 from app.models.portfolio_models import ActiveTradeSnapshot, PortfolioDailySnapshot
+from app.models.user_models import AuditEvent
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
 from app.services.finance_math import (
@@ -1146,13 +1147,14 @@ async def portfolio_day_detail(account, day: date, db=None) -> dict:
                 "losses": snap.losses,
                 "trades": loads(snap.trades_json or "[]"),
                 "intraday": intraday,
+                "exit_reasons": await exit_reasons(db, account),
             }
     overview = await portfolio_overview(account, db=db)
     match = next((r for r in overview["daily_ledger"] if r["date"] == day.isoformat()), None)
     if match is None:
         raise HTTPException(404, f"No portfolio ledger records found for {day.isoformat()}.")
     intraday = await intraday_tracking(db, account, target_date=day) if db is not None else None
-    return {**match, "intraday": intraday}
+    return {**match, "intraday": intraday, "exit_reasons": await exit_reasons(db, account)}
 
 
 def client_order_id(tag: str, product_id, *, unique: bool = False) -> str:
@@ -1223,6 +1225,32 @@ async def close_all_active_positions(client: DeltaClient, positions: list[dict],
         else:
             closed.append({"symbol": pos.get("symbol"), "product_id": pos.get("product_id"), "order": res})
     return closed
+
+
+EXIT_AUDIT_KIND = "position_exit"
+
+
+def record_exit_reason(db, account, closed: list[dict], reason: str) -> None:
+    """Remember why the app sent these exit orders: Delta only reports their source as "api"."""
+    order_ids = [str(oid) for c in closed if (oid := (c.get("order") or {}).get("id")) is not None]
+    if db is None or not order_ids or not hasattr(db, "add"):
+        return
+    detail = dumps({"order_ids": order_ids, "reason": reason[:512]})
+    db.add(AuditEvent(user_id=getattr(account, "id", None), owner_key=owner_key_for(account), kind=EXIT_AUDIT_KIND, detail=detail))
+
+
+async def exit_reasons(db, account) -> dict[str, str]:
+    """Exit order id -> why the app closed it."""
+    if db is None:
+        return {}
+    # ponytail: newest 2000 exits per account; filter by the requested dates if history ever outgrows that.
+    details = await db.scalars(
+        select(AuditEvent.detail)
+        .where(AuditEvent.owner_key == owner_key_for(account), AuditEvent.kind == EXIT_AUDIT_KIND)
+        .order_by(AuditEvent.id.desc())
+        .limit(2000)
+    )
+    return {oid: event["reason"] for event in map(loads, details) for oid in event["order_ids"]}
 
 
 def _position_set_key(positions: list[dict]) -> str:
@@ -1399,8 +1427,10 @@ async def evaluate_balance_protection(
             be_unit = getattr(account, "balance_protection_breakeven_unit", "usd") or "usd"
             be_act = _resolve_act_value(be_raw, be_unit)
             be_buf = max(0.0, _num(getattr(account, "balance_protection_breakeven_profit_usd", "1"), 1.0))
-            if (prev_peak is not None and prev_peak >= be_act) or total_upnl >= be_act:
-                be_floor = round(est_fees_val + be_buf, 4)
+            be_level = round(est_fees_val + be_buf, 4)
+            # Same rule as the algo engine: never lock a floor the P&L has not been above yet.
+            if new_peak >= be_act and (prev_floor is not None or new_peak > be_level):
+                be_floor = be_level
                 candidate_floors.append(be_floor)
                 floor_notes.append(f"BE fees ${est_fees_val:.2f} + buffer +${be_buf:.2f}")
 
@@ -1504,6 +1534,7 @@ async def evaluate_balance_protection(
         reason = f"Closed {len(closed)}/{len(positions)} active trade(s) on {trigger_detail}"
         account.balance_protection_last_triggered_at = now_utc
         account.balance_protection_last_reason = reason[:512]
+        record_exit_reason(db, account, closed, reason)
         # Only reset trailing high-water mark & floor if every open position was closed.
         if len(closed) >= len(positions):
             account.balance_protection_peak_pnl_usd = None
@@ -1763,6 +1794,7 @@ async def check_default_50_sl_tp(
         submitted = await close_all_active_positions(client, grp["legs"])
         account.balance_protection_last_triggered_at = datetime.now(UTC)
         account.balance_protection_last_reason = reason_text[:500]
+        record_exit_reason(db, account, submitted, reason_text)
         await db.flush()
         est_fees = round(_estimate_positions_roundtrip_fee_usd(grp["legs"]), 2)
         fire_action_email(
@@ -1913,6 +1945,7 @@ async def trade_history(
     symbol: str | None = None,
     side: str | None = None,
     contract_type: str | None = None,
+    db=None,
 ) -> dict:
     client = require_delta_client(account)
     start_us = int(datetime.combine(start_date, time.min, IST).timestamp() * 1_000_000) if start_date else None
@@ -2016,6 +2049,7 @@ async def trade_history(
         },
         "fills": fills,
         "orders": orders,
+        "exit_reasons": await exit_reasons(db, account),
     }
 
 

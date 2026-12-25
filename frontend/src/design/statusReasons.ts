@@ -39,7 +39,15 @@ export function cycleReason(c: { status: string; close_reason?: string | null; e
 
 export function cycleExitLabel(cycle: Parameters<typeof cycleReason>[0]): string | null {
   if (!cycle.exit_time_utc && cycle.status !== "closed") return null;
-  const reason = cycle.close_reason?.trim().toLowerCase() ?? "";
+  return exitLabel(cycle.close_reason);
+}
+
+/** Short label for a recorded exit reason. */
+export function exitLabel(recorded?: string | null): string {
+  const reason = recorded?.trim().toLowerCase() ?? "";
+  const auto = /hit default (\d+%) (sl|tp)/.exec(reason);
+  if (auto) return `${auto[2].toUpperCase()} hit (default ${auto[1]})`;
+  if (/^emergency stop/.test(reason)) return "Emergency stop";
   if (/^scheduled[ _-]exit/.test(reason)) return "Scheduled exit";
   if (/^take[ _-]profit$|hit take-profit/.test(reason)) return "TP hit";
   if (/^stop[ _-]loss$|hit hard stop-loss/.test(reason)) return "SL hit";

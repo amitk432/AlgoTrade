@@ -182,4 +182,61 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
       await ctx.close();
     },
   );
+
+  test("Trade history combines straddles and strangles and explains API exits", async ({ createIsolatedStack, browser }) => {
+    const stack = await createIsolatedStack({ withWeb: true }, "hist-ui");
+    const trader = await bootstrapVerifiedTrader(stack, "hist");
+    const ctx = await stack.openUiContext(browser, { width: 1440, height: 900 });
+    const page = await ctx.newPage();
+    await page.addInitScript((tok: string) => localStorage.setItem("auth_token", tok), trader.accessToken);
+    await page.route("**/api/auth/session", (route) => route.fulfill({ json: {
+      role: "user", is_operator: false, execution: "close_only",
+      user: { name: trader.trader.name, delta_configured: true, trading_mode: "close_only" },
+    } }));
+    const order = (id: number, symbol: string, side: string, time: string, source: string, size: number, gross: number, fees: number) => ({
+      id, symbol, side, source, size, state: "closed", filled: true, order_type: "market_order", stop_order_type: null, stop_price: null,
+      limit_price: null, average_fill_price: 10, cashflow_usd: -1, gross_pnl_usd: gross, fees_usd: fees, net_pnl_usd: gross - fees,
+      created_at: `2026-12-25T${time}+05:30`,
+    });
+    const tp = "BTC-50200-251226: P&L $24.30 hit default 50% TP ($+24.30 on $48.60 entry).";
+    await page.route("**/api/portfolio/history*", (route) => route.fulfill({ json: {
+      inr_per_usd: 85, summary: { fills_count: 0, orders_count: 7, realized_pnl_usd: 1, total_fees_usd: 1, net_pnl_usd: 0, wins: 1, losses: 1 },
+      fills: [], exit_reasons: { 1: tp, 2: tp },
+      orders: [
+        order(1, "P-BTC-50200-251226", "buy", "17:01:52", "api", 300, 17.7, 0.16),
+        order(2, "C-BTC-50200-251226", "buy", "17:01:52", "api", 300, 6.6, 0.84),
+        order(3, "P-BTC-50200-251226", "sell", "16:47:12", "mobile_app_ios", 300, 0, 0.89),
+        order(4, "C-BTC-50200-251226", "sell", "16:47:12", "mobile_app_ios", 300, 0, 1.12),
+        order(5, "C-BTC-51000-251226", "buy", "15:00:00", "api", 430, 4, 1),
+        order(6, "P-BTC-49000-251226", "buy", "15:00:02", "api", 370, -2, 1),
+        order(7, "BTCUSD", "buy", "14:00:00", "mobile_app", 5, 3, 1),
+      ],
+    } }));
+    await page.goto("/portfolio/history", { waitUntil: "domcontentloaded" });
+    const rows = page.locator("table.pf-trades tbody tr");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText("Straddle · 2 legs");
+    await expect(rows.nth(0)).toContainText("+$24.30");
+    await expect(rows.nth(0)).toContainText("+$23.30");
+    await expect(rows.nth(1).locator('[data-label^="Exit reason"]')).toHaveText("—");
+    await expect(rows.nth(2)).toContainText("Strangle · 2 legs");
+    await expect(rows.nth(2)).toContainText("430 / 370");
+    await expect(rows.nth(2)).toContainText("Closed by API");
+    await expect(rows.nth(3)).toContainText("Manual close");
+    await rows.nth(0).getByText("TP hit (default 50%)").hover();
+    await expect(page.getByRole("tooltip")).toContainText("hit default 50% TP");
+    await page.getByRole("button", { name: "Show legs of BTC-50200-251226" }).first().click();
+    await expect(rows).toHaveCount(6);
+    await expect(rows.nth(1)).toContainText("C-BTC-50200-251226");
+    await expectTableHeaderTheme(page);
+    const table = page.locator("table.pf-trades");
+    const cutOff = () => table.evaluate((t) => t.scrollWidth - t.parentElement!.clientWidth);
+    expect(await cutOff()).toBeLessThanOrEqual(1); // Net P&L, the last column, is fully on screen
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(rows.first().locator("strong").first()).toBeVisible();
+    expect(await rows.locator("strong").evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2)).toBeTruthy();
+    await trader.client.raw.dispose();
+    await ctx.close();
+  });
 });

@@ -56,6 +56,9 @@ Every table uses one header theme. `frontend/src/design/glass.css` owns it (sear
 | Units and zone | Put them in brackets: "Entry (IST)", "Net P&L (USD)" |
 | Accessibility | Each header has `scope="col"`. A header with no text, such as a row action column, has an `aria-label` |
 | Phones | Use `mobile-cards`, with a `data-label` on each cell that matches the header. Labels use the header's size, weight, color and case |
+| Combined trades | A call and a put placed together show as one row with a Straddle or Strangle badge, and the row opens to its legs. Exports keep one line per order |
+| Exit reasons | Short label in a pill ("TP hit", "SL hit", "Manual close") with the full reason on hover. "Closed by API" only when no reason was recorded |
+| Many columns | The last column must be fully visible at 1440px. Tighten side padding before hiding or scrolling a column |
 | Long tables | Use `TablePagination`. Do not put a second vertical scroll inside a paginated table |
 
 `frontend/tests/tableHeaders.test.ts` rejects header styling outside `glass.css` and headers with no scope or name. In browser tests call `expectTableHeaderTheme(page)` when a table is on screen. It checks the theme, the alignment with the cells and that no label is cut off.
@@ -76,7 +79,9 @@ Show exactly what is typed. Do not clamp, round or refill a value while someone 
 
 ### Pop-ups
 
-A click outside never closes a dialog, a pop-up or Filters. Close them with the close button, Cancel or Escape. Menus, selects, date and time pickers and header dropdowns still close on an outside click. Use `ModalBackdrop`. Keep an info pop-up to the few values needed to recognize the item. In history, a hover card shows the settings saved when the trade opened, never today's settings. Keep the trading mode badge on solid white so it stays readable.
+Ask to discard changes only when the form differs from how it opened. An untouched form closes at once.
+
+A click outside never closes a dialog, a pop-up or Filters. Close them with the close button, Cancel or Escape. Menus, selects, date and time pickers and header dropdowns still close on an outside click. Use `ModalBackdrop`. Keep an info pop-up to the few values needed to recognize the item. In history, a hover card shows the settings saved when the trade opened, never today's settings. It must agree with the trade's exit reason: if a breakeven or trailing stop closed the trade, show it as on. Keep the trading mode badge on solid white so it stays readable.
 
 ### Filters
 
