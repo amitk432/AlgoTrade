@@ -65,7 +65,7 @@ async def sync_trade_records(db, account, orders_raw: list[dict]) -> int:
                 "source": str(parsed.get("source") or "")[:32],
                 "state": str(parsed.get("state") or "closed")[:32],
                 "size": _num(parsed.get("size")),
-                "fill_price": parsed.get("average_fill_price"),
+                "fill_price": parsed.get("fill_price") or None,
                 "cashflow_usd": parsed.get("cashflow_usd"),
                 "gross_pnl_usd": parsed.get("gross_pnl_usd"),
                 "fees_usd": parsed.get("fees_usd"),

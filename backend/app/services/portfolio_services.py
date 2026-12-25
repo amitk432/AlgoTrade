@@ -1504,7 +1504,7 @@ async def evaluate_balance_protection(
             account.balance_protection_peak_pnl_usd = None
             account.balance_protection_locked_floor_usd = None
         est_fees_val = _estimate_positions_roundtrip_fee_usd(positions)
-        if db is not None and hasattr(db, "scalars") and len(closed) >= len(positions):
+        if db is not None and hasattr(db, "scalars") and closed:
             from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 
             owner_key = owner_key_for(account)
@@ -1517,13 +1517,22 @@ async def evaluate_balance_protection(
                     )
                 )
             ).all()
-            from app.services.algo_engine import _cycle_positions
+            from app.services.algo_engine import (
+                _cycle_positions,
+                record_live_exit_orders,
+            )
 
             for cyc in open_cycles:
                 own = _cycle_positions(cyc, positions)  # each cycle books only its own legs/lots
                 if not own:
                     continue
                 # Account protection submits the exits; the strategy finalizes from exchange fills.
+                # Recorded order ids let it resend any leg that does not fill.
+                own_symbols = {p["symbol"] for p in own}
+                sent = [c for c in closed if c.get("symbol") in own_symbols]
+                if not sent:
+                    continue
+                record_live_exit_orders(cyc, sent, now_utc)
                 cyc.close_reason = reason[:256]
                 algo = await db.get(AlgoStrategy, cyc.algo_id)
                 if algo is not None:
@@ -1723,10 +1732,10 @@ async def check_default_50_sl_tp(
         return None
     if getattr(account, "trading_mode", CLOSE_ONLY) == READ_ONLY:
         return None
-    open_orders, algo_symbols = await asyncio.gather(
-        client.open_orders(),
-        _open_live_algo_symbols(db, account),
-    )
+    algo_symbols = await _open_live_algo_symbols(db, account)
+    if all(p.get("symbol") in algo_symbols for p in positions):
+        return None  # algos own every leg: leave the open-orders quota for their stops
+    open_orders = await client.open_orders()
     groups = default_50_sl_tp_groups(positions, open_orders, algo_symbols)
     if not groups:
         return None

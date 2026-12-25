@@ -170,6 +170,8 @@ def test_algo_cycle_triggers_breakeven_early_when_ws_l2_depth_slips(monkeypatch)
         async def margined_positions(self):
             return [{"symbol": call_sym, "size": -200}, {"symbol": put_sym, "size": -200}]
 
+        monitored_positions = margined_positions
+
         async def wallet_balances(self):
             return [{"balance": "1004", "available_balance": "1004", "asset_symbol": "USD"}]
 

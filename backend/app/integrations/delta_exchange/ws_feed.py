@@ -1,4 +1,7 @@
-"""Real-time Delta Exchange India WebSocket market feed (`v2/ticker` and `l2_orderbook`).
+"""Real-time Delta Exchange India WebSocket market feed (`ob_l2`, `ticker` and `spot_price`).
+
+Served by wss://public-socket.india.delta.exchange. The old endpoint and its `l2_orderbook` channel were
+retired on 31 Oct 2026. `ob_l2` pushes full books about every 250ms; `ticker` (mark, greeks) every 2-5s.
 
 Runs as a lightweight background task inside long-lived worker loops (`algo_loop`, `protection_loop`)
 to eliminate 1s REST polling lag and 3-unit `/v2/l2orderbook` quota pressure on active positions/cycles.
@@ -22,9 +25,12 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 _SPOT_SYMBOLS = ("BTCUSD", "XAUTUSD")
+_SPOT_INDEX = {".DEXBTUSD": "BTCUSD", ".DEXAUTUSD": "XAUTUSD"}
 _SYMBOL_TTL_SEC = 180.0
 _RECONNECT_BACKOFF_SEC = (1.0, 2.0, 5.0, 10.0, 15.0)
 _DEFAULT_MAX_AGE_SEC = 3.0
+_LEG_TICKER_MAX_AGE_SEC = 10.0  # marks arrive every 2-5s; quotes come from the ~250ms book instead
+_LEG_BOOK_MAX_AGE_SEC = 2.0
 
 
 def _ws_env_allowed() -> bool:
@@ -38,6 +44,9 @@ def _normalize_levels(raw_levels: Any) -> list[dict[str, Any]]:
     if not isinstance(raw_levels, list):
         return out
     for lvl in raw_levels:
+        if isinstance(lvl, (list, tuple)) and len(lvl) >= 2:  # ob_l2: [price, size]
+            out.append({"price": str(lvl[0]), "size": lvl[1]})
+            continue
         if not isinstance(lvl, dict):
             continue
         px = lvl.get("price") if lvl.get("price") is not None else lvl.get("limit_price")
@@ -48,6 +57,34 @@ def _normalize_levels(raw_levels: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _legacy_shape(msg: dict[str, Any]) -> dict[str, Any]:
+    """Expand the compact public-socket messages (`sy`, `d`, `a`/`b`, ...) into the field names used here."""
+    kind = msg.get("type")
+    if kind == "ob_l2":
+        return {"type": "l2_orderbook", "symbol": msg.get("sy"), "buy": msg.get("b"), "sell": msg.get("a"),
+                "last_updated_at": msg.get("lts")}
+    if kind == "spot_price":
+        symbol = str(msg.get("sy") or msg.get("symbol") or "")
+        return {"type": "spot_price", "symbol": _SPOT_INDEX.get(symbol, ""), "price": msg.get("p", msg.get("price"))}
+    if kind == "ticker":
+        rows = msg.get("d")
+        row = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+        quotes = row.get("q") if isinstance(row.get("q"), list) else []
+        greeks = row.get("g") if isinstance(row.get("g"), list) else []
+        return {
+            "type": "v2/ticker", "symbol": msg.get("sy") or row.get("s"), "product_id": row.get("i"),
+            "mark_price": row.get("m"), "spot_price": msg.get("sp"),
+            "quotes": dict(zip(("best_ask", "ask_size", "best_bid", "bid_size"), quotes, strict=False)),
+            "greeks": dict(zip(("delta", "gamma", "rho", "theta", "vega"), greeks, strict=False)) or None,
+        }
+    return msg
+
+
+def _best(levels: list[dict[str, Any]], *, highest: bool) -> str | None:
+    prices = [lvl["price"] for lvl in levels if float(lvl["price"]) > 0 and float(lvl["size"]) > 0]
+    return (max if highest else min)(prices, key=float) if prices else None
+
+
 class DeltaMarketFeed:
     """In-memory real-time quote and L2 book cache populated via Delta WebSockets."""
 
@@ -56,6 +93,7 @@ class DeltaMarketFeed:
         self._task: asyncio.Task[None] | None = None
         self._tickers: dict[str, tuple[float, dict[str, Any]]] = {}
         self._books: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._spots: dict[str, tuple[float, float]] = {}
         self._wanted_at: dict[str, float] = {}
         self._subscribed: set[str] = set()
         self._resub_event: asyncio.Event | None = None
@@ -90,6 +128,7 @@ class DeltaMarketFeed:
     def clear(self) -> None:
         self._tickers.clear()
         self._books.clear()
+        self._spots.clear()
         self._wanted_at.clear()
         self._subscribed.clear()
 
@@ -108,7 +147,7 @@ class DeltaMarketFeed:
             self._task = loop.create_task(self._run_loop())
 
     def subscribe_symbols(self, symbols: Iterable[str]) -> None:
-        """Ensure active trading symbols are streamed over `v2/ticker` and `l2_orderbook`."""
+        """Ensure active trading symbols are streamed over `ticker` and `ob_l2`."""
         if not self.enabled:
             return
         now = monotonic()
@@ -135,10 +174,24 @@ class DeltaMarketFeed:
     def ingest_message(self, msg: dict[str, Any], *, now: float | None = None) -> bool:
         """Ingest one decoded Delta WS message into local caches. Returns True when price state updated."""
         ts = monotonic() if now is None else now
+        if msg.get("type") == "error":
+            # Never ignore this: a rejected subscription silently degrades every stop to REST polling.
+            logger.error("Delta WS feed rejected a request: %s", msg.get("message"))
+            return False
+        msg = _legacy_shape(msg)
         msg_type = str(msg.get("type") or "")
         symbol = str(msg.get("symbol") or "").strip().upper()
         if not symbol:
             return False
+
+        if msg_type == "spot_price":
+            try:
+                price = float(msg.get("price") or 0)
+            except (TypeError, ValueError):
+                return False
+            if price > 0:
+                self._spots[symbol] = (ts, price)
+            return price > 0
 
         if msg_type == "v2/ticker":
             quotes = msg.get("quotes") if isinstance(msg.get("quotes"), dict) else {}
@@ -194,6 +247,9 @@ class DeltaMarketFeed:
         return book
 
     def fresh_spot(self, spot_symbol: str, *, max_age: float = _DEFAULT_MAX_AGE_SEC) -> float | None:
+        spot = self._spots.get(spot_symbol)
+        if spot and monotonic() - spot[0] <= max_age:
+            return spot[1]
         row = self.fresh_ticker(spot_symbol, max_age=max_age)
         if not row:
             return None
@@ -204,9 +260,20 @@ class DeltaMarketFeed:
             return None
         return val if val and val > 0 else None
 
+    def has_live_legs(self, symbols: Iterable[str]) -> bool:
+        """True when every leg can be valued from the stream alone (fresh two-sided book and a recent mark)."""
+        for symbol in symbols:
+            book = self.fresh_l2_orderbook(symbol, max_age=_LEG_BOOK_MAX_AGE_SEC)
+            if not book or not _best(book["buy"], highest=True) or not _best(book["sell"], highest=False):
+                return False
+            ticker = self.fresh_ticker(symbol, max_age=_LEG_TICKER_MAX_AGE_SEC)
+            if not ticker or not ticker.get("mark_price"):
+                return False
+        return True
+
     def overlay_tickers(self, rows: list[dict[str, Any]], *, max_age: float = _DEFAULT_MAX_AGE_SEC) -> list[dict[str, Any]]:
-        """Return ticker list updated in RAM with any fresh WS `v2/ticker` quotes/marks/spots."""
-        if not self._tickers or not rows:
+        """Return ticker list updated in RAM with any fresh WS book quotes, marks and spots."""
+        if not (self._tickers or self._books or self._spots) or not rows:
             return rows
         now = monotonic()
         # Capture fresh spots in case option tickers use underlying spot_price
@@ -221,7 +288,8 @@ class DeltaMarketFeed:
             spot_override = (
                 fresh_xaut if "-XAUT-" in sym else fresh_btc if "-BTC-" in sym else None
             )
-            if ws_row is None and spot_override is None:
+            book = self.fresh_l2_orderbook(sym, max_age=min(max_age, _LEG_BOOK_MAX_AGE_SEC)) if sym in self._books else None
+            if ws_row is None and spot_override is None and book is None:
                 out.append(row)
                 continue
             updated = dict(row)
@@ -234,7 +302,10 @@ class DeltaMarketFeed:
                     updated["spot_price"] = ws_row["spot_price"]
                 if ws_row.get("greeks"):
                     updated["greeks"] = {**(row.get("greeks") or {}), **ws_row["greeks"]}
-            if spot_override is not None and (ws_row is None or ws_row.get("spot_price") is None):
+            if book is not None:  # newest source of executable prices, so it wins over ticker quotes
+                top = {"best_bid": _best(book["buy"], highest=True), "best_ask": _best(book["sell"], highest=False)}
+                updated["quotes"] = {**(updated.get("quotes") or {}), **{k: v for k, v in top.items() if v}}
+            if spot_override is not None:
                 updated["spot_price"] = str(spot_override)
             changed = True
             out.append(updated)
@@ -255,16 +326,20 @@ class DeltaMarketFeed:
         except TimeoutError:
             return False
 
-    async def _send_subscriptions(self, ws: Any, opt_symbols: set[str]) -> None:
-        channels: list[dict[str, Any]] = [
-            {"name": "v2/ticker", "symbols": [*_SPOT_SYMBOLS, *sorted(opt_symbols)]},
-        ]
-        if opt_symbols:
-            channels.append({"name": "l2_orderbook", "symbols": sorted(opt_symbols)})
-        await ws.send(json.dumps({"type": "subscribe", "payload": {"channels": channels}}))
+    async def _send_channels(self, ws: Any, action: str, opt_symbols: Iterable[str], *, spots: bool = False) -> None:
+        """One frame per channel: Delta rejects a whole frame when any single channel in it is invalid."""
+        options = sorted(opt_symbols)
+        channels = {"ticker": [*(_SPOT_SYMBOLS if spots else ()), *options], "ob_l2": options}
+        if spots:
+            channels["spot_price"] = sorted(_SPOT_INDEX)
+        for name, symbols in channels.items():
+            if symbols:
+                payload = {"channels": [{"name": name, "symbols": symbols}]}
+                await ws.send(json.dumps({"type": action, "payload": payload}))
 
     async def _run_loop(self) -> None:
         next_sweep = 0.0
+        attempt = 0
         url = settings.delta_ws_url.strip()
         while self.enabled:
             try:
@@ -278,7 +353,7 @@ class DeltaMarketFeed:
                     self._ws = ws
                     attempt = 0
                     desired = self._desired_option_symbols(monotonic())
-                    await self._send_subscriptions(ws, desired)
+                    await self._send_channels(ws, "subscribe", desired, spots=True)
                     self._subscribed = set(desired)
                     logger.info("Delta WS feed connected (%s, %d active option symbols)", url, len(desired))
                     while self.enabled:
@@ -289,34 +364,8 @@ class DeltaMarketFeed:
                             desired = self._desired_option_symbols(now)
                             removed = self._subscribed - desired
                             added = desired - self._subscribed
-                            if removed:
-                                await ws.send(
-                                    json.dumps(
-                                        {
-                                            "type": "unsubscribe",
-                                            "payload": {
-                                                "channels": [
-                                                    {"name": "v2/ticker", "symbols": sorted(removed)},
-                                                    {"name": "l2_orderbook", "symbols": sorted(removed)},
-                                                ]
-                                            },
-                                        }
-                                    )
-                                )
-                            if added:
-                                await ws.send(
-                                    json.dumps(
-                                        {
-                                            "type": "subscribe",
-                                            "payload": {
-                                                "channels": [
-                                                    {"name": "v2/ticker", "symbols": sorted(added)},
-                                                    {"name": "l2_orderbook", "symbols": sorted(added)},
-                                                ]
-                                            },
-                                        }
-                                    )
-                                )
+                            await self._send_channels(ws, "unsubscribe", removed)
+                            await self._send_channels(ws, "subscribe", added)
                             self._subscribed = desired
 
                         try:

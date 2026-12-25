@@ -1,6 +1,6 @@
 import asyncio
 from datetime import UTC, datetime
-from json import dumps
+from json import dumps, loads
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -26,6 +26,8 @@ from app.services.algo_engine import (
 )
 from app.services.delta_credentials import resolve_user_delta_credentials
 from app.services.email_notifications import fire_action_email
+from app.services.finance_math import DEFAULT_BTC_OPTION_CONTRACT_VALUE
+from app.services.lot_balancer import expected_leg_lots
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
@@ -250,14 +252,27 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
 
     all_ts = sorted(t for t in set(ce_map) & set(pe_map) if t >= start_ts and t + step <= int(end_dt.timestamp()))
     entry_comb = float(cycle.entry_combined_premium_usd or 0.0)
-    scale = float(cycle.lots_per_leg or 1) * 0.001
+    try:
+        entries = [o for o in loads(cycle.orders_json or "[]") if o.get("action") == "ENTRY" and o.get("price") and o.get("size")]
+        entry_px = {
+            symbol: sum(float(o["price"]) * float(o["size"]) for o in entries if o["symbol"] == symbol)
+            / sum(float(o["size"]) for o in entries if o["symbol"] == symbol)
+            for symbol in {o["symbol"] for o in entries}
+        }
+    except (ValueError, KeyError, TypeError, AttributeError):
+        entry_px = {}
+    # Balanced legs carry different lots, so P&L must be summed per leg rather than on the combined premium.
+    ce_lots, pe_lots = expected_leg_lots(cycle, ce_sym) or 1, expected_leg_lots(cycle, pe_sym) or 1
+    ce_entry, pe_entry = entry_px.get(ce_sym, entry_comb / 2), entry_px.get(pe_sym, entry_comb / 2)
+    entry_credit = (ce_entry * ce_lots + pe_entry * pe_lots) * DEFAULT_BTC_OPTION_CONTRACT_VALUE
+    scale = (ce_lots + pe_lots) / 2 * DEFAULT_BTC_OPTION_CONTRACT_VALUE
     fees_usd = float(cycle.fees_usd or 0.0)
     algo = await db.get(AlgoStrategy, cycle.algo_id)
     recorded_thresholds = getattr(cycle, "exit_thresholds", None)
 
-    def _resolve_amt(raw_val: float, unit: str, base_comb: float) -> float:
+    def _resolve_amt(raw_val: float, unit: str) -> float:
         if unit == "percent":
-            return round(base_comb * scale * (raw_val / 100.0), 4)
+            return round(entry_credit * (raw_val / 100.0), 4)
         if unit == "points":
             return round(raw_val * scale, 4)
         return round(raw_val, 4)
@@ -282,12 +297,13 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
             continue
         comb = round(last_ce + last_pe, 4)
         if entry_comb <= 0:
-            entry_comb = comb
-        gross = (entry_comb - comb) * scale
+            entry_comb, ce_entry, pe_entry = comb, last_ce, last_pe
+            entry_credit = (ce_entry * ce_lots + pe_entry * pe_lots) * DEFAULT_BTC_OPTION_CONTRACT_VALUE
+        gross = ((ce_entry - last_ce) * ce_lots + (pe_entry - last_pe) * pe_lots) * DEFAULT_BTC_OPTION_CONTRACT_VALUE
         net = round(gross - fees_usd, 2)
 
-        hard_sl_usd = -recorded_thresholds["stop_loss_usd"] if recorded_thresholds else _resolve_amt(sl_raw, sl_unit, entry_comb)
-        hard_tp_usd = recorded_thresholds["take_profit_usd"] if recorded_thresholds else _resolve_amt(tp_raw, tp_unit, entry_comb)
+        hard_sl_usd = -recorded_thresholds["stop_loss_usd"] if recorded_thresholds else _resolve_amt(sl_raw, sl_unit)
+        hard_tp_usd = recorded_thresholds["take_profit_usd"] if recorded_thresholds else _resolve_amt(tp_raw, tp_unit)
         bars.append(
             {
                 "time_ist": datetime.fromtimestamp(t + step, IST).strftime("%d %b %H:%M"),
@@ -306,6 +322,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
 
     samples = (recorded_thresholds or {}).get("samples", [])
     if samples:
+        resolution = "1m"  # the monitor records one sample a minute whatever the trade's length
         bars = [{**sample, "time_ist": datetime.fromisoformat(sample["time"]).astimezone(IST).strftime("%d %b %H:%M:%S"),
                  "net_pnl_usd": round(sample["pnl_usd"] - sample["fees_usd"], 2), "recorded_monitor": True} for sample in samples]
 
@@ -325,7 +342,7 @@ async def get_cycle_timeline(cycle_id: int, account: Account, db: Database):
 
     initial_sl_usd = (
         recorded_thresholds["stop_loss_usd"] if recorded_thresholds
-        else round(-_resolve_amt(sl_raw, sl_unit, entry_comb), 2) if entry_comb > 0 else None
+        else round(-_resolve_amt(sl_raw, sl_unit), 2) if entry_comb > 0 else None
     )
 
     return {

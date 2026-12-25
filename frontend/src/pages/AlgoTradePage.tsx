@@ -131,11 +131,24 @@ const THRESHOLD_FORMAT = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", signDisplay: "exceptZero", maximumFractionDigits: 4,
 });
 
-/** Same maths as the engine's resolve_algo_sl_tp_usd: credit = combined premium x lots x 0.001 contract value. */
+function cycleLots(cycle: AlgoTradeCycle) {
+  const ce = cycle.call_lots ?? cycle.lots_per_leg;
+  const pe = cycle.put_lots ?? cycle.lots_per_leg;
+  return { ce, pe, label: ce === pe ? `${ce.toLocaleString("en-IN")} lots/leg` : `${ce.toLocaleString("en-IN")} CE / ${pe.toLocaleString("en-IN")} PE lots` };
+}
+
+/** Same maths as the engine's resolve_algo_sl_tp_usd: credit = each leg's premium x its lots x 0.001 contract value. */
 function thresholdFromSettings(cycle: AlgoTradeCycle, value: number, unit: string | undefined) {
-  const lots = Number(cycle.lots_per_leg) || 0;
+  const { ce, pe } = cycleLots(cycle);
+  const lots = (ce + pe) / 2;
   if (unit === "percent") {
-    const credit = Number(cycle.entry_combined_premium_usd ?? 0) * lots * 0.001;
+    const half = Number(cycle.entry_combined_premium_usd ?? 0) / 2;
+    const entryPrice = (symbol: string) => {
+      const fills = cycle.orders?.filter((o) => o.action?.toUpperCase() === "ENTRY" && o.symbol === symbol && o.price != null) ?? [];
+      const size = fills.reduce((sum, o) => sum + Number(o.size ?? 0), 0);
+      return size > 0 ? fills.reduce((sum, o) => sum + Number(o.price) * Number(o.size ?? 0), 0) / size : half;
+    };
+    const credit = (entryPrice(cycle.call_symbol) * ce + entryPrice(cycle.put_symbol) * pe) * 0.001;
     return credit > 0 ? Math.round(credit * value) / 100 : null;
   }
   if (unit === "points") return Math.round(value * lots * 0.001 * 100) / 100;
@@ -2341,7 +2354,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <div>
                 <h2 id="cycle-detail-title">{viewCycle.algo_name} · Cycle #{viewCycle.id}</h2>
                 <p className="hint">
-                  {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x · {viewCycle.lots_per_leg} lots/leg · {viewCycle.status === "closed" ? "Closed" : "Active"}
+                  {viewCycle.mode.toUpperCase()} · {cycleSym} · {viewCycle.leverage}x · {cycleLots(viewCycle).label} · {viewCycle.status === "closed" ? "Closed" : "Active"}
                 </p>
               </div>
               <div className="actions">

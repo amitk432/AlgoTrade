@@ -37,6 +37,9 @@ class _FakeClient:
     async def margined_positions(self):
         return [{"symbol": CALL, "size": -100}, {"symbol": PUT, "size": -100}]
 
+    async def monitored_positions(self):
+        return await self.margined_positions()
+
     async def wallet_balances(self):
         return [{"balance": "940", "available_balance": str(AVAILABLE["usd"]), "asset_symbol": "USD"}]
 
@@ -53,6 +56,11 @@ def _setup(monkeypatch, closed_legs: int):
         return [{"symbol": p["symbol"], "order": {"id": f"X{i}", "side": "buy", "size": 100, "state": "closed"}}
                 for i, p in enumerate(positions[:closed_legs])]
 
+    async def _no_book(_symbol):
+        return None
+
+    algo_engine._EXIT_REJECTED_AT.clear()
+    monkeypatch.setattr(algo_engine, "public_l2_orderbook", _no_book)
     monkeypatch.setattr(algo_engine, "public_btc_option_tickers", _tickers)
     monkeypatch.setattr(algo_engine, "_enrich_positions", _enrich)
     monkeypatch.setattr(algo_engine, "_estimate_positions_roundtrip_fee_usd", lambda _p: 2.0)
