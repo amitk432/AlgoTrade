@@ -469,10 +469,10 @@ class DeltaClient:
             },
         )
 
-    async def _paginate(self, cache_key: tuple, fetch_page, max_pages: int) -> list[dict]:
+    async def _paginate(self, cache_key: tuple, fetch_page, max_pages: int, max_age: float | None = None) -> list[dict]:
         key = (self.auth.key, *cache_key, max_pages)
         hit = _HISTORY_CACHE.get(key)
-        if hit and monotonic() - hit[0] < _HISTORY_TTL_SECONDS:
+        if hit and monotonic() - hit[0] < (_HISTORY_TTL_SECONDS if max_age is None else max_age):
             return hit[1]
         rows: list[dict] = []
         cursor: str | None = None
@@ -497,11 +497,15 @@ class DeltaClient:
             _HISTORY_CACHE[key] = (now, rows)
         return rows
 
-    async def all_recent_fills(self, *, max_pages: int = 6, start_time_us: int | None = None, end_time_us: int | None = None) -> list[dict]:
+    async def all_recent_fills(
+        self, *, max_pages: int = 6, start_time_us: int | None = None, end_time_us: int | None = None,
+        max_age: float | None = None,
+    ) -> list[dict]:
         return await self._paginate(
             ("fills", start_time_us, end_time_us),
             lambda after: self.fills(page_size=50, after=after, start_time_us=start_time_us, end_time_us=end_time_us),
             max_pages,
+            max_age,
         )
 
     async def all_order_history(self, *, max_pages: int = 15) -> list[dict]:

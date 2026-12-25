@@ -528,6 +528,7 @@ def _settled_ticker(symbol: str, ticker_by_symbol: dict[str, dict]) -> dict:
 
 
 EXIT_RETRY_AFTER = timedelta(seconds=5)
+RECONCILE_FILLS_MAX_AGE = 3.0  # an exit's last fill must not wait out the 60s history cache before P&L is final
 EXIT_REJECTED_PAUSE_SECONDS = 1.0  # retrying a rejected exit every tick would burn the quota other stops need
 _EXIT_REJECTED_AT: dict[int, float] = {}
 
@@ -561,6 +562,20 @@ async def _exit_progress(client, cycle, positions: list[dict], now_utc: datetime
     exits = _recorded_exits(cycle)
     if not exits:
         return [], False
+
+    async def lookup(sent: list[dict]) -> list[dict] | None:
+        try:
+            return await asyncio.gather(*(client.order_by_id(o["order_id"]) for o in sent))
+        except (httpx.HTTPError, HTTPException):
+            return None
+
+    # Legs past the retry delay are looked up together, so one slow answer does not hold up the other leg.
+    ready: dict[str, list[dict]] = {}
+    for symbol in {str(p.get("symbol") or "") for p in positions}:
+        sent = [o for o in exits if o.get("symbol") == symbol]
+        if sent and now_utc - max(datetime.fromisoformat(o["time_utc"]) for o in sent) >= EXIT_RETRY_AFTER:
+            ready[symbol] = sent
+    found = dict(zip(ready, await asyncio.gather(*(lookup(sent) for sent in ready.values())), strict=True))
     due: list[dict] = []
     waiting = False
     for p in positions:
@@ -568,13 +583,8 @@ async def _exit_progress(client, cycle, positions: list[dict], now_utc: datetime
         sent = [o for o in exits if o.get("symbol") == symbol]
         remaining = expected_leg_lots(cycle, symbol)
         if sent:
-            newest = max(datetime.fromisoformat(o["time_utc"]) for o in sent)
-            if now_utc - newest < EXIT_RETRY_AFTER:
-                waiting = True
-                continue
-            try:
-                results = await asyncio.gather(*(client.order_by_id(o["order_id"]) for o in sent))
-            except (httpx.HTTPError, HTTPException):
+            results = found.get(symbol)  # None: too soon to ask, or the lookup failed
+            if results is None:
                 waiting = True
                 continue
             if any(r.get("state") in ("open", "pending") for r in results):
@@ -1016,9 +1026,26 @@ async def evaluate_algo_cycle(
         subscribe_market_symbols((open_cycle.call_symbol, open_cycle.put_symbol))
 
     # An open trade only needs its two legs: read them from the stream and skip the full-chain download.
-    tickers = streamed_leg_tickers(asset, (open_cycle.call_symbol, open_cycle.put_symbol)) if open_cycle is not None else None
-    if tickers is None:
-        tickers = await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
+    def streamed() -> list[dict] | None:
+        return streamed_leg_tickers(asset, (open_cycle.call_symbol, open_cycle.put_symbol)) if open_cycle is not None else None
+
+    async def read_chain() -> list[dict]:
+        return await (public_btc_option_tickers() if asset == "BTC" else public_option_tickers(asset))
+
+    async def read_positions() -> list[dict]:
+        if active_mode != "live" or client is None:
+            return []
+        monitoring = open_cycle is not None and not manual_close
+        return await (client.monitored_positions() if monitoring else client.margined_positions())
+
+    async def read_quotes() -> list[dict] | None:
+        return None if streamed() is not None else await read_chain()
+
+    # Both at once, then the stream is read last, so a stop is never judged on prices older than the positions call.
+    positions_raw, chain = await asyncio.gather(read_positions(), read_quotes(), return_exceptions=True)
+    if isinstance(chain, BaseException):
+        raise chain
+    tickers = streamed() or chain or await read_chain()
     ticker_by_symbol = {t["symbol"]: t for t in tickers if t.get("symbol")}
     spot = next((_num(t.get("spot_price")) for t in tickers if t.get("spot_price")), None)
     if spot is None:
@@ -1037,8 +1064,8 @@ async def evaluate_algo_cycle(
                 return {"status": "quotes_unavailable", "message": algo.last_message}
     elif client is not None:
         try:
-            monitoring = open_cycle is not None and not manual_close
-            positions_raw = await (client.monitored_positions() if monitoring else client.margined_positions())
+            if isinstance(positions_raw, BaseException):
+                raise positions_raw
             live_positions = _enrich_positions(positions_raw, ticker_by_symbol)
             positions = _cycle_positions(open_cycle, live_positions)
         except (httpx.HTTPError, HTTPException, ValueError, TypeError, KeyError) as exc:
@@ -1493,7 +1520,10 @@ async def evaluate_algo_cycle(
     # the positions fetch succeeded, so close the record instead of leaving it "open" forever.
     if _is_orphaned_live_cycle(open_cycle, active_mode, client, now_utc):
         try:
-            fills = await client.all_recent_fills(max_pages=10, start_time_us=int((open_cycle.entry_time_utc - timedelta(seconds=5)).timestamp() * 1000000))
+            fills = await client.all_recent_fills(
+                max_pages=10, start_time_us=int((open_cycle.entry_time_utc - timedelta(seconds=5)).timestamp() * 1000000),
+                max_age=RECONCILE_FILLS_MAX_AGE,
+            )
             result = reconcile_fills(open_cycle, fills, allow_manual=False)
             if result is None:
                 symbols = (open_cycle.call_symbol, open_cycle.put_symbol)

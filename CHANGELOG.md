@@ -1,5 +1,11 @@
 # Changelog — Delta Research
 
+## 2026-12-26 — Faster live stop checks
+
+- Live checks request positions and quotes together and judge SL, TP and trailing on the newest streamed price.
+- Account balance protection reads open legs from the live stream instead of downloading the full option chain.
+- Unfilled exit legs are looked up together, and final P&L no longer waits on the 60-second fills cache.
+
 ## 2026-12-26 — Trade settings in history, pop-up and table fixes
 
 - Each trade now saves its algo's SL, TP, trailing and breakeven settings at entry (`entry_settings`, migration 040). Hover the algo name in Execution history to see them. Past trades are filled in only when the algo has not been edited since.
