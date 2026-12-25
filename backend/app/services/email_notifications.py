@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -1685,6 +1686,14 @@ async def flush_pending_emails() -> None:
         return
     pending = list(_PENDING_EMAIL_TASKS)
     await asyncio.gather(*pending, return_exceptions=True)
+
+
+@asynccontextmanager
+async def flush_emails_on_shutdown(_app):
+    """FastAPI lifespan: a deploy must not drop alerts that are still being sent."""
+    yield
+    with suppress(TimeoutError):
+        await asyncio.wait_for(flush_pending_emails(), 12)
 
 
 _NEMOTRON_ULTRA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"

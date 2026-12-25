@@ -28,6 +28,7 @@ from app.schemas.portfolio_schemas import (
 from app.services import portfolio_services
 from app.services.algo_engine import record_live_exit_orders
 from app.services.email_notifications import fire_action_email
+from app.services.idempotency import IdempotencyHeader, run_once
 from app.services.lot_balancer import (
     balance_ce_to_pe,
     balance_pe_to_ce,
@@ -97,7 +98,11 @@ async def get_history(
 
 
 @router.post("/orders", status_code=201)
-async def place_order(payload: PlaceOrderRequest, account: Account):
+async def place_order(payload: PlaceOrderRequest, account: Account, idempotency_key: IdempotencyHeader = None):
+    return await run_once(account, idempotency_key, "place_order", payload, lambda: _place_order(payload, account))
+
+
+async def _place_order(payload: PlaceOrderRequest, account):
     client = portfolio_services.require_delta_client(account)
     if payload.leverage is not None:
         await client.set_leverage(payload.product_id, payload.leverage)
@@ -249,7 +254,11 @@ async def set_positions_breakeven(payload: BreakevenRequest, account: Account, d
 
 
 @router.post("/positions/close")
-async def close_position(payload: ClosePositionRequest, account: Account, db: Database):
+async def close_position(payload: ClosePositionRequest, account: Account, db: Database, idempotency_key: IdempotencyHeader = None):
+    return await run_once(account, idempotency_key, "close_position", payload, lambda: _close_position(payload, account, db), protective=True)
+
+
+async def _close_position(payload: ClosePositionRequest, account, db: Database):
     client = portfolio_services.require_delta_client(account)
     close_side = "sell" if payload.current_size > 0 else "buy"
     size = min(payload.close_size or abs(payload.current_size), abs(payload.current_size))
@@ -366,7 +375,11 @@ async def preview_lot_balance(payload: LotBalancePreviewRequest, account: Accoun
 
 
 @router.post("/straddle", status_code=201)
-async def place_straddle(payload: LiveStraddleOrderRequest, account: Account):
+async def place_straddle(payload: LiveStraddleOrderRequest, account: Account, idempotency_key: IdempotencyHeader = None):
+    return await run_once(account, idempotency_key, "place_straddle", payload, lambda: _place_straddle(payload, account))
+
+
+async def _place_straddle(payload: LiveStraddleOrderRequest, account):
     client = portfolio_services.require_delta_client(account)
     if payload.leverage is not None:
         await asyncio.gather(

@@ -23,7 +23,7 @@ Bootstrap with `./scripts/setup.sh` or `docker compose up -d --build --remove-or
 Use the [split deployment runbook](../architecture/SPLIT_APPS.md) for both servers. Never layer the combined local Compose project onto a split deployment.
 
 ## 2. Database Migration Safety
-- Alembic source head is **`033`**.
+- Alembic source head is **`039`**.
 - Every deploy runs `migrate` (`alembic upgrade head`) before `backend`, `worker`, `realtime-worker`, `protection`, and `portfolio-scheduler` start.
 - **Never run migrations locally while `.env` points `DATABASE_URL` at production Supabase.** Test schema changes against an ephemeral local Postgres container (`postgres:17-alpine`).
 

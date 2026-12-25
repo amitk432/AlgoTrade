@@ -141,6 +141,23 @@ jobs:
         run: |
           docker build -t delta-backend-qa:ci ./backend
           docker build -t delta-frontend-qa:ci ./frontend
+      - name: Nginx compression, headers and rate limits
+        run: deploy/test-nginx.sh delta-frontend-qa:ci
+      - name: Backup and isolated restore rehearsal
+        run: |
+          docker run -d --name backup-source --network host \
+            --label com.docker.compose.project=ci --label com.docker.compose.service=postgres \
+            -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=algotrade postgres:17-alpine
+          for _ in $(seq 30); do docker exec backup-source pg_isready -h 127.0.0.1 -U postgres -d algotrade && break; sleep 1; done
+          docker run --rm --network host -e API_TOKEN=ci-check-token \
+            -e DATABASE_URL=postgresql+asyncpg://postgres:ci-only@127.0.0.1:5432/algotrade delta-backend-qa:ci alembic upgrade head
+          docker exec backup-source psql -U postgres -d algotrade -c "insert into users (name, email) values ('Backup Test', 'backup@example.com')"
+          openssl rand -hex 32 > "$RUNNER_TEMP/backup.key"
+          export BACKUP_KEY_FILE="$RUNNER_TEMP/backup.key" BACKUP_DIR="$RUNNER_TEMP/backups" COMPOSE_PROJECT=ci
+          deploy/backup.sh
+          deploy/restore-test.sh "$RUNNER_TEMP"/backups/*.dump.enc | tee restore.log
+          grep -qx '  users 1' restore.log
+          docker rm -f backup-source
 
   security:
     name: Security & Dependency Audit

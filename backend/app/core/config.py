@@ -36,6 +36,8 @@ def normalize_async_db_url(raw_url: str) -> tuple[str, dict]:
             "timeout": 30,
             "command_timeout": 60,
         }
+    elif target_scheme == "postgresql+asyncpg":
+        connect_args = {"timeout": 10, "command_timeout": 60}
     return f"{target_scheme}://{encoded}", connect_args
 
 
@@ -81,6 +83,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: SecretStr | None = None
     google_redirect_uri: str = "http://localhost:8080/auth/google/callback"
+    # Local development only: with no SMTP server, return one-time codes in the API response. Never set in production.
+    dev_email_otp: bool = False
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""

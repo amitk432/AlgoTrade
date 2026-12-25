@@ -92,7 +92,8 @@ services:
     mem_limit: 224m
     memswap_limit: 288m
     cpu_shares: 1024
-    command: uvicorn algo_main:app --host 0.0.0.0 --port 8000 --workers 1
+    command: uvicorn algo_main:app --host 0.0.0.0 --port 8000 --workers 1 --timeout-graceful-shutdown 15
+    stop_grace_period: 35s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=4)"]
       interval: 25s
@@ -112,6 +113,7 @@ services:
     volumes:
       - delta_settings:/srv/delta-settings:ro
     command: python -m app.workers.protection_loop
+    stop_grace_period: 40s  # finish the current tick and send queued alerts
     cpu_shares: 2048
     oom_score_adj: -500
     healthcheck:
@@ -135,6 +137,7 @@ services:
     volumes:
       - delta_settings:/srv/delta-settings:ro
     command: python -m app.workers.algo_loop
+    stop_grace_period: 40s  # finish the current tick and send queued alerts
     cpu_shares: 2048
     oom_score_adj: -500
     healthcheck:
@@ -158,6 +161,7 @@ services:
     volumes:
       - delta_settings:/srv/delta-settings:ro
     command: python -m app.workers.portfolio_loop
+    stop_grace_period: 40s  # finish the current tick and send queued alerts
     cpu_shares: 512
     oom_score_adj: 0
     healthcheck:

@@ -3,6 +3,7 @@
 from fastapi import Depends, FastAPI
 
 from app.core.logging import configure_logging
+from app.core.observability import install
 from app.core.security import authorize_workspace
 from app.routes import (
     market_route,
@@ -17,6 +18,7 @@ from app.routes import (
 
 configure_logging()
 app = FastAPI(title="Delta Research — Backtesting & Research Studio")
+install(app)
 
 app.include_router(ai_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)])
 app.include_router(backtest_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)])

@@ -24,14 +24,14 @@ while IFS= read -r path; do
     backend/*) extra+=(":(exclude)$path") ;;
   esac
 done < "apps/$app/Dockerfile.backend.dockerignore"
-git archive HEAD .dockerignore "apps/$app" backend/app backend/alembic backend/alembic.ini frontend/nginx.conf "${extra[@]}" | tar -x -C "$stage"
+git archive HEAD .dockerignore "apps/$app" backend/app backend/alembic backend/alembic.ini frontend/nginx.conf deploy/backup.sh deploy/restore-test.sh "${extra[@]}" | tar -x -C "$stage"
 (cd frontend && VITE_APP_MODE="$1" npm run build -- --outDir "$stage/frontend/dist")
 test -s "$stage/frontend/dist/index.html"
 printf '%s\n' "$rev" > "$stage/frontend/dist/revision.txt"
 export COPYFILE_DISABLE=1
 tar -C "$stage" -czf - . | ssh "${ssh_opts[@]}" "$target" "set -e; cd $dir; test -s .env; mkdir -p releases/$rev; tar --no-same-owner -xzf - -C releases/$rev"
 ssh "${ssh_opts[@]}" "$target" bash -s -- "$dir" "$rev" "$project" "$app" "$stack" "${BUILD_ONLY:-0}" "${FRONTEND_ONLY:-0}" "${ROUTES_ONLY:-0}" <<'REMOTE'
-set -euo pipefail
+set -Eeuo pipefail  # -E: failures inside functions must reach the rollback trap
 cd "$1"
 exec 9>.release.lock
 flock -n 9
@@ -42,6 +42,33 @@ project=$3; app=$4; platform=$5
 # Compose must never consume the remaining SSH script as container input.
 dc() { docker compose --env-file "$root/.env" -p "$project" -f "apps/$app/docker-compose.$platform.yml" "$@" </dev/null; }
 dc config -q
+
+# Keep the images that are running now, so a failed release can go back to them.
+previous=()
+for service in backend frontend; do
+  container=$(dc ps -q "$service")
+  [ -n "$container" ] || continue
+  image=$(docker inspect -f '{{.Config.Image}}' "$container")
+  docker tag "$(docker inspect -f '{{.Image}}' "$container")" "${image%:*}:previous"
+  previous+=("$image")
+done
+changed=()
+start() { changed+=("$1"); dc up -d --no-deps "${@:2}" "$1"; }
+# Runs once: the trap is cleared first, so a failing rollback stops instead of looping.
+rollback() {
+  trap - ERR
+  set +eE
+  if [ ${#previous[@]} -lt 2 ] || [ ! -e "$root/current/apps/$app" ]; then
+    echo "RELEASE FAILED and there is no previous release to restore" >&2; exit 1
+  fi
+  echo "RELEASE FAILED. Restoring $(readlink "$root/current")" >&2
+  for image in "${previous[@]}"; do docker tag "${image%:*}:previous" "$image"; done
+  cd "$root/current" || exit 1
+  failed=0
+  for service in "${changed[@]}"; do dc up -d --no-deps --wait --wait-timeout 190 "$service" || failed=1; done
+  if [ $failed = 1 ]; then echo "ROLLBACK INCOMPLETE: check docker compose ps now" >&2; else echo "Previous release restored" >&2; fi
+  exit 1
+}
 if [ "$7" = 1 ]; then
   # Reject partial rollouts if server code, dependencies or the deployment manifest changed.
   for part in backend "apps/$app"; do
@@ -49,8 +76,10 @@ if [ "$7" = 1 ]; then
   done
   dc build frontend
   if [ "$6" = 1 ]; then exit 0; fi
-  dc up -d --no-deps frontend
+  trap rollback ERR
+  start frontend
   test "$(dc exec -T frontend cat /usr/share/nginx/html/revision.txt)" = "$2"
+  trap - ERR
   ln -sfn "releases/$2" "$root/current"
   dc ps
   exit 0
@@ -77,14 +106,18 @@ if [ "$8" = 1 ]; then
 else
   dc run --rm --no-deps -T --interactive=false migrate
 fi
-# Leave Postgres, Redis, Caddy and persistent mounts running.
-dc up -d --no-deps --wait --wait-timeout 120 backend
-dc up -d --no-deps frontend
+# Leave Postgres, Redis, Caddy and persistent mounts running. Migrations are additive, so the previous code still
+# works on the new schema and a rollback never touches the database.
+trap rollback ERR
+start backend --wait --wait-timeout 120
+start frontend
 for job in "${jobs[@]}"; do
-  dc up -d --no-deps --wait --wait-timeout 190 "$job"
+  start "$job" --wait --wait-timeout 190
 done
-dc exec -T backend python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/api/health', timeout=5).read())"
+dc exec -T backend python -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/api/ready', timeout=5).read())"
+dc exec -T frontend wget -q -T 5 -O /dev/null http://127.0.0.1:8080/api/health
 test "$(dc exec -T frontend cat /usr/share/nginx/html/revision.txt)" = "$2"
+trap - ERR
 ln -sfn "releases/$2" "$root/current"
 dc ps
 REMOTE

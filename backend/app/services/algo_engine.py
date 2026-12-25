@@ -305,7 +305,13 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
     }
 
 
-def serialize_cycle(cycle: AlgoTradeCycle) -> dict[str, Any]:
+_LOADED: Any = object()
+
+
+def serialize_cycle(cycle: AlgoTradeCycle, *, rules: dict | None = _LOADED) -> dict[str, Any]:
+    """Pass `rules` when exit_thresholds was deferred, so it is not read from the row."""
+    if rules is _LOADED:
+        rules = getattr(cycle, "exit_thresholds", None)
     try:
         orders = loads(cycle.orders_json or "[]")
     except ValueError:
@@ -338,7 +344,7 @@ def serialize_cycle(cycle: AlgoTradeCycle) -> dict[str, Any]:
         "net_pnl_usd": round(cycle.net_pnl_usd, 2),
         "peak_pnl_usd": round(cycle.peak_pnl_usd, 2) if cycle.peak_pnl_usd is not None else None,
         "close_reason": cycle.close_reason,
-        "exit_thresholds": {k: v for k, v in (getattr(cycle, "exit_thresholds", None) or {}).items() if k != "samples"} or None,
+        "exit_thresholds": {k: v for k, v in (rules or {}).items() if k != "samples"} or None,
         "pnl_basis": "actual_fills" if cycle.mode == "live" and orders and all(o.get("fill_id") for o in orders) else "estimated",
     }
 

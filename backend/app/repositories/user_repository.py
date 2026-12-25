@@ -63,10 +63,10 @@ async def user_for_session_digest(session, digest: str) -> User | None:
     return await session.scalar(stmt)
 
 
-async def revoke_all_sessions(session, user_id: int) -> None:
+async def revoke_all_sessions(session, user_id: int, *, keep_digest: str = "") -> None:
     await session.execute(
         update(UserSession)
-        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None))
+        .where(UserSession.user_id == user_id, UserSession.revoked_at.is_(None), UserSession.token_digest != keep_digest)
         .values(revoked_at=datetime.now(UTC))
     )
 

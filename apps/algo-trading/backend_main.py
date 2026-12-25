@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import Depends, FastAPI
 
 from app.core.logging import configure_logging
+from app.core.observability import install
 from app.core.security import Account, authorize, authorize_workspace
 from app.routes import (
     market_route,
@@ -19,9 +20,11 @@ from app.routes import (
     profile_route,
     settings_route,
 )
+from app.services.email_notifications import flush_emails_on_shutdown
 
 configure_logging()
-app = FastAPI(title="Delta Research — Algo Trading Engine")
+app = FastAPI(title="Delta Research — Algo Trading Engine", lifespan=flush_emails_on_shutdown)
+install(app)
 
 for module in (mt5_connection_route, mt5_algo_route):
     app.include_router(module.router, prefix="/api")
