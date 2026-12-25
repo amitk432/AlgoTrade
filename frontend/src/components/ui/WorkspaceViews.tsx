@@ -9,7 +9,11 @@ export function WorkspaceViews<T extends string>({ label, options, value, onChan
     <div className="workspace-views" role="group" aria-label={label}>
       {options.map(option => (
         <button key={option.value} type="button" aria-pressed={value === option.value}
-          disabled={option.disabled} onClick={() => onChange(option.value)}>
+          disabled={option.disabled}
+          onClick={event => {
+            event.currentTarget.scrollIntoView({ inline: "center", block: "nearest" }); // tabs scroll sideways on phones
+            onChange(option.value);
+          }}>
           {option.label}
         </button>
       ))}

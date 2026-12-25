@@ -327,8 +327,8 @@ export default function App() {
   useEffect(() => {
     const path = location.pathname;
     const title = (IS_BACKTEST_MODE && path === "/" ? "Backtesting" : PAGE_TITLES[path]) ?? (IS_BACKTEST_MODE ? "Backtesting" : "Dashboard");
-    document.title = `${title} · ${APP_BRAND_TITLE}`;
-  }, [location.pathname]);
+    document.title = `${authenticated ? title : "Sign in"} · ${APP_BRAND_TITLE}`;
+  }, [location.pathname, authenticated]);
 
   useEffect(() => {
     function onGlobalKey(e: KeyboardEvent) {

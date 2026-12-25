@@ -46,7 +46,7 @@
 .algo-tip small { opacity: .75; }
 .algo-tip b { font-variant-numeric: tabular-nums; }
 .algo-tip b.is-gain { color: #6fe0b5; }
-.algo-tip b.is-loss { color: #ff8e86; }
+.algo-tip b.is-loss { color: var(--tip-loss); }
 
 /* Execution logs as an activity feed. */
 .algo-feed { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }

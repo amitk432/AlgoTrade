@@ -273,7 +273,7 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
               <Empty icon="activity" title="BTC scenario unavailable" detail="Requires a BTC spot quote and a portfolio of BTC options with position Greeks." />
             ) : (
               <div className="scroll">
-                <table className="data-table">
+                <table className="data-table mobile-cards">
                   <thead>
                     <tr>
                       <th>Spot move</th>
@@ -285,10 +285,10 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
                   <tbody>
                     {spotShocks.map((s) => (
                       <tr key={s.pct}>
-                        <td><Pill tone={s.pct === 0 ? "accent" : s.pct > 0 ? "gain" : "loss"} dot={false}>{s.pct > 0 ? `+${s.pct}%` : `${s.pct}%`}</Pill></td>
-                        <td className="num">{amount(s.shockedSpot, "USD")}</td>
-                        <td className={`num ${s.estPnlChange >= 0 ? "pos" : "neg"}`}>{amount(s.estPnlChange, "USD")}</td>
-                        <td className={`num ${s.estTotalUpnl >= 0 ? "pos" : "neg"}`}>{amount(s.estTotalUpnl, "USD")}</td>
+                        <td data-label="Spot move"><Pill tone={s.pct === 0 ? "accent" : s.pct > 0 ? "gain" : "loss"} dot={false}>{s.pct > 0 ? `+${s.pct}%` : `${s.pct}%`}</Pill></td>
+                        <td data-label="Shocked BTC" className="num">{amount(s.shockedSpot, "USD")}</td>
+                        <td data-label="Est. P&amp;L Δ" className={`num ${s.estPnlChange >= 0 ? "pos" : "neg"}`}>{amount(s.estPnlChange, "USD")}</td>
+                        <td data-label="Projected UPNL" className={`num ${s.estTotalUpnl >= 0 ? "pos" : "neg"}`}>{amount(s.estTotalUpnl, "USD")}</td>
                       </tr>
                     ))}
                   </tbody>

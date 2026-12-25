@@ -150,6 +150,7 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
   const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [password, setPassword] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -374,10 +375,15 @@ export default function AuthPage({ onAuthenticated }: { onAuthenticated: () => v
               Email address
               <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
             </label>
-            <label>
-              Password
-              <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" />
-            </label>
+            <div className="au-password">
+              <label>
+                Password
+                <input type={showPassword ? "text" : "password"} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Enter password" />
+              </label>
+              <button type="button" className="link au-link" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((s) => !s)}>
+                {showPassword ? "Hide" : "Show"}
+              </button>
+            </div>
             <div className="actions spread">
               <button type="button" className="link au-link" onClick={() => { setMode("forgot"); setResetStep("email"); setError(""); setInfo(""); setDevOtp(""); }}>
                 Forgot password?

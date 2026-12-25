@@ -84,6 +84,11 @@
 .au-card .au-foot button.au-link { display: inline-flex; align-items: center; gap: .4rem; color: var(--text-secondary); text-decoration: none; }
 .au-card .au-foot button.au-link:hover { color: var(--text); }
 
+/* Show/Hide sits beside the label, not inside it, so the field keeps its plain "Password" name. */
+.au-password { position: relative; }
+.au-password input { padding-right: 4.5rem !important; }
+.au-card .au-password button.au-link { position: absolute; right: .35rem; bottom: .125rem; min-width: 3.5rem; min-height: 2.75rem; text-decoration: none; }
+
 /* Google callback: single centred card */
 .au-callback { grid-template-rows: auto 1fr; }
 .au-callback .au-card { align-self: center; justify-self: center; width: min(100%, 28rem); }
@@ -111,4 +116,20 @@
 @media (max-width: 420px) {
   .au-card { padding: 1.15rem; border-radius: 26px; }
   .au-card-head h1 { font-size: 1.5rem; }
+}
+/* Phones: get to the form quickly, and give it one obvious full-width action. */
+@media (max-width: 640px) {
+  .au-grid { align-content: start; padding-block: 1rem 1.5rem; row-gap: 1rem; }
+  .au-hero { gap: .35rem; }
+  .au-hero h2 { max-width: none; font-size: clamp(1.75rem, 8.4vw, 2.4rem); }
+  .au-kicker { font-size: .875rem; }
+  .au-lead { display: none; }
+  .au-card { gap: .9rem; }
+  .au-card .actions.spread { flex-direction: column; align-items: stretch; gap: .5rem; }
+  .au-card .actions.spread > .actions { flex-direction: column-reverse; align-items: stretch; }
+  .au-card .actions.spread > .au-link { align-self: flex-end; }
+  .au-card .actions.spread > :is(.ghost, .secondary) { order: 1; } /* main action first */
+  .au-top .theme-switch { min-width: 2.75rem; }
+  .au-card button[type="submit"] { width: 100%; }
+  .au-foot { padding-top: .35rem; }
 }

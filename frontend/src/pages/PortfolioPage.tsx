@@ -1099,7 +1099,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                 ) : (
                   <>
                   <div className="scroll compact">
-                    <table>
+                    <table className="mobile-cards">
                       <thead>
                         <tr>
                           <SortTh label="Date (IST)" sortKey="date" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} />
@@ -1128,18 +1128,18 @@ function formatExecutedIst(raw: string | null | undefined) {
                               }
                             }}
                           >
-                            <td><strong>{displayDate(d.date)}</strong></td>
-                            <td className="num">{fmtAcct(d.opening_balance_usd)}</td>
-                            <td className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
-                            <td className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
-                            <td className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
-                            <td className="num">{fmtAcct(d.fees_usd)}</td>
-                            <td className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
+                            <td data-label="Date (IST)"><strong>{displayDate(d.date)}</strong></td>
+                            <td data-label="Opening bal" className="num">{fmtAcct(d.opening_balance_usd)}</td>
+                            <td data-label="Deposits" className="num">{d.deposits_usd ? fmtAcct(d.deposits_usd, true) : "—"}</td>
+                            <td data-label="Withdrawals" className="num loss">{d.withdrawals_usd ? fmtAcct(-d.withdrawals_usd, true) : "—"}</td>
+                            <td data-label="Gross trade P&L" className={["num", toneClass(d.gross_pnl_usd)].join(" ")}>{fmtAcct(d.gross_pnl_usd, true)}</td>
+                            <td data-label="Fees" className="num">{fmtAcct(d.fees_usd)}</td>
+                            <td data-label="Net P&L" className={["num", toneClass(d.net_pnl_usd)].join(" ")}>
                               <strong>{fmtAcct(d.net_pnl_usd, true)}</strong>
                             </td>
-                            <td className="num"><strong>{fmtAcct(d.closing_balance_usd)}</strong></td>
-                            <td className="num">{d.trade_count} ({d.wins}W/{d.losses}L)</td>
-                            <td className="num">
+                            <td data-label="Closing bal" className="num"><strong>{fmtAcct(d.closing_balance_usd)}</strong></td>
+                            <td data-label="Trades (W/L)" className="num">{d.trade_count} ({d.wins}W/{d.losses}L)</td>
+                            <td className="num actions-cell">
                               <button
                                 type="button"
                                 className="secondary row-action"
@@ -2163,7 +2163,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                 histTab === "fills" ? (
                   <>
                   <div className="scroll">
-                    <table>
+                    <table className="mobile-cards">
                       <thead>
                         <tr>
                           <SortTh label="Time (IST)" sortKey="time" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
@@ -2179,14 +2179,14 @@ function formatExecutedIst(raw: string | null | undefined) {
                       <tbody>
                         {fillsTable.pagedRows.map((f) => (
                           <tr key={f.id}>
-                            <td>{displayDateTime(f.created_at)}</td>
-                            <td><strong>{f.symbol}</strong></td>
-                            <td><Pill tone={f.side === "sell" ? "loss" : "gain"}>{f.side === "sell" ? "Sell" : "Buy"}</Pill></td>
-                            <td className="num">{f.size}</td>
-                            <td className="num">{formatMoney(f.price, currency)}</td>
-                            <td>{f.role || f.fill_type || "—"}</td>
-                            <td>{historyExit(f.order_id, history.data.orders.find((order) => String(order.id) === String(f.order_id)))}</td>
-                            <td className="num">{fmtAcct(f.fee_usd)}</td>
+                            <td data-label="Time (IST)">{displayDateTime(f.created_at)}</td>
+                            <td data-label="Symbol"><strong>{f.symbol}</strong></td>
+                            <td data-label="Side"><Pill tone={f.side === "sell" ? "loss" : "gain"}>{f.side === "sell" ? "Sell" : "Buy"}</Pill></td>
+                            <td data-label="Size" className="num">{f.size}</td>
+                            <td data-label="Price" className="num">{formatMoney(f.price, currency)}</td>
+                            <td data-label="Role">{f.role || f.fill_type || "—"}</td>
+                            <td data-label="Exit reason / trigger">{historyExit(f.order_id, history.data.orders.find((order) => String(order.id) === String(f.order_id)))}</td>
+                            <td data-label="Commission fee" className="num">{fmtAcct(f.fee_usd)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -2204,7 +2204,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                 ) : (
                   <>
                   <div className="scroll">
-                    <table>
+                    <table className="mobile-cards">
                       <thead>
                         <tr>
                           <SortTh label="Time (IST)" sortKey="time" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
@@ -2224,24 +2224,24 @@ function formatExecutedIst(raw: string | null | undefined) {
                       <tbody>
                         {ordersTable.pagedRows.map((o) => (
                           <tr key={o.id}>
-                            <td>{displayDateTime(o.created_at)}</td>
-                            <td><strong>{o.symbol}</strong></td>
-                            <td>{o.side ? <Pill tone={o.side === "sell" ? "loss" : "gain"}>{o.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
-                            <td>{o.source || o.order_type}</td>
-                            <td><Pill dot={false} reason={orderReason(o)}>{o.state}</Pill></td>
-                            <td>{historyExit(o.id, o)}</td>
-                            <td className="num">{o.size}</td>
-                            <td className="num">
+                            <td data-label="Time (IST)">{displayDateTime(o.created_at)}</td>
+                            <td data-label="Symbol"><strong>{o.symbol}</strong></td>
+                            <td data-label="Side">{o.side ? <Pill tone={o.side === "sell" ? "loss" : "gain"}>{o.side === "sell" ? "Sell" : "Buy"}</Pill> : "—"}</td>
+                            <td data-label="Source">{o.source || o.order_type}</td>
+                            <td data-label="State"><Pill dot={false} reason={orderReason(o)}>{o.state}</Pill></td>
+                            <td data-label="Exit reason / trigger">{historyExit(o.id, o)}</td>
+                            <td data-label="Size" className="num">{o.size}</td>
+                            <td data-label="Fill / limit" className="num">
                               {o.average_fill_price != null ? formatMoney(o.average_fill_price, currency) : o.limit_price != null ? formatMoney(o.limit_price, currency) : "—"}
                             </td>
-                            <td className={["num", toneClass(o.cashflow_usd)].join(" ")}>
+                            <td data-label="Cashflow" className={["num", toneClass(o.cashflow_usd)].join(" ")}>
                               {o.cashflow_usd != null ? fmtAcct(o.cashflow_usd, true) : "—"}
                             </td>
-                            <td className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
+                            <td data-label="Gross P&L" className={["num", toneClass(o.gross_pnl_usd)].join(" ")}>
                               {o.gross_pnl_usd != null ? fmtAcct(o.gross_pnl_usd, true) : "—"}
                             </td>
-                            <td className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
-                            <td className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
+                            <td data-label="Fees" className="num">{o.fees_usd != null ? fmtAcct(o.fees_usd) : "—"}</td>
+                            <td data-label="Net P&L" className={["num", toneClass(o.net_pnl_usd)].join(" ")}>
                               <strong>{o.net_pnl_usd != null ? fmtAcct(o.net_pnl_usd, true) : "—"}</strong>
                             </td>
                           </tr>
@@ -2255,7 +2255,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                     totalRows={ordersTable.totalRows}
                     pageSize={ordersTable.pageSize}
                     onPageChange={ordersTable.setPage}
-                    onPageSizeChange={positionsTable.setPageSize}
+                    onPageSizeChange={ordersTable.setPageSize}
                   />
                   </>
                 )
@@ -2467,7 +2467,7 @@ function formatExecutedIst(raw: string | null | undefined) {
               ) : (
                 <>
                 <div className="scroll compact">
-                  <table>
+                  <table className="mobile-cards">
                     <thead>
                       <tr>
                         <SortTh label="Time (IST)" sortKey="time" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
@@ -2486,17 +2486,17 @@ function formatExecutedIst(raw: string | null | undefined) {
                     <tbody>
                       {dayTradesTable.pagedRows.map((t, idx) => (
                         <tr key={`${t.id ?? idx}`}>
-                          <td>{t.time_ist.slice(11, 19)}</td>
-                          <td><strong>{t.symbol}</strong></td>
-                          <td><span className={t.side === "sell" ? "loss" : "gain"}>{t.side.toUpperCase()}</span></td>
-                          <td>{t.source || t.order_type}</td>
-                          <td>{historyExit(t.id, t)}</td>
-                          <td className="num">{t.size ?? "—"}</td>
-                          <td className="num">{formatMoney(t.fill_price, currency)}</td>
-                          <td className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
-                          <td className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtAcct(t.gross_pnl_usd, true)}</td>
-                          <td className="num">{fmtAcct(t.fees_usd)}</td>
-                          <td className={["num", toneClass(t.net_pnl_usd)].join(" ")}>
+                          <td data-label="Time (IST)">{t.time_ist.slice(11, 19)}</td>
+                          <td data-label="Symbol"><strong>{t.symbol}</strong></td>
+                          <td data-label="Side"><span className={t.side === "sell" ? "loss" : "gain"}>{t.side.toUpperCase()}</span></td>
+                          <td data-label="Source">{t.source || t.order_type}</td>
+                          <td data-label="Exit reason / trigger">{historyExit(t.id, t)}</td>
+                          <td data-label="Size" className="num">{t.size ?? "—"}</td>
+                          <td data-label="Fill Price" className="num">{formatMoney(t.fill_price, currency)}</td>
+                          <td data-label="Cashflow" className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
+                          <td data-label="Gross P&L" className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtAcct(t.gross_pnl_usd, true)}</td>
+                          <td data-label="Fees" className="num">{fmtAcct(t.fees_usd)}</td>
+                          <td data-label="Net P&L" className={["num", toneClass(t.net_pnl_usd)].join(" ")}>
                             <strong>{fmtAcct(t.net_pnl_usd, true)}</strong>
                           </td>
                         </tr>
