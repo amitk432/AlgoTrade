@@ -22,7 +22,7 @@ import { MarketTicker } from "./components/ui/MarketTicker";
 import { DataState, Notice, requestError, useDialogA11y } from "./components/ui/Workspace";
 import AuthPage, { GoogleCallbackPage } from "./pages/AuthPage";
 import { MotionLayer } from "./motion/MotionLayer";
-import { Logo } from "./design/Logo";
+import { Logo, LogoMark } from "./design/Logo";
 import { TopNav, type TopEntry } from "./design/TopNav";
 import { NotificationCenter, type EventNote } from "./design/Notifications";
 
@@ -449,7 +449,7 @@ export default function App() {
       <div className="auth-landing">
         <header className="topbar auth-topbar">
           <div className="brand">
-            <span className="terminal-logo-mark" aria-hidden="true"><Icon name="brand" width="19" height="19" /></span>
+            <span className="terminal-logo-mark" aria-hidden="true"><LogoMark size={22} /></span>
             <span>Delta Research</span>
           </div>
           <div className="topbar-end">
@@ -585,7 +585,7 @@ export default function App() {
       >
         <div className="sidebar-head">
           <Link to="/" className="sidebar-brand" aria-label="Delta Research dashboard" onClick={() => setMobileNavOpen(false)}>
-            <Icon name="brand" /><span>Delta Research</span>
+            <LogoMark size={26} /><span>Delta Research</span>
           </Link>
         </div>
         {mobileNavOpen && (

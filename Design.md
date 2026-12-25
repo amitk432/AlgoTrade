@@ -24,6 +24,12 @@ Keep data left aligned and numeric columns right aligned. Place AI at the right 
 
 Use the same product boundary in desktop navigation, mobile navigation, keyboard search, saved links, profile shortcuts and the API. Never imply a live broker connection based on a public quote. Keep the selected asset visible across strategy, performance and execution history. Label archived MT5 data as historical. Open broker pairing from Algo Settings. Keep Health discoverable without a separate System menu.
 
+## Brand icon
+
+One mark everywhere: the open white peak with the teal tick and dot. In the app use `LogoMark` or `Logo` from `frontend/src/design/Logo.tsx`. Where the background is unknown (browser tab, phone home screen, email) use it on the brown tile from `frontend/public/favicon.svg`. After changing that file, regenerate `frontend/public/icon-180.png` and `backend/app/assets/logo.png`, and update the inline copy in `deploy/oci/maintenance/index.html`.
+
+The update page (`deploy/oci/maintenance/index.html`) is shown while a release restarts services. It must load nothing from the app, follow the saved theme, and say what happens to open positions and app stops. Never show a made-up progress percentage.
+
 ## Visual foundations
 
 Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside the relevant styles under `frontend/src/design/pages`. Reuse the existing scene, icons, panels and buttons before adding variants.

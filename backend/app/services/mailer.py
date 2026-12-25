@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 
 from app.core.config import settings
+from app.services.email_theme import LOGO_CID, LOGO_PNG
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,8 @@ def build_message(
     if html:
         msg.add_alternative(html, subtype="html")
         html_part = msg.get_payload()[1]
-        for cid, png in images or []:
+        logo = [(LOGO_CID, LOGO_PNG)] if f"cid:{LOGO_CID}" in html else []
+        for cid, png in [*logo, *(images or [])]:
             html_part.add_related(png, maintype="image", subtype="png", cid=f"<{cid}>", filename=f"{cid}.png")
     return msg
 

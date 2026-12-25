@@ -8,6 +8,7 @@ the <style> block only adds the mobile layout. The layout is fluid, so it fills 
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 # Tokens (same values as the web app's light theme)
 INK = "#1c1a17"
@@ -57,13 +58,16 @@ def on_band_color(color: str) -> str:
     return {POS: "#8be3b9", NEG: "#ffa196"}.get(color, ON_BAND)
 
 
+LOGO_CID = "brand-logo"
+LOGO_PNG = (Path(__file__).parents[1] / "assets" / "logo.png").read_bytes()
+
+
 def logo_html() -> str:
-    """Text wordmark with the teal tick (SVG logos are stripped by Gmail)."""
+    """App icon and name. The icon is an attached PNG (mailer.py) because Gmail strips SVG."""
     return (
-        f'<span style="display:inline-block;width:30px;height:30px;line-height:30px;border-radius:10px;'
-        f'background:#ffffff;color:{INK};font-size:17px;font-weight:800;text-align:center;vertical-align:middle;">&#916;</span>'
+        f'<img src="cid:{LOGO_CID}" alt="" width="32" height="32" style="display:inline-block;vertical-align:middle;border:0;border-radius:8px;" />'
         f'<span style="display:inline-block;vertical-align:middle;margin-left:10px;font-size:19px;font-weight:700;'
-        f'letter-spacing:-0.02em;color:{ON_BAND};">Delta<span style="color:#3fc7ae;">.</span></span>'
+        f'letter-spacing:-0.02em;color:{ON_BAND};">Delta</span>'
     )
 
 

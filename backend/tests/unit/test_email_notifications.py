@@ -558,3 +558,12 @@ def test_email_figures_are_labelled_truthfully():
     assert "expected theta capture" not in plain
     assert ">Mid<" not in entry_html and "[LIVE]" not in entry_html.split("<body")[1]
     assert "$-" not in entry_html
+
+
+def test_branded_emails_attach_the_logo_and_plain_ones_do_not():
+    from app.services import email_theme, mailer
+
+    branded = mailer.build_message("a@example.com", "s", "p", email_theme.otp_email("123456", "Sign in"))
+    assert [p["Content-ID"] for p in branded.walk() if p.get_content_type() == "image/png"] == ["<brand-logo>"]
+    plain = mailer.build_message("a@example.com", "s", "p", "<p>hi</p>")
+    assert not [p for p in plain.walk() if p.get_content_type() == "image/png"]
