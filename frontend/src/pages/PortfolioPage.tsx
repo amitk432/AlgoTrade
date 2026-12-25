@@ -308,12 +308,7 @@ export default function PortfolioPage({
   // Quick Order ticket (Active Trades)
   const [ticketProductId, setTicketProductId] = useState("");
   const [ticketPairProductId, setTicketPairProductId] = useState("");
-  const [ticketNormalize, setTicketNormalize] = useState<boolean>(() => user?.lot_balancing_enabled ?? false);
-  useEffect(() => {
-    if (user?.lot_balancing_enabled !== undefined) {
-      setTicketNormalize(Boolean(user.lot_balancing_enabled));
-    }
-  }, [user?.lot_balancing_enabled]);
+  const [ticketNormalize, setTicketNormalize] = useState(false);
   const [ticketSide, setTicketSide] = useState<"buy" | "sell">("sell");
   const [ticketType, setTicketType] = useState<"limit_order" | "market_order">("limit_order");
   const [ticketSize, setTicketSize] = useState("200");
@@ -2084,7 +2079,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                       ) : ticketPreviewQuery.isError ? (
                         "Enter valid Call & Put Product IDs to preview the equal-premium lot split."
                       ) : (
-                        "Equal-premium lot balancing is ON (default): enter Call & Put IDs and Total Lots to preview the split."
+                        "Equal-premium lot balancing is on: enter Call & Put IDs and Total Lots to preview the split."
                       )}
                     </div>
                   )}

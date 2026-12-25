@@ -827,10 +827,9 @@ def _new_cycle(
     )
 
 
-def _resolve_algo_leg_lots(algo, call_t: dict, put_t: dict, account=None) -> tuple[int, int]:
-    """Compute (call_lots, put_lots) using equal-premium total-lots split when enabled on both profile & algo."""
-    profile_on = bool(getattr(account, "lot_balancing_enabled", True)) if account is not None else True
-    if not (profile_on and bool(getattr(algo, "normalize_lots_enabled", False))):
+def _resolve_algo_leg_lots(algo, call_t: dict, put_t: dict) -> tuple[int, int]:
+    """Compute (call_lots, put_lots) using equal-premium total-lots split when the algo has it switched on."""
+    if not getattr(algo, "normalize_lots_enabled", False):
         eq = int(algo.lots_per_leg)
         return eq, eq
     total = int(getattr(algo, "total_lots", None) or (int(algo.lots_per_leg) * 2))
@@ -1752,7 +1751,7 @@ async def evaluate_algo_cycle(
             algo.last_message = "A selected option leg already has live account exposure. Entry skipped to preserve independent cycle accounting."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
         leg_lots = (call_lots, put_lots)
         # Both legs need visible liquidity, regardless of their distance from mark.
         try:
@@ -1894,7 +1893,7 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
+        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
         if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
             algo.last_message = "Scheduled entry window elapsed during preparation; no paper trade opened."
@@ -1923,7 +1922,7 @@ async def evaluate_algo_cycle(
         )
         db.add(entered_cycle)
 
-    balancing_on = bool(getattr(account, "lot_balancing_enabled", True)) and bool(getattr(algo, "normalize_lots_enabled", False))
+    balancing_on = bool(getattr(algo, "normalize_lots_enabled", False))
     lots_desc = (
         f"{call_lots} CE / {put_lots} PE (balanced)"
         if balancing_on
@@ -2030,7 +2029,7 @@ async def estimate_entry_margin(algo, call_t: dict, put_t: dict, spot: float, *,
     """Approx. USD needed to open the straddle: Delta's order margin (lots x contract value x spot / leverage,
     per leg; matches Delta's order screen) plus entry fees."""
     levs = leverage if leverage is not None else await _entry_leverage(algo, call_t, put_t)
-    c_lots, p_lots = _resolve_algo_leg_lots(algo, call_t, put_t, account=account)
+    c_lots, p_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
     need = 0.0
     for t, lev, leg_qty in zip((call_t, put_t), levs, (c_lots, p_lots), strict=True):
         qty = leg_qty * _num(t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
@@ -2077,7 +2076,7 @@ def _email_low_margin(account, algo, need: float, avail: float, *, skipped: bool
         mode="LIVE",
         details={
             "Algo": algo.name,
-            "Lot Balancing": "Enabled (Equal premium · Mark)" if (bool(getattr(account, "lot_balancing_enabled", True)) and bool(getattr(algo, "normalize_lots_enabled", False))) else "Disabled (Fixed equal lots)",
+            "Lot Balancing": "Enabled (Equal premium · Mark)" if getattr(algo, "normalize_lots_enabled", False) else "Disabled (Fixed equal lots)",
             "Lots Per Leg": algo.lots_per_leg,
             "Margin needed (approx.)": f"${need:,.2f} (order margin + entry fees)",
             "Available balance": f"${avail:,.2f}",

@@ -390,11 +390,7 @@ async def _place_straddle(payload: LiveStraddleOrderRequest, account):
             client.set_leverage(payload.call_product_id, payload.leverage),
             client.set_leverage(payload.put_product_id, payload.leverage),
         )
-    use_balancing = (
-        payload.normalize_lots
-        if "normalize_lots" in payload.model_fields_set
-        else bool(getattr(account, "lot_balancing_enabled", False))
-    )
+    use_balancing = payload.normalize_lots
     balanced_info: dict | None = None
     if use_balancing:
         total = payload.total_lots if payload.total_lots is not None else int(payload.size or 0) * 2

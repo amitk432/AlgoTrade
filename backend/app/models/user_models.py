@@ -26,7 +26,6 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
     preferred_currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
     default_lot_size: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
-    lot_balancing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     default_capital_usd: Mapped[str] = mapped_column(String(32), default="100", nullable=False)
     default_leverage: Mapped[int] = mapped_column(Integer, default=50, server_default="50", nullable=False)
     default_expiry_mode: Mapped[str] = mapped_column(String(16), default="daily", server_default="daily", nullable=False)
