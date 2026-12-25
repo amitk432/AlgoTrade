@@ -1,5 +1,9 @@
 # Changelog — Delta Research
 
+## 2026-12-26 — Lot balancing is set per algo
+
+- Removed "Equal-premium lot balancing" from Settings. The "Normalize CE/PE Lots" option in each algo now decides by itself. The manual order ticket keeps its own switch, off by default. The old `users.lot_balancing_enabled` column is no longer used.
+
 ## 2026-12-26 — New icon and update page
 
 - The Delta mark is now the browser tab icon, phone home screen icon, sign-in and menu logo, and email logo.

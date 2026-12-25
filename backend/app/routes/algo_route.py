@@ -426,11 +426,7 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         exit_next_day=payload.exit_next_day,
         active_days_json=dumps(payload.active_days),
         lots_per_leg=payload.lots_per_leg,
-        normalize_lots_enabled=(
-            payload.normalize_lots_enabled
-            if "normalize_lots_enabled" in payload.model_fields_set
-            else False
-        ) and bool(getattr(account, "lot_balancing_enabled", True)),
+        normalize_lots_enabled=payload.normalize_lots_enabled,
         total_lots=payload.total_lots if payload.total_lots is not None else (
             payload.lots_per_leg * 2 if payload.normalize_lots_enabled else None
         ),
@@ -489,12 +485,7 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
             400,
             "Add and verify your Delta Exchange India API key in Profile before switching an active algo to Live.",
         )
-    account_bal = bool(getattr(account, "lot_balancing_enabled", True))
-    normalize_on = (
-        payload.normalize_lots_enabled
-        if "normalize_lots_enabled" in payload.model_fields_set
-        else False
-    ) and account_bal
+    normalize_on = payload.normalize_lots_enabled
 
     algo.name = payload.name
     algo.strategy_type = payload.strategy_type

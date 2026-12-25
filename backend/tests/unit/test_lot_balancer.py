@@ -116,7 +116,7 @@ def test_expected_leg_lots_per_leg_and_fallback():
     assert expected_leg_lots(legacy, "P-BTC-90000-231226") == 100
 
 
-def test_profile_master_switch_controls_algo_lot_resolution():
+def test_only_the_algo_option_controls_lot_balancing():
     from app.services.algo_engine import _resolve_algo_leg_lots
 
     algo = SimpleNamespace(
@@ -128,9 +128,7 @@ def test_profile_master_switch_controls_algo_lot_resolution():
     call_t = {"mark_price": 100.0, "contract_value": 0.001}
     put_t = {"mark_price": 20.0, "contract_value": 0.001}
 
-    acct_on = SimpleNamespace(lot_balancing_enabled=True)
-    acct_off = SimpleNamespace(lot_balancing_enabled=False)
-
-    assert _resolve_algo_leg_lots(algo, call_t, put_t, account=acct_on) == (100, 500)
-    assert _resolve_algo_leg_lots(algo, call_t, put_t, account=acct_off) == (300, 300)
+    assert _resolve_algo_leg_lots(algo, call_t, put_t) == (100, 500)
+    algo.normalize_lots_enabled = False
+    assert _resolve_algo_leg_lots(algo, call_t, put_t) == (300, 300)
 

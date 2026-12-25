@@ -68,7 +68,7 @@ class LiveStraddleOrderRequest(BaseModel):
     put_product_id: int = Field(gt=0)
     side: Literal["sell", "buy"] = "sell"
     size: int | None = Field(default=None, gt=0, le=1_000_000)
-    normalize_lots: bool = True
+    normalize_lots: bool = False
     total_lots: int | None = Field(default=None, ge=2, le=1_000_000)
     normalize_price_source: Literal["mark", "bid"] = "mark"
     order_type: Literal["market_order", "limit_order"] = "limit_order"

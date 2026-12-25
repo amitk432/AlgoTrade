@@ -149,7 +149,7 @@ test("Total Lots keeps what is typed and cannot be saved below one CE and one PE
   await total.pressSequentially("5");
   await expect(total).toHaveValue("15");
   await save.click();
-  await expect.poll(async()=>(await trader.client.algo.list()).algos.map(a=>a.total_lots)).toEqual([15]);
+  await expect.poll(async()=>(await trader.client.algo.list()).algos.map(a=>[a.total_lots,a.normalize_lots_enabled])).toEqual([[15,true]]); // the algo's own option is enough
   await trader.client.raw.dispose();
   await context.close();
 });
