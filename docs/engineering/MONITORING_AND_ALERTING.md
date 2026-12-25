@@ -48,4 +48,4 @@ groups:
 
 ## Smallest useful setup
 
-Use an external uptime monitor on `/api/ready` and the backup ping. Neither needs anything on the VM. Run Prometheus or an OpenTelemetry collector on another machine, never on the 1 GB trading host.
+Use an external uptime monitor on `/api/ready` and the backup ping. The uptime check must use GET, for example a keyword check for `"ready"`: the endpoint answers HEAD with 405. Neither needs anything on the VM. Run Prometheus or an OpenTelemetry collector on another machine, never on the 1 GB trading host.

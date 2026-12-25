@@ -1,6 +1,6 @@
 # Backup and recovery
 
-**Status: the scripts exist and nothing is installed.** No automatic backup runs on either server until the steps below are done.
+**Status: installed on the Oracle server on 25 December 2026**, daily at 21:30 IST through the systemd timer `algo-backup.timer`. Backups stay on that server only. Nothing is installed on the HP server.
 
 | Target | Value |
 | --- | --- |
@@ -16,10 +16,12 @@ openssl rand -hex 32 > ~/.backup-key && chmod 600 ~/.backup-key
 BACKUP_KEY_FILE=~/.backup-key ~/algo-trading-platform/current/deploy/backup.sh
 ```
 
-The release that includes this change puts the script on the server. Then add a daily cron entry at a quiet time:
+The Oracle server has no cron, so `/etc/systemd/system/algo-backup.service` runs the script as `ubuntu` and `algo-backup.timer` starts it. Optional settings (`BACKUP_PING_URL`, `BACKUP_COPY_TO`) go in `~/.backup-env`.
 
-```cron
-30 13 * * * BACKUP_KEY_FILE=$HOME/.backup-key BACKUP_COPY_TO=<user>@<other-host>:db-backups/ $HOME/algo-trading-platform/current/deploy/backup.sh >> $HOME/db-backups/backup.log 2>&1
+```sh
+systemctl list-timers algo-backup.timer   # next run
+sudo systemctl start algo-backup.service  # run now
+sudo journalctl -u algo-backup.service    # results
 ```
 
 - **Store the key and the server's `.env` in a password manager.** Without the key the backups cannot be read. Without `AUTH_SECRET` the saved exchange keys inside them cannot be decrypted.

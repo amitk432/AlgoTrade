@@ -28,7 +28,8 @@ crypt() { openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$BACKUP_KEY_
 # Low compression and nice: trading shares this machine's CPU.
 docker exec "$pg" nice -n 19 pg_dump -U postgres -Fc -Z 1 "$db" | crypt -salt > "$out.partial"
 # Read the whole file back: a truncated or undecryptable dump fails here, not on the day it is needed.
-tables=$(crypt -d < "$out.partial" | docker exec -i "$pg" pg_restore --list | grep -c 'TABLE DATA')
+# pg_restore --list stops after the table of contents, so cat reads the rest; otherwise openssl gets a broken pipe.
+tables=$(crypt -d < "$out.partial" | docker exec -i "$pg" sh -c 'pg_restore --list && cat >/dev/null' | grep -c 'TABLE DATA')
 [ "$tables" -gt 0 ]
 mv "$out.partial" "$out"
 (cd "$dir" && sha256sum "$(basename "$out")" > "$(basename "$out").sha256")
