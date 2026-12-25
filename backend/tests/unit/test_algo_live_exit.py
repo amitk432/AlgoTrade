@@ -442,3 +442,32 @@ def _run_entry(
     if not sent:
         assert committed == []  # no intent row when nothing is sent
     return sent, lookups, intent, res
+
+
+@pytest.mark.parametrize("mode", ["paper", "live"])
+def test_only_a_paper_stop_waits_out_a_price_spike(monkeypatch, mode):
+    algo, cycle, db = _setup(monkeypatch, closed_legs=2)
+    # Buy-back P&L is -60 (past the -50 stop), but the mark price sits at the entry price.
+    legs = [{"symbol": s, "size": -100, "abs_size": 100, "unrealized_pnl_usd": -30.0, "mark_price": "200",
+             "entry_price": "200", "exit_price": 500} for s in (CALL, PUT)]
+    monkeypatch.setattr(algo_engine, "_build_paper_positions", lambda *_a: (legs, False))
+    monkeypatch.setattr(algo_engine, "_enrich_positions", lambda *_a: legs)
+    clock = [100.0]
+    monkeypatch.setattr(algo_engine, "monotonic", lambda: clock[0])
+    algo_engine._SPIKE_SINCE.clear()
+    algo.execution_mode = cycle.mode = mode
+
+    def tick():
+        return asyncio.run(algo_engine.evaluate_algo_cycle(db, algo, object()))["status"]
+
+    if mode == "live":
+        assert tick() == "exit_pending"
+        return
+    for clock[0] in (100.0, 102.0, 104.9):
+        tick()
+        assert cycle.status == "open"
+    assert sum(getattr(o, "event_type", "") == "spike_hold" for o in db.added) == 1
+    clock[0] = 105.0
+    tick()
+    assert cycle.status == "closed" and "hard stop-loss" in cycle.close_reason
+    assert not algo_engine._SPIKE_SINCE

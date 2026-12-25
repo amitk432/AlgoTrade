@@ -26,7 +26,7 @@ def _clean():
     def clear():
         market_feed().clear()
         for cache in (delta_client._TICKER_CACHE, delta_client._POSITIONS_CACHE, delta_client._POSITIONS_PAUSED_UNTIL,
-                      algo_engine._EXIT_REJECTED_AT):
+                      algo_engine._EXIT_REJECTED_AT, algo_engine._SPIKE_SINCE):
             cache.clear()
     clear()
     yield
@@ -85,6 +85,33 @@ def test_take_profit_counts_mark_pnl_only_when_most_of_it_is_executable():
         trailing_enabled=False, activate_usd=0, offset_usd=0, hard_sl_usd=30, hard_tp_usd=30,
         peak_pnl_usd=None, current_pnl_usd=-31.0, tp_pnl_usd=40.0)
     assert decision["action"] == "close_sl"
+
+
+def _stop(pnl, peak=None, **kw):
+    return algo_engine.evaluate_trailing_stop_loss(
+        trailing_enabled=False, activate_usd=0, offset_usd=0, hard_sl_usd=34.68, hard_tp_usd=52.02,
+        peak_pnl_usd=peak, current_pnl_usd=pnl, **kw)
+
+
+def test_paper_stop_rides_out_a_brief_ask_spike_like_cycle_243():
+    guard = algo_engine.spike_guard
+    fine, breached = _legs(90.0), _legs(130.0)  # mark P&L -$8 and -$40 against a -$34.68 stop
+    stop = _stop(-86.0)
+    held = guard("paper", 243, stop, fine, 100.0)
+    assert (held["action"], held["floor_pnl_usd"], held["active_rule"]) == ("hold", None, None)
+    assert guard("paper", 243, stop, fine, 104.9)["action"] == "hold"
+    assert guard("paper", 243, stop, fine, 105.0)["action"] == "close_sl"  # never waits longer than 5s
+
+    assert guard("paper", 243, stop, fine, 200.0)["action"] == "hold"
+    assert guard("paper", 243, _stop(5.0), fine, 202.0)["action"] == "hold"  # recovered: the timer restarts
+    assert guard("paper", 243, stop, fine, 206.0)["action"] == "hold"
+    assert guard("paper", 243, stop, breached, 206.5)["action"] == "close_sl"  # mark confirms: no wait
+    assert guard("paper", 243, stop, _legs(None), 300.0)["action"] == "close_sl"  # no mark: no wait
+    assert guard("live", 243, stop, fine, 300.0) is stop  # live stops are unchanged
+
+    breakeven = _stop(3.6, peak=21.0, breakeven_enabled=True, breakeven_activate_usd=20.0, breakeven_buffer_usd=8.2)
+    held = guard("paper", 243, breakeven, _legs(65.0), 400.0)  # mark +$12, floor +$8.20
+    assert (held["action"], held["floor_pnl_usd"], held["active_rule"]) == ("hold", 8.2, "breakeven")
 
 
 def _exit_client(orders):
