@@ -26,7 +26,7 @@ class User(Base):
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Kolkata", nullable=False)
     preferred_currency: Mapped[str] = mapped_column(String(8), default="USD", nullable=False)
     default_lot_size: Mapped[int] = mapped_column(Integer, default=100, nullable=False)
-    lot_balancing_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    lot_balancing_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     default_capital_usd: Mapped[str] = mapped_column(String(32), default="100", nullable=False)
     default_leverage: Mapped[int] = mapped_column(Integer, default=50, server_default="50", nullable=False)
     default_expiry_mode: Mapped[str] = mapped_column(String(16), default="daily", server_default="daily", nullable=False)
@@ -53,6 +53,8 @@ class User(Base):
     balance_protection_trail_activate_unit: Mapped[str] = mapped_column(String(16), default="percent", server_default="percent", nullable=False)
     balance_protection_trail_offset_usd: Mapped[str] = mapped_column(String(32), default="50", server_default="50", nullable=False)
     balance_protection_trail_offset_unit: Mapped[str] = mapped_column(String(16), default="percent", server_default="percent", nullable=False)
+    # Automatic 50% SL / 50% TP on live positions that have no stop of their own; opt-in.
+    default_sl_tp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     balance_protection_peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     balance_protection_locked_floor_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     # symbol:size set the peak/floor belong to; a different set starts a fresh trailing cycle

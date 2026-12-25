@@ -25,6 +25,7 @@ class ProfileUpdateRequest(BaseModel):
 
     default_stop_loss: PremiumThreshold | None = None
     default_take_profit: PremiumThreshold | None = None
+    default_sl_tp_enabled: bool | None = None
     balance_protection_enabled: bool | None = None
     balance_protection_max_loss_usd: Decimal | None = Field(default=None, gt=0, le=10_000_000)
     balance_protection_max_loss_unit: Literal["usd", "percent"] | None = None

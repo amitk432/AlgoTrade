@@ -57,3 +57,21 @@ def test_default_50_sl_tp_skips_positions_with_exchange_stops_or_algo():
     assert groups[0]["symbols"] == ["P-BTC-47200-231226"]
     assert groups[0]["sl_usd"] == pytest.approx(-13.20)
     assert groups[0]["tp_usd"] == pytest.approx(13.20)
+
+
+def test_default_50_sl_tp_never_closes_unless_the_user_turned_it_on():
+    import asyncio
+    from types import SimpleNamespace
+
+    class NoCalls:
+        def __getattr__(self, name):
+            raise AssertionError(f"exchange call while the automatic SL/TP is off: {name}")
+
+    from app.models.user_models import User
+    from app.services.portfolio_services import check_default_50_sl_tp
+
+    positions = [{"symbol": "C-BTC-50400-261226", "size": -501, "entry_price": 76.0, "contract_value": 0.001, "unrealized_pnl_usd": 38.0}]
+    for account in (SimpleNamespace(trading_mode="live"), SimpleNamespace(trading_mode="live", default_sl_tp_enabled=False)):
+        assert asyncio.run(check_default_50_sl_tp(None, account, positions, NoCalls())) is None
+    assert User.__table__.c.default_sl_tp_enabled.default.arg is False
+    assert User.__table__.c.lot_balancing_enabled.default.arg is False

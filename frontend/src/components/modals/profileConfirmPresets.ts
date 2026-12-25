@@ -10,6 +10,7 @@ export interface BalanceProtectionSummaryInput {
   breakevenUnit: "usd" | "percent";
   breakevenProfit: string;
   trailingEnabled: boolean;
+  defaultSlTpEnabled: boolean;
   trailActivation: string;
   trailActivateUnit: "usd" | "percent";
   trailOffset: string;
@@ -49,6 +50,7 @@ export function buildBalanceProtectionConfirm(
       { label: "Max Loss Limit", value: input.protectionEnabled ? maxLossText : "Off", tone: input.protectionEnabled ? "loss" : undefined },
       { label: "Portfolio Breakeven", value: beText, tone: input.breakevenEnabled ? "accent" : undefined },
       { label: "Portfolio Trailing SL", value: trailText, tone: input.trailingEnabled ? "gain" : undefined },
+      { label: "Automatic 50% SL / TP", value: input.defaultSlTpEnabled ? "Enabled" : "Off", tone: input.defaultSlTpEnabled ? "gain" : undefined },
     ],
     note: turningOff
       ? "Warning: Without Balance Protection, open positions rely solely on strategy-level or exchange-side stop orders."
