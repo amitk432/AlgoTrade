@@ -282,16 +282,16 @@ export default function SwingReversalPage() {
             <table className="dn-table">
               <thead>
                 <tr>
-                  <th>Timeframe</th>
-                  <th className="is-num">Bars (OOS)</th>
-                  <th className="is-num">Trades</th>
-                  <th className="is-num">Win %</th>
-                  <th className="is-num">PF</th>
-                  <th className="is-num">Expectancy</th>
-                  <th className="is-num">Brier</th>
-                  <th className="is-num">Max DD</th>
-                  <th className="is-num">Net P&amp;L</th>
-                  <th className="is-num">Return %</th>
+                  <th scope="col">Timeframe</th>
+                  <th scope="col" className="num">Bars (OOS)</th>
+                  <th scope="col" className="num">Trades</th>
+                  <th scope="col" className="num">Win %</th>
+                  <th scope="col" className="num">PF</th>
+                  <th scope="col" className="num">Expectancy</th>
+                  <th scope="col" className="num">Brier</th>
+                  <th scope="col" className="num">Max DD</th>
+                  <th scope="col" className="num">Net P&amp;L</th>
+                  <th scope="col" className="num">Return %</th>
                 </tr>
               </thead>
               <tbody>
@@ -310,15 +310,15 @@ export default function SwingReversalPage() {
                       <td colSpan={9} className="dn-roll-cell">{r.error}</td>
                     ) : (
                       <>
-                        <td className="is-num">{(r.test_bars ?? 0).toLocaleString()}</td>
-                        <td className="is-num">{r.trades_count ?? 0}</td>
-                        <td className="is-num">{(r.win_rate_pct ?? 0).toFixed(1)}%</td>
-                        <td className="is-num">{(r.profit_factor ?? 0).toFixed(2)}</td>
-                        <td className="is-num">{(r.expectancy_r ?? 0) >= 0 ? "+" : ""}{(r.expectancy_r ?? 0).toFixed(2)}R</td>
-                        <td className="is-num">{r.brier_score != null ? r.brier_score.toFixed(3) : "—"}</td>
-                        <td className="is-num">{(r.max_drawdown_pct ?? 0).toFixed(2)}%</td>
-                        <td className="is-num"><Money value={r.net_pnl_usd ?? 0} masked={hidden} /></td>
-                        <td className="is-num">
+                        <td className="num">{(r.test_bars ?? 0).toLocaleString()}</td>
+                        <td className="num">{r.trades_count ?? 0}</td>
+                        <td className="num">{(r.win_rate_pct ?? 0).toFixed(1)}%</td>
+                        <td className="num">{(r.profit_factor ?? 0).toFixed(2)}</td>
+                        <td className="num">{(r.expectancy_r ?? 0) >= 0 ? "+" : ""}{(r.expectancy_r ?? 0).toFixed(2)}R</td>
+                        <td className="num">{r.brier_score != null ? r.brier_score.toFixed(3) : "—"}</td>
+                        <td className="num">{(r.max_drawdown_pct ?? 0).toFixed(2)}%</td>
+                        <td className="num"><Money value={r.net_pnl_usd ?? 0} masked={hidden} /></td>
+                        <td className="num">
                           <Pill tone={(r.return_pct ?? 0) >= 0 ? "gain" : "loss"} dot={false}>
                             {(r.return_pct ?? 0) >= 0 ? "+" : ""}{(r.return_pct ?? 0).toFixed(2)}%
                           </Pill>
@@ -389,19 +389,19 @@ export default function SwingReversalPage() {
                 <table className="dn-table">
                   <thead>
                     <tr>
-                      <th>Setup condition</th>
-                      <th className="is-num">Setups</th>
-                      <th className="is-num">Reversals</th>
-                      <th className="is-num">Observed Probability</th>
+                      <th scope="col">Setup condition</th>
+                      <th scope="col" className="num">Setups</th>
+                      <th scope="col" className="num">Reversals</th>
+                      <th scope="col" className="num">Observed probability</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(selected.conditional_probs ?? []).map(c => (
                       <tr key={c.setup}>
                         <td className="dn-contract">{c.setup}</td>
-                        <td className="is-num">{c.setups.toLocaleString()}</td>
-                        <td className="is-num">{c.wins.toLocaleString()}</td>
-                        <td className="is-num">
+                        <td className="num">{c.setups.toLocaleString()}</td>
+                        <td className="num">{c.wins.toLocaleString()}</td>
+                        <td className="num">
                           <Pill tone={c.probability_pct >= 50 ? "gain" : "neutral"} dot={false}>
                             {c.probability_pct.toFixed(1)}%
                           </Pill>
@@ -425,19 +425,19 @@ export default function SwingReversalPage() {
                 <table className="dn-table">
                   <thead>
                     <tr>
-                      <th>Predicted bin</th>
-                      <th className="is-num">Count</th>
-                      <th className="is-num">Avg predicted</th>
-                      <th className="is-num">Actual reversal</th>
+                      <th scope="col">Predicted bin</th>
+                      <th scope="col" className="num">Count</th>
+                      <th scope="col" className="num">Avg predicted</th>
+                      <th scope="col" className="num">Actual reversal</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(selected.calibration ?? []).map(c => (
                       <tr key={c.bin}>
                         <td className="dn-contract">{c.bin}</td>
-                        <td className="is-num">{c.count.toLocaleString()}</td>
-                        <td className="is-num">{c.avg_predicted_pct.toFixed(1)}%</td>
-                        <td className="is-num">{c.actual_reversal_pct.toFixed(1)}%</td>
+                        <td className="num">{c.count.toLocaleString()}</td>
+                        <td className="num">{c.avg_predicted_pct.toFixed(1)}%</td>
+                        <td className="num">{c.actual_reversal_pct.toFixed(1)}%</td>
                       </tr>
                     ))}
                   </tbody>
@@ -446,19 +446,19 @@ export default function SwingReversalPage() {
                 <table className="dn-table">
                   <thead>
                     <tr>
-                      <th>Market regime</th>
-                      <th className="is-num">Trades</th>
-                      <th className="is-num">Win %</th>
-                      <th className="is-num">Net P&amp;L</th>
+                      <th scope="col">Market regime</th>
+                      <th scope="col" className="num">Trades</th>
+                      <th scope="col" className="num">Win %</th>
+                      <th scope="col" className="num">Net P&amp;L</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(selected.regimes ?? []).map(rg => (
                       <tr key={rg.regime}>
                         <td className="dn-contract">{rg.regime.replaceAll("_", " ")}</td>
-                        <td className="is-num">{rg.trades}</td>
-                        <td className="is-num">{rg.win_rate_pct.toFixed(1)}%</td>
-                        <td className="is-num"><Money value={rg.net_pnl_usd} masked={hidden} /></td>
+                        <td className="num">{rg.trades}</td>
+                        <td className="num">{rg.win_rate_pct.toFixed(1)}%</td>
+                        <td className="num"><Money value={rg.net_pnl_usd} masked={hidden} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -481,17 +481,17 @@ export default function SwingReversalPage() {
                   <table className="dn-table">
                     <thead>
                       <tr>
-                        <th>Side</th>
-                        <th>Opened (IST)</th>
-                        <th className="is-num">Entry</th>
-                        <th>Closed (IST)</th>
-                        <th className="is-num">Exit</th>
-                        <th>Regime</th>
-                        <th className="is-num">Score</th>
-                        <th className="is-num">Prob</th>
-                        <th className="is-num">Net P&amp;L</th>
-                        <th className="is-num">R</th>
-                        <th>Reason</th>
+                        <th scope="col">Side</th>
+                        <th scope="col">Opened (IST)</th>
+                        <th scope="col" className="num">Entry</th>
+                        <th scope="col">Closed (IST)</th>
+                        <th scope="col" className="num">Exit</th>
+                        <th scope="col">Regime</th>
+                        <th scope="col" className="num">Score</th>
+                        <th scope="col" className="num">Prob</th>
+                        <th scope="col" className="num">Net P&amp;L</th>
+                        <th scope="col" className="num">R</th>
+                        <th scope="col">Reason</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -501,14 +501,14 @@ export default function SwingReversalPage() {
                             <Pill tone={t.side === "long" ? "gain" : "loss"} dot={false}>{t.side}</Pill>
                           </td>
                           <td>{formatIst(t.opened_at)}</td>
-                          <td className="is-num">${t.entry.toFixed(2)}</td>
+                          <td className="num">${t.entry.toFixed(2)}</td>
                           <td>{formatIst(t.closed_at)}</td>
-                          <td className="is-num">${t.exit.toFixed(2)}</td>
+                          <td className="num">${t.exit.toFixed(2)}</td>
                           <td className="dn-roll-cell">{t.regime.replaceAll("_", " ")}</td>
-                          <td className="is-num">{t.score}</td>
-                          <td className="is-num">{t.prob_pct}%</td>
-                          <td className="is-num"><Money value={t.net} masked={hidden} /></td>
-                          <td className="is-num">{t.r_multiple >= 0 ? "+" : ""}{t.r_multiple.toFixed(2)}R</td>
+                          <td className="num">{t.score}</td>
+                          <td className="num">{t.prob_pct}%</td>
+                          <td className="num"><Money value={t.net} masked={hidden} /></td>
+                          <td className="num">{t.r_multiple >= 0 ? "+" : ""}{t.r_multiple.toFixed(2)}R</td>
                           <td><Pill tone={reasonTone(t.reason)} dot={false}>{t.reason.replaceAll("_", " ")}</Pill></td>
                         </tr>
                       ))}

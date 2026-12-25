@@ -58,6 +58,7 @@ import {
   useReasonTip,
 } from "../design/Glass";
 import { algoReason, cycleExitLabel, cycleReason } from "../design/statusReasons";
+import { readNumber, shownNumber } from "../utils/numberField";
 import "../design/pages/algo.css";
 import {
   CHART_GRID_PROPS,
@@ -291,10 +292,6 @@ function formatTimeUntilNextEntry(entryTimeIst: string, activeDays: number[], no
   }
   return "waiting_window";
 }
-
-/** Number fields stay empty while being edited (NaN); `required` stops the form saving them empty. */
-const readNumber = (e: { target: { value: string } }) => (e.target.value === "" ? Number.NaN : Number(e.target.value));
-const shownNumber = (v: number) => (Number.isNaN(v) ? "" : v);
 
 /** Sort picker for row lists (replaces the old sortable table headers): pick a column, flip the direction. */
 function SortControl<K extends string>({ label, sort, onSort, options }: {
@@ -784,7 +781,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               }
               const totalQty = form.total_lots ?? form.lots_per_leg * 2;
               if (form.normalize_lots_enabled ? totalQty < 2 : form.lots_per_leg < 1) {
-                setBuilderError("Lots per leg must be at least 1.");
+                setBuilderError(form.normalize_lots_enabled ? "Total lots must be at least 2: one CE and one PE." : "Lots per leg must be at least 1.");
                 return;
               }
               if (form.combined_stop_loss_usd <= 0 || form.combined_take_profit_usd <= 0) {
@@ -987,7 +984,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   </small>
                 </div>
                 {form.normalize_lots_enabled && (() => {
-                  const total = Math.max(2, Math.round(form.total_lots ?? form.lots_per_leg * 2));
+                  const total = form.total_lots ?? form.lots_per_leg * 2;
                   const previewData = modalPreviewQuery.data;
                   const resolvedCe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.call_moneyness, true);
                   const resolvedPe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.put_moneyness, false);
@@ -996,7 +993,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   const cv = resolvedCe?.contract_value ?? previewData?.atm?.call?.contract_value ?? 0.001;
                   let approxCe: number | null = null;
                   let approxPe: number | null = null;
-                  if (ceMark > 0 && peMark > 0) {
+                  if (total >= 2 && ceMark > 0 && peMark > 0) {
                     const rawCe = Math.round((total * peMark) / (ceMark + peMark));
                     approxCe = Math.max(1, Math.min(rawCe, total - 1));
                     approxPe = total - approxCe;
@@ -1013,11 +1010,11 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                             required
                             value={shownNumber(total)}
                             onChange={(e) => {
-                              const nextTotal = Math.max(2, Math.round(readNumber(e)));
+                              const nextTotal = readNumber(e);
                               setForm({
                                 ...form,
                                 total_lots: nextTotal,
-                                lots_per_leg: Math.max(1, Math.round(nextTotal / 2)),
+                                lots_per_leg: Math.max(1, Math.round((nextTotal || 2) / 2)),
                               });
                             }}
                           />
@@ -1135,7 +1132,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       required
                       value={shownNumber(form.prem_diff_scan_before_minutes ?? 30)}
                       disabled={!form.prem_diff_filter_enabled}
-                      onChange={(e) => setForm({ ...form, prem_diff_scan_before_minutes: Math.max(0, Math.round(readNumber(e))) })}
+                      onChange={(e) => setForm({ ...form, prem_diff_scan_before_minutes: readNumber(e) })}
                     />
                   </label>
                   <label>
@@ -1519,13 +1516,13 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <table aria-label={`Live ${activeFeedSymbol} Option Chain`}>
                     <thead>
                       <tr>
-                        <th className="num">CE bid / ask</th>
-                        <th className="num">CE mark</th>
-                        <th className="num">CE IV%</th>
-                        <th className="num">Strike</th>
-                        <th className="num">PE IV%</th>
-                        <th className="num">PE mark</th>
-                        <th className="num">PE bid / ask</th>
+                        <th scope="col" className="num">CE bid / ask</th>
+                        <th scope="col" className="num">CE mark</th>
+                        <th scope="col" className="num">CE IV%</th>
+                        <th scope="col" className="num">Strike</th>
+                        <th scope="col" className="num">PE IV%</th>
+                        <th scope="col" className="num">PE mark</th>
+                        <th scope="col" className="num">PE bid / ask</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2022,7 +2019,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <thead>
                 <tr>
                   <SortTh label="Entry (IST)" sortKey="entry" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
-                  <th>Exit (IST)</th>
+                  <th scope="col">Exit (IST)</th>
                   <SortTh label="Algo" sortKey="algo" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Mode" sortKey="mode" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} />
                   <SortTh label="Lots / leg" sortKey="lots" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
@@ -2031,7 +2028,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   <SortTh label="Prem (entry → exit)" sortKey="capital" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="Fee" sortKey="fees" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
                   <SortTh label="P&L" sortKey="net_pnl" sort={cyclesTable.sort} onSort={cyclesTable.toggleSort} num />
-                  <th />
+                  <th scope="col" aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -2251,13 +2248,13 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     <table className="mobile-cards">
                       <thead>
                         <tr>
-                          <th>Entry → exit (IST)</th>
-                          <th>Exit</th>
-                          <th>SL / TP</th>
-                          <th>Legs</th>
-                          <th className="num">Premium</th>
-                          <th className="num">Net P&amp;L</th>
-                          <th />
+                          <th scope="col">Entry → exit (IST)</th>
+                          <th scope="col">Exit</th>
+                          <th scope="col">SL / TP</th>
+                          <th scope="col">Legs</th>
+                          <th scope="col" className="num">Premium</th>
+                          <th scope="col" className="num">Net P&amp;L</th>
+                          <th scope="col" aria-label="Actions" />
                         </tr>
                       </thead>
                       <tbody>
@@ -2551,17 +2548,17 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <table className="mobile-cards">
                   <thead>
                     <tr>
-                      <th>Action</th>
-                      <th>Leg</th>
-                      <th>Symbol</th>
-                      <th>Side</th>
-                      <th className="num">Size</th>
-                      <th className="num">Entry Price</th>
-                      <th className="num">Mark / Exit</th>
-                      <th className="num">Leg P&amp;L</th>
-                      <th>Order ID</th>
-                      <th>Entry Time (IST)</th>
-                      <th>Exit Time (IST)</th>
+                      <th scope="col">Action</th>
+                      <th scope="col">Leg</th>
+                      <th scope="col">Symbol</th>
+                      <th scope="col">Side</th>
+                      <th scope="col" className="num">Size</th>
+                      <th scope="col" className="num">Entry price</th>
+                      <th scope="col" className="num">Mark / exit</th>
+                      <th scope="col" className="num">Leg P&amp;L</th>
+                      <th scope="col">Order ID</th>
+                      <th scope="col">Entry (IST)</th>
+                      <th scope="col">Exit (IST)</th>
                     </tr>
                   </thead>
                   <tbody>

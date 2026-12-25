@@ -5,7 +5,7 @@
 .mt5-workspace .mt5-check { display: flex; align-items: center; margin: 12px 0; }
 .mt5-workspace .mt5-check input { width: auto; }
 .mt5-table { overflow-x: auto; margin: 12px 0; }
-.mt5-table th, .mt5-table td { white-space: nowrap; padding: 8px; text-align: left; }
+.mt5-table th, .mt5-table td { white-space: nowrap; padding: 8px; }
 .mt5-saved { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
 .mt5-saved span { flex: 1; }
 /* Account and market-data controls use the existing Warm Glass semantic tokens. */

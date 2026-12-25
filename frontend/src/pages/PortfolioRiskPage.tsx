@@ -276,10 +276,10 @@ export default function PortfolioRiskPage({ user }: { user: UserProfile | null }
                 <table className="data-table mobile-cards">
                   <thead>
                     <tr>
-                      <th>Spot move</th>
-                      <th className="num">Shocked BTC</th>
-                      <th className="num">Est. P&amp;L Δ</th>
-                      <th className="num">Projected UPNL</th>
+                      <th scope="col">Spot move</th>
+                      <th scope="col" className="num">Shocked BTC</th>
+                      <th scope="col" className="num">Est. P&amp;L Δ</th>
+                      <th scope="col" className="num">Projected UPNL</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -49,6 +49,7 @@ export const AlgoStrategySchema = z.object({
   execution_mode: z.enum(["paper", "live"]),
   symbol: z.enum(["BTC", "XAUT"]),
   lots_per_leg: z.number(),
+  total_lots: z.number().nullish(),
   combined_stop_loss_usd: z.number(),
   combined_sl_unit: z.enum(["percent", "points", "usd"]),
   combined_take_profit_usd: z.number(),

@@ -1,4 +1,5 @@
 import { expect, test } from "../../src/fixtures/tradingFixture";
+import { expectTableHeaderTheme } from "../../src/assertions/tableHeaders";
 import { tagCase } from "../../src/core/testMeta";
 import { bootstrapVerifiedTrader } from "../../src/workflows/apiSetupHelper";
 import { BacktestingPage } from "../../src/pages/backtestingPage";
@@ -32,6 +33,19 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
 
       await bt.selectAsset("Futures");
       await expect(bt.heading(/Futures Backtest/)).toBeVisible();
+
+      // Number fields keep what is typed: clearing one must not refill its default, and the defaults themselves are valid.
+      const invalid = (form: string) => page.getByRole("form", { name: form }).evaluate((el) =>
+        [...(el as HTMLFormElement).elements].filter((f) => f.matches("input[type=number]:invalid")).map((f) => f.id));
+      expect(await invalid("Gold futures backtest configuration")).toEqual([]);
+      const leverage = page.getByLabel("Leverage (1–20x)");
+      await leverage.fill("");
+      await expect(leverage).toHaveValue("");
+      expect(await invalid("Gold futures backtest configuration")).toEqual(["gold-bt-lev"]);
+      await leverage.pressSequentially("15");
+      await expect(leverage).toHaveValue("15");
+      await page.getByRole("button", { name: "Fibo 50/61.8 MTF" }).click();
+      expect(await invalid("Split-entry Fibonacci configuration")).toEqual([]);
 
       // Removed legacy routes redirect cleanly to Terminal
       await page.goto("/journal", { waitUntil: "domcontentloaded" });
@@ -146,6 +160,7 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       await bt.replayModal.expectOpen();
       const exitRow = bt.replayModal.dialog.getByRole("row", { name: /21:15.*Scheduled exit/ });
       await expect(exitRow.getByRole("cell", { name: /\+\$9\.00/ })).toBeVisible();
+      await expectTableHeaderTheme(page);
       await expect(bt.replayModal.dialog.getByRole("button", { name: "Export 5m CSV" })).toBeEnabled();
       await bt.replayModal.closeWithEscape();
 
@@ -154,6 +169,7 @@ test.describe("Unified BTC & Gold Backtesting, Trade Process Replay & Parameter 
       await page.getByRole("button", { name: /^Option chain/ }).click();
       const chain = page.getByRole("dialog", { name: "Gold option chain" });
       await expect(chain.getByRole("table")).toBeVisible();
+      if (await chain.locator("tbody tr").count()) await expectTableHeaderTheme(page);
       await page.keyboard.press("Escape");
       await expect(chain).toHaveCount(0);
       await expect(page.getByRole("button", { name: /^Option chain/ })).toBeFocused();

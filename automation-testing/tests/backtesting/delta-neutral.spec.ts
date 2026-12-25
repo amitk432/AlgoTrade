@@ -1,4 +1,5 @@
 import { expect, test } from "../../src/fixtures/tradingFixture";
+import { expectTableHeaderTheme } from "../../src/assertions/tableHeaders";
 
 test("Delta Neutral menu, paused Gold paper strategy, and historical snapshot replay", async ({browser, createIsolatedStack}) => {
   const stack = await createIsolatedStack({withWeb:true});
@@ -37,6 +38,7 @@ test("Delta Neutral menu, paused Gold paper strategy, and historical snapshot re
   await expect(page.getByText("1 closed · 0 incomplete · 1 adjustments",{exact:false})).toBeVisible();
   await page.locator(".dn-session-summary").first().click();
   await expect(page.getByRole("cell",{name:"premium 3x",exact:true})).toBeVisible();
+  await expectTableHeaderTheme(page);
   await page.setViewportSize({width:360,height:800});
   await expect(page.getByRole("heading",{name:"Delta Neutral",exact:true})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBeTruthy();

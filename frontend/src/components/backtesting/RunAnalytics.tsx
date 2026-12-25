@@ -190,7 +190,7 @@ export function RunAnalytics({
             ...(hasCosts ? { cumulative_net_inr: row.cumulativeNet } : {}),
           })), asset.code === "BTC" ? "btc-replay-pnl-inr.csv" : `${asset.csvPrefix}-pnl-inr.csv`)}>Export P&amp;L CSV</button></div>
           {showTable ? <div className="scroll pnl-data"><table><caption>Session P&amp;L ({currency})</caption>
-            <thead><tr><th>Session (IST)</th><th>Daily {hasCosts ? "net" : "gross"}</th><th>Cumulative gross</th>{hasCosts && <th>Cumulative net</th>}</tr></thead>
+            <thead><tr><th scope="col">Session (IST)</th><th scope="col" className="num">Daily {hasCosts ? "net" : "gross"}</th><th scope="col" className="num">Cumulative gross</th>{hasCosts && <th scope="col" className="num">Cumulative net</th>}</tr></thead>
             <tbody>{visible.map(row => <tr key={row.date}><th scope="row">{row.date}</th><td className="num">{fromInr(row.daily,true)}</td>
               <td className="num">{fromInr(row.cumulative,true)}</td>{hasCosts && <td className="num">{fromInr(row.cumulativeNet,true)}</td>}</tr>)}</tbody>
           </table></div> : <ResponsiveContainer width="100%" height={240}>

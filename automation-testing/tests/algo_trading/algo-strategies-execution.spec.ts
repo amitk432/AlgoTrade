@@ -1,4 +1,5 @@
 import { expect, test } from "../../src/fixtures/tradingFixture";
+import { expectTableHeaderTheme } from "../../src/assertions/tableHeaders";
 import { tagCase } from "../../src/core/testMeta";
 import { bootstrapVerifiedTrader } from "../../src/workflows/apiSetupHelper";
 import { buildSyntheticAlgoStrategy } from "../../src/factories/dataFactory";
@@ -112,6 +113,30 @@ test("Strategy name is edited inline without opening the detail panel", async ({
 });
 
 
+test("Total Lots keeps what is typed and cannot be saved below one CE and one PE", async ({browser,createIsolatedStack})=>{
+  const stack = await createIsolatedStack({withWeb:true});
+  const trader = await bootstrapVerifiedTrader(stack,"lots");
+  const context = await stack.openUiContext(browser,{width:1280,height:900});
+  const page = await context.newPage();
+  await page.addInitScript(token=>localStorage.setItem("auth_token",token),trader.accessToken);
+  await page.goto("/algo-trade?asset=btc");
+  await page.getByRole("button",{name:/New BTC.*Algo/}).first().click();
+  await page.getByRole("checkbox",{name:/Normalize CE\/PE Lots/}).check();
+  const total = page.getByLabel("Total Lots (CE + PE)");
+  const save = page.getByRole("button",{name:"Save Algo Strategy"});
+  await total.fill("");
+  await total.pressSequentially("1");
+  await expect(total).toHaveValue("1");
+  await save.click();
+  expect((await trader.client.algo.list()).algos).toHaveLength(0);
+  await total.pressSequentially("5");
+  await expect(total).toHaveValue("15");
+  await save.click();
+  await expect.poll(async()=>(await trader.client.algo.list()).algos.map(a=>a.total_lots)).toEqual([15]);
+  await trader.client.raw.dispose();
+  await context.close();
+});
+
 test("Cycle detail closes only the selected open paper trade", async ({browser,createIsolatedStack})=>{
   const stack = await createIsolatedStack({withWeb:true});
   const trader = await bootstrapVerifiedTrader(stack,"manual-cycle");
@@ -146,6 +171,7 @@ test("Cycle detail closes only the selected open paper trade", async ({browser,c
   await page.goto("/algo-trade?asset=btc");
   await page.getByRole("button",{name:"BTC execution history"}).click();
   await page.getByRole("button",{name:"View",exact:true}).first().click();
+  await expectTableHeaderTheme(page);
   const details = page.getByRole("dialog",{name:/Cycle #123/});
   await expect(details.getByRole("button",{name:"Close trade",exact:true})).toBeVisible();
   await details.getByRole("button",{name:"Close trade",exact:true}).click();

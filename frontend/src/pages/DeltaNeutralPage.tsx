@@ -85,18 +85,18 @@ function trades(rows: EnrichedTrade[], hidden: boolean) {
     <table className="dn-table">
       <thead>
         <tr>
-          <th>Contract</th>
-          <th>Entry (IST)</th>
-          <th className="is-num">Entry Prem</th>
-          <th>Close (IST)</th>
-          <th className="is-num">Close Prem</th>
-          <th>Re-enter (Roll)</th>
-          <th>Greeks (Δ · Γ · Θ · ν)</th>
-          <th className="is-num">Booked Prem</th>
-          <th className="is-num">Cum. Booked</th>
-          <th className="is-num">Fees</th>
-          <th className="is-num">Net P&amp;L</th>
-          <th>Reason</th>
+          <th scope="col">Contract</th>
+          <th scope="col">Entry (IST)</th>
+          <th scope="col" className="num">Entry prem</th>
+          <th scope="col">Close (IST)</th>
+          <th scope="col" className="num">Close prem</th>
+          <th scope="col">Re-enter (roll)</th>
+          <th scope="col">Greeks (Δ · Γ · Θ · ν)</th>
+          <th scope="col" className="num">Booked prem</th>
+          <th scope="col" className="num">Cum. booked</th>
+          <th scope="col" className="num">Fees</th>
+          <th scope="col" className="num">Net P&amp;L</th>
+          <th scope="col">Reason</th>
         </tr>
       </thead>
       <tbody>
@@ -104,19 +104,19 @@ function trades(rows: EnrichedTrade[], hidden: boolean) {
           <tr key={i}>
             <td className="dn-contract">{row.symbol}</td>
             <td>{formatIst(row.opened_at)}</td>
-            <td className="is-num">{formatPrem(row.entry)}</td>
+            <td className="num">{formatPrem(row.entry)}</td>
             <td>{formatIst(row.closed_at)}</td>
-            <td className="is-num">{formatPrem(row.exit)}</td>
+            <td className="num">{formatPrem(row.exit)}</td>
             <td className="dn-roll-cell">
               {row.reentry
                 ? <><strong>{row.reentry.symbol}</strong> @ {formatPrem(row.reentry.entry)} · {formatIst(row.reentry.opened_at)}</>
                 : "—"}
             </td>
             <td className="dn-roll-cell">{formatGreeks(row.entry_greeks)}</td>
-            <td className="is-num">{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
-            <td className="is-num">{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
-            <td className="is-num">{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
-            <td className="is-num"><Money value={row.net} masked={hidden} /></td>
+            <td className="num">{typeof row.gross === "number" ? <Money value={row.gross} masked={hidden} /> : "—"}</td>
+            <td className="num">{typeof row.cumBooked === "number" ? <Money value={row.cumBooked} masked={hidden} /> : "—"}</td>
+            <td className="num">{typeof row.fees === "number" ? formatPrem(row.fees) : "—"}</td>
+            <td className="num"><Money value={row.net} masked={hidden} /></td>
             <td><Pill tone={reasonTone(row.reason)} dot={false}>{row.reason.replaceAll("_", " ")}</Pill></td>
           </tr>
         ))}

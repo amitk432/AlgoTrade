@@ -1,5 +1,7 @@
 # Delta Warm Glass
 
+Read this guide before creating or changing any UI element, and update it in the same change when a rule changes.
+
 Preserve the warm scene, white page heading, frosted panels and teal selection from the existing workspace. Use Inter for headings and controls. The scene base is #5b4130, the opaque surface #f8f4ef, ink #2a2521, accent #187866, gain #13805a and loss #cc3b2c.
 
     Delta     workspace navigation     search · controls · account
@@ -39,6 +41,25 @@ Use the tokens in `frontend/src/design/glass.css`. Page overrides belong beside 
 - Inter headings use a single H1 with clamp(2.5rem, 4.4vw, 4rem), 0.98 line height and −0.05em tracking. Let long labels wrap. Use sentence case and tabular numbers for changing figures. Give each card a clear heading, value and short description.
 - Keep motion brief using cubic-bezier(.22, 1, .36, 1). Respect reduced motion. Price updates must not move controls, steal focus or repeatedly announce an entire table.
 
+## Tables
+
+Every table uses one header theme. `frontend/src/design/glass.css` owns it (search "one header theme"). Page styles may set column widths, side padding, alignment and wrapping for a table. They must not set the header's font, color, background, border or position.
+
+| Part | Rule |
+| --- | --- |
+| Header text | `--text-xs` (13px), weight 500, `--muted`, line height 1.3, .01em tracking |
+| Header case | Sentence case, never uppercase: "Entry price", "SL level". Keep acronyms and names: P&L, SL / TP, CE, PE, IST, Delta |
+| Header surface | Transparent with no border, 8px above and below. Rows are the glass strips beneath it |
+| Pinned header | Only inside a box that scrolls by itself (`.timeline-scroll`, `.pnl-data`, `.option-chain-dialog`), on opaque `--surface` |
+| Alignment | Text left, numbers right. Put `num` on both the `th` and its `td`. Header and cells share the same side padding |
+| Sorting | Use `SortTh` from `components/ui/TableControls.tsx`. It looks like a plain label with an arrow. The active column uses `--accent` |
+| Units and zone | Put them in brackets: "Entry (IST)", "Net P&L (USD)" |
+| Accessibility | Each header has `scope="col"`. A header with no text, such as a row action column, has an `aria-label` |
+| Phones | Use `mobile-cards`, with a `data-label` on each cell that matches the header. Labels use the header's size, weight, color and case |
+| Long tables | Use `TablePagination`. Do not put a second vertical scroll inside a paginated table |
+
+`frontend/tests/tableHeaders.test.ts` rejects header styling outside `glass.css` and headers with no scope or name. In browser tests call `expectTableHeaderTheme(page)` when a table is on screen. It checks the theme, the alignment with the cells and that no label is cut off.
+
 ## Interaction contracts
 
 ### Settings and MT5 setup
@@ -49,9 +70,17 @@ In Algo Settings → MT5 accounts, use one **Connect an account** action. Replac
 
 Open **MT5 market data** for the selected broker in Algos → MT5. Keep instrument names, interval, history and quotes there. Require explicit confirmation to change an existing feed. Disable strategy creation until the user has configured an instrument. Test cancellation, switching accounts, and rejection of edits that would invalidate a saved strategy. Keep credentials and connector tokens out of AI context and analytics.
 
+### Number fields
+
+Show exactly what is typed. Do not clamp, round or refill a value while someone is typing, or "1" turns into "2" and "15" into "25". Use `readNumber` and `shownNumber` from `frontend/src/utils/numberField.ts`. Let `required`, `min` and `max` stop the form from saving a bad value.
+
+### Pop-ups
+
+A click outside never closes a dialog, a pop-up or Filters. Close them with the close button, Cancel or Escape. Menus, selects, date and time pickers and header dropdowns still close on an outside click. Use `ModalBackdrop`. Keep an info pop-up to the few values needed to recognize the item. In history, a hover card shows the settings saved when the trade opened, never today's settings. Keep the trading mode badge on solid white so it stays readable.
+
 ### Filters
 
-Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Use the theme’s rounded selection tracks and inset date controls. Start and end dates are inclusive calendar days in IST. Quick ranges include today. Execution mode uses the recorded cycle, even when a strategy later switches modes. Wins and losses count closed cycles only. Copy the applied values on open. Anchor filters to the trigger without a backdrop. Include All time, Today, Last 7 days, Last 10 days and This month. Reset only the draft. Escape, click outside, close and Cancel discard changes. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
+Open the BTC or Gold option chain in a labelled modal with sticky column headings, highlighted ATM strike and locally scrollable prices. Preserve the underlying page position on close. Keep the algo selector inline above performance. Keep the tabs for changing views. Place secondary criteria in a compact Filters dialog with a visible summary on its trigger. Use the theme’s rounded selection tracks and inset date controls. Start and end dates are inclusive calendar days in IST. Quick ranges include today. Execution mode uses the recorded cycle, even when a strategy later switches modes. Wins and losses count closed cycles only. Copy the applied values on open. Anchor filters to the trigger without a backdrop. Include All time, Today, Last 7 days, Last 10 days and This month. Reset only the draft. Escape, close and Cancel discard changes; a click outside does nothing. Apply filters commits once. Update chart, totals and records together. For no matches, explain the active restriction and allow reset.
 
 ### AI and form changes
 

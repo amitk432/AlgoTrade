@@ -542,17 +542,17 @@ export function TradeProcessModal({
                 <table className="mobile-cards">
                   <thead>
                     <tr>
-                      <th>Time (IST)</th>
-                      <th className="num">{asset.label} Spot</th>
-                      <th className="num">SL Spot</th>
-                      <th className="num">CE</th>
-                      <th className="num">PE</th>
-                      <th className="num">Combined</th>
-                      <th className="num">SL Level</th>
-                      <th className="num">Delta Fee</th>
-                      <th className="num">{effectiveCosts ? `Net P&L (${currency})` : `P&L (${currency})`}</th>
-                      <th className="num">Return %</th>
-                      <th>State</th>
+                      <th scope="col">Time (IST)</th>
+                      <th scope="col" className="num">{asset.label} spot</th>
+                      <th scope="col" className="num">SL spot</th>
+                      <th scope="col" className="num">CE</th>
+                      <th scope="col" className="num">PE</th>
+                      <th scope="col" className="num">Combined</th>
+                      <th scope="col" className="num">SL level</th>
+                      <th scope="col" className="num">Delta fee</th>
+                      <th scope="col" className="num">{effectiveCosts ? `Net P&L (${currency})` : `P&L (${currency})`}</th>
+                      <th scope="col" className="num">Return %</th>
+                      <th scope="col">State</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -566,8 +566,8 @@ export function TradeProcessModal({
                           <td data-label="Time (IST)">
                             <time dateTime={item.time_ist}>{displayDateTime(item.time_ist)}</time>
                           </td>
-                          <td data-label={`${asset.label} Spot`} className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
-                          <td data-label="SL Spot" className="num">
+                          <td data-label={`${asset.label} spot`} className="num">{item.btc_spot == null ? "—" : fromUsd(Number(item.btc_spot))}</td>
+                          <td data-label="SL spot" className="num">
                             {item.sl_spot == null ? (
                               "—"
                             ) : (
@@ -584,13 +584,13 @@ export function TradeProcessModal({
                           <td data-label="CE" className="num">{fromUsd(Number(item.call_price))}</td>
                           <td data-label="PE" className="num">{fromUsd(Number(item.put_price))}</td>
                           <td data-label="Combined" className="num">{fromUsd(Number(item.combined_price))}</td>
-                          <td data-label="SL Level" className="num">
+                          <td data-label="SL level" className="num">
                             {fromUsd(Number(item.sl_premium))}
                             {item.sl_remaining_pct != null && (
                               <small className="sub">{item.sl_remaining_pct}% SL left</small>
                             )}
                           </td>
-                          <td data-label="Delta Fee" className="num">
+                          <td data-label="Delta fee" className="num">
                             {item.commission_inr == null ? "—" : fromInr(Number(item.commission_inr))}
                           </td>
                           <td data-label={effectiveCosts ? "Net P&L" : "P&L"} className={["num", profitClass(pnlInr)].join(" ")}>

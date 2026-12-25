@@ -46,56 +46,18 @@
 .pf-positions-wrap { min-width: 0; border-top: 1px solid var(--border); }
 .pf-page .pf-positions { width: 100%; min-width: 0; table-layout: fixed; }
 .pf-page .pf-positions :is(th, td) {
-  padding: .62rem .4rem;
-  font-size: .78rem;
+  padding-inline: .4rem;
   white-space: nowrap;
-  vertical-align: middle;
   text-align: left;
+}
+.pf-page .pf-positions td {
+  padding-block: .62rem;
+  font-size: .78rem;
+  vertical-align: middle;
 }
 .pf-page .pf-positions :is(th.num, td.num) {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-.pf-page .pf-positions thead th {
-  font-size: .72rem;
-  font-weight: 600;
-  color: var(--muted);
-  line-height: 1.25;
-  padding-top: .7rem;
-  padding-bottom: .5rem;
-  background: transparent !important;
-  border: 0 !important;
-  white-space: nowrap;
-}
-.pf-page .pf-positions thead th button.sort {
-  display: inline-flex;
-  align-items: center;
-  gap: .22rem;
-  width: auto;
-  min-height: 0;
-  padding: .15rem 0;
-  margin: 0;
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  appearance: none;
-  -webkit-appearance: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.pf-page .pf-positions thead th button.sort:hover:not(:disabled) {
-  background: transparent !important;
-  box-shadow: none !important;
-  color: var(--text) !important;
-}
-.pf-page .pf-positions thead th[aria-sort] button.sort {
-  color: var(--accent) !important;
-  background: transparent !important;
-  box-shadow: none !important;
 }
 .pf-page .pf-positions .pf-sym {
   display: flex;
@@ -183,6 +145,11 @@
   border-radius: 999px;
   flex: none;
 }
+/* Thirteen fixed columns: long labels wrap, and narrow desktops show only the active sort arrow. */
+.pf-page .pf-positions th button.sort { white-space: normal; text-align: inherit; }
+@media (max-width: 1279px) {
+  .pf-page .pf-positions th:not([aria-sort]) button.sort > span { display: none; }
+}
 @media (min-width: 1101px) {
   .pf-page .pf-positions th:nth-child(1) { width: 17.5%; }
   .pf-page .pf-positions th:nth-child(2) { width: 6.5%; }
@@ -211,7 +178,7 @@
   }
   .pf-page .pf-positions :is(th.num, td.num) { text-align: left; }
   .pf-page .pf-positions td[data-label]::before {
-    content: attr(data-label); font-size: .7rem; font-weight: 600; color: var(--muted);
+    content: attr(data-label); font-size: var(--text-xs); font-weight: 500; color: var(--muted);
   }
   .pf-page .pf-positions td[data-label="Contract"], .pf-page .pf-positions td.actions-cell { grid-column: 1 / -1; }
   .pf-page .pf-positions td.actions-cell { align-items: flex-end; }

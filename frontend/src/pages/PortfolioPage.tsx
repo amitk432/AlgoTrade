@@ -1111,7 +1111,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                           <SortTh label="Net P&L" sortKey="net" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
                           <SortTh label="Closing bal" sortKey="closing" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
                           <SortTh label="Trades (W/L)" sortKey="trades" sort={ledgerTable.sort} onSort={ledgerTable.toggleSort} num />
-                          <th />
+                          <th scope="col" aria-label="Actions" />
                         </tr>
                       </thead>
                       <tbody>
@@ -1359,9 +1359,9 @@ function formatExecutedIst(raw: string | null | undefined) {
                           <SortTh label="Executed (IST)" sortKey="executed" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
                           <SortTh label="Entry spot" sortKey="entry_btc" sort={positionsTable.sort} onSort={positionsTable.toggleSort} num />
                           <SortTh label="Expiry" sortKey="expiry" sort={positionsTable.sort} onSort={positionsTable.toggleSort} />
-                          <th>SL / TP</th>
-                          <th>Greeks</th>
-                          <th />
+                          <th scope="col">SL / TP</th>
+                          <th scope="col">Greeks</th>
+                          <th scope="col" aria-label="Actions" />
                         </tr>
                       </thead>
                       <tbody>
@@ -2172,7 +2172,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                           <SortTh label="Size" sortKey="size" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                           <SortTh label="Price" sortKey="price" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                           <SortTh label="Role" sortKey="role" sort={fillsTable.sort} onSort={fillsTable.toggleSort} />
-                          <th>Exit reason / trigger</th>
+                          <th scope="col">Exit reason / trigger</th>
                           <SortTh label="Commission fee" sortKey="fee" sort={fillsTable.sort} onSort={fillsTable.toggleSort} num />
                         </tr>
                       </thead>
@@ -2212,7 +2212,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                           <SortTh label="Side" sortKey="side" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
                           <SortTh label="Source" sortKey="source" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
                           <SortTh label="State" sortKey="state" sort={ordersTable.sort} onSort={ordersTable.toggleSort} />
-                          <th>Exit reason / trigger</th>
+                          <th scope="col">Exit reason / trigger</th>
                           <SortTh label="Size" sortKey="size" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
                           <SortTh label="Fill / limit" sortKey="price" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
                           <SortTh label="Cashflow" sortKey="cashflow" sort={ordersTable.sort} onSort={ordersTable.toggleSort} num />
@@ -2472,9 +2472,9 @@ function formatExecutedIst(raw: string | null | undefined) {
                         <SortTh label="Symbol" sortKey="symbol" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
                         <SortTh label="Side" sortKey="side" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
                         <SortTh label="Source" sortKey="source" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} />
-                        <th>Exit reason / trigger</th>
+                        <th scope="col">Exit reason / trigger</th>
                         <SortTh label="Size" sortKey="size" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
-                        <SortTh label="Fill Price" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
+                        <SortTh label="Fill price" sortKey="price" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Cashflow" sortKey="cashflow" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Gross P&L" sortKey="gross" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
                         <SortTh label="Fees" sortKey="fees" sort={dayTradesTable.sort} onSort={dayTradesTable.toggleSort} num />
@@ -2490,7 +2490,7 @@ function formatExecutedIst(raw: string | null | undefined) {
                           <td data-label="Source">{t.source || t.order_type}</td>
                           <td data-label="Exit reason / trigger">{historyExit(t.id, t)}</td>
                           <td data-label="Size" className="num">{t.size ?? "—"}</td>
-                          <td data-label="Fill Price" className="num">{formatMoney(t.fill_price, currency)}</td>
+                          <td data-label="Fill price" className="num">{formatMoney(t.fill_price, currency)}</td>
                           <td data-label="Cashflow" className={["num", toneClass(t.cashflow_usd)].join(" ")}>{fmtAcct(t.cashflow_usd, true)}</td>
                           <td data-label="Gross P&L" className={["num", toneClass(t.gross_pnl_usd)].join(" ")}>{fmtAcct(t.gross_pnl_usd, true)}</td>
                           <td data-label="Fees" className="num">{fmtAcct(t.fees_usd)}</td>
