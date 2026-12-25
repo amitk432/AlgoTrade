@@ -13,6 +13,7 @@ from app.db.dependencies import Database
 from app.integrations.delta_exchange.client import (
     public_btc_option_tickers,
     public_btc_spot,
+    public_max_leverage,
     public_option_tickers,
     public_xaut_spot,
 )
@@ -385,15 +386,10 @@ async def place_straddle(payload: LiveStraddleOrderRequest, account: Account, id
 
 async def _place_straddle(payload: LiveStraddleOrderRequest, account):
     client = portfolio_services.require_delta_client(account)
-    if payload.leverage is not None:
-        await asyncio.gather(
-            client.set_leverage(payload.call_product_id, payload.leverage),
-            client.set_leverage(payload.put_product_id, payload.leverage),
-        )
     use_balancing = payload.normalize_lots
     balanced_info: dict | None = None
-    if use_balancing:
-        total = payload.total_lots if payload.total_lots is not None else int(payload.size or 0) * 2
+    ct = pt = None
+    if use_balancing or payload.max_leverage:
         btc_tickers, xaut_tickers = await asyncio.gather(
             public_btc_option_tickers(),
             public_option_tickers("XAUT"),
@@ -408,7 +404,9 @@ async def _place_straddle(payload: LiveStraddleOrderRequest, account):
         ct = by_pid.get(payload.call_product_id)
         pt = by_pid.get(payload.put_product_id)
         if not ct or not pt:
-            raise HTTPException(400, "Could not fetch live option quotes for CE/PE lot balancing.")
+            raise HTTPException(400, "Could not fetch live option quotes for these contracts. No order was placed.")
+    if use_balancing:
+        total = payload.total_lots if payload.total_lots is not None else int(payload.size or 0) * 2
         ce_prem = _ticker_balance_price(ct, payload.normalize_price_source)
         pe_prem = _ticker_balance_price(pt, payload.normalize_price_source)
         cv = portfolio_services._num(ct.get("contract_value"), 0.001)
@@ -420,6 +418,15 @@ async def _place_straddle(payload: LiveStraddleOrderRequest, account):
         balanced_info = res.to_dict()
     else:
         call_size = put_size = int(payload.size or 0)
+
+    leverages = [payload.leverage, payload.leverage]
+    if payload.max_leverage:
+        found = await asyncio.gather(public_max_leverage(ct["symbol"]), public_max_leverage(pt["symbol"]))
+        leverages = [lev or payload.leverage for lev in found]  # unknown: keep what is set on Delta
+    await asyncio.gather(*(
+        client.set_leverage(pid, lev)
+        for pid, lev in zip((payload.call_product_id, payload.put_product_id), leverages, strict=True) if lev
+    ))
 
     call_body: dict = {
         "product_id": payload.call_product_id,

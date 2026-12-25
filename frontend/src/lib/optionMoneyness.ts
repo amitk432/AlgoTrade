@@ -69,6 +69,13 @@ export function resolveLegFromChain(
   return pickLeg(candidates[Math.abs(step) - 1]);
 }
 
+/** Mirrors `backend/app/services/lot_balancer.py:split_total_lots`: both legs carry equal premium. Null until it can be worked out. */
+export function splitTotalLots(total: number, cePremium: number, pePremium: number): { ce: number; pe: number } | null {
+  if (!(total >= 2) || !(cePremium > 0) || !(pePremium > 0)) return null;
+  const ce = Math.max(1, Math.min(Math.round((total * pePremium) / (cePremium + pePremium)), total - 1));
+  return { ce, pe: total - ce };
+}
+
 export function formatLegLivePrice(leg: OptionPreviewLeg | null): string {
   if (!leg) return "Strike unavailable on current chain";
   const strikeStr = `$${leg.strike_price.toLocaleString("en-US")}`;

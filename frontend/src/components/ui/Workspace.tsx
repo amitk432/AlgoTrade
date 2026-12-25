@@ -1,3 +1,4 @@
+import { RefreshButton } from "./RefreshButton";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
@@ -156,7 +157,7 @@ export function DataError({ error, retry, title, accountAccess = false }: {
       detail={status === 401 ? "Sign in again to restore this session." : accountAccess ? "This account cannot access these records." : "This operation requires additional permissions."} />;
   }
   return <DataState kind="error" title={title} detail={requestError(error, "Try again to reload this section.")}
-    action={<button className="secondary" type="button" onClick={retry}><Icon name="refresh" width="16" height="16" /> Retry</button>} />;
+    action={<RefreshButton className="secondary" iconSize={16} onClick={retry}>Retry</RefreshButton>} />;
 }
 
 export function requestError(error: unknown, fallback: string) {

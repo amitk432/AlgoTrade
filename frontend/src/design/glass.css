@@ -208,7 +208,9 @@ h2 { letter-spacing: -.025em; }
 .g-logo-mark { flex: none; overflow: visible; }
 .g-logo-word { font: 600 1.125rem/1 var(--display); letter-spacing: -.035em; }
 
+@keyframes g-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: no-preference) {
+  .is-spinning { animation: g-spin .8s cubic-bezier(.45, .1, .55, .9) infinite; }
   .g-logo-peak { stroke-dasharray: 1; animation: g-draw .9s .1s var(--ease-out) both; }
   .g-logo-tick { stroke-dasharray: 1; animation: g-draw .7s .7s var(--ease-out) both; }
   .g-logo-dot { transform-origin: 25.6px 12.4px; animation: g-pop .45s 1.25s cubic-bezier(.34, 1.8, .64, 1) both, g-pulse 2.8s 2s ease-in-out infinite; }

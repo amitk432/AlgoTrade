@@ -143,7 +143,7 @@ export function NvidiaNimConfig({
               void catalog.refetch();
             }}
           >
-            <Icon name="refresh" width="13" height="13" /> {catalog.isFetching ? "Syncing…" : "Sync Models"}
+            <Icon name="refresh" width="13" height="13" className={catalog.isFetching ? "is-spinning" : undefined} /> {catalog.isFetching ? "Syncing…" : "Sync Models"}
           </button>
         </div>
       </div>

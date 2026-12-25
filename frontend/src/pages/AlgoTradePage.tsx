@@ -5,6 +5,7 @@ import {
   formatMoneyness,
   normalizeMoneyness,
   resolveLegFromChain,
+  splitTotalLots,
 } from "../lib/optionMoneyness";
 import { PerformanceFilterDialog } from "../components/ui/PerformanceFilterDialog";
 import { allPerformance, filterPerformance, filterSummary, istDate, IST_OFFSET_MS, type PerformanceFilters } from "../utils/performanceFilters";
@@ -1002,13 +1003,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   const ceMark = resolvedCe?.mark_price ?? previewData?.atm?.call?.mark_price ?? 0;
                   const peMark = resolvedPe?.mark_price ?? previewData?.atm?.put?.mark_price ?? 0;
                   const cv = resolvedCe?.contract_value ?? previewData?.atm?.call?.contract_value ?? 0.001;
-                  let approxCe: number | null = null;
-                  let approxPe: number | null = null;
-                  if (total >= 2 && ceMark > 0 && peMark > 0) {
-                    const rawCe = Math.round((total * peMark) / (ceMark + peMark));
-                    approxCe = Math.max(1, Math.min(rawCe, total - 1));
-                    approxPe = total - approxCe;
-                  }
+                  const split = splitTotalLots(total, ceMark, peMark);
+                  const approxCe = split?.ce ?? null;
+                  const approxPe = split?.pe ?? null;
                   return (
                     <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
                       <div className="algo-form-grid">
@@ -1875,7 +1872,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                               });
                             }}
                           >
-                            <Icon name="refresh" width="15" height="15" />
+                            <Icon name="refresh" width="15" height="15" className={evalMut.isPending && evalMut.variables === a.id ? "is-spinning" : undefined} />
                           </button>
                           <button
                             type="button"

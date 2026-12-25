@@ -76,6 +76,7 @@ class LiveStraddleOrderRequest(BaseModel):
     put_limit_price: Decimal | None = Field(default=None, gt=0)
     reduce_only: bool = False
     leverage: int | None = Field(default=None, ge=1, le=200)
+    max_leverage: bool = False  # highest Delta allows per contract, like algo entries
 
     @model_validator(mode="after")
     def validate_straddle(self):

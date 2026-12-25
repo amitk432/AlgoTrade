@@ -1,3 +1,4 @@
+import { RefreshButton } from "../ui/RefreshButton";
 import { DateField } from "../ui/Calendar";
 import { BacktestProgress } from "./BacktestProgress";
 import { StrategyIdeas } from "./StrategyIdeas";
@@ -1697,9 +1698,9 @@ export function GoldBacktest() {
           title="Saved Gold backtests"
           subtitle="Gold futures runs saved on this workspace, shared with every user"
           action={
-            <button type="button" className="secondary btn-sm" onClick={() => savedQuery.refetch()} disabled={savedQuery.isFetching}>
-              <Icon name="refresh" width="14" height="14" /> Refresh
-            </button>
+            <RefreshButton className="secondary btn-sm" busy={savedQuery.isFetching} disabled={savedQuery.isFetching} onClick={() => void savedQuery.refetch()}>
+              Refresh
+            </RefreshButton>
           }
         >
           {savedQuery.isError ? (
