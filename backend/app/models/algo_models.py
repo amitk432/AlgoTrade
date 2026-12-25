@@ -125,3 +125,5 @@ class AlgoTradeCycle(Base):
     peak_pnl_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     close_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
     exit_thresholds: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # The algo's rules when this trade opened. Written once, so later edits to the algo never change it.
+    entry_settings: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)

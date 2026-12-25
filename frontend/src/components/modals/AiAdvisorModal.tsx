@@ -128,7 +128,7 @@ export function AiAdvisorModal({
   }
 
   return (
-    <ModalBackdrop role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <ModalBackdrop role="presentation">
       <section ref={dialogRef} className="panel modal-dialog modal-wide ai-modal" role="dialog" aria-modal="true" aria-labelledby="ai-modal-title">
         <header className="modal-head">
           <div>

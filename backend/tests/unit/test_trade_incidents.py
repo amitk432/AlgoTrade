@@ -12,7 +12,7 @@ from app.core.config import Settings
 from app.integrations.delta_exchange import client as delta_client
 from app.integrations.delta_exchange.client import DeltaClient, RateLimited
 from app.integrations.delta_exchange.ws_feed import DeltaMarketFeed, market_feed
-from app.models.algo_models import AlgoTradeCycle
+from app.models.algo_models import AlgoStrategy, AlgoTradeCycle
 from app.services import algo_engine
 from app.services.algo_fills import reconcile_fills
 from app.services.finance_math import book_exit_price
@@ -275,3 +275,13 @@ def test_every_trade_has_a_uuid_that_is_never_serialized():
         payload = repr(algo_engine.serialize_cycle(cycle))
         assert cycle.trade_uid not in payload and "secret-order-uid" not in payload
     assert AlgoTradeCycle.__table__.c.trade_uid.unique
+
+
+def test_a_trade_keeps_the_settings_it_was_opened_with():
+    algo = AlgoStrategy(id=1, name="A", owner_key="u", execution_mode="paper", lots_per_leg=1,
+                        combined_stop_loss_usd=40.0, combined_sl_unit="percent", trailing_sl_enabled=True)
+    cycle = algo_engine._new_cycle(algo, {"symbol": CALL}, {"symbol": PUT}, 1.0, 1.0, START, 1.0, orders=[], leverage=(1, 1))
+    algo.combined_stop_loss_usd, algo.trailing_sl_enabled = 90.0, False
+    cycle.gross_pnl_usd = cycle.fees_usd = cycle.net_pnl_usd = 0.0
+    saved = algo_engine.serialize_cycle(cycle)["entry_settings"]
+    assert (saved["combined_stop_loss_usd"], saved["combined_sl_unit"], saved["trailing_sl_enabled"]) == (40.0, "percent", True)

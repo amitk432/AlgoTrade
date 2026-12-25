@@ -55,11 +55,7 @@ export function CommandPalette({
 
   return (
     <dialog className="panel modal-dialog palette-dialog command-dialog" aria-label="Command palette"
-      onCancel={onClose} onClick={event => {
-        if (event.target !== event.currentTarget) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
-      }}>
+      onCancel={onClose}>
         <div className="palette-search">
           <Icon name="search" width="16" height="16" />
           <input
@@ -80,6 +76,9 @@ export function CommandPalette({
               }
             }}
           />
+          <button type="button" className="icon-button" aria-label="Close command palette" onClick={onClose}>
+            <Icon name="close" width="16" height="16" />
+          </button>
         </div>
         <div className="palette-list" ref={listRef} onKeyDown={event => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

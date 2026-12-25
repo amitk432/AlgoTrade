@@ -345,6 +345,7 @@ def serialize_cycle(cycle: AlgoTradeCycle, *, rules: dict | None = _LOADED) -> d
         "peak_pnl_usd": round(cycle.peak_pnl_usd, 2) if cycle.peak_pnl_usd is not None else None,
         "close_reason": cycle.close_reason,
         "exit_thresholds": {k: v for k, v in (rules or {}).items() if k != "samples"} or None,
+        "entry_settings": getattr(cycle, "entry_settings", None),
         "pnl_basis": "actual_fills" if cycle.mode == "live" and orders and all(o.get("fill_id") for o in orders) else "estimated",
     }
 
@@ -771,6 +772,15 @@ def _leverage_label(levs: tuple[int, int]) -> str:
     return f"{levs[0]}x (max)" if levs[0] == levs[1] else f"CALL {levs[0]}x / PUT {levs[1]}x (max)"
 
 
+ENTRY_SETTINGS = (
+    "entry_time_ist", "exit_time_ist",
+    "combined_stop_loss_usd", "combined_sl_unit", "combined_take_profit_usd", "combined_tp_unit",
+    "trailing_sl_enabled", "trailing_sl_activate_usd", "trailing_activate_unit",
+    "trailing_sl_offset_usd", "trailing_offset_unit", "disable_tp_on_trailing",
+    "breakeven_enabled", "move_sl_to_breakeven_usd", "breakeven_unit", "breakeven_buffer_usd",
+)
+
+
 def _new_cycle(
     algo, call_t, put_t, combined_prem, spot, now_utc, start_capital,
     *, orders, leverage, call_lots: int | None = None, put_lots: int | None = None,
@@ -798,6 +808,7 @@ def _new_cycle(
         put_lots=p_lots,
         entry_combined_premium_usd=combined_prem,
         orders_json=dumps(orders, default=str),
+        entry_settings={key: getattr(algo, key, None) for key in ENTRY_SETTINGS},
     )
 
 

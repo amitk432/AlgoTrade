@@ -1,5 +1,11 @@
 # Changelog — Delta Research
 
+## 2026-12-26 — Trade settings in history, pop-up and table fixes
+
+- Each trade now saves its algo's SL, TP, trailing and breakeven settings at entry (`entry_settings`, migration 040). Hover the algo name in Execution history to see them. Past trades are filled in only when the algo has not been edited since.
+- Clicking outside a pop-up no longer closes it. Use its buttons or Escape. Menus and date, time and select lists still close.
+- Shorter algo info pop-up. Table rows no longer show through the column headers, the daily ledger has no inner scroll box, and the trading-mode badge is readable.
+
 ## 2026-12-25 — Production readiness
 
 - Repeated order, straddle and close requests are recognised by `Idempotency-Key` (migration 039). Delta 5xx errors are treated as unknown outcomes and no longer pause balance protection for 5 minutes.

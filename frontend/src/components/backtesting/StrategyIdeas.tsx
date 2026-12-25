@@ -32,7 +32,7 @@ export function StrategyIdeas({ market, context, candidates }: {
       <Icon name="sparkles" width="15" height="15" /> AI strategies
     </button></PageAction>
     {applied && <small role="status">Applied {applied}. Review the form before running.</small>}
-    {options.length > 0 && <ModalBackdrop onClick={e => { if (e.target === e.currentTarget) close(); }}>
+    {options.length > 0 && <ModalBackdrop>
       <section className="panel modal-dialog stack" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="ideas-title">
         <header className="modal-head">
           <h2 id="ideas-title">{market} strategies to test</h2>

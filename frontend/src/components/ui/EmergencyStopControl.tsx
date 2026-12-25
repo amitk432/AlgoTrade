@@ -51,7 +51,7 @@ export default function EmergencyStopControl({ connected }: { connected: boolean
         <span>Stop</span>
       </button>
       {open && (
-        <ModalBackdrop className="confirm-backdrop" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
+        <ModalBackdrop className="confirm-backdrop" role="presentation">
           <section ref={dialogRef} className="panel modal-dialog confirm-dialog confirm-tone-danger" role="alertdialog" aria-modal="true" aria-labelledby="estop-title" aria-describedby="estop-desc">
             <header className="modal-head confirm-head">
               <div className="confirm-head-main">

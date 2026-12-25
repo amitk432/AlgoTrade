@@ -850,9 +850,6 @@ export default function App() {
       {showCoverage && (
         <ModalBackdrop
           role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowCoverage(false);
-          }}
         >
           <section
             ref={coverageDialogRef}

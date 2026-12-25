@@ -179,9 +179,6 @@ export function TradeProcessModal({
   return (
     <ModalBackdrop
       role="presentation"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
     >
       <section
         ref={dialogRef}

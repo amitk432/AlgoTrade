@@ -144,7 +144,15 @@ export interface AlgoTradeCycle {
     tp_enabled: boolean;
     protected_stop_usd: number | null;
   } | null;
+  /** The algo's rules when this trade opened; null on older trades that predate the record. */
+  entry_settings?: AlgoRules & Pick<AlgoStrategy, "entry_time_ist" | "exit_time_ist"> | null;
 }
+
+export type AlgoRules = Pick<AlgoStrategy,
+  | "combined_stop_loss_usd" | "combined_sl_unit" | "combined_take_profit_usd" | "combined_tp_unit"
+  | "trailing_sl_enabled" | "trailing_sl_activate_usd" | "trailing_activate_unit"
+  | "trailing_sl_offset_usd" | "trailing_offset_unit" | "disable_tp_on_trailing"
+  | "breakeven_enabled" | "move_sl_to_breakeven_usd" | "breakeven_unit" | "breakeven_buffer_usd">;
 
 export interface AlgoPerformance {
   total_cycles: number;

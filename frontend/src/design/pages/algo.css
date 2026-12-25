@@ -217,3 +217,15 @@
 .algo-cycle-table th button { font-weight:600; text-align:inherit; padding: .25rem .15rem; background:transparent; border:0; box-shadow:none; border-radius:4px; }
 .algo-cycle-table td[data-label="Entry (IST)"], .algo-cycle-table td[data-label="Exit (IST)"] { white-space:nowrap; min-width:7rem; }
 .algo-cycle-table td[data-label="Entry (IST)"] div + div, .algo-cycle-table td[data-label="Exit (IST)"] div:nth-child(2) { color:var(--muted); }
+
+/* History hover card (settings at entry) and the algo info pop-up: plain label / value rows. */
+.cycle-tip, .cycle-tip > span { display: grid; gap: .3rem; }
+.cycle-tip > span { grid-template-columns: 5.2rem minmax(0, 1fr); gap: .6rem; }
+.cycle-tip i { font-style: normal; opacity: .72; }
+.cycle-tip small { opacity: .72; }
+.algo-brief { margin: 0; }
+.algo-brief > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 1rem; padding: .6rem 0; }
+.algo-brief > div + div { border-top: 1px solid var(--border); }
+.algo-brief dt { color: var(--muted); }
+.algo-brief dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.modal-dialog.algo-info-dialog { width: min(100%, 32rem); }
