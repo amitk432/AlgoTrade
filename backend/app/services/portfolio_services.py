@@ -19,6 +19,7 @@ from app.integrations.delta_exchange.client import (
     public_l2_orderbook,
     public_option_tickers,
     public_xaut_spot,
+    streamed_leg_tickers,
 )
 from app.integrations.delta_exchange.ws_feed import subscribe_market_symbols
 from app.models.algo_models import AlgoTradeCycle
@@ -91,15 +92,19 @@ def _symbol_settlement_utc(symbol: str | None) -> time:
     return time(12, 0)
 
 
-async def _option_tickers_for_positions(positions_raw: list[dict], *, always_include_xaut: bool = False) -> list[dict]:
-    has_xaut = always_include_xaut or any(
-        "-XAUT-" in str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
-        for p in positions_raw
-    )
-    if has_xaut:
-        btc_t, xaut_t = await asyncio.gather(public_option_tickers("BTC"), public_option_tickers("XAUT"))
-        return [*btc_t, *xaut_t]
-    return await public_option_tickers("BTC")
+async def _option_tickers_for_positions(positions_raw: list[dict]) -> list[dict]:
+    """Quotes for the open positions: from the live stream when every leg is fresh there, else the full chain."""
+    by_asset: dict[str, list[str]] = {}
+    for p in positions_raw:
+        symbol = str(p.get("product_symbol") or (p.get("product") or {}).get("symbol") or "").upper()
+        if _num(p.get("size")) != 0:
+            by_asset.setdefault("XAUT" if "-XAUT-" in symbol else "BTC", []).append(symbol)
+
+    async def read(asset: str, symbols: list[str]) -> list[dict]:
+        return streamed_leg_tickers(asset, tuple(symbols)) or await public_option_tickers(asset)
+
+    chains = await asyncio.gather(*(read(asset, symbols) for asset, symbols in by_asset.items()))
+    return [row for chain in chains for row in chain]
 
 
 def owner_key_for(account) -> str:
