@@ -6,11 +6,12 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import update
 
-from app.core.security import Account, is_operator
+from app.core.security import Account, Token, is_operator
 from app.db.dependencies import Database
 from app.integrations.delta_exchange.authentication import verify_delta_credentials
 from app.models.algo_models import AlgoStrategy
 from app.models.user_models import AuditEvent
+from app.repositories import user_repository
 from app.schemas.auth_schemas import (
     GoogleCallbackRequest,
     SupabasePkceRequest,
@@ -157,17 +158,16 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
 
 
 @shared.put("/password")
-async def update_password(payload: PasswordChangeRequest, account: Account, db: Database):
+async def update_password(payload: PasswordChangeRequest, account: Account, token: Token, db: Database):
     if account is None:
         raise HTTPException(400, "Workspace operator sessions do not use a user password.")
     if account.password_hash and (
         not payload.current_password
-        or not auth_service.verify_password(
-            payload.current_password, account.password_hash
-        )
+        or not await auth_service.check_password(payload.current_password, account)
     ):
         raise HTTPException(400, "Current password is incorrect.")
-    account.password_hash = auth_service.hash_password(payload.new_password)
+    account.password_hash = await auth_service.hash_password_async(payload.new_password)
+    await user_repository.revoke_all_sessions(db, account.id, keep_digest=auth_service.digest(token))
     await db.flush()
     return {"status": "password_updated"}
 

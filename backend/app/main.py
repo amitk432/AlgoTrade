@@ -1,6 +1,7 @@
 from fastapi import Depends, FastAPI
 
 from app.core.logging import configure_logging
+from app.core.observability import install
 from app.core.security import authorize, authorize_workspace
 from app.routes import (
     ai_route,
@@ -18,9 +19,11 @@ from app.routes import (
     profile_route,
     settings_route,
 )
+from app.services.email_notifications import flush_emails_on_shutdown
 
 configure_logging()
-app = FastAPI(title="Delta Research Terminal — BTC Options Platform")
+app = FastAPI(title="Delta Research Terminal — BTC Options Platform", lifespan=flush_emails_on_shutdown)
+install(app)
 app.include_router(
     ai_route.router, prefix="/api", dependencies=[Depends(authorize_workspace)]
 )

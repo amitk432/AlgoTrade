@@ -1,11 +1,13 @@
 import asyncio
 from datetime import UTC, datetime
 from json import dumps, loads
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import desc, or_, select, text
+from sqlalchemy.orm import defer
 
 from app.core.security import Account
 from app.db.database import LOCK_ALGO, sessions, try_xact_lock
@@ -51,8 +53,56 @@ async def _get_owned_algo(db, account: Account, algo_id: int) -> AlgoStrategy:
     return algo
 
 
+# Rules of closed trades never change, so each is read once per process. Their recorded samples (up to 1,440 per
+# trade) are only for the timeline; loading them on every poll was most of this endpoint's cost.
+_CLOSED_RULES: dict[int, dict | None] = {}
+
+
+async def _exit_rules(db, cycles: list[AlgoTradeCycle]) -> dict[int, dict | None]:
+    """exit_thresholds without samples, by cycle id, for cycles loaded with that column deferred."""
+    missing = [c.id for c in cycles if c.status != "closed" or c.id not in _CLOSED_RULES]
+    found: dict[int, dict | None] = {}
+    if missing:
+        rows = await db.execute(select(AlgoTradeCycle.id, AlgoTradeCycle.exit_thresholds).where(AlgoTradeCycle.id.in_(missing)))
+        found = {cid: {k: v for k, v in (rules or {}).items() if k != "samples"} or None for cid, rules in rows}
+    if len(_CLOSED_RULES) > 20_000:
+        _CLOSED_RULES.clear()
+    out = {c.id: found[c.id] if c.id in found else _CLOSED_RULES.get(c.id) for c in cycles}
+    _CLOSED_RULES.update((c.id, out[c.id]) for c in cycles if c.status == "closed")
+    return out
+
+
+@router.get("/cycles")
+async def list_cycles(
+    account: Account,
+    db: Database,
+    before: Annotated[int | None, Query(gt=0)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+):
+    """Trade history, newest first. Pass next_before from one page as `before` for the next."""
+    query = (
+        select(AlgoTradeCycle)
+        .join(AlgoStrategy, AlgoStrategy.id == AlgoTradeCycle.algo_id)
+        .where(AlgoTradeCycle.owner_key == owner_key_for(account), AlgoStrategy.strategy_type != "delta_neutral")
+        .options(defer(AlgoTradeCycle.exit_thresholds))
+        .order_by(desc(AlgoTradeCycle.id))
+        .limit(limit + 1)
+    )
+    if before is not None:
+        query = query.where(AlgoTradeCycle.id < before)
+    rows = list((await db.scalars(query)).all())
+    page = rows[:limit]
+    rules = await _exit_rules(db, page)
+    return {"cycles": [serialize_cycle(c, rules=rules[c.id]) for c in page], "next_before": page[-1].id if len(rows) > limit else None}
+
+
 @router.get("")
 async def list_algos(account: Account, db: Database):
+    # Already plain JSON values: sending it directly skips FastAPI's encoder, half the CPU of this polled endpoint.
+    return JSONResponse(await algo_overview(account, db))
+
+
+async def algo_overview(account, db) -> dict:
     owner_key = owner_key_for(account)
     algos = list(
         (
@@ -78,10 +128,12 @@ async def list_algos(account: Account, db: Database):
             await db.scalars(
                 select(AlgoTradeCycle)
                 .where(AlgoTradeCycle.owner_key == owner_key, AlgoTradeCycle.algo_id.in_([a.id for a in algos]))
+                .options(defer(AlgoTradeCycle.exit_thresholds))
                 .order_by(desc(AlgoTradeCycle.entry_time_utc), desc(AlgoTradeCycle.id))
             )
         ).all()
     )
+    rules = await _exit_rules(db, cycles)
     # Use the same complete history for performance and the filterable history table.
     recent_cycles = cycles
     closed_cycles = [c for c in cycles if c.status == "closed"]
@@ -178,7 +230,7 @@ async def list_algos(account: Account, db: Database):
         serialized_algos.append(item)
 
     def _serialize_cycle_with_symbol(c: AlgoTradeCycle) -> dict:
-        row = serialize_cycle(c)
+        row = serialize_cycle(c, rules=rules[c.id])
         row["symbol"] = algo_symbol_by_id.get(c.algo_id) or ("XAUT" if "-XAUT-" in (c.call_symbol or "") else "BTC")
         return row
 

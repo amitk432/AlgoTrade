@@ -1395,3 +1395,6 @@ input[type=file]::file-selector-button { font:inherit; color:var(--on-accent); b
   .g-top .pill-btn .mode-full { display: none; }
   .g-top .pill-btn .mode-compact { display: inline; font-size: .6875rem; }
 }
+
+/* While a page loads, keep the footer below the fold so it is not pushed down when the content arrives. */
+#workspace:has(.data-state-loading) { min-height: 100dvh; }

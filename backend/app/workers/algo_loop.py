@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from time import monotonic
 
+from app.core.logging import configure_logging
 from app.integrations.delta_exchange.client import (
     close_shared_http_client,
     use_shared_http_client,
@@ -22,6 +23,7 @@ from app.integrations.delta_exchange.ws_feed import (
 )
 from app.services.algo_engine import run_active_algos_tick
 from app.services.email_notifications import flush_pending_emails
+from app.workers.shutdown import stop_on_sigterm
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +61,11 @@ async def run_forever() -> None:
     use_shared_http_client()
     enable_ws_market_feed()
     interval = loop_interval_seconds()
+    stop = stop_on_sigterm()
     min_pace = max(0.15, min(0.25, interval))
     logger.warning("Algo execution loop started: every %.0fms (timeout %.1fs)", interval * 1000, TICK_TIMEOUT_SECONDS)
     try:
-        while True:
+        while not stop.is_set():
             started = monotonic()
             ran = 0
             try:
@@ -89,5 +92,5 @@ async def run_forever() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_logging()
     asyncio.run(run_forever())

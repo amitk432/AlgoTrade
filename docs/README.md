@@ -23,6 +23,14 @@ Organized documentation for **Delta Research** (`algo-trading-platform`). Top-le
 | [Archive v1 (`design/archive-v1/`)](design/archive-v1/MASTER.md) | Pre-redesign Dec 8 terminal tokens & page specs (archived reference) |
 | [Archive 21st (`design/archive-21st/`)](design/archive-21st/DESIGN.md) | Nov 18 initial UI workstation draft (archived reference) |
 
+### Production readiness (`docs/engineering/`)
+| Document | Scope |
+|---|---|
+| [Final Report](engineering/FINAL_REPORT.md) & [Tracker](engineering/IMPLEMENTATION_TRACKER.md) | Status of all 32 requirements, tests and open items |
+| [Audit](engineering/PROJECT_AUDIT.md) & [Plan](engineering/IMPLEMENTATION_PLAN.md) | Baseline, findings and order of work |
+| [Performance](engineering/PERFORMANCE_REPORT.md) & [Security](engineering/SECURITY_REPORT.md) | Measurements, fixes and remaining risks |
+| [Architecture](engineering/ARCHITECTURE.md), [Deployment](engineering/DEPLOYMENT_GUIDE.md), [Rollback](engineering/ROLLBACK_GUIDE.md), [Backup](engineering/BACKUP_AND_RECOVERY.md), [Monitoring](engineering/MONITORING_AND_ALERTING.md) | Runbooks |
+
 ### Operations & Deployment (`docs/operations/` & `deploy/oci/`)
 | Document | Scope |
 |---|---|

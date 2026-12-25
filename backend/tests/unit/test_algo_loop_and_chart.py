@@ -128,12 +128,16 @@ def test_list_algos_sorts_main_chart_by_plotted_time():
             data = [[algo], [], [closed_cycle, open_cycle]][self.calls - 1]
             return SimpleNamespace(all=lambda: data)
 
+        async def execute(self, _stmt):
+            return [(38, {"stop_loss_usd": -30, "samples": [1]}), (39, None)]
+
     account = SimpleNamespace(id=2, email="amit@example.com")
-    res = asyncio.run(algo_route.list_algos(account, FakeDb()))
+    res = asyncio.run(algo_route.algo_overview(account, FakeDb()))
     times = [pt["time"] for pt in res["main_chart"]]
     assert times == sorted(times)
     assert [pt["cycle_id"] for pt in res["main_chart"]] == [39, 38]
     assert res["main_chart"][-1]["cumulative_pnl_usd"] == 19.92
+    assert [c["exit_thresholds"] for c in res["cycles"]] == [{"stop_loss_usd": -30}, None]
     assert [pt["cycle_id"] for pt in res["algos"][0]["stats"]["equity_curve"]] == [39, 38]
 
 

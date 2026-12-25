@@ -162,6 +162,7 @@ export class IsolatedAlgoStack {
       GOOGLE_CLIENT_ID: "",
       GOOGLE_CLIENT_SECRET: "",
       SMTP_HOST: "",
+      DEV_EMAIL_OTP: "true",
       SMTP_PORT: "587",
       SMTP_USER: "",
       SMTP_PASSWORD: "",

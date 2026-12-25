@@ -38,6 +38,7 @@ def test_429_reset_has_half_second_floor(monkeypatch):
         (httpx.Response(400, json={"error": {"code": "bad_schema"}}), 422),
         (httpx.Response(200, json={"success": False, "error": {"code": "x"}}), 422),
         (httpx.Response(200, content=b"<html>"), 502),
+        (httpx.Response(503, content=b"<html>"), 502),  # 422 would pause balance protection for 5 minutes
     ],
 )
 def test_error_responses_map_to_http_exceptions(monkeypatch, resp, status):

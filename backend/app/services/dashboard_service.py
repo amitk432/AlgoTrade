@@ -210,23 +210,30 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
         except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
             delta_error = str(exc)
 
-    # Query ALL durable saved trade history from PostgreSQL for accurate stats
-    saved_trades = list(
-        (
-            await db.scalars(
-                select(DeltaTradeRecord)
-                .where(DeltaTradeRecord.owner_key == owner_key)
-                .order_by(desc(DeltaTradeRecord.trade_time_utc), desc(DeltaTradeRecord.id))
-            )
-        ).all()
-    )
-    total_saved_trades = len(saved_trades)
-    # Only count closed/settled trades with realized P&L (exclude opening orders with $0 gross PnL)
-    closed_trades = [t for t in saved_trades if abs(t.gross_pnl_usd or 0.0) > 1e-6]
-    wins = sum(1 for t in closed_trades if (t.gross_pnl_usd or 0.0) > 0)
-    losses = sum(1 for t in closed_trades if (t.gross_pnl_usd or 0.0) < 0)
-    gross_pnl_saved = round(sum(t.gross_pnl_usd or 0.0 for t in saved_trades), 2)
-    fees_saved = round(sum(t.fees_usd or 0.0 for t in saved_trades), 2)
+    # Totals over the whole saved history; only the 15 rows shown are loaded.
+    # A trade counts as closed once it has realized P&L (opening orders have $0 gross).
+    gross = func.coalesce(DeltaTradeRecord.gross_pnl_usd, 0.0)
+    total_saved_trades, wins, losses, gross_sum, fees_sum = (
+        await db.execute(
+            select(
+                func.count(),
+                func.count().filter(gross > 1e-6),
+                func.count().filter(gross < -1e-6),
+                func.coalesce(func.sum(gross), 0.0),
+                func.coalesce(func.sum(DeltaTradeRecord.fees_usd), 0.0),
+            ).where(DeltaTradeRecord.owner_key == owner_key)
+        )
+    ).one()
+    recent_trades = (
+        await db.scalars(
+            select(DeltaTradeRecord)
+            .where(DeltaTradeRecord.owner_key == owner_key)
+            .order_by(desc(DeltaTradeRecord.trade_time_utc), desc(DeltaTradeRecord.id))
+            .limit(15)
+        )
+    ).all()
+    gross_pnl_saved = round(gross_sum, 2)
+    fees_saved = round(fees_sum, 2)
     net_pnl_saved = round(gross_pnl_saved - fees_saved, 2)
     win_rate = round((wins / (wins + losses)) * 100.0, 2) if (wins + losses) > 0 else None
 
@@ -269,7 +276,7 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
         "sideways_market": sideways,
         "trade_stats": {
             "total_saved_trades": total_saved_trades,
-            "sampled_trades": len(closed_trades),
+            "sampled_trades": wins + losses,
             "wins": wins,
             "losses": losses,
             "win_rate_pct": win_rate,
@@ -288,7 +295,7 @@ async def get_dashboard_summary(db, account) -> dict[str, Any]:
                     "net_pnl_usd": t.net_pnl_usd,
                     "trade_date_ist": t.trade_date_ist.isoformat() if t.trade_date_ist else None,
                 }
-                for t in saved_trades[:15]
+                for t in recent_trades
             ],
         },
         "algo_summary": {

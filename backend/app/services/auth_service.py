@@ -4,11 +4,13 @@ import hashlib
 import hmac
 import logging
 from datetime import UTC, datetime, timedelta
-from secrets import compare_digest, randbelow, token_bytes, token_urlsafe
+from secrets import compare_digest, randbelow, token_urlsafe
 from time import monotonic
 from urllib.parse import urlencode
 
 import httpx
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
@@ -32,16 +34,25 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+# OWASP Argon2id minimum. Each hash holds 19 MiB, so only two run at once in the 224 MB API container.
+# argon2-cffi rather than cryptography's Argon2id: it releases the GIL, so other requests keep running.
+_ARGON2 = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
+_HASH_SLOTS = asyncio.Semaphore(2)
+
+
 def hash_password(password: str) -> str:
-    salt = token_bytes(16)
-    n, r, p = 16384, 8, 1
-    derived = hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32)
-    return f"scrypt${n}${r}${p}${salt.hex()}${derived.hex()}"
+    return _ARGON2.hash(password)
 
 
 def verify_password(password: str, stored_hash: str | None) -> bool:
     if not stored_hash:
         return False
+    if stored_hash.startswith("$argon2id$"):
+        try:
+            return _ARGON2.verify(stored_hash, password)
+        except (VerificationError, InvalidHashError):
+            return False
+    # scrypt hashes from before 2026-12-25; sign-in replaces them.
     parts = stored_hash.split("$")
     if len(parts) != 6 or parts[0] != "scrypt":
         return False
@@ -58,6 +69,24 @@ def verify_password(password: str, stored_hash: str | None) -> bool:
     except ValueError:
         return False
     return compare_digest(derived, bytes.fromhex(hash_hex))
+
+
+async def hash_password_async(password: str) -> str:
+    async with _HASH_SLOTS:
+        return await asyncio.to_thread(hash_password, password)
+
+
+async def check_password(password: str, user) -> bool:
+    """Verify off the event loop, upgrade an old hash, and take as long for an unknown account as for a known one."""
+    stored = user.password_hash if user is not None else None
+    async with _HASH_SLOTS:
+        if not stored:
+            await asyncio.to_thread(hash_password, password)
+            return False
+        ok = await asyncio.to_thread(verify_password, password, stored)
+        if ok and (stored.startswith("scrypt$") or _ARGON2.check_needs_rehash(stored)):
+            user.password_hash = await asyncio.to_thread(hash_password, password)
+    return ok
 
 
 def _state_secret() -> bytes:
@@ -104,7 +133,9 @@ async def send_email_otp(email: str, code: str, purpose: str) -> dict:
         except Exception as error:
             logger.warning("OTP email delivery failed (%s): %s", purpose, type(error).__name__)
             raise HTTPException(502, "Could not send the verification email. Try again in a minute.") from error
-    logger.info("DEV_EMAIL_OTP email=%s purpose=%s code=%s", email, purpose, code)
+    if not settings.dev_email_otp:
+        logger.error("No SMTP server is configured, so %s codes cannot be sent", purpose)
+        raise HTTPException(503, "Email is not set up on this server, so a verification code cannot be sent.")
     return {"delivery": "dev", "dev_otp": code}
 
 

@@ -37,6 +37,7 @@ sessions = async_sessionmaker(engine, expire_on_commit=False)
 
 def create_direct_engine():
     url, args = normalize_async_db_url(settings.direct_url or settings.database_url)
+    args.pop("command_timeout", None)  # migrations may legitimately run for minutes
     return create_async_engine(url, poolclass=NullPool, connect_args=args)
 
 

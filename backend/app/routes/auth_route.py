@@ -40,10 +40,10 @@ async def providers():
 @router.post("/signup", status_code=201)
 async def signup(payload: SignupRequest, db: Database):
     existing = await user_repository.by_email(db, payload.email)
-    pw_hash = auth_service.hash_password(payload.password)
+    if existing is not None and existing.email_verified:
+        raise HTTPException(409, "An account with this email already exists. Sign in instead.")
+    pw_hash = await auth_service.hash_password_async(payload.password)
     if existing is not None:
-        if existing.email_verified:
-            raise HTTPException(409, "An account with this email already exists. Sign in instead.")
         existing.name = payload.name
         existing.password_hash = pw_hash
     else:
@@ -96,7 +96,7 @@ async def resend_otp(payload: EmailOnlyRequest, db: Database):
 @router.post("/login")
 async def login(payload: LoginRequest, db: Database):
     user = await user_repository.by_email(db, payload.email)
-    if user is None or not auth_service.verify_password(payload.password, user.password_hash):
+    if not await auth_service.check_password(payload.password, user):
         raise HTTPException(401, "Invalid email or password.")
     if not user.email_verified:
         delivery = await auth_service.issue_otp(db, payload.email, "signup_verify")
@@ -132,7 +132,7 @@ async def reset_password(payload: ResetPasswordRequest, db: Database):
     if user is None:
         raise HTTPException(404, "No account found for this email.")
     await auth_service.consume_otp(db, payload.email, "password_reset", payload.otp)
-    user.password_hash = auth_service.hash_password(payload.new_password)
+    user.password_hash = await auth_service.hash_password_async(payload.new_password)
     user.email_verified = True
     await user_repository.revoke_all_sessions(db, user.id)  # an attacker's old session must not survive recovery
     token = await auth_service.issue_session_token(db, user, label="password-reset")

@@ -14,6 +14,7 @@ import httpx
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
+from app.core.circuit_breaker import CircuitBreaker
 from app.core.config import settings
 from app.services.delta_credentials import (
     credential_cipher,
@@ -561,6 +562,10 @@ def _extract_reasoning_and_json(raw_text: str) -> tuple[str | None, dict[str, An
     }
 
 
+# Shared by all users: six failed models in a row means the provider is down, not one model.
+_AI_BREAKER = CircuitBreaker(threshold=6, cooldown=60.0)
+
+
 async def call_nim_with_fallback(
     *,
     api_key: str,
@@ -587,6 +592,8 @@ async def call_nim_with_fallback(
 
     async with httpx.AsyncClient(timeout=12.0) as client:
         for idx, candidate_model in enumerate(candidates[:6]):
+            if not _AI_BREAKER.allow():
+                raise HTTPException(503, "The AI service is not responding. Try again in a minute.", headers={"Retry-After": "60"})
             payload = {
                 "model": candidate_model,
                 "messages": messages,
@@ -596,6 +603,10 @@ async def call_nim_with_fallback(
             }
             try:
                 resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code >= 500:
+                    _AI_BREAKER.failure()
+                else:
+                    _AI_BREAKER.success()
                 if resp.status_code in (401, 403):
                     raise HTTPException(
                         401,
@@ -634,6 +645,7 @@ async def call_nim_with_fallback(
             except HTTPException:
                 raise
             except (httpx.TimeoutException, httpx.HTTPError) as exc:
+                _AI_BREAKER.failure()
                 last_error = f"{candidate_model}: {exc}"
                 logger.warning("NIM model %s error (%s), trying fallback #%d", candidate_model, exc, idx + 1)
                 continue

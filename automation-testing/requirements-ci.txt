@@ -4,6 +4,8 @@ amqp==5.4.2
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
 asyncpg==0.32.0
 bidict==0.24.1
 billiard==4.3.2
@@ -19,7 +21,7 @@ click-plugins==1.1.1.2
 click-repl==0.4.1
 ConfigArgParse==1.10.2
 coverage==7.18.0
-cryptography==48.0.1
+cryptography==50.0.2
 duckdb==1.5.6
 fastapi==0.165.0
 Flask==3.1.3

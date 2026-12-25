@@ -140,6 +140,9 @@ async def _request(
         raise RateLimited(max(0.5, reset_ms / 1000.0))
     if response.status_code in (401, 403):
         raise HTTPException(422, f"Delta rejected the API key: {_extract_error(response)}")
+    if response.status_code >= 500:
+        # Not a refusal: an order may still have been accepted, so callers must treat the outcome as unknown.
+        raise HTTPException(502, f"Delta Exchange is having trouble ({response.status_code}): {_extract_error(response)}")
     if response.status_code >= 400:
         raise HTTPException(422, _extract_error(response))
     try:

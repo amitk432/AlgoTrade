@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.logging import configure_logging
 from app.db.database import (
     ASYNC_CONNECT_ARGS,
     ASYNC_DB_URL,
@@ -40,6 +41,7 @@ from app.services.portfolio_services import (
     check_account_balance_protection,
 )
 from app.services.trading_permissions import CLOSE_ONLY, READ_ONLY, normalize_mode
+from app.workers.shutdown import stop_on_sigterm
 
 logger = logging.getLogger(__name__)
 
@@ -150,6 +152,7 @@ async def run_forever() -> None:
     use_shared_http_client()
     enable_ws_market_feed()
     interval = loop_interval_seconds(settings.protection_interval_ms)
+    stop = stop_on_sigterm()
     logger.warning("Balance protection loop started: every %.0fms (idle poll %.1fs)", interval * 1000, IDLE_POLL_SECONDS)
     sem = asyncio.Semaphore(CONCURRENCY)
     accounts: list[_ProtectedAccount] = []
@@ -166,7 +169,7 @@ async def run_forever() -> None:
             )
 
     try:
-        while True:
+        while not stop.is_set():
             started = monotonic()
             if started >= next_refresh:
                 try:
@@ -196,5 +199,5 @@ async def run_forever() -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_logging()
     asyncio.run(run_forever())

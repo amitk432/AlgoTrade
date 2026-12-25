@@ -1,5 +1,12 @@
 # Changelog — Delta Research
 
+## 2026-12-25 — Production readiness
+
+- Repeated order, straddle and close requests are recognised by `Idempotency-Key` (migration 039). Delta 5xx errors are treated as unknown outcomes and no longer pause balance protection for 5 minutes.
+- Passwords use Argon2id and upgrade at sign-in. One-time codes are never returned or logged unless `DEV_EMAIL_OTP=true`; without SMTP, sign-up and password reset fail with 503.
+- Lighter `/api/algos` and dashboard queries, new `GET /api/algos/cycles`, compressed assets, smaller fonts, security headers and wider rate limits.
+- Request IDs, JSON logs, `/api/ready`, `/api/metrics`, clean worker shutdown, automatic release rollback, and backup and restore scripts. See [the final report](docs/engineering/FINAL_REPORT.md).
+
 ## 2026-12-18 — MT5 multi-broker connections and algorithmic trading
 
 - Added account connections for XM, Exness, IC Markets, Pepperstone and custom brokers, with encrypted credentials, per-account Windows connector pairing, incremental PostgreSQL candles and observed quotes.

@@ -327,6 +327,13 @@ export async function previewLotBalance(payload: {
   return (await api.post<LotBalancePreview>("/portfolio/lot-balance/preview", payload)).data;
 }
 
+/** One key per submission: if the network repeats the request, the server returns the first result instead of a second order. */
+function submission() {
+  // randomUUID exists only on https and localhost.
+  const key = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, "0")).join("");
+  return { headers: { "Idempotency-Key": key } };
+}
+
 export async function placeLiveStraddle(payload: {
   call_product_id: number;
   put_product_id: number;
@@ -341,7 +348,7 @@ export async function placeLiveStraddle(payload: {
   reduce_only?: boolean;
   leverage?: number;
 }) {
-  return (await api.post<{ call_order: Record<string, unknown>; put_order: Record<string, unknown>; lot_balance?: LotBalancePreview | null }>("/portfolio/straddle", payload)).data;
+  return (await api.post<{ call_order: Record<string, unknown>; put_order: Record<string, unknown>; lot_balance?: LotBalancePreview | null }>("/portfolio/straddle", payload, submission())).data;
 }
 
 export async function placeLiveOrder(payload: {
@@ -353,7 +360,7 @@ export async function placeLiveOrder(payload: {
   reduce_only?: boolean;
   leverage?: number;
 }) {
-  return (await api.post<{ order: Record<string, unknown> }>("/portfolio/orders", payload)).data;
+  return (await api.post<{ order: Record<string, unknown> }>("/portfolio/orders", payload, submission())).data;
 }
 
 export async function editLiveOrder(
@@ -386,7 +393,7 @@ export async function closeLivePosition(payload: {
   order_type?: "market_order" | "limit_order";
   limit_price?: string;
 }) {
-  return (await api.post("/portfolio/positions/close", payload)).data;
+  return (await api.post("/portfolio/positions/close", payload, submission())).data;
 }
 
 export async function sendActiveTradeEmail(): Promise<{ sent: boolean; positions_count: number; unrealized_pnl_usd: number }> {

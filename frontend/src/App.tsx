@@ -266,6 +266,7 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [brokenAvatar, setBrokenAvatar] = useState<string | null>(null);
   const navigate = useNavigate();
   const confirm = useConfirmDialog();
   const [actionEvents, setActionEvents] = useState<EventNote[]>([]);
@@ -707,8 +708,8 @@ export default function App() {
                 aria-label="Account and API key settings"
                 onClick={() => setProfileMenuOpen((open) => !open)}
               >
-                {user?.avatar_url ? (
-                  <img src={user.avatar_url} alt="" className="profile-avatar" />
+                {user?.avatar_url && user.avatar_url !== brokenAvatar ? (
+                  <img src={user.avatar_url} alt="" className="profile-avatar" width="34" height="34" decoding="async" referrerPolicy="no-referrer" onError={() => setBrokenAvatar(user.avatar_url ?? null)} />
                 ) : (
                   <span className="profile-avatar profile-avatar-fallback" aria-hidden="true">
                     {(user?.name || (session.data?.is_operator ? "OP" : "U")).slice(0, 2).toUpperCase()}
