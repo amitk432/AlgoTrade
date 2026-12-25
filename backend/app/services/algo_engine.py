@@ -198,14 +198,8 @@ def evaluate_trailing_stop_loss(
 TP_MIN_EXECUTABLE_RATIO = 0.8
 
 
-def take_profit_pnl(positions: list[dict], quoted_pnl: float, executable_pnl: float, tp_usd: float) -> float:
-    """P&L to compare with the take-profit.
-
-    Stops use the pessimistic executable value, but wide asks near expiry kept take-profit from firing while Delta
-    showed a mark P&L well past it. So a mark-price hit also counts, provided closing now still banks most of the
-    target (never on a mark that cannot be traded).
-    """
-    mark_pnl_usd = sum(
+def _mark_pnl_usd(positions: list[dict]) -> float:
+    return sum(
         _to_usd(
             mark_pnl(_num(p.get("entry_price")), _num(p.get("mark_price")), _num(p.get("size")),
                      _num(p.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)),
@@ -213,9 +207,42 @@ def take_profit_pnl(positions: list[dict], quoted_pnl: float, executable_pnl: fl
         )
         for p in positions
     )
+
+
+def take_profit_pnl(positions: list[dict], quoted_pnl: float, executable_pnl: float, tp_usd: float) -> float:
+    """P&L to compare with the take-profit.
+
+    Stops use the pessimistic executable value, but wide asks near expiry kept take-profit from firing while Delta
+    showed a mark P&L well past it. So a mark-price hit also counts, provided closing now still banks most of the
+    target (never on a mark that cannot be traded).
+    """
+    mark_pnl_usd = _mark_pnl_usd(positions)
     if tp_usd > 0 and mark_pnl_usd >= tp_usd and executable_pnl >= tp_usd * TP_MIN_EXECUTABLE_RATIO:
         return round(max(quoted_pnl, mark_pnl_usd), 4)
     return quoted_pnl
+
+
+SPIKE_HOLD_SECONDS = 5.0
+_SPIKE_SINCE: dict[int, float] = {}  # cycle_id -> when its stop was first breached by the buy-back price alone
+
+
+def spike_guard(mode: str, cycle_id: int, decision: dict[str, Any], positions: list[dict], now: float) -> dict[str, Any]:
+    """Paper only: ride out a brief ask spike (cycle #243) when the mark price has not reached the stop.
+
+    Closes at once when the mark confirms the stop or is missing, and after SPIKE_HOLD_SECONDS in any case.
+    """
+    stop_hit = decision["action"] in ("close_sl", "close_trailing_sl")
+    if (
+        mode == "paper"
+        and stop_hit
+        and all(_num(p.get("mark_price")) > 0 for p in positions)
+        and _mark_pnl_usd(positions) > decision["floor_pnl_usd"]
+        and now - _SPIKE_SINCE.setdefault(cycle_id, now) < SPIKE_HOLD_SECONDS
+    ):
+        held = {**decision, "action": "hold", "reason": f"Spike protection: {decision['reason']}, but mark price has not"}
+        return {**held, "active_rule": None, "floor_pnl_usd": None} if decision["action"] == "close_sl" else held
+    _SPIKE_SINCE.pop(cycle_id, None)
+    return decision
 
 
 def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
@@ -1106,6 +1133,11 @@ async def evaluate_algo_cycle(
             estimated_fees_usd=est_fees_usd,
             disable_tp_on_trailing=bool(getattr(algo, "disable_tp_on_trailing", False)),
         )
+        if open_cycle is not None and not manual_close and not paper_expired:
+            was_held = open_cycle.id in _SPIKE_SINCE
+            decision = spike_guard(active_mode, open_cycle.id, decision, positions, monotonic())
+            if not was_held and open_cycle.id in _SPIKE_SINCE:
+                await _add_log(db, algo, "spike_hold", decision["reason"], btc_spot_usd=spot, combined_pnl_usd=eval_upnl, cycle=open_cycle)
         algo.trailing_peak_pnl_usd = decision["peak_pnl_usd"]
         algo.trailing_floor_pnl_usd = decision["floor_pnl_usd"]
         if open_cycle is not None and not manual_close:
