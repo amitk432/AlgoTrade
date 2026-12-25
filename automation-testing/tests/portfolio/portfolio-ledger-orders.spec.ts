@@ -65,7 +65,7 @@ test.describe("Portfolio Ledger, Active Orders, Reduce-Only Gate & Risk Scenario
 
       const bulkCloses: unknown[] = [];
       let release = () => {};
-      let holdOverview: Promise<void> | undefined;
+      let holdOverview: Promise<void> = Promise.resolve();
       await page.route("**/api/portfolio/**", async (route) => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === "/api/portfolio/overview") await holdOverview;
