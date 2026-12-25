@@ -1,12 +1,12 @@
 # Backup and recovery
 
-**Status: installed on the Oracle server on 25 December 2026**, daily at 21:30 IST through the systemd timer `algo-backup.timer`. Backups stay on that server only. Nothing is installed on the HP server.
+**Status: installed on the Oracle server on 25 December 2026**, daily at 21:30 IST through the systemd timer `algo-backup.timer`. The HP server copies them nightly. The HP server's own database is not covered by this script.
 
 | Target | Value |
 | --- | --- |
 | RPO (most data you could lose) | 24 hours with a daily backup |
-| RTO (time to restore) | Not measured on real data. The restore test prints its duration |
-| Retention | 14 newest (`BACKUP_KEEP`) |
+| RTO (time to restore) | Restoring the 2.6 MB production backup took 16 s on the HP server on 25 December 2026. Stopping workers and checking positions takes longer and has not been rehearsed |
+| Retention | 14 newest on Oracle (`BACKUP_KEEP`). The HP server keeps every copy |
 | Encryption | AES-256-CBC, PBKDF2 with 600,000 rounds |
 
 ## Install on a server
@@ -30,6 +30,20 @@ sudo journalctl -u algo-backup.service    # results
 - For the HP server set `COMPOSE_PROJECT=delta-research`.
 
 Each run reads the whole encrypted file back before keeping it. A failed run leaves no partial file and exits with an error.
+
+## Copy on the HP server
+
+`oracle-backup-pull.timer` runs at 21:45 IST, after the Oracle backup, and copies new `.dump.enc` files to `/srv/backups/oracle-algo`. It then verifies every checksum. If the machine was off, it runs at the next start. A failed copy retries every 10 minutes.
+
+- The HP server connects to Oracle with its own key, `/root/.ssh/oracle_backup_pull`. Oracle limits that key to reading `~/db-backups` through `rrsync -ro`.
+- Existing copies are never overwritten or deleted, so a problem on Oracle cannot damage them.
+- The backup key is not stored on the HP server. Supply it only for a restore, then remove it.
+
+```sh
+systemctl list-timers oracle-backup-pull.timer
+systemctl start oracle-backup-pull.service
+journalctl -u oracle-backup-pull.service
+```
 
 ## Test a restore
 
