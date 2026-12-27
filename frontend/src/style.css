@@ -95,8 +95,10 @@
   --stale: #8f5300;
   --chart-grid: #e4e9f1;
   --chart-axis: #566275;
-  --chart-spot: #c2410c;
-  --chart-trail: #6d28d9;
+  --chart-spot: #64748b;
+  --chart-sl: #dc2626;
+  --chart-tp: #0f9f6e;
+  --chart-trail: #6366f1;
   --chart-pnl: #0f766e;
   --scrim: rgb(15 23 42 / .5);
   --shadow-pop: 0 12px 32px rgb(15 23 42 / .14), 0 2px 6px rgb(15 23 42 / .06);
@@ -139,8 +141,10 @@
   --stale: #f0b90b;
   --chart-grid: #1f2836;
   --chart-axis: #8d99ad;
-  --chart-spot: #fb923c;
-  --chart-trail: #a78bfa;
+  --chart-spot: #94a3b8;
+  --chart-sl: #fb7185;
+  --chart-tp: #34d399;
+  --chart-trail: #a5b4fc;
   --chart-pnl: #2dd4bf;
   --scrim: rgb(2 6 12 / .72);
   --shadow-pop: 0 16px 40px rgb(0 0 0 / .55);
