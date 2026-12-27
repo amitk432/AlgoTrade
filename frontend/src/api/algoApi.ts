@@ -26,7 +26,9 @@ export interface AlgoStrategy {
   prem_diff_scan_before_minutes?: number;
   prem_diff_enter_on_timeout?: boolean;
   prem_diff_price_source?: "mark" | "bid";
+  combined_prem_filter_enabled?: boolean;
   min_combined_premium_usd: number;
+  max_combined_premium_usd?: number | null;
   combined_stop_loss_usd: number;
   combined_sl_unit: "percent" | "points" | "usd";
   combined_take_profit_usd: number;
@@ -187,7 +189,9 @@ export interface AlgoPayload {
   prem_diff_scan_before_minutes?: number;
   prem_diff_enter_on_timeout?: boolean;
   prem_diff_price_source?: "mark" | "bid";
+  combined_prem_filter_enabled?: boolean;
   min_combined_premium_usd: number;
+  max_combined_premium_usd?: number | null;
   combined_stop_loss_usd: number;
   combined_sl_unit: "percent" | "points" | "usd";
   combined_take_profit_usd: number;

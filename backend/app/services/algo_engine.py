@@ -281,7 +281,9 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "prem_diff_scan_before_minutes": int(getattr(algo, "prem_diff_scan_before_minutes", 30) or 30),
         "prem_diff_enter_on_timeout": bool(getattr(algo, "prem_diff_enter_on_timeout", False)),
         "prem_diff_price_source": getattr(algo, "prem_diff_price_source", "mark") or "mark",
+        "combined_prem_filter_enabled": bool(getattr(algo, "combined_prem_filter_enabled", False) or (algo.min_combined_premium_usd or 0) > 0),
         "min_combined_premium_usd": algo.min_combined_premium_usd,
+        "max_combined_premium_usd": getattr(algo, "max_combined_premium_usd", None),
         "combined_stop_loss_usd": algo.combined_stop_loss_usd,
         "combined_sl_unit": getattr(algo, "combined_sl_unit", "usd"),
         "combined_take_profit_usd": algo.combined_take_profit_usd,
@@ -1666,12 +1668,26 @@ async def evaluate_algo_cycle(
         return {"status": "error", "message": algo.last_message}
 
     call_t, put_t, combined_prem = picked
-    if combined_prem < algo.min_combined_premium_usd:
-        algo.last_status = "skipped_low_premium"
-        algo.last_message = f"Skipped: ATM straddle ${combined_prem:.2f} < min ${algo.min_combined_premium_usd:.2f}."
-        await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
-        await db.flush()
-        return {"status": "skipped_low_premium", "message": algo.last_message}
+    combined_prem_filter_on = bool(getattr(algo, "combined_prem_filter_enabled", False))
+    if combined_prem_filter_on:
+        min_prem = float(getattr(algo, "min_combined_premium_usd", 0.0) or 0.0)
+        max_prem = getattr(algo, "max_combined_premium_usd", None)
+        if min_prem > 0 and combined_prem < min_prem:
+            prev_status = algo.last_status
+            algo.last_status = "skipped_low_premium"
+            algo.last_message = f"Skipped: combined premium ${combined_prem:.2f} < min ${min_prem:.2f}."
+            if prev_status != "skipped_low_premium":
+                await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "skipped_low_premium", "message": algo.last_message}
+        if max_prem is not None and float(max_prem) > 0 and combined_prem >= float(max_prem):
+            prev_status = algo.last_status
+            algo.last_status = "skipped_high_premium"
+            algo.last_message = f"Skipped: combined premium ${combined_prem:.2f} ≥ max ${float(max_prem):.2f}."
+            if prev_status != "skipped_high_premium":
+                await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+            await db.flush()
+            return {"status": "skipped_high_premium", "message": algo.last_message}
 
     if prem_filter_on:
         src = getattr(algo, "prem_diff_price_source", "mark") or "mark"

@@ -35,7 +35,9 @@ class AlgoStrategyPayload(BaseModel):
     prem_diff_scan_before_minutes: int = Field(default=30, ge=0, le=180)
     prem_diff_enter_on_timeout: bool = False
     prem_diff_price_source: Literal["mark", "bid"] = "mark"
+    combined_prem_filter_enabled: bool = False
     min_combined_premium_usd: float = Field(default=0.0, ge=0.0, le=50_000.0)
+    max_combined_premium_usd: float | None = Field(default=None, gt=0.0, le=50_000.0)
     combined_stop_loss_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
     combined_sl_unit: Literal["percent", "points", "usd"] = "percent"
     combined_take_profit_usd: float = Field(default=50.0, gt=0.0, le=1_000_000.0)
@@ -90,6 +92,13 @@ class AlgoStrategyPayload(BaseModel):
             raise ValueError("Trailing activation percentage cannot exceed 100% of TP.")
         if self.trailing_offset_unit == "percent" and self.trailing_sl_offset_usd > 100:
             raise ValueError("Trailing offset percentage from peak must be between 0% and 100%.")
+        if (
+            self.combined_prem_filter_enabled
+            and self.max_combined_premium_usd is not None
+            and self.min_combined_premium_usd > 0
+            and self.max_combined_premium_usd <= self.min_combined_premium_usd
+        ):
+            raise ValueError("Max combined premium must be greater than min combined premium.")
         self.exit_next_day = self.exit_time_ist <= self.entry_time_ist
         self.strategy_type = "xaut_atm_straddle" if self.symbol == "XAUT" else "btc_atm_straddle"
         return self

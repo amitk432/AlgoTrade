@@ -503,3 +503,194 @@ def test_exit_day_is_derived_for_new_strategies():
     overnight = AlgoStrategyPayload(name="Overnight", entry_time_ist="22:00", exit_time_ist="09:00", exit_next_day=False)
     assert same_day.exit_next_day is False and same_day.sideways_filter_enabled is False
     assert overnight.exit_next_day is True
+
+
+def test_combined_premium_filter_schema_validation():
+    import pytest
+
+    from app.schemas.algo_schemas import AlgoStrategyPayload
+
+    valid = AlgoStrategyPayload(
+        name="Max 200",
+        combined_prem_filter_enabled=True,
+        max_combined_premium_usd=200.0,
+    )
+    assert valid.combined_prem_filter_enabled is True
+    assert valid.max_combined_premium_usd == 200.0
+
+    with pytest.raises(ValueError, match="greater than min"):
+        AlgoStrategyPayload(
+            name="Bad bounds",
+            combined_prem_filter_enabled=True,
+            min_combined_premium_usd=250.0,
+            max_combined_premium_usd=200.0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_combined_premium_max_filter_skips_when_at_or_above_limit(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services import algo_engine
+
+    fake_now_utc = datetime(2026, 12, 24, 11, 0, 0, tzinfo=UTC)  # 16:30 IST
+
+    class _FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fake_now_utc if tz is None else fake_now_utc.astimezone(tz)
+
+    monkeypatch.setattr(algo_engine, "datetime", _FakeDT)
+    monkeypatch.setattr(algo_engine, "public_btc_option_tickers", AsyncMock(return_value=[{"symbol": "C-BTC-96000-241226"}]))
+    monkeypatch.setattr(algo_engine, "public_btc_spot", AsyncMock(return_value=96000.0))
+    monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", AsyncMock(return_value=0.1))
+
+    call_t = {"symbol": "C-BTC-96000-241226", "product_id": 101, "strike_price": 96000.0, "mark_price": 100.0}
+    put_t = {"symbol": "P-BTC-96000-241226", "product_id": 102, "strike_price": 96000.0, "mark_price": 100.0}
+    monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **kw: (call_t, put_t, 200.0))
+
+    algo = SimpleNamespace(
+        id=901,
+        owner_key="user:1",
+        name="Max 200 Test",
+        strategy_type="btc_atm_straddle",
+        is_active=True,
+        execution_mode="paper",
+        symbol="BTC",
+        expiry_mode="daily",
+        call_moneyness="atm",
+        put_moneyness="atm",
+        entry_time_ist="16:30",
+        exit_time_ist="17:30",
+        exit_next_day=False,
+        active_days_json="[0,1,2,3,4,5,6]",
+        lots_per_leg=100,
+        normalize_lots_enabled=False,
+        total_lots=None,
+        normalize_price_source="mark",
+        leverage=100,
+        sideways_filter_enabled=False,
+        max_spot_move_pct=1.2,
+        prem_diff_filter_enabled=False,
+        combined_prem_filter_enabled=True,
+        min_combined_premium_usd=0.0,
+        max_combined_premium_usd=200.0,
+        combined_stop_loss_usd=50.0,
+        combined_sl_unit="percent",
+        combined_take_profit_usd=50.0,
+        combined_tp_unit="percent",
+        trailing_sl_enabled=False,
+        trailing_sl_activate_usd=0.0,
+        trailing_activate_unit="usd",
+        trailing_sl_offset_usd=0.0,
+        trailing_offset_unit="usd",
+        disable_tp_on_trailing=False,
+        breakeven_enabled=False,
+        move_sl_to_breakeven_usd=0.0,
+        breakeven_unit="usd",
+        breakeven_buffer_usd=0.0,
+        last_status="waiting_window",
+        last_message="",
+        last_entered_date_ist=None,
+        last_run_at=None,
+        total_pnl_usd=0.0,
+        total_runs=0,
+    )
+    logs = []
+    db = SimpleNamespace(scalar=AsyncMock(return_value=None), add=lambda obj: logs.append(obj), flush=AsyncMock())
+
+    # Exact boundary (200.0) must skip because user requested strictly less than 200.
+    res = await algo_engine.evaluate_algo_cycle(db, algo, None)
+    assert res["status"] == "skipped_high_premium"
+    assert algo.last_entered_date_ist is None
+    assert len(logs) == 1
+
+    # Repeated tick with same skip status must not spam logs.
+    res2 = await algo_engine.evaluate_algo_cycle(db, algo, None)
+    assert res2["status"] == "skipped_high_premium"
+    assert len(logs) == 1
+
+    # Below 200 (199.5) proceeds to entry.
+    monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **kw: (call_t, put_t, 199.5))
+    res3 = await algo_engine.evaluate_algo_cycle(db, algo, None)
+    assert res3["status"] == "entered"
+    assert algo.last_entered_date_ist == "2026-12-24"
+
+
+@pytest.mark.asyncio
+async def test_combined_premium_filter_disabled_ignores_bounds(monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from app.services import algo_engine
+
+    fake_now_utc = datetime(2026, 12, 24, 11, 0, 0, tzinfo=UTC)
+
+    class _FakeDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fake_now_utc if tz is None else fake_now_utc.astimezone(tz)
+
+    monkeypatch.setattr(algo_engine, "datetime", _FakeDT)
+    monkeypatch.setattr(algo_engine, "public_btc_option_tickers", AsyncMock(return_value=[{"symbol": "C-BTC-96000-241226"}]))
+    monkeypatch.setattr(algo_engine, "public_btc_spot", AsyncMock(return_value=96000.0))
+    monkeypatch.setattr(algo_engine, "_recent_spot_move_pct", AsyncMock(return_value=0.1))
+
+    call_t = {"symbol": "C-BTC-96000-241226", "product_id": 101, "strike_price": 96000.0, "mark_price": 250.0}
+    put_t = {"symbol": "P-BTC-96000-241226", "product_id": 102, "strike_price": 96000.0, "mark_price": 250.0}
+    monkeypatch.setattr(algo_engine, "_pick_atm_straddle", lambda *a, **kw: (call_t, put_t, 500.0))
+
+    algo = SimpleNamespace(
+        id=902,
+        owner_key="user:1",
+        name="Disabled Filter Test",
+        strategy_type="btc_atm_straddle",
+        is_active=True,
+        execution_mode="paper",
+        symbol="BTC",
+        expiry_mode="daily",
+        call_moneyness="atm",
+        put_moneyness="atm",
+        entry_time_ist="16:30",
+        exit_time_ist="17:30",
+        exit_next_day=False,
+        active_days_json="[0,1,2,3,4,5,6]",
+        lots_per_leg=100,
+        normalize_lots_enabled=False,
+        total_lots=None,
+        normalize_price_source="mark",
+        leverage=100,
+        sideways_filter_enabled=False,
+        max_spot_move_pct=1.2,
+        prem_diff_filter_enabled=False,
+        combined_prem_filter_enabled=False,
+        min_combined_premium_usd=600.0,
+        max_combined_premium_usd=200.0,
+        combined_stop_loss_usd=50.0,
+        combined_sl_unit="percent",
+        combined_take_profit_usd=50.0,
+        combined_tp_unit="percent",
+        trailing_sl_enabled=False,
+        trailing_sl_activate_usd=0.0,
+        trailing_activate_unit="usd",
+        trailing_sl_offset_usd=0.0,
+        trailing_offset_unit="usd",
+        disable_tp_on_trailing=False,
+        breakeven_enabled=False,
+        move_sl_to_breakeven_usd=0.0,
+        breakeven_unit="usd",
+        breakeven_buffer_usd=0.0,
+        last_status="waiting_window",
+        last_message="",
+        last_entered_date_ist=None,
+        last_run_at=None,
+        total_pnl_usd=0.0,
+        total_runs=0,
+    )
+    db = SimpleNamespace(scalar=AsyncMock(return_value=None), add=lambda obj: None, flush=AsyncMock())
+
+    res = await algo_engine.evaluate_algo_cycle(db, algo, None)
+    assert res["status"] == "entered"
