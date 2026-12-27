@@ -439,7 +439,9 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         prem_diff_scan_before_minutes=payload.prem_diff_scan_before_minutes,
         prem_diff_enter_on_timeout=payload.prem_diff_enter_on_timeout,
         prem_diff_price_source=payload.prem_diff_price_source,
+        combined_prem_filter_enabled=payload.combined_prem_filter_enabled,
         min_combined_premium_usd=payload.min_combined_premium_usd,
+        max_combined_premium_usd=payload.max_combined_premium_usd,
         combined_stop_loss_usd=payload.combined_stop_loss_usd,
         combined_sl_unit=payload.combined_sl_unit,
         combined_take_profit_usd=payload.combined_take_profit_usd,
@@ -514,7 +516,9 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.prem_diff_scan_before_minutes = payload.prem_diff_scan_before_minutes
     algo.prem_diff_enter_on_timeout = payload.prem_diff_enter_on_timeout
     algo.prem_diff_price_source = payload.prem_diff_price_source
+    algo.combined_prem_filter_enabled = payload.combined_prem_filter_enabled
     algo.min_combined_premium_usd = payload.min_combined_premium_usd
+    algo.max_combined_premium_usd = payload.max_combined_premium_usd
     algo.combined_stop_loss_usd = payload.combined_stop_loss_usd
     algo.combined_sl_unit = payload.combined_sl_unit
     algo.combined_take_profit_usd = payload.combined_take_profit_usd

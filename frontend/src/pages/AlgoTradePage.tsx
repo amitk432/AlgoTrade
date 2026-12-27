@@ -102,7 +102,9 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   prem_diff_scan_before_minutes: 30,
   prem_diff_enter_on_timeout: false,
   prem_diff_price_source: "mark" as "mark" | "bid",
+  combined_prem_filter_enabled: false,
   min_combined_premium_usd: 0,
+  max_combined_premium_usd: null as number | null,
   combined_stop_loss_usd: Number(user?.default_stop_loss?.value) || 50,
   combined_sl_unit: (user?.default_stop_loss?.unit as "usd" | "percent" | "points") || "percent",
   combined_take_profit_usd: Number(user?.default_take_profit?.value) || 50,
@@ -583,7 +585,9 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       prem_diff_scan_before_minutes: a.prem_diff_scan_before_minutes ?? 30,
       prem_diff_enter_on_timeout: Boolean(a.prem_diff_enter_on_timeout),
       prem_diff_price_source: a.prem_diff_price_source ?? "mark",
+      combined_prem_filter_enabled: Boolean(a.combined_prem_filter_enabled || a.min_combined_premium_usd > 0 || (a.max_combined_premium_usd ?? 0) > 0),
       min_combined_premium_usd: a.min_combined_premium_usd,
+      max_combined_premium_usd: a.max_combined_premium_usd ?? null,
       combined_stop_loss_usd: a.combined_stop_loss_usd,
       combined_sl_unit: a.combined_sl_unit ?? "usd",
       combined_take_profit_usd: a.combined_take_profit_usd,
@@ -1089,14 +1093,53 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                       onChange={(e) => setForm({ ...form, max_spot_move_pct: readNumber(e) })}
                     />
                   </label>
+                </div>
+              </div>
+              <div className={form.combined_prem_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"} style={{ marginTop: "12px" }}>
+                <div className="algo-toggle-row">
+                  <label className="algo-toggle-check">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(form.combined_prem_filter_enabled)}
+                      onChange={(e) => setForm({ ...form, combined_prem_filter_enabled: e.target.checked })}
+                    />
+                    <span>Combined Premium Filter</span>
+                  </label>
+                  <small className="muted">
+                    {form.combined_prem_filter_enabled && ((form.max_combined_premium_usd ?? 0) > 0 || form.min_combined_premium_usd > 0)
+                      ? `Only enters when CE + PE mark is ${[
+                          form.min_combined_premium_usd > 0 && `≥ $${form.min_combined_premium_usd}`,
+                          (form.max_combined_premium_usd ?? 0) > 0 && `< $${form.max_combined_premium_usd}`,
+                        ].filter(Boolean).join(" and ")}`
+                      : "Skips entry if combined CE + PE mark is outside your bounds"}
+                  </small>
+                </div>
+                <div className="algo-form-grid-2">
+                  <label>
+                    Max Combined Premium (USD)
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="5"
+                      placeholder="e.g. 200"
+                      value={form.max_combined_premium_usd == null ? "" : shownNumber(form.max_combined_premium_usd)}
+                      disabled={!form.combined_prem_filter_enabled}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          max_combined_premium_usd: e.target.value.trim() === "" ? null : Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
                   <label>
                     Min Combined Premium (USD)
                     <input
                       type="number"
                       min="0"
                       step="5"
-                      required
                       value={shownNumber(form.min_combined_premium_usd)}
+                      disabled={!form.combined_prem_filter_enabled}
                       onChange={(e) => setForm({ ...form, min_combined_premium_usd: readNumber(e) })}
                     />
                   </label>
@@ -1750,6 +1793,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     `Schedule: ${a.entry_time_ist} → ${a.exit_time_ist}${a.exit_next_day ? " (+1d)" : ""}`,
                     `Sizing: ${a.lots_per_leg} lots/leg · auto (max) leverage`,
                     `Sideways Filter: ${a.sideways_filter_enabled ? `≤ ${a.max_spot_move_pct}%` : "Off"}`,
+                    `Combined Prem Filter: ${a.combined_prem_filter_enabled ? ([a.min_combined_premium_usd > 0 && `≥ $${a.min_combined_premium_usd}`, (a.max_combined_premium_usd ?? 0) > 0 && `< $${a.max_combined_premium_usd}`].filter(Boolean).join(" & ") || "On") : "Off"}`,
                     `Hard SL / TP: -${formatAlgoThreshold(a.combined_stop_loss_usd, a.combined_sl_unit)} / +${formatAlgoThreshold(a.combined_take_profit_usd, a.combined_tp_unit)}`,
                     `Trailing SL: ${a.trailing_sl_enabled ? `Act +$${a.trailing_sl_activate_usd}, Trail -$${a.trailing_sl_offset_usd}` : "Off"} · Breakeven: ${a.breakeven_enabled ? "On" : "Off"}`,
                     `Cycles: ${st?.total_cycles ?? 0} (${st?.win_rate_pct != null ? `${st.win_rate_pct}% win` : "—"})`,
@@ -2326,7 +2370,8 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               <div><dt>Entry filters</dt><dd>{[
                 activeInfoAlgo.sideways_filter_enabled && `Spot move ≤ ${activeInfoAlgo.max_spot_move_pct}%`,
                 activeInfoAlgo.prem_diff_filter_enabled && `Leg gap ≤ ${activeInfoAlgo.max_prem_diff_pct ?? 10}%`,
-                activeInfoAlgo.min_combined_premium_usd > 0 && `Premium ≥ ${fmtUsd(activeInfoAlgo.min_combined_premium_usd)}`,
+                activeInfoAlgo.combined_prem_filter_enabled && activeInfoAlgo.min_combined_premium_usd > 0 && `Premium ≥ ${fmtUsd(activeInfoAlgo.min_combined_premium_usd)}`,
+                activeInfoAlgo.combined_prem_filter_enabled && (activeInfoAlgo.max_combined_premium_usd ?? 0) > 0 && `Premium < ${fmtUsd(activeInfoAlgo.max_combined_premium_usd)}`,
               ].filter(Boolean).join(" · ") || "None"}</dd></div>
             </dl>
           </section>
