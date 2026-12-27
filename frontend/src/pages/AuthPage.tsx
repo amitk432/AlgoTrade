@@ -30,6 +30,7 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState("");
+  const [iosHandoff, setIosHandoff] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -43,6 +44,12 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
       window.history.replaceState(null, "", location.pathname || "/");
     }
     if (oauthError) {
+      if (state?.startsWith("ios:")) {
+        const target = `in.amitkumartech.delta.research://oauthredirect?error=${encodeURIComponent(oauthError)}`;
+        setIosHandoff(target);
+        window.location.replace(target);
+        return;
+      }
       setError(`Google sign-in declined: ${oauthErrDesc || oauthError}`);
       return;
     }
@@ -103,6 +110,12 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
       return;
     }
     const mode = state.split(":")[0];
+    if (mode === "ios") {
+      const target = `in.amitkumartech.delta.research://oauthredirect?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`;
+      setIosHandoff(target);
+      window.location.replace(target);
+      return;
+    }
     const redirectUri = `${window.location.origin}/auth/google/callback`;
     if (mode === "link") {
       linkGoogleAccount({ code, state, redirect_uri: redirectUri })
@@ -137,6 +150,13 @@ export function GoogleCallbackPage({ onAuthenticated }: { onAuthenticated: () =>
             <button type="button" onClick={() => navigate("/", { replace: true })}>
               Back to sign in
             </button>
+          </div>
+        ) : iosHandoff ? (
+          <div className="stack">
+            <p className="muted">Returning you to the Delta app on your iPhone…</p>
+            <a className="btn primary" href={iosHandoff}>
+              Open Delta app
+            </a>
           </div>
         ) : (
           <div className="skeleton" aria-hidden="true"><i /><i /><i /></div>
