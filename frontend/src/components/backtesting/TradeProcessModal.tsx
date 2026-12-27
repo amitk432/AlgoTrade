@@ -445,8 +445,9 @@ export function TradeProcessModal({
                         type="stepAfter"
                         dataKey="slPremium"
                         name="Active SL / Trailing SL"
-                        stroke="var(--chart-spot)"
-                        strokeWidth={2}
+                        stroke="var(--chart-sl)"
+                        strokeWidth={2.1}
+                        strokeDasharray="6 4"
                         dot={false}
                       />
                       <Line
@@ -454,9 +455,10 @@ export function TradeProcessModal({
                         type="monotone"
                         dataKey="btcSpot"
                         name={`${asset.label} Spot`}
-                        stroke="var(--chart-trail)"
-                        strokeWidth={1.6}
-                        strokeDasharray="4 2"
+                        stroke="var(--chart-spot)"
+                        strokeWidth={1.3}
+                        strokeOpacity={0.5}
+                        strokeDasharray="2 3"
                         dot={false}
                       />
                     </ComposedChart>

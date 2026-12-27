@@ -20,8 +20,8 @@ import {
   AreaChart,
   CartesianGrid,
   ComposedChart,
-  Legend,
   Line,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -64,7 +64,6 @@ import "../design/pages/algo.css";
 import {
   CHART_GRID_PROPS,
   CHART_TICK,
-  CHART_TOOLTIP_STYLE,
 } from "../utils/chartTheme";
 import { formatMoney } from "../utils/finance";
 
@@ -374,6 +373,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     refetchIntervalInBackground: false,
   });
   const [selectedCycle, setSelectedCycle] = useState<AlgoTradeCycle | null>(null);
+  const [showCycleSpot, setShowCycleSpot] = useState(true);
   const viewCycle = selectedCycle
     ? algosQuery.data?.cycles.find((cycle) => cycle.id === selectedCycle.id) ?? selectedCycle
     : null;
@@ -2221,7 +2221,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </header>
 
             <div className="stack">
-              <dl className="kpis">
+              <dl className="kpis kpis-cols-4">
                 <div>
                   <dt>Cycles (W / L)</dt>
                   <dd>
@@ -2428,7 +2428,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 {closeCycleMut.data.evaluation.message}
               </Notice>
             )}
-            <dl className="kpis">
+            <dl className={exitLabel ? "kpis" : "kpis kpis-cols-4"}>
               <div>
                 <dt>Hard stop loss (gross P&amp;L)</dt>
                 <dd>{protection.sl}
@@ -2493,106 +2493,205 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </dl>
 
             <div className="ai-section">
-              <div className="panel-head" style={{ marginBottom: "var(--s2)" }}>
-                <div>
-                  <h3>Trade Performance Over Time</h3>
-                  <p className="hint">
-                    {cycleTimelineQuery.data
-                      ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars from entry to ${viewCycle.status === "closed" ? "exit" : "now"}`
-                      : "Loading intraday option mark & spot trajectory…"}
-                  </p><p className="hint">Recorded monitoring samples show the P&amp;L used for exit decisions. Older cycles use historical mark candles and show only recorded hard SL and TP levels.</p>
-                </div>
-              </div>
+              {(() => {
+                const pnlValues = tlBars.map((b) => Number(b.pnl_usd ?? 0));
+                const slValues = tlBars.map((b) => b.sl_usd).filter((v): v is number => v != null && Number.isFinite(v));
+                const tpValues = tlBars.map((b) => b.tp_usd).filter((v): v is number => v != null && Number.isFinite(v));
+                const allY = [...pnlValues, ...slValues, ...tpValues, 0];
+                const rawMin = allY.length ? Math.min(...allY) : -10;
+                const rawMax = allY.length ? Math.max(...allY) : 10;
+                const pad = Math.max(4, (rawMax - rawMin) * 0.14);
+                const domainMin = Math.floor(rawMin - pad);
+                const domainMax = Math.ceil(rawMax + pad);
+                const latestSl = slValues.length ? slValues[slValues.length - 1] : null;
+                const latestTp = tpValues.length ? tpValues[tpValues.length - 1] : null;
+                const cycleOffset = zeroSplitOffset(pnlValues.length ? pnlValues : [0]);
+                const formatTick = (t: string) => t.replace(/:\d{2}$/, "");
+                return (
+                  <>
+                    <div className="cycle-chart-head">
+                      <div>
+                        <h3>Trade Performance Over Time</h3>
+                        <p className="hint" style={{ marginTop: "0.2rem" }}>
+                          {cycleTimelineQuery.data
+                            ? `${tlBars.length} ${cycleTimelineQuery.data.resolution} bars · Focus on Gross P&L vs Stop Loss`
+                            : "Loading intraday option mark & spot trajectory…"}
+                        </p>
+                      </div>
+                      <div className="cycle-chart-tools">
+                        {latestSl != null && (
+                          <span className="g-pill is-loss" style={{ fontSize: "0.73rem", padding: "0.22rem 0.62rem" }}>
+                            <i /> SL {fmtSignedUsd(latestSl, true)}
+                          </span>
+                        )}
+                        {latestTp != null && (
+                          <span className="g-pill is-gain" style={{ fontSize: "0.73rem", padding: "0.22rem 0.62rem" }}>
+                            <i /> TP {fmtSignedUsd(latestTp, true)}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="cycle-spot-toggle"
+                          aria-pressed={showCycleSpot}
+                          onClick={() => setShowCycleSpot((v) => !v)}
+                        >
+                          <i /> {cycleSym} Spot
+                        </button>
+                      </div>
+                    </div>
 
-              {cycleTimelineQuery.isPending ? (
-                <DataState kind="loading" title="Loading trade performance chart…" />
-              ) : cycleTimelineQuery.isError ? (
-                <Notice kind="info">Could not load historical candle trajectory for this cycle.</Notice>
-              ) : tlBars.length === 0 ? (
-                <Notice kind="info">No intraday bars available yet for this cycle window.</Notice>
-              ) : (
-                <div style={{ width: "100%", height: 270 }}>
-                  <ResponsiveContainer width="100%" height="100%">
-                    <ComposedChart data={tlBars} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="cyclePnlGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="var(--gain)" stopOpacity={0.32} />
-                          <stop offset="95%" stopColor="var(--gain)" stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid {...CHART_GRID_PROPS} />
-                      <XAxis dataKey="time_ist" tick={CHART_TICK} minTickGap={28} />
-                      <YAxis yAxisId="pnl" tick={CHART_TICK} tickFormatter={(v) => `$${v}`} domain={["auto", "auto"]} width={58} />
-                      <YAxis yAxisId="spot" orientation="right" tick={CHART_TICK} tickFormatter={(v) => `$${Number(v).toLocaleString()}`} domain={["auto", "auto"]} width={68} />
-                      <ReferenceLine yAxisId="pnl" y={0} stroke="var(--muted)" strokeDasharray="3 3" />
-                      <Tooltip
-                        content={({ active, payload }) => {
-                          if (!active || !payload?.length) return null;
-                          const pt = payload[0].payload as {
-                            time_ist: string;
-                            spot?: number | null;
-                            combined_premium: number;
-                            pnl_usd: number;
-                            net_pnl_usd?: number;
-                            fees_usd?: number;
-                            sl_usd?: number | null;
-                            sl_rule?: string | null;
-                            recorded_exit?: boolean;
-                            recorded_monitor?: boolean;
-                            tp_usd?: number | null;
-                          };
-                          const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
-                          const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "recorded" ? "Recorded exit SL" : "Hard SL";
-                          return (
-                            <div style={{ ...CHART_TOOLTIP_STYLE, padding: "8px 10px" }}>
-                              <div><strong>{pt.time_ist} IST · {pt.recorded_exit ? "Recorded close" : pt.recorded_monitor ? "Recorded monitoring" : "Historical mark"}</strong></div>
-                              <div>{cycleSym} Spot: {pt.spot != null ? `$${pt.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "—"} · Prem: <strong>${pt.combined_premium.toFixed(2)}</strong></div>
-                              <div>Gross P&amp;L: <strong>${pt.pnl_usd.toFixed(2)}</strong> · Net P&amp;L: <strong>${netVal.toFixed(2)}</strong>{pt.fees_usd != null ? ` (Fee $${pt.fees_usd.toFixed(2)})` : ""}</div>
-                              {pt.tp_usd != null && <div>Take profit: {fmtUsd(pt.tp_usd)}</div>}
-                              {pt.sl_usd != null && (
-                                <div>{pt.recorded_exit || pt.recorded_monitor ? "Recorded SL" : "Hard SL"} ({ruleLabel}): <strong>${pt.sl_usd.toFixed(2)}</strong></div>
+                    {cycleTimelineQuery.isPending ? (
+                      <DataState kind="loading" title="Loading trade performance chart…" />
+                    ) : cycleTimelineQuery.isError ? (
+                      <Notice kind="info">Could not load historical candle trajectory for this cycle.</Notice>
+                    ) : tlBars.length === 0 ? (
+                      <Notice kind="info">No intraday bars available yet for this cycle window.</Notice>
+                    ) : (
+                      <div className="chart-frame">
+                        <div style={{ width: "100%", height: 280 }}>
+                          <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={tlBars} margin={{ top: 10, right: showCycleSpot ? 8 : 16, left: 2, bottom: 2 }}>
+                              <defs>
+                                <linearGradient id="cyclePnlSplitStroke" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset={cycleOffset} stopColor="var(--gain)" />
+                                  <stop offset={cycleOffset} stopColor="var(--loss)" />
+                                </linearGradient>
+                                <linearGradient id="cyclePnlSplitFill" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="0%" stopColor="var(--gain)" stopOpacity={0.28} />
+                                  <stop offset={cycleOffset} stopColor="var(--gain)" stopOpacity={0.04} />
+                                  <stop offset={cycleOffset} stopColor="var(--loss)" stopOpacity={0.04} />
+                                  <stop offset="100%" stopColor="var(--loss)" stopOpacity={0.28} />
+                                </linearGradient>
+                              </defs>
+                              <CartesianGrid {...CHART_GRID_PROPS} />
+                              <XAxis dataKey="time_ist" tick={CHART_TICK} tickFormatter={formatTick} minTickGap={34} />
+                              <YAxis
+                                yAxisId="pnl"
+                                tick={CHART_TICK}
+                                tickFormatter={(v) => `${Number(v) < 0 ? "-$" : "$"}${Math.abs(Number(v))}`}
+                                domain={[domainMin, domainMax]}
+                                width={54}
+                              />
+                              {showCycleSpot && (
+                                <YAxis
+                                  yAxisId="spot"
+                                  orientation="right"
+                                  tick={{ ...CHART_TICK, fontSize: 10, fill: "var(--chart-spot)", opacity: 0.72 }}
+                                  tickFormatter={(v) => `$${Number(v).toLocaleString()}`}
+                                  domain={["auto", "auto"]}
+                                  width={64}
+                                  axisLine={false}
+                                  tickLine={false}
+                                />
                               )}
-                            </div>
-                          );
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "6px" }} />
-                      <Area
-                        yAxisId="pnl"
-                        type="linear"
-                        dataKey="pnl_usd"
-                        name="Gross P&L ($)"
-                        stroke={viewCycle.gross_pnl_usd >= 0 ? "var(--gain)" : "var(--loss)"}
-                        strokeWidth={2}
-                        fill="url(#cyclePnlGrad)"
-                        isAnimationActive={false}
-                      />
-                      <Line
-                        yAxisId="pnl"
-                        type="stepAfter"
-                        dataKey="sl_usd"
-                        name="Estimated SL (candle closes)"
-                        isAnimationActive={false}
-                        stroke="var(--chart-trail)"
-                        strokeWidth={2}
-                        strokeDasharray="5 4"
-                        dot={false}
-                      />
-                      <Line yAxisId="pnl" type="stepAfter" dataKey="tp_usd" name="Take profit" stroke="var(--gain)" strokeDasharray="2 5" dot={false} isAnimationActive={false} />
-                      <Line
-                        yAxisId="spot"
-                        type="monotone"
-                        dataKey="spot"
-                        name={`${cycleSym} Spot ($)`}
-                        isAnimationActive={false}
-                        stroke="var(--chart-spot)"
-                        strokeWidth={1.75}
-                        dot={false}
-                      />
-                    </ComposedChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
+                              {latestSl != null && (
+                                <ReferenceArea
+                                  yAxisId="pnl"
+                                  y1={domainMin}
+                                  y2={latestSl}
+                                  fill="var(--chart-sl)"
+                                  fillOpacity={0.07}
+                                  ifOverflow="hidden"
+                                />
+                              )}
+                              <ReferenceLine yAxisId="pnl" y={0} stroke="var(--muted)" strokeOpacity={0.55} strokeDasharray="3 3" />
+                              <Tooltip
+                                cursor={{ stroke: "var(--muted)", strokeWidth: 1, strokeDasharray: "3 3", strokeOpacity: 0.5 }}
+                                content={({ active, payload }) => {
+                                  if (!active || !payload?.length) return null;
+                                  const pt = payload[0].payload as {
+                                    time_ist: string;
+                                    spot?: number | null;
+                                    combined_premium: number;
+                                    pnl_usd: number;
+                                    net_pnl_usd?: number;
+                                    fees_usd?: number;
+                                    sl_usd?: number | null;
+                                    sl_rule?: string | null;
+                                    recorded_exit?: boolean;
+                                    recorded_monitor?: boolean;
+                                    tp_usd?: number | null;
+                                  };
+                                  const netVal = pt.net_pnl_usd ?? pt.pnl_usd;
+                                  const ruleLabel = pt.sl_rule === "trailing" ? "Trailing SL" : pt.sl_rule === "breakeven" ? "Breakeven SL" : pt.sl_rule === "recorded" ? "Recorded exit SL" : "Hard SL";
+                                  return (
+                                    <div className="algo-tip">
+                                      <div><strong>{formatTick(pt.time_ist)} IST</strong> <small>· {pt.recorded_exit ? "Close" : pt.recorded_monitor ? "Monitor" : "Mark"}</small></div>
+                                      <div>Gross P&amp;L: <b className={pt.pnl_usd >= 0 ? "is-gain" : "is-loss"}>{fmtSignedUsd(pt.pnl_usd, true)}</b> · Net: <b className={netVal >= 0 ? "is-gain" : "is-loss"}>{fmtSignedUsd(netVal, true)}</b></div>
+                                      {pt.sl_usd != null && (
+                                        <div>{ruleLabel}: <b className="is-loss">{fmtSignedUsd(pt.sl_usd, true)}</b>{pt.tp_usd != null ? <> · TP: <b className="is-gain">{fmtSignedUsd(pt.tp_usd, true)}</b></> : null}</div>
+                                      )}
+                                      <small>Prem {fmtUsd(pt.combined_premium)}{pt.spot != null ? ` · ${cycleSym} $${pt.spot.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""}{pt.fees_usd != null ? ` · Fee ${fmtUsd(pt.fees_usd)}` : ""}</small>
+                                    </div>
+                                  );
+                                }}
+                              />
+                              <Area
+                                yAxisId="pnl"
+                                type="monotone"
+                                dataKey="pnl_usd"
+                                name="Gross P&L ($)"
+                                stroke="url(#cyclePnlSplitStroke)"
+                                strokeWidth={2.5}
+                                fill="url(#cyclePnlSplitFill)"
+                                activeDot={{ r: 4.5, strokeWidth: 2, stroke: "var(--surface)" }}
+                                isAnimationActive={false}
+                              />
+                              <Line
+                                yAxisId="pnl"
+                                type="stepAfter"
+                                dataKey="sl_usd"
+                                name="Stop Loss (SL)"
+                                stroke="var(--chart-sl)"
+                                strokeWidth={2.2}
+                                strokeDasharray="6 4"
+                                dot={false}
+                                isAnimationActive={false}
+                              />
+                              <Line
+                                yAxisId="pnl"
+                                type="stepAfter"
+                                dataKey="tp_usd"
+                                name="Take Profit (TP)"
+                                stroke="var(--chart-tp)"
+                                strokeWidth={1.6}
+                                strokeDasharray="4 4"
+                                dot={false}
+                                isAnimationActive={false}
+                              />
+                              {showCycleSpot && (
+                                <Line
+                                  yAxisId="spot"
+                                  type="monotone"
+                                  dataKey="spot"
+                                  name={`${cycleSym} Spot ($)`}
+                                  stroke="var(--chart-spot)"
+                                  strokeWidth={1.25}
+                                  strokeOpacity={0.5}
+                                  strokeDasharray="2 3"
+                                  dot={false}
+                                  isAnimationActive={false}
+                                />
+                              )}
+                            </ComposedChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div className="cycle-legend-row">
+                          <span className="cycle-legend-item"><i className="cycle-legend-swatch" style={{ background: "linear-gradient(90deg, var(--gain), var(--loss))" }} /> Gross P&amp;L ($)</span>
+                          <span className="cycle-legend-item"><i className="cycle-legend-swatch is-dashed" style={{ color: "var(--chart-sl)" }} /> Stop Loss (SL)</span>
+                          <span className="cycle-legend-item"><i className="cycle-legend-swatch is-dashed" style={{ color: "var(--chart-tp)" }} /> Take Profit (TP)</span>
+                          {showCycleSpot && (
+                            <span className="cycle-legend-item"><i className="cycle-legend-swatch is-dashed" style={{ color: "var(--chart-spot)", opacity: 0.7 }} /> {cycleSym} Spot (secondary)</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                    <p className="hint" style={{ marginTop: "0.35rem", fontSize: "0.73rem" }}>
+                      Recorded monitoring samples reflect exit-decision P&amp;L. Older cycles use historical mark candles and hard SL/TP levels.
+                    </p>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="ai-section">
@@ -2633,7 +2732,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           : "Active";
                       return (
                       <tr key={`${o.order_id ?? idx}-${idx}`}>
-                        <td data-label="Action"><span className="pill">{o.action}</span></td>
+                        <td data-label="Action"><span className={o.action === "EXIT" ? "pill is-exit" : "pill"}>{o.action}</span></td>
                         <td data-label="Leg">{o.leg || "—"}</td>
                         <td data-label="Symbol"><strong>{o.symbol}</strong></td>
                         <td data-label="Side">{(o.side || "—").toUpperCase()}</td>
