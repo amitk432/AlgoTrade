@@ -507,6 +507,7 @@ def test_exit_day_is_derived_for_new_strategies():
 
 def test_combined_premium_filter_schema_validation():
     import pytest
+
     from app.schemas.algo_schemas import AlgoStrategyPayload
 
     valid = AlgoStrategyPayload(
