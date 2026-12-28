@@ -399,6 +399,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
   });
   const [actionError, setActionError] = useState<string | null>(null);
   const [builderError, setBuilderError] = useState<string | null>(null);
+  const [autoNormalizeLots, setAutoNormalizeLots] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [logsOpen, setLogsOpen] = useState(false);
   const confirm = useConfirmDialog();
@@ -443,6 +444,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
 
   function openBuilder(next: typeof form) {
     openedForm.current = JSON.stringify(next);
+    setAutoNormalizeLots(next.sizing_mode === "auto_pct" ? Boolean(next.normalize_lots_enabled) : false);
     setForm(next);
     setBuilderOpen(true);
   }
@@ -1080,7 +1082,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                   setForm({
                     ...form,
                     sizing_mode: next,
-                    normalize_lots_enabled: next === "balanced" ? true : next === "fixed" ? false : Boolean(form.normalize_lots_enabled),
+                    normalize_lots_enabled: next === "balanced" ? true : next === "fixed" ? false : autoNormalizeLots,
                     total_lots: baseTotal,
                     lots_per_leg: next === "balanced" ? Math.max(1, Math.round(baseTotal / 2)) : baseLots,
                   });
@@ -1196,7 +1198,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                               <input
                                 type="number"
                                 min="1"
-                                step="10"
+                                step="any"
                                 required
                                 value={shownNumber(form.virtual_capital_usd ?? 1000)}
                                 onChange={(e) => setForm({ ...form, virtual_capital_usd: readNumber(e) })}
@@ -1208,7 +1210,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                               <input
                                 type="number"
                                 min="1"
-                                step="10"
+                                step="any"
                                 placeholder={marginQuery.data?.available_margin_usd != null ? `Using live $${marginQuery.data.available_margin_usd.toFixed(2)}` : "No ceiling"}
                                 value={form.capital_ceiling_usd == null ? "" : shownNumber(form.capital_ceiling_usd)}
                                 onChange={(e) =>
@@ -1274,8 +1276,12 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           <label className="algo-toggle-check">
                             <input
                               type="checkbox"
-                              checked={Boolean(form.normalize_lots_enabled)}
-                              onChange={(e) => setForm({ ...form, normalize_lots_enabled: e.target.checked })}
+                              checked={autoNormalizeLots}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setAutoNormalizeLots(checked);
+                                setForm({ ...form, normalize_lots_enabled: checked });
+                              }}
                             />
                             <span>Equal-premium CE/PE split (Normalize lots)</span>
                           </label>
@@ -1291,7 +1297,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                             />
                             <span>Clamp lots to L2 bid depth if thinner</span>
                           </label>
-                          <small className="muted">Unchecked = retry / skip if book cannot fill full calculated size</small>
+                          <small className="muted">Unchecked = retry / skip if book cannot fill full calculated size.</small>
                         </div>
 
                         {autoCalc && (
@@ -1302,7 +1308,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                                 <strong>
                                   {form.execution_mode === "live" && marginQuery.data?.available_margin_usd == null
                                     ? (marginQuery.isLoading ? "Loading…" : "Key required")
-                                    : `$${autoCalc.effectiveCapitalUsd.toFixed(2)}`}
+                                    : `$${autoCalc.effectiveCapitalUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                                 </strong>
                               </div>
                               <div>
@@ -1311,19 +1317,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                               </div>
                               <div>
                                 <small>Est. Lots (floor)</small>
-                                <strong>{autoCalc.ceLots} CE / {autoCalc.peLots} PE</strong>
+                                <strong>{autoCalc.ceLots.toLocaleString("en-US")} CE / {autoCalc.peLots.toLocaleString("en-US")} PE</strong>
                               </div>
                               <div>
                                 <small>Combined Credit</small>
-                                <strong>${autoCalc.combinedCreditUsd.toFixed(2)}</strong>
+                                <strong>${autoCalc.combinedCreditUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                               </div>
                               <div>
                                 <small>Margin + RT Fees</small>
-                                <strong>${autoCalc.estTotalReqUsd.toFixed(2)}</strong>
+                                <strong>${autoCalc.estTotalReqUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                               </div>
                               <div>
                                 <small>Buffer Kept Free</small>
-                                <strong>${autoCalc.bufferReservedUsd.toFixed(2)} ({form.margin_buffer_pct ?? 5}%)</strong>
+                                <strong>${autoCalc.bufferReservedUsd.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({form.margin_buffer_pct ?? 5}%)</strong>
                               </div>
                             </div>
                             {autoCalc.cappedBy.length > 0 && (
