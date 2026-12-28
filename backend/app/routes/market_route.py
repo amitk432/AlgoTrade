@@ -3,8 +3,7 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Literal
 
-import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 from app.core.security import Account
 from app.integrations.delta_exchange.client import public_btc_spot, public_xaut_spot
@@ -129,32 +128,6 @@ async def get_options_preview(
         "chain": chain,
         "fetched_at_utc": now_utc.isoformat(),
     }
-
-
-@router.get("/algos/available-margin")
-async def get_available_margin(account: Account):
-    """Lightweight live available margin lookup for Auto (% of capital) algo sizing previews."""
-    from app.integrations.delta_exchange.client import DeltaClient
-    from app.services.algo_engine import available_margin_usd
-    from app.services.delta_credentials import resolve_user_delta_credentials
-
-    creds = resolve_user_delta_credentials(account)
-    if creds is None:
-        return {"configured": False, "available_margin_usd": None, "max_leverage_cap": getattr(account, "max_leverage_cap", None)}
-    client = DeltaClient(creds[0], creds[1])
-    try:
-        avail = await available_margin_usd(client)
-        return {
-            "configured": True,
-            "available_margin_usd": avail,
-            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
-        }
-    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
-        return {
-            "configured": True,
-            "available_margin_usd": None,
-            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
-        }
 
 
 @router.get("/dashboard/ticker")

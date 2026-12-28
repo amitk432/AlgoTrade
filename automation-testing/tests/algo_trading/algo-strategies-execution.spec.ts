@@ -138,7 +138,7 @@ test("Total Lots keeps what is typed and cannot be saved below one CE and one PE
   await page.keyboard.press("Escape");
   await expect(nameField).toHaveCount(0);
   await create.click();
-  await page.getByRole("checkbox",{name:/Normalize CE\/PE Lots/}).check();
+  await page.getByRole("tab",{name:"Balanced (total lots)"}).click();
   const total = page.getByLabel("Total Lots (CE + PE)");
   const save = page.getByRole("button",{name:"Save Algo Strategy"});
   await total.fill("");

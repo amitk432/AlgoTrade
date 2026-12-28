@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from json import dumps, loads
 from typing import Annotated, Literal
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -71,6 +72,30 @@ async def _exit_rules(db, cycles: list[AlgoTradeCycle]) -> dict[int, dict | None
     out = {c.id: found[c.id] if c.id in found else _CLOSED_RULES.get(c.id) for c in cycles}
     _CLOSED_RULES.update((c.id, out[c.id]) for c in cycles if c.status == "closed")
     return out
+
+
+@router.get("/available-margin")
+async def get_available_margin(account: Account):
+    """Lightweight live available margin lookup for Auto (% of capital) algo sizing previews."""
+    from app.services.algo_engine import available_margin_usd
+
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        return {"configured": False, "available_margin_usd": None, "max_leverage_cap": getattr(account, "max_leverage_cap", None)}
+    client = DeltaClient(creds[0], creds[1])
+    try:
+        avail = await available_margin_usd(client)
+        return {
+            "configured": True,
+            "available_margin_usd": avail,
+            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
+        }
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        return {
+            "configured": True,
+            "available_margin_usd": None,
+            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
+        }
 
 
 @router.get("/cycles")
