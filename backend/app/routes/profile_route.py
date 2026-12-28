@@ -83,6 +83,8 @@ async def update_profile(payload: ProfileUpdateRequest, account: Account, db: Da
         account.default_capital_usd = str(payload.default_capital_usd)
     if payload.default_leverage is not None:
         account.default_leverage = payload.default_leverage
+    if "max_leverage_cap" in payload.model_fields_set:
+        account.max_leverage_cap = payload.max_leverage_cap
     if payload.default_expiry_mode is not None:
         account.default_expiry_mode = payload.default_expiry_mode
     if payload.default_entry_time_ist is not None:

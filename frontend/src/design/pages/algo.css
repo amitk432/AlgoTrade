@@ -227,3 +227,76 @@
 .algo-brief dt { color: var(--muted); }
 .algo-brief dd { margin: 0; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .modal-dialog.algo-info-dialog { width: min(100%, 32rem); }
+
+/* Unified Position Sizing selector & Auto % preview strip */
+.sizing-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--glass-row);
+  border: 1px solid var(--glass-edge);
+  margin-bottom: 12px;
+}
+.sizing-mode-bar button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: 600 .8125rem/1.15 var(--font);
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.sizing-mode-bar button:hover { background: var(--btn-glass-hover); color: var(--text); }
+.sizing-mode-bar button.is-active {
+  background: var(--action-fill);
+  color: var(--on-accent);
+  box-shadow: 0 2px 8px rgb(24 12 6 / .16);
+}
+.sizing-pct-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sizing-pct-chips {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1 1 200px;
+}
+.sizing-pct-chips button {
+  min-height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: 600 .82rem/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.sizing-pct-chips button.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--accent);
+}
+.sizing-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.sizing-preview-grid > div { display: grid; gap: 2px; min-width: 0; }
+.sizing-preview-grid small { font-size: .72rem; color: var(--muted); }
+.sizing-preview-grid strong { font-size: .86rem; color: var(--text); }
+@media (max-width: 520px) {
+  .sizing-mode-bar { grid-template-columns: 1fr; }
+}

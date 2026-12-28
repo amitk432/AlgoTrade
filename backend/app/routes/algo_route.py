@@ -426,12 +426,26 @@ async def create_algo(payload: AlgoStrategyPayload, account: Account, db: Databa
         exit_next_day=payload.exit_next_day,
         active_days_json=dumps(payload.active_days),
         lots_per_leg=payload.lots_per_leg,
+        sizing_mode=payload.sizing_mode or ("balanced" if payload.normalize_lots_enabled else "fixed"),
+        capital_allocation_pct=payload.capital_allocation_pct,
+        margin_buffer_pct=payload.margin_buffer_pct,
+        virtual_capital_usd=payload.virtual_capital_usd,
+        capital_ceiling_usd=payload.capital_ceiling_usd,
+        max_total_lots=payload.max_total_lots,
+        max_sl_risk_pct=payload.max_sl_risk_pct,
+        clamp_to_bid_depth=payload.clamp_to_bid_depth,
         normalize_lots_enabled=payload.normalize_lots_enabled,
         total_lots=payload.total_lots if payload.total_lots is not None else (
             payload.lots_per_leg * 2 if payload.normalize_lots_enabled else None
         ),
         normalize_price_source=payload.normalize_price_source,
         leverage=payload.leverage,
+        # Inherit Profile's max leverage cap ONLY when creating a new algo.
+        max_leverage_cap=(
+            payload.max_leverage_cap
+            if payload.max_leverage_cap is not None
+            else (getattr(account, "max_leverage_cap", None) if account is not None else None)
+        ),
         sideways_filter_enabled=payload.sideways_filter_enabled,
         max_spot_move_pct=payload.max_spot_move_pct,
         prem_diff_filter_enabled=payload.prem_diff_filter_enabled,
@@ -501,6 +515,14 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     algo.exit_next_day = payload.exit_next_day
     algo.active_days_json = dumps(payload.active_days)
     algo.lots_per_leg = payload.lots_per_leg
+    algo.sizing_mode = payload.sizing_mode or ("balanced" if normalize_on else "fixed")
+    algo.capital_allocation_pct = payload.capital_allocation_pct
+    algo.margin_buffer_pct = payload.margin_buffer_pct
+    algo.virtual_capital_usd = payload.virtual_capital_usd
+    algo.capital_ceiling_usd = payload.capital_ceiling_usd
+    algo.max_total_lots = payload.max_total_lots
+    algo.max_sl_risk_pct = payload.max_sl_risk_pct
+    algo.clamp_to_bid_depth = payload.clamp_to_bid_depth
     algo.normalize_lots_enabled = normalize_on
     algo.total_lots = (
         payload.total_lots
@@ -509,6 +531,9 @@ async def update_algo(algo_id: int, payload: AlgoStrategyPayload, account: Accou
     )
     algo.normalize_price_source = payload.normalize_price_source
     algo.leverage = payload.leverage
+    # Preserve existing algo's max_leverage_cap unless explicitly sent in the update payload.
+    if "max_leverage_cap" in payload.model_fields_set:
+        algo.max_leverage_cap = payload.max_leverage_cap
     algo.sideways_filter_enabled = payload.sideways_filter_enabled
     algo.max_spot_move_pct = payload.max_spot_move_pct
     algo.prem_diff_filter_enabled = payload.prem_diff_filter_enabled

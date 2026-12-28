@@ -3,7 +3,8 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter
+import httpx
+from fastapi import APIRouter, HTTPException
 
 from app.core.security import Account
 from app.integrations.delta_exchange.client import public_btc_spot, public_xaut_spot
@@ -18,7 +19,10 @@ async def get_options_preview(
     expiry_mode: Literal["daily", "next_day", "weekly"] = "daily",
 ):
     """Fetch live Delta Exchange India option chain, ATM straddle quote, Greeks, and contract specs."""
-    from app.integrations.delta_exchange.client import public_option_tickers
+    from app.integrations.delta_exchange.client import (
+        public_max_leverage,
+        public_option_tickers,
+    )
     from app.services.algo_engine import _pick_atm_straddle, settlement_utc_for
     from app.services.finance_math import (
         DEFAULT_BTC_OPTION_CONTRACT_VALUE,
@@ -70,6 +74,14 @@ async def get_options_preview(
         bid_sum = round(((ce_info or {}).get("best_bid") or (ce_info or {}).get("mark_price") or 0) + ((pe_info or {}).get("best_bid") or (pe_info or {}).get("mark_price") or 0), 2)
         fee_per_btc = option_fee_per_btc(spot or 0.0, (ce_info or {}).get("mark_price") or 0.0) + option_fee_per_btc(spot or 0.0, (pe_info or {}).get("mark_price") or 0.0)
         atm_exp = _parse_symbol_expiry(call_t.get("symbol"))
+        ce_lev, pe_lev = await asyncio.gather(
+            public_max_leverage(call_t["symbol"]),
+            public_max_leverage(put_t["symbol"]),
+        )
+        if ce_info is not None:
+            ce_info["max_leverage"] = ce_lev
+        if pe_info is not None:
+            pe_info["max_leverage"] = pe_lev
         atm_summary = {
             "expiry_date": atm_exp.isoformat() if atm_exp else None,
             "strike": (ce_info or {}).get("strike_price"),
@@ -77,6 +89,8 @@ async def get_options_preview(
             "combined_bid_usd": bid_sum,
             "credit_100_lots_usd": round(combined_mark * 100 * cv, 2),
             "est_fee_100_lots_usd": round(fee_per_btc * (100 * cv), 4),
+            "max_leverage_call": ce_lev,
+            "max_leverage_put": pe_lev,
             "call": ce_info,
             "put": pe_info,
         }
@@ -115,6 +129,32 @@ async def get_options_preview(
         "chain": chain,
         "fetched_at_utc": now_utc.isoformat(),
     }
+
+
+@router.get("/algos/available-margin")
+async def get_available_margin(account: Account):
+    """Lightweight live available margin lookup for Auto (% of capital) algo sizing previews."""
+    from app.integrations.delta_exchange.client import DeltaClient
+    from app.services.algo_engine import available_margin_usd
+    from app.services.delta_credentials import resolve_user_delta_credentials
+
+    creds = resolve_user_delta_credentials(account)
+    if creds is None:
+        return {"configured": False, "available_margin_usd": None, "max_leverage_cap": getattr(account, "max_leverage_cap", None)}
+    client = DeltaClient(creds[0], creds[1])
+    try:
+        avail = await available_margin_usd(client)
+        return {
+            "configured": True,
+            "available_margin_usd": avail,
+            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
+        }
+    except (httpx.HTTPError, HTTPException, ValueError, TypeError):
+        return {
+            "configured": True,
+            "available_margin_usd": None,
+            "max_leverage_cap": getattr(account, "max_leverage_cap", None),
+        }
 
 
 @router.get("/dashboard/ticker")

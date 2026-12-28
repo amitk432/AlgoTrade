@@ -34,6 +34,7 @@ import {
   deleteAlgo,
   evaluateAlgoNow,
   getAlgoCycleTimeline,
+  getAvailableMargin,
   getOptionsPreview,
   listAlgos,
   toggleAlgo,
@@ -44,6 +45,7 @@ import {
   type AlgoRules,
   type AlgoTradeCycle,
 } from "../api/algoApi";
+import { previewAutoStraddleLots } from "../utils/autoSizing";
 import { useBalanceVisibility } from "../components/ui/BalanceVisibility";
 import { AiAdvisorControl } from "../components/modals/AiAdvisorModal";
 import { CustomSelect } from "../components/ui/CustomSelect";
@@ -90,10 +92,19 @@ const defaultFormFor = (symbol: "BTC" | "XAUT" = "BTC", user?: UserProfile | nul
   exit_next_day: (symbol === "XAUT" ? "21:15" : (user?.default_exit_time_ist ?? "17:20")) <= (symbol === "XAUT" ? "22:00" : (user?.default_entry_time_ist ?? "21:30")),
   active_days: [0, 1, 2, 3, 4, 5, 6],
   lots_per_leg: defaultLots(symbol),
+  sizing_mode: "fixed",
+  capital_allocation_pct: 75,
+  margin_buffer_pct: 5,
+  virtual_capital_usd: 1000,
+  capital_ceiling_usd: null,
+  max_total_lots: null,
+  max_sl_risk_pct: null,
+  clamp_to_bid_depth: false,
   normalize_lots_enabled: false,
   total_lots: defaultLots(symbol) * 2,
   normalize_price_source: "mark" as "mark" | "bid",
-  leverage: 100, // fallback only: entries use the max Delta allows per contract
+  leverage: 100, // fallback only: entries use the max Delta allows per contract (optionally capped by Profile on new algos)
+  max_leverage_cap: user?.max_leverage_cap ?? null,
   sideways_filter_enabled: false,
   max_spot_move_pct: 1.2,
   prem_diff_filter_enabled: false,
@@ -470,6 +481,16 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
     retry: 1,
   });
 
+  const marginQuery = useQuery({
+    queryKey: ["algo-available-margin"],
+    queryFn: () => getAvailableMargin(),
+    enabled: builderOpen && form.execution_mode === "live",
+    staleTime: 10_000,
+    refetchInterval: builderOpen && form.execution_mode === "live" ? 15_000 : false,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
+
   function invalidate() {
     void qc.invalidateQueries({ queryKey: ["algo-strategies"] });
     void qc.invalidateQueries({ queryKey: ["dashboard-summary"] });
@@ -574,10 +595,19 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
       exit_next_day: a.exit_time_ist <= a.entry_time_ist,
       active_days: a.active_days,
       lots_per_leg: a.lots_per_leg,
+      sizing_mode: a.sizing_mode ?? (a.normalize_lots_enabled ? "balanced" : "fixed"),
+      capital_allocation_pct: a.capital_allocation_pct ?? 75,
+      margin_buffer_pct: a.margin_buffer_pct ?? 5,
+      virtual_capital_usd: a.virtual_capital_usd ?? 1000,
+      capital_ceiling_usd: a.capital_ceiling_usd ?? null,
+      max_total_lots: a.max_total_lots ?? null,
+      max_sl_risk_pct: a.max_sl_risk_pct ?? null,
+      clamp_to_bid_depth: Boolean(a.clamp_to_bid_depth),
       normalize_lots_enabled: a.normalize_lots_enabled ?? false,
       total_lots: a.total_lots ?? a.lots_per_leg * 2,
       normalize_price_source: a.normalize_price_source ?? "mark",
       leverage: a.leverage ?? 100,
+      max_leverage_cap: a.max_leverage_cap ?? null,
       sideways_filter_enabled: a.sideways_filter_enabled,
       max_spot_move_pct: a.max_spot_move_pct,
       prem_diff_filter_enabled: Boolean(a.prem_diff_filter_enabled),
@@ -795,10 +825,39 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 setBuilderError("Select at least one weekday.");
                 return;
               }
+              const sizingMode = form.sizing_mode ?? (form.normalize_lots_enabled ? "balanced" : "fixed");
               const totalQty = form.total_lots ?? form.lots_per_leg * 2;
-              if (form.normalize_lots_enabled ? totalQty < 2 : form.lots_per_leg < 1) {
-                setBuilderError(form.normalize_lots_enabled ? "Total lots must be at least 2: one CE and one PE." : "Lots per leg must be at least 1.");
+              if (sizingMode === "balanced" && totalQty < 2) {
+                setBuilderError("Total lots must be at least 2: one CE and one PE.");
                 return;
+              }
+              if (sizingMode === "fixed" && form.lots_per_leg < 1) {
+                setBuilderError("Lots per leg must be at least 1.");
+                return;
+              }
+              if (sizingMode === "auto_pct") {
+                const pct = form.capital_allocation_pct ?? 0;
+                const buf = form.margin_buffer_pct ?? 5;
+                if (pct < 1 || pct > 100) {
+                  setBuilderError("Capital allocation must be between 1% and 100%.");
+                  return;
+                }
+                if (buf < 0 || buf > 50) {
+                  setBuilderError("Margin buffer must be between 0% and 50%.");
+                  return;
+                }
+                if (form.execution_mode === "paper" && (!form.virtual_capital_usd || form.virtual_capital_usd <= 0)) {
+                  setBuilderError("Enter a virtual balance greater than $0 for Paper auto sizing.");
+                  return;
+                }
+                if (form.max_total_lots != null && form.max_total_lots < 2) {
+                  setBuilderError("Max total lots cap must be at least 2, or leave blank.");
+                  return;
+                }
+                if (form.max_sl_risk_pct != null && (form.max_sl_risk_pct <= 0 || form.max_sl_risk_pct > 100)) {
+                  setBuilderError("Max SL risk % must be between 1% and 100%, or leave blank.");
+                  return;
+                }
               }
               if (form.combined_stop_loss_usd <= 0 || form.combined_take_profit_usd <= 0) {
                 setBuilderError("Combined Stop Loss and Take Profit must be greater than 0.");
@@ -851,7 +910,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                     { label: "Asset / Type", value: `${form.symbol} ${formatMoneyness(form.call_moneyness)} CE / ${formatMoneyness(form.put_moneyness)} PE` },
                     { label: "Mode", value: form.execution_mode.toUpperCase(), tone: "loss" },
                     { label: "Window (IST)", value: `${form.entry_time_ist} -> ${form.exit_time_ist}${form.exit_next_day ? " (+1d)" : ""}` },
-                    { label: "Size / Risk", value: `${form.normalize_lots_enabled ? `${form.total_lots ?? form.lots_per_leg * 2} total (balanced)` : `${form.lots_per_leg} lots`} · -${slLabel} / +${tpLabel}` },
+                    { label: "Size / Risk", value: `${sizingMode === "auto_pct" ? `Auto ${form.capital_allocation_pct ?? 75}% (buf ${form.margin_buffer_pct ?? 5}% + fees)` : sizingMode === "balanced" ? `${form.total_lots ?? form.lots_per_leg * 2} total (balanced)` : `${form.lots_per_leg} lots/leg`} · -${slLabel} / +${tpLabel}` },
                   ],
                   note: "Orders will only fire automatically if topbar header trading mode is LIVE TRADING ON.",
                   confirmLabel: editingAlgoId != null ? "Update Strategy" : "Create Strategy",
@@ -863,7 +922,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             }}
           >
             <div className="algo-form-section">
-              <h3>1. Asset, Identity &amp; Schedule (IST)</h3>
+              <h3>1. Identity &amp; Schedule (IST)</h3>
               <div className="algo-form-grid">
                 <label>
                   Underlying Asset
@@ -875,7 +934,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                         setForm((prev) => ({
                           ...defaultFormFor(nextSym, profileQuery.data),
                           execution_mode: prev.execution_mode,
-                          leverage: prev.leverage,
+                          max_leverage_cap: prev.max_leverage_cap,
                         }));
                     }}
                     options={[
@@ -974,100 +1033,316 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </div>
 
             <div className="algo-form-section">
-              <h3>2. Sizing, Leverage &amp; Entry Filters</h3>
-              <div className={form.normalize_lots_enabled ? "algo-subcard" : "algo-subcard is-disabled"} style={{ marginBottom: "12px" }}>
-                <div className="algo-toggle-row">
-                  <label className="algo-toggle-check">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(form.normalize_lots_enabled)}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        const currentLots = Math.max(1, form.lots_per_leg || defaultLots(form.symbol));
-                        const currentTotal = Math.max(2, form.total_lots ?? currentLots * 2);
-                        setForm({
-                          ...form,
-                          normalize_lots_enabled: checked,
-                          total_lots: currentTotal,
-                          lots_per_leg: checked ? Math.max(1, Math.round(currentTotal / 2)) : currentLots,
-                        });
-                      }}
-                    />
-                    <span>Normalize CE/PE Lots (Equal Premium Value)</span>
-                  </label>
-                  <small className="muted">
-                    Splits Total Lots across CE &amp; PE using live mark prices so both legs carry equal premium value.
-                  </small>
-                </div>
-                {form.normalize_lots_enabled && (() => {
-                  const total = form.total_lots ?? form.lots_per_leg * 2;
-                  const previewData = modalPreviewQuery.data;
-                  const resolvedCe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.call_moneyness, true);
-                  const resolvedPe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.put_moneyness, false);
-                  const ceMark = resolvedCe?.mark_price ?? previewData?.atm?.call?.mark_price ?? 0;
-                  const peMark = resolvedPe?.mark_price ?? previewData?.atm?.put?.mark_price ?? 0;
-                  const cv = resolvedCe?.contract_value ?? previewData?.atm?.call?.contract_value ?? 0.001;
-                  const split = splitTotalLots(total, ceMark, peMark);
-                  const approxCe = split?.ce ?? null;
-                  const approxPe = split?.pe ?? null;
-                  return (
-                    <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
-                      <div className="algo-form-grid">
+              <h3>2. Position Sizing</h3>
+              {(() => {
+                const sizingMode = form.sizing_mode ?? (form.normalize_lots_enabled ? "balanced" : "fixed");
+                const previewData = modalPreviewQuery.data;
+                const resolvedCe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.call_moneyness, true);
+                const resolvedPe = resolveLegFromChain(previewData?.chain, previewData?.atm?.strike, previewData?.spot_usd, form.put_moneyness, false);
+                const ceMark = resolvedCe?.mark_price ?? previewData?.atm?.call?.mark_price ?? 0;
+                const peMark = resolvedPe?.mark_price ?? previewData?.atm?.put?.mark_price ?? 0;
+                const cvCe = resolvedCe?.contract_value ?? previewData?.atm?.call?.contract_value ?? 0.001;
+                const cvPe = resolvedPe?.contract_value ?? previewData?.atm?.put?.contract_value ?? cvCe;
+                const spot = previewData?.spot_usd ?? 0;
+                const rawCeLev = resolvedCe?.max_leverage ?? previewData?.atm?.max_leverage_call ?? 100;
+                const rawPeLev = resolvedPe?.max_leverage ?? previewData?.atm?.max_leverage_put ?? 100;
+                const capLev = form.max_leverage_cap ?? null;
+                const effCeLev = capLev && capLev > 0 ? Math.min(rawCeLev, capLev) : rawCeLev;
+                const effPeLev = capLev && capLev > 0 ? Math.min(rawPeLev, capLev) : rawPeLev;
+                const total = form.total_lots ?? form.lots_per_leg * 2;
+                const split = splitTotalLots(total, ceMark, peMark);
+                const capitalBasis = form.execution_mode === "live"
+                  ? (marginQuery.data?.available_margin_usd ?? 0)
+                  : (form.virtual_capital_usd ?? 1000);
+                const autoCalc = sizingMode === "auto_pct"
+                  ? previewAutoStraddleLots({
+                      capitalUsd: capitalBasis,
+                      capitalPct: form.capital_allocation_pct ?? 75,
+                      bufferPct: form.margin_buffer_pct ?? 5,
+                      spot,
+                      ceMark,
+                      peMark,
+                      ceLev: effCeLev,
+                      peLev: effPeLev,
+                      contractValueCe: cvCe,
+                      contractValuePe: cvPe,
+                      normalizeEqualPremium: Boolean(form.normalize_lots_enabled),
+                      capitalCeilingUsd: form.execution_mode === "live" ? form.capital_ceiling_usd : null,
+                      maxTotalLots: form.max_total_lots,
+                      slValue: form.combined_stop_loss_usd,
+                      slUnit: form.combined_sl_unit,
+                      maxSlRiskPct: form.max_sl_risk_pct,
+                    })
+                  : null;
+                const setSizingMode = (next: "fixed" | "balanced" | "auto_pct") => {
+                  const baseLots = Math.max(1, form.lots_per_leg || defaultLots(form.symbol));
+                  const baseTotal = Math.max(2, form.total_lots ?? baseLots * 2);
+                  setForm({
+                    ...form,
+                    sizing_mode: next,
+                    normalize_lots_enabled: next === "balanced" ? true : next === "fixed" ? false : Boolean(form.normalize_lots_enabled),
+                    total_lots: baseTotal,
+                    lots_per_leg: next === "balanced" ? Math.max(1, Math.round(baseTotal / 2)) : baseLots,
+                  });
+                };
+
+                return (
+                  <div className="algo-subcard">
+                    <div className="sizing-mode-bar" role="tablist" aria-label="Position sizing mode">
+                      <button type="button" role="tab" aria-selected={sizingMode === "fixed"} className={sizingMode === "fixed" ? "is-active" : ""} onClick={() => setSizingMode("fixed")}>
+                        Fixed (per leg)
+                      </button>
+                      <button type="button" role="tab" aria-selected={sizingMode === "balanced"} className={sizingMode === "balanced" ? "is-active" : ""} onClick={() => setSizingMode("balanced")}>
+                        Balanced (total lots)
+                      </button>
+                      <button type="button" role="tab" aria-selected={sizingMode === "auto_pct"} className={sizingMode === "auto_pct" ? "is-active" : ""} onClick={() => setSizingMode("auto_pct")}>
+                        Auto (% of capital)
+                      </button>
+                    </div>
+
+                    {sizingMode === "fixed" && (
+                      <div className="algo-form-grid-2">
                         <label>
-                          Total Lots (CE + PE)
+                          Lots per Leg (CE &amp; PE)
                           <input
                             type="number"
-                            min="2"
+                            min="1"
                             step="1"
                             required
-                            value={shownNumber(total)}
-                            onChange={(e) => {
-                              const nextTotal = readNumber(e);
-                              setForm({
-                                ...form,
-                                total_lots: nextTotal,
-                                lots_per_leg: Math.max(1, Math.round((nextTotal || 2) / 2)),
-                              });
-                            }}
+                            value={shownNumber(form.lots_per_leg)}
+                            onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e), total_lots: (readNumber(e) || 1) * 2 })}
                           />
                         </label>
-                        <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
-                          Leverage
-                          <input type="text" readOnly value="Auto · max Delta allows" />
-                        </label>
+                        <div style={{ display: "grid", alignContent: "end" }}>
+                          <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
+                            Equal quantity per leg · Leverage: <strong>{capLev ? `${effCeLev}× (Profile cap)` : `Auto · ${effCeLev === effPeLev ? `${effCeLev}×` : `${effCeLev}/${effPeLev}×`} Delta max`}</strong>
+                          </small>
+                        </div>
                       </div>
-                      <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {approxCe != null && approxPe != null ? (
+                    )}
+
+                    {sizingMode === "balanced" && (
+                      <div style={{ display: "grid", gap: "8px" }}>
+                        <div className="algo-form-grid-2">
+                          <label>
+                            Total Lots (CE + PE)
+                            <input
+                              type="number"
+                              min="2"
+                              step="1"
+                              required
+                              value={shownNumber(total)}
+                              onChange={(e) => {
+                                const nextTotal = readNumber(e);
+                                setForm({
+                                  ...form,
+                                  total_lots: nextTotal,
+                                  lots_per_leg: Math.max(1, Math.round((nextTotal || 2) / 2)),
+                                });
+                              }}
+                            />
+                          </label>
+                          <div style={{ display: "grid", alignContent: "end" }}>
+                            <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
+                              Equal-premium mark split · Leverage: <strong>{capLev ? `${effCeLev}× (Profile cap)` : `Auto · ${effCeLev === effPeLev ? `${effCeLev}×` : `${effCeLev}/${effPeLev}×`} Delta max`}</strong>
+                            </small>
+                          </div>
+                        </div>
+                        <small className="muted" style={{ fontVariantNumeric: "tabular-nums" }}>
+                          {split ? (
+                            <>
+                              Approx split (mark): <strong>{split.ce.toLocaleString("en-IN")} CE</strong> ({(split.ce * cvCe).toFixed(3)} {form.symbol} · ${(split.ce * cvCe * ceMark).toFixed(2)}) ·{" "}
+                              <strong>{split.pe.toLocaleString("en-IN")} PE</strong> ({(split.pe * cvPe).toFixed(3)} {form.symbol} · ${(split.pe * cvPe * peMark).toFixed(2)})
+                            </>
+                          ) : (
+                            "Live CE / PE lot split is calculated at entry using Delta Exchange mark prices."
+                          )}
+                        </small>
+                      </div>
+                    )}
+
+                    {sizingMode === "auto_pct" && (
+                      <div style={{ display: "grid", gap: "10px" }}>
+                        <div className="sizing-pct-row">
+                          <div className="sizing-pct-chips" role="group" aria-label="Capital percentage presets">
+                            {[25, 50, 75, 100].map((pct) => (
+                              <button
+                                key={pct}
+                                type="button"
+                                className={Math.round(form.capital_allocation_pct ?? 75) === pct ? "is-active" : ""}
+                                onClick={() => setForm({ ...form, capital_allocation_pct: pct })}
+                              >
+                                {pct}%
+                              </button>
+                            ))}
+                          </div>
+                          <label style={{ width: "92px", flex: "0 0 92px" }}>
+                            <input
+                              type="number"
+                              min="1"
+                              max="100"
+                              step="1"
+                              aria-label="Custom capital percentage"
+                              value={shownNumber(form.capital_allocation_pct ?? 75)}
+                              onChange={(e) => setForm({ ...form, capital_allocation_pct: readNumber(e) })}
+                            />
+                          </label>
+                        </div>
+
+                        <div className="algo-form-grid-2">
+                          {form.execution_mode === "paper" ? (
+                            <label>
+                              Virtual Balance (USD)
+                              <input
+                                type="number"
+                                min="1"
+                                step="10"
+                                required
+                                value={shownNumber(form.virtual_capital_usd ?? 1000)}
+                                onChange={(e) => setForm({ ...form, virtual_capital_usd: readNumber(e) })}
+                              />
+                            </label>
+                          ) : (
+                            <label>
+                              Capital Ceiling (USD, optional)
+                              <input
+                                type="number"
+                                min="1"
+                                step="10"
+                                placeholder={marginQuery.data?.available_margin_usd != null ? `Using live $${marginQuery.data.available_margin_usd.toFixed(2)}` : "No ceiling"}
+                                value={form.capital_ceiling_usd == null ? "" : shownNumber(form.capital_ceiling_usd)}
+                                onChange={(e) =>
+                                  setForm({
+                                    ...form,
+                                    capital_ceiling_usd: e.target.value.trim() === "" ? null : Number(e.target.value),
+                                  })
+                                }
+                              />
+                            </label>
+                          )}
+                          <label title="Kept free even at 100% allocation, on top of round-trip taker fees incl. 18% GST.">
+                            Margin Buffer (%)
+                            <input
+                              type="number"
+                              min="0"
+                              max="50"
+                              step="0.5"
+                              required
+                              value={shownNumber(form.margin_buffer_pct ?? 5)}
+                              onChange={(e) => setForm({ ...form, margin_buffer_pct: readNumber(e) })}
+                            />
+                          </label>
+                        </div>
+
+                        <div className="algo-form-grid-2">
+                          <label>
+                            Max Total Lots Cap (optional)
+                            <input
+                              type="number"
+                              min="2"
+                              step="1"
+                              placeholder="No cap"
+                              value={form.max_total_lots == null ? "" : shownNumber(form.max_total_lots)}
+                              onChange={(e) =>
+                                setForm({
+                                  ...form,
+                                  max_total_lots: e.target.value.trim() === "" ? null : Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                          <label title="Caps calculated lots so estimated combined SL loss stays within this % of capital.">
+                            Max SL Risk % (optional)
+                            <input
+                              type="number"
+                              min="1"
+                              max="100"
+                              step="1"
+                              placeholder="No cap"
+                              value={form.max_sl_risk_pct == null ? "" : shownNumber(form.max_sl_risk_pct)}
+                              onChange={(e) =>
+                                setForm({
+                                  ...form,
+                                  max_sl_risk_pct: e.target.value.trim() === "" ? null : Number(e.target.value),
+                                })
+                              }
+                            />
+                          </label>
+                        </div>
+
+                        <div className="algo-toggle-row">
+                          <label className="algo-toggle-check">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(form.normalize_lots_enabled)}
+                              onChange={(e) => setForm({ ...form, normalize_lots_enabled: e.target.checked })}
+                            />
+                            <span>Equal-premium CE/PE split (Normalize lots)</span>
+                          </label>
+                          <small className="muted">Splits calculated lots using live mark prices; checked on combined premium.</small>
+                        </div>
+
+                        <div className="algo-toggle-row">
+                          <label className="algo-toggle-check">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(form.clamp_to_bid_depth)}
+                              onChange={(e) => setForm({ ...form, clamp_to_bid_depth: e.target.checked })}
+                            />
+                            <span>Clamp lots to L2 bid depth if thinner</span>
+                          </label>
+                          <small className="muted">Unchecked = retry / skip if book cannot fill full calculated size</small>
+                        </div>
+
+                        {autoCalc && (
                           <>
-                            Approx split (mark): <strong>{approxCe.toLocaleString("en-IN")} CE</strong> ({(approxCe * cv).toFixed(3)} {form.symbol} · ${(approxCe * cv * ceMark).toFixed(2)}) ·{" "}
-                            <strong>{approxPe.toLocaleString("en-IN")} PE</strong> ({(approxPe * cv).toFixed(3)} {form.symbol} · ${(approxPe * cv * peMark).toFixed(2)})
+                            <div className="sizing-preview-grid">
+                              <div>
+                                <small>{form.execution_mode === "live" ? "Available Margin" : "Virtual Balance"}</small>
+                                <strong>
+                                  {form.execution_mode === "live" && marginQuery.data?.available_margin_usd == null
+                                    ? (marginQuery.isLoading ? "Loading…" : "Key required")
+                                    : `$${autoCalc.effectiveCapitalUsd.toFixed(2)}`}
+                                </strong>
+                              </div>
+                              <div>
+                                <small>Leverage</small>
+                                <strong>{effCeLev === effPeLev ? `${effCeLev}×` : `${effCeLev}/${effPeLev}×`}{capLev ? " cap" : " max"}</strong>
+                              </div>
+                              <div>
+                                <small>Est. Lots (floor)</small>
+                                <strong>{autoCalc.ceLots} CE / {autoCalc.peLots} PE</strong>
+                              </div>
+                              <div>
+                                <small>Combined Credit</small>
+                                <strong>${autoCalc.combinedCreditUsd.toFixed(2)}</strong>
+                              </div>
+                              <div>
+                                <small>Margin + RT Fees</small>
+                                <strong>${autoCalc.estTotalReqUsd.toFixed(2)}</strong>
+                              </div>
+                              <div>
+                                <small>Buffer Kept Free</small>
+                                <strong>${autoCalc.bufferReservedUsd.toFixed(2)} ({form.margin_buffer_pct ?? 5}%)</strong>
+                              </div>
+                            </div>
+                            {autoCalc.cappedBy.length > 0 && (
+                              <small className="muted">Active protection cap: <strong>{autoCalc.cappedBy.join(", ")}</strong></small>
+                            )}
+                            {autoCalc.warnings.map((w, i) => (
+                              <Notice key={i} kind="info">{w}</Notice>
+                            ))}
                           </>
-                        ) : (
-                          "Live CE / PE lot split is calculated at entry using Delta Exchange mark prices."
                         )}
-                      </small>
-                    </div>
-                  );
-                })()}
-              </div>
-              {!form.normalize_lots_enabled && (
-                <div className="algo-form-grid">
-                  <label>
-                    Lots per Leg (CE &amp; PE)
-                    <input
-                      type="number"
-                      min="1"
-                      required
-                      value={shownNumber(form.lots_per_leg)}
-                      onChange={(e) => setForm({ ...form, lots_per_leg: readNumber(e) })}
-                    />
-                  </label>
-                  <label title="Set at each entry to the highest leverage Delta allows for that contract (e.g. 200x on BTC 0DTE/1DTE, 100x otherwise).">
-                    Leverage
-                    <input type="text" readOnly value="Auto · max Delta allows" />
-                  </label>
-                </div>
-              )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="algo-form-section">
+              <h3>3. Entry Filters</h3>
               <div className={form.sideways_filter_enabled ? "algo-subcard" : "algo-subcard is-disabled"}>
                 <div className="algo-toggle-row">
                   <label className="algo-toggle-check">
@@ -1216,7 +1491,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             </div>
 
             <div className="algo-form-section">
-              <h3>3. Portfolio Risk, Breakeven &amp; Trailing Stop-Loss</h3>
+              <h3>4. Risk, Breakeven &amp; Trailing Stop-Loss</h3>
               <div className="algo-form-grid-2">
                 <label>
                   Combined Hard Stop Loss
@@ -1439,6 +1714,17 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
               }
               const combinedMark = ceLeg.mark_price + peLeg.mark_price;
               const cv = ceLeg.contract_value || 0.001;
+              const sMode = form.sizing_mode ?? (form.normalize_lots_enabled ? "balanced" : "fixed");
+              const rawCeLev = ceLeg.max_leverage ?? p.atm?.max_leverage_call ?? 100;
+              const rawPeLev = peLeg.max_leverage ?? p.atm?.max_leverage_put ?? 100;
+              const capLev = form.max_leverage_cap ?? null;
+              const effCeLev = capLev && capLev > 0 ? Math.min(rawCeLev, capLev) : rawCeLev;
+              const effPeLev = capLev && capLev > 0 ? Math.min(rawPeLev, capLev) : rawPeLev;
+              const lotsSummary = sMode === "auto_pct"
+                ? `Auto ${form.capital_allocation_pct ?? 75}% (buf ${form.margin_buffer_pct ?? 5}% + RT fees)`
+                : sMode === "balanced"
+                  ? `${form.total_lots ?? form.lots_per_leg * 2} total lots (balanced)`
+                  : `${form.lots_per_leg || defaultLots(form.symbol)} lots/leg`;
               const lotsRef = form.normalize_lots_enabled ? Math.round((form.total_lots ?? form.lots_per_leg * 2) / 2) : (form.lots_per_leg || defaultLots(form.symbol));
               const strikeSummary = ceLeg.strike_price === peLeg.strike_price
                 ? `Strike $${ceLeg.strike_price.toLocaleString("en-US")}`
@@ -1447,14 +1733,22 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                 <Notice kind="info">
                   <strong>Live Delta {p.symbol} ({ceLabel} CE / {peLabel} PE):</strong>{" "}
                   Spot ${p.spot_usd?.toLocaleString() ?? "—"} · {strikeSummary} ·{" "}
-                  {ceLeg.symbol} + {peLeg.symbol} ·{" "}
-                  Combined Mark <strong>${combinedMark.toFixed(2)}</strong> ({lotsRef} lots/leg ref credit ${(combinedMark * lotsRef * cv).toFixed(2)}) · Settles {p.settlement_ist}
+                  Lev {effCeLev === effPeLev ? `${effCeLev}×` : `${effCeLev}/${effPeLev}×`}{capLev ? " (Profile cap)" : " (Delta max)"} ·{" "}
+                  Combined Mark <strong>${combinedMark.toFixed(2)}</strong> ({lotsSummary}{sMode === "auto_pct" ? "" : ` · ref credit $${(combinedMark * lotsRef * cv).toFixed(2)}`}) · Settles {p.settlement_ist}
                 </Notice>
               );
             })()}
 
             <details><summary>Review strategy configuration</summary>
-              <p>{form.symbol} · {form.execution_mode} · {form.lots_per_leg} lots per leg · {form.entry_time_ist} to {form.exit_time_ist} IST</p>
+              <p>
+                {form.symbol} · {form.execution_mode} ·{" "}
+                {form.sizing_mode === "auto_pct"
+                  ? `Auto ${form.capital_allocation_pct ?? 75}% (buf ${form.margin_buffer_pct ?? 5}% + RT fees${form.normalize_lots_enabled ? ", balanced" : ""})`
+                  : form.sizing_mode === "balanced"
+                    ? `${form.total_lots ?? form.lots_per_leg * 2} total lots (balanced)`
+                    : `${form.lots_per_leg} lots per leg`}{" "}
+                · {form.entry_time_ist} to {form.exit_time_ist} IST
+              </p>
               <pre className="strategy-config">{JSON.stringify(form, null, 2)}</pre>
             </details>
             {builderError && <Notice kind="error">{builderError}</Notice>}
@@ -1818,12 +2112,12 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
                           onClick={e=>{e.stopPropagation(); setRename({id:a.id,name:a.name});}}>{a.name}</button>}
                         <small>
                           <span className="algo-window">{a.entry_time_ist} → {a.exit_time_ist}{a.exit_next_day ? " (+1d)" : ""}</span>
-                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.normalize_lots_enabled ? `${a.total_lots ?? a.lots_per_leg * 2} total (balanced)` : `${a.lots_per_leg} lots`} · {formatMoneyness(a.call_moneyness)} CE / {formatMoneyness(a.put_moneyness)} PE · {a.expiry_mode}
+                          {" "}IST · {a.symbol === "XAUT" ? "Gold" : a.symbol} · {a.sizing_mode === "auto_pct" ? `Auto ${a.capital_allocation_pct ?? 75}%${a.normalize_lots_enabled ? " (balanced)" : ""}` : a.normalize_lots_enabled ? `${a.total_lots ?? a.lots_per_leg * 2} total (balanced)` : `${a.lots_per_leg} lots`} · {formatMoneyness(a.call_moneyness)} CE / {formatMoneyness(a.put_moneyness)} PE · {a.expiry_mode}
                         </small>
                       </span>
                       <span className="algo-row-end">
-                        <Pill tone={a.normalize_lots_enabled ? "accent" : "neutral"}>
-                          {a.normalize_lots_enabled ? "Balanced" : "Fixed"}
+                        <Pill tone={a.sizing_mode === "auto_pct" || a.normalize_lots_enabled ? "accent" : "neutral"}>
+                          {a.sizing_mode === "auto_pct" ? `Auto ${a.capital_allocation_pct ?? 75}%` : a.normalize_lots_enabled ? "Balanced" : "Fixed"}
                         </Pill>
                         <Pill tone={isLiveMode ? "loss" : "accent"}>{isLiveMode ? "Live" : "Paper"}</Pill>
                         <Pill tone={a.is_active ? "gain" : "neutral"} reason={algoReason(a)}>{a.is_active ? "Active" : "Paused"}</Pill>
@@ -2365,7 +2659,7 @@ export default function AlgoTradePage({ onAction }: { onAction: (title: string, 
             <dl className="algo-brief">
               <div><dt>Schedule</dt><dd>{activeInfoAlgo.entry_time_ist} → {activeInfoAlgo.exit_time_ist}{activeInfoAlgo.exit_next_day ? " (+1d)" : ""} IST · {activeInfoAlgo.active_days?.length === 7 ? "Every day" : (activeInfoAlgo.active_days ?? []).map((d) => WEEKDAYS.find((w) => w.idx === d)?.label ?? d).join(", ") || "No days"}</dd></div>
               <div><dt>Strikes</dt><dd>{formatMoneyness(activeInfoAlgo.call_moneyness)} CE / {formatMoneyness(activeInfoAlgo.put_moneyness)} PE</dd></div>
-              <div><dt>Size</dt><dd>{activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} lots, balanced` : `${activeInfoAlgo.lots_per_leg} lots / leg`} · max leverage</dd></div>
+              <div><dt>Size</dt><dd>{activeInfoAlgo.sizing_mode === "auto_pct" ? `Auto ${activeInfoAlgo.capital_allocation_pct ?? 75}% (buf ${activeInfoAlgo.margin_buffer_pct ?? 5}% + fees${activeInfoAlgo.normalize_lots_enabled ? ", balanced" : ""})` : activeInfoAlgo.normalize_lots_enabled ? `${activeInfoAlgo.total_lots ?? activeInfoAlgo.lots_per_leg * 2} lots, balanced` : `${activeInfoAlgo.lots_per_leg} lots / leg`} · {activeInfoAlgo.max_leverage_cap ? `${activeInfoAlgo.max_leverage_cap}× cap` : "max leverage"}</dd></div>
               {algoRules(activeInfoAlgo).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
               <div><dt>Entry filters</dt><dd>{[
                 activeInfoAlgo.sideways_filter_enabled && `Spot move ≤ ${activeInfoAlgo.max_spot_move_pct}%`,
