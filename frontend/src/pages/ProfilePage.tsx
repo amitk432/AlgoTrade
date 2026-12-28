@@ -56,7 +56,7 @@ const EXPIRY_MODE_OPTS = [
 ];
 
 const MAX_LEVERAGE_CAP_OPTS = [
-  { value: "auto", label: "Auto · Delta max (recommended)" },
+  { value: "auto", label: "Auto · Delta max" },
   { value: "25", label: "25× cap" },
   { value: "50", label: "50× cap" },
   { value: "100", label: "100× cap" },
@@ -443,7 +443,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
 
                 <fieldset className="st-group">
                   <legend>{HAS_ALGO ? "Trading defaults" : "Replay defaults"}</legend>
-                  <div className="fields fields-2">
+                  <div className="fields fields-2" style={{ alignItems: "start" }}>
                     <label>
                       Timezone
                       <CustomSelect ariaLabel="Timezone" value={timezone} options={TIMEZONES} onChange={setTimezone} />
@@ -465,8 +465,8 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                         options={MAX_LEVERAGE_CAP_OPTS}
                         onChange={setMaxLeverageCap}
                       />
-                      <small className="hint" style={{ margin: 0 }}>
-                        Applies to newly created BTC &amp; Gold algos only. Existing algos stay unchanged.
+                      <small className="hint" style={{ margin: "2px 0 0" }}>
+                        New BTC &amp; Gold algos only.
                       </small>
                     </label>}
                     <label>
