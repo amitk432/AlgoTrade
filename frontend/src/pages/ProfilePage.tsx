@@ -38,11 +38,11 @@ import { Avatar, PageHero, Panel, Pill, Row, Rows, Segmented, todayLine, type To
 import "../design/pages/settings.css";
 
 const TIMEZONES = [
-  { value: "Asia/Kolkata", label: "Asia/Kolkata (IST, UTC+5:30)" },
+  { value: "Asia/Kolkata", label: "IST · Asia/Kolkata" },
   { value: "UTC", label: "UTC" },
-  { value: "America/New_York", label: "America/New_York (EST/EDT)" },
-  { value: "Europe/London", label: "Europe/London (GMT/BST)" },
-  { value: "Asia/Singapore", label: "Asia/Singapore (SGT, UTC+8)" },
+  { value: "America/New_York", label: "EST · New York" },
+  { value: "Europe/London", label: "GMT · London" },
+  { value: "Asia/Singapore", label: "SGT · Singapore" },
 ];
 
 const CURRENCY_OPTS = [
