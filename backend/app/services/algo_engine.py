@@ -48,7 +48,13 @@ from app.services.finance_math import (
     option_fee_per_btc,
 )
 from app.services.finance_math import option_exit_price as _option_exit_price
-from app.services.lot_balancer import expected_leg_lots, split_total_lots
+from app.services.lot_balancer import (
+    AutoLotSizingResult,
+    calculate_auto_straddle_lots,
+    clamp_lots_to_depth,
+    expected_leg_lots,
+    split_total_lots,
+)
 from app.services.portfolio_services import (
     IST,
     _enrich_positions,
@@ -270,10 +276,19 @@ def serialize_algo(algo: AlgoStrategy) -> dict[str, Any]:
         "exit_next_day": algo.exit_time_ist <= algo.entry_time_ist,
         "active_days": days,
         "lots_per_leg": algo.lots_per_leg,
+        "sizing_mode": getattr(algo, "sizing_mode", None) or ("balanced" if getattr(algo, "normalize_lots_enabled", False) else "fixed"),
+        "capital_allocation_pct": float(getattr(algo, "capital_allocation_pct", 75.0) if getattr(algo, "capital_allocation_pct", None) is not None else 75.0),
+        "margin_buffer_pct": float(getattr(algo, "margin_buffer_pct", 5.0) if getattr(algo, "margin_buffer_pct", None) is not None else 5.0),
+        "virtual_capital_usd": float(getattr(algo, "virtual_capital_usd", 1000.0) if getattr(algo, "virtual_capital_usd", None) is not None else 1000.0),
+        "capital_ceiling_usd": float(algo.capital_ceiling_usd) if getattr(algo, "capital_ceiling_usd", None) is not None else None,
+        "max_total_lots": int(algo.max_total_lots) if getattr(algo, "max_total_lots", None) is not None else None,
+        "max_sl_risk_pct": float(algo.max_sl_risk_pct) if getattr(algo, "max_sl_risk_pct", None) is not None else None,
+        "clamp_to_bid_depth": bool(getattr(algo, "clamp_to_bid_depth", False)),
         "normalize_lots_enabled": bool(getattr(algo, "normalize_lots_enabled", True)),
         "total_lots": int(getattr(algo, "total_lots", None) or (algo.lots_per_leg * 2)),
         "normalize_price_source": getattr(algo, "normalize_price_source", "mark") or "mark",
         "leverage": getattr(algo, "leverage", 100),
+        "max_leverage_cap": int(algo.max_leverage_cap) if getattr(algo, "max_leverage_cap", None) is not None else None,
         "sideways_filter_enabled": algo.sideways_filter_enabled,
         "max_spot_move_pct": algo.max_spot_move_pct,
         "prem_diff_filter_enabled": bool(getattr(algo, "prem_diff_filter_enabled", False)),
@@ -779,10 +794,73 @@ async def _unwind_failed_entry(
 
 
 async def _entry_leverage(algo, call_t, put_t) -> tuple[int, int]:
-    """Max leverage Delta allows for each leg now; falls back to the algo's saved value when Delta can't say."""
+    """Max leverage Delta allows for each leg now, clamped by the algo's optional cap."""
     fallback = int(getattr(algo, "leverage", 100) or 100)
     got = await asyncio.gather(public_max_leverage(call_t["symbol"]), public_max_leverage(put_t["symbol"]))
-    return (got[0] or fallback, got[1] or fallback)
+    ce_lev = got[0] or fallback
+    pe_lev = got[1] or fallback
+    cap = getattr(algo, "max_leverage_cap", None)
+    if cap is not None and int(cap) > 0:
+        ce_lev = min(ce_lev, int(cap))
+        pe_lev = min(pe_lev, int(cap))
+    return (max(1, ce_lev), max(1, pe_lev))
+
+
+def _algo_sizing_mode(algo) -> str:
+    mode = getattr(algo, "sizing_mode", None)
+    if mode in ("fixed", "balanced", "auto_pct"):
+        return mode
+    return "balanced" if getattr(algo, "normalize_lots_enabled", False) else "fixed"
+
+
+def _auto_size_for_algo(
+    algo,
+    call_t: dict,
+    put_t: dict,
+    spot: float,
+    *,
+    capital_usd: float,
+    levs: tuple[int, int],
+    is_paper: bool,
+) -> AutoLotSizingResult:
+    source = getattr(algo, "normalize_price_source", "mark") or "mark"
+    ce_prem = _ticker_prem_for_balance(call_t, source) or _num(call_t.get("mark_price"))
+    pe_prem = _ticker_prem_for_balance(put_t, source) or _num(put_t.get("mark_price"))
+    cv_ce = _num(call_t.get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+    cv_pe = _num(put_t.get("contract_value"), cv_ce)
+    cap_pct = float(getattr(algo, "capital_allocation_pct", 75.0) if getattr(algo, "capital_allocation_pct", None) is not None else 75.0)
+    buf_pct = float(getattr(algo, "margin_buffer_pct", 5.0) if getattr(algo, "margin_buffer_pct", None) is not None else 5.0)
+    ceiling = None if is_paper else getattr(algo, "capital_ceiling_usd", None)
+    return calculate_auto_straddle_lots(
+        capital_usd=capital_usd,
+        capital_pct=cap_pct,
+        buffer_pct=buf_pct,
+        spot=spot,
+        ce_mark=ce_prem,
+        pe_mark=pe_prem,
+        ce_lev=levs[0],
+        pe_lev=levs[1],
+        contract_value_ce=cv_ce,
+        contract_value_pe=cv_pe,
+        normalize_equal_premium=bool(getattr(algo, "normalize_lots_enabled", False)),
+        capital_ceiling_usd=ceiling,
+        max_total_lots=getattr(algo, "max_total_lots", None),
+        sl_value=float(getattr(algo, "combined_stop_loss_usd", 50.0) or 50.0),
+        sl_unit=getattr(algo, "combined_sl_unit", "percent") or "percent",
+        max_sl_risk_pct=getattr(algo, "max_sl_risk_pct", None),
+    )
+
+
+def _format_auto_sizing_log(res: AutoLotSizingResult, depth_clamped: bool = False) -> str:
+    caps = f" · caps: {', '.join(res.capped_by)}" if res.capped_by else ""
+    clamp = " · clamped to L2 bid depth" if depth_clamped else ""
+    split = "equal-prem" if res.normalize_equal_premium else "equal-qty"
+    return (
+        f"Auto {res.capital_pct:g}% of ${res.effective_capital_usd:,.2f} (buf {res.buffer_pct:g}%=${res.buffer_reserved_usd:,.2f}, "
+        f"lev {res.ce_lev}/{res.pe_lev}x, {split}) → {res.ce_lots} CE / {res.pe_lots} PE "
+        f"(margin ${res.est_margin_usd:,.2f} + RT fees ${res.est_roundtrip_fees_usd:,.2f}, "
+        f"SL ${res.est_sl_loss_usd:,.2f} = {res.sl_risk_pct_of_capital:.1f}%){caps}{clamp}"
+    )
 
 
 def _leverage_label(levs: tuple[int, int]) -> str:
@@ -1719,6 +1797,8 @@ async def evaluate_algo_cycle(
 
     start_capital: float | None = None
     entry_orders: list[dict[str, Any]] = []
+    auto_sizing_res: AutoLotSizingResult | None = None
+    depth_clamped = False
     if algo.execution_mode == "live":
         if client is None:
             algo.last_status = "error"
@@ -1738,16 +1818,25 @@ async def evaluate_algo_cycle(
                 await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
             await db.flush()
             return {"status": "blocked_trading_disabled", "message": algo.last_message}
+        sizing_mode = _algo_sizing_mode(algo)
         # Enough balance for this straddle? Otherwise skip today without touching the account.
         try:
             levs, balances = await asyncio.gather(
                 _entry_leverage(algo, call_t, put_t),
                 client.wallet_balances(),
             )
-            need = await estimate_entry_margin(algo, call_t, put_t, spot, leverage=levs, account=account)
             avail = await available_margin_usd(client, balances=balances)
-            short = avail < need
-            why = f"about ${need:,.2f} margin needed, ${avail:,.2f} available"
+            if sizing_mode == "auto_pct":
+                auto_sizing_res = _auto_size_for_algo(
+                    algo, call_t, put_t, spot, capital_usd=avail, levs=levs, is_paper=False
+                )
+                need = auto_sizing_res.est_total_req_usd
+                short = auto_sizing_res.ce_lots < 1 or auto_sizing_res.pe_lots < 1
+                why = auto_sizing_res.warnings[0] if auto_sizing_res.warnings else f"usable margin too low (${avail:,.2f} available)"
+            else:
+                need = await estimate_entry_margin(algo, call_t, put_t, spot, leverage=levs, account=account)
+                short = avail < need
+                why = f"about ${need:,.2f} margin needed, ${avail:,.2f} available"
         except (httpx.HTTPError, HTTPException, ValueError, TypeError) as exc:
             need = avail = 0.0
             short, why = True, f"balance could not be read ({getattr(exc, 'detail', None) or type(exc).__name__})"
@@ -1767,7 +1856,10 @@ async def evaluate_algo_cycle(
             algo.last_message = "A selected option leg already has live account exposure. Entry skipped to preserve independent cycle accounting."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+        if auto_sizing_res is not None:
+            call_lots, put_lots = auto_sizing_res.ce_lots, auto_sizing_res.pe_lots
+        else:
+            call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
         leg_lots = (call_lots, put_lots)
         # Both legs need visible liquidity, regardless of their distance from mark.
         try:
@@ -1779,7 +1871,16 @@ async def evaluate_algo_cycle(
         if None in books:
             not_sent = "order book unavailable"
         elif depth[0] < call_lots or depth[1] < put_lots:
-            not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{call_lots}, PUT {depth[1]:g}/{put_lots})"
+            if getattr(algo, "clamp_to_bid_depth", False):
+                c_clamped, p_clamped = clamp_lots_to_depth(call_lots, put_lots, depth[0], depth[1])
+                if c_clamped >= 1 and p_clamped >= 1:
+                    call_lots, put_lots = c_clamped, p_clamped
+                    leg_lots = (call_lots, put_lots)
+                    depth_clamped = True
+                else:
+                    not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{call_lots}, PUT {depth[1]:g}/{put_lots})"
+            else:
+                not_sent = f"insufficient market bid depth (CALL {depth[0]:g}/{call_lots}, PUT {depth[1]:g}/{put_lots})"
         if not_sent:
             # Nothing sent yet, so nothing to unwind; the next tick in the window retries (logged once).
             prev_status = algo.last_status
@@ -1909,14 +2010,31 @@ async def evaluate_algo_cycle(
             {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "PUT", "symbol": put_t["symbol"], "side": "sell", "size": put_lots, "price": put_px, "mark_price": _num(put_t.get("mark_price")), "order_id": (put_res or {}).get("id"), "client_order_id": (put_res or {}).get("client_order_id"), "time_utc": now_utc.isoformat()},
         ]
     else:
-        call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+        levs = await _entry_leverage(algo, call_t, put_t)
+        if _algo_sizing_mode(algo) == "auto_pct":
+            vcap = float(getattr(algo, "virtual_capital_usd", None) or 1000.0)
+            auto_sizing_res = _auto_size_for_algo(
+                algo, call_t, put_t, spot, capital_usd=vcap, levs=levs, is_paper=True
+            )
+            if auto_sizing_res.ce_lots < 1 or auto_sizing_res.pe_lots < 1:
+                algo.last_entered_date_ist = today_ist_str
+                algo.last_status = "skipped_insufficient_margin"
+                why = auto_sizing_res.warnings[0] if auto_sizing_res.warnings else f"virtual capital ${vcap:,.2f} too low"
+                algo.last_message = f"Entry skipped: {why}."[:500]
+                await _add_log(db, algo, "skipped", algo.last_message, btc_spot_usd=spot)
+                await db.flush()
+                return {"status": "skipped_insufficient_margin", "message": algo.last_message}
+            call_lots, put_lots = auto_sizing_res.ce_lots, auto_sizing_res.pe_lots
+            start_capital = round(auto_sizing_res.effective_capital_usd, 2)
+        else:
+            call_lots, put_lots = _resolve_algo_leg_lots(algo, call_t, put_t)
+            default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
+            start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         if not force_check and not _is_entry_moment_valid(algo, datetime.now(IST), today_ist_str):
             algo.last_status = "waiting_window"
             algo.last_message = "Scheduled entry window elapsed during preparation; no paper trade opened."
             await db.flush()
             return {"status": "waiting_window", "message": algo.last_message}
-        default_cap = _num(getattr(account, "default_capital_usd", "100") if account is not None else "100", 100.0)
-        start_capital = round(default_cap if default_cap > 0 else 100.0, 2)
         call_px, put_px = _sell_fill_price(call_t), _sell_fill_price(put_t)
         entry_orders = [
             {"action": "ENTRY", "order_uid": str(uuid4()), "leg": "CALL", "symbol": call_t["symbol"], "side": "sell", "size": call_lots, "price": call_px, "mark_price": _num(call_t.get("mark_price")), "order_id": "PAPER-CE", "time_utc": now_utc.isoformat()},
@@ -1931,7 +2049,6 @@ async def evaluate_algo_cycle(
             entered_cycle.orders_json = dumps(entry_orders, default=str)
             entered_cycle.entry_combined_premium_usd = filled_prem
     else:
-        levs = await _entry_leverage(algo, call_t, put_t)
         entered_cycle = _new_cycle(
             algo, call_t, put_t, filled_prem, spot, now_utc, start_capital,
             orders=entry_orders, leverage=levs, call_lots=call_lots, put_lots=put_lots,
@@ -1940,9 +2057,13 @@ async def evaluate_algo_cycle(
 
     balancing_on = bool(getattr(algo, "normalize_lots_enabled", False))
     lots_desc = (
-        f"{call_lots} CE / {put_lots} PE (balanced)"
-        if balancing_on
-        else f"{call_lots} lots/leg (fixed)"
+        f"{call_lots} CE / {put_lots} PE (auto {auto_sizing_res.capital_pct:g}%{' · balanced' if balancing_on else ''})"
+        if auto_sizing_res is not None
+        else (
+            f"{call_lots} CE / {put_lots} PE (balanced)"
+            if balancing_on
+            else f"{call_lots} lots/leg (fixed)"
+        )
     )
     algo.last_entered_date_ist = today_ist_str
     algo.total_runs += 1
@@ -1951,7 +2072,10 @@ async def evaluate_algo_cycle(
         f"[{algo.execution_mode.upper()}] Sold {asset} ATM straddle {call_t['symbol']} + {put_t['symbol']} "
         f"({lots_desc}, filled ${filled_prem:.2f} vs mark ${combined_prem:.2f}, {asset} move {move_pct:.2f}%)"
     )
-    await _add_log(db, algo, "entered", algo.last_message, btc_spot_usd=spot, combined_pnl_usd=0.0, cycle=entered_cycle)
+    log_details = algo.last_message
+    if auto_sizing_res is not None:
+        log_details += f" | {_format_auto_sizing_log(auto_sizing_res, depth_clamped=depth_clamped)}"
+    await _add_log(db, algo, "entered", log_details, btc_spot_usd=spot, combined_pnl_usd=0.0, cycle=entered_cycle)
 
     entry_ist_str = now_ist.strftime("%d-%b-%Y %H:%M IST")
     raw_entry_positions = [
@@ -2071,6 +2195,24 @@ async def _check_entry_margin(algo, client, spot: float, tickers: list[dict], no
         return None
     subscribe_market_symbols((picked[0]["symbol"], picked[1]["symbol"]))
     # Warm the market stream and leverage cache ahead of the scheduled entry.
+    if _algo_sizing_mode(algo) == "auto_pct":
+        levs, avail = await asyncio.gather(
+            _entry_leverage(algo, picked[0], picked[1]),
+            available_margin_usd(client),
+        )
+        res = _auto_size_for_algo(algo, picked[0], picked[1], spot, capital_usd=avail, levs=levs, is_paper=False)
+        if res.ce_lots < 1 or res.pe_lots < 1:
+            # Report the cost of the smallest possible 1 CE + 1 PE pair + fees + buffer.
+            cv_c = _num(picked[0].get("contract_value"), DEFAULT_BTC_OPTION_CONTRACT_VALUE)
+            cv_p = _num(picked[1].get("contract_value"), cv_c)
+            min_raw = (
+                cv_c * (spot / max(levs[0], 1) + 2.0 * option_fee_per_btc(spot, _num(picked[0].get("mark_price"))))
+                + cv_p * (spot / max(levs[1], 1) + 2.0 * option_fee_per_btc(spot, _num(picked[1].get("mark_price"))))
+            )
+            buf = max(0.0, min(50.0, float(getattr(algo, "margin_buffer_pct", 5.0) or 5.0))) / 100.0
+            need = round(min_raw / max(1.0 - buf, 0.5), 2)
+            return need, avail
+        return res.est_total_req_usd, avail
     need, available = await asyncio.gather(
         estimate_entry_margin(algo, picked[0], picked[1], spot, account=account),
         available_margin_usd(client),

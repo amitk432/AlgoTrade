@@ -55,6 +55,15 @@ const EXPIRY_MODE_OPTS = [
   { value: "weekly", label: "Weekly" },
 ];
 
+const MAX_LEVERAGE_CAP_OPTS = [
+  { value: "auto", label: "Auto · Delta max (recommended)" },
+  { value: "25", label: "25× cap" },
+  { value: "50", label: "50× cap" },
+  { value: "100", label: "100× cap" },
+  { value: "150", label: "150× cap" },
+  { value: "200", label: "200× cap" },
+];
+
 const Mt5Connections = import.meta.env.VITE_APP_MODE === "backtesting"
   ? () => null : lazy(() => import("../components/forms/Mt5Connections"));
 
@@ -86,6 +95,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
   const [timezone, setTimezone] = useState("Asia/Kolkata");
   const [currency, setCurrency] = useState<"INR" | "USD">("USD");
   const [lotSize, setLotSize] = useState("100");
+  const [maxLeverageCap, setMaxLeverageCap] = useState<string>("auto");
   const [expiryMode, setExpiryMode] = useState<"daily" | "weekly">("daily");
   const [entryTimeIst, setEntryTimeIst] = useState("23:00");
   const [exitTimeIst, setExitTimeIst] = useState("09:00");
@@ -121,6 +131,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
     setTimezone(profile.data.timezone || "Asia/Kolkata");
     setCurrency(profile.data.preferred_currency || "USD");
     setLotSize(String(profile.data.default_lot_size ?? 100));
+    setMaxLeverageCap(profile.data.max_leverage_cap ? String(profile.data.max_leverage_cap) : "auto");
     setExpiryMode(profile.data.default_expiry_mode || "daily");
     setEntryTimeIst(profile.data.default_entry_time_ist || "23:00");
     setExitTimeIst(profile.data.default_exit_time_ist || "09:00");
@@ -158,6 +169,7 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
         timezone,
         preferred_currency: currency,
         default_lot_size: HAS_ALGO ? Number(lotSize) || 100 : undefined,
+        max_leverage_cap: HAS_ALGO ? (maxLeverageCap === "auto" ? null : Number(maxLeverageCap)) : undefined,
         default_expiry_mode: expiryMode,
         default_entry_time_ist: entryTimeIst || "23:00",
         default_exit_time_ist: exitTimeIst || "09:00",
@@ -443,6 +455,19 @@ export default function ProfilePage({ onProfileUpdated }: { onProfileUpdated?: (
                     {HAS_ALGO && <label>
                       Default lot size
                       <input type="number" min="1" value={lotSize} disabled={isVirtualOperator} onChange={(e) => setLotSize(e.target.value)} />
+                    </label>}
+                    {HAS_ALGO && <label>
+                      Max leverage (new algos)
+                      <CustomSelect
+                        ariaLabel="Max leverage cap for new algos"
+                        value={maxLeverageCap}
+                        disabled={isVirtualOperator}
+                        options={MAX_LEVERAGE_CAP_OPTS}
+                        onChange={setMaxLeverageCap}
+                      />
+                      <small className="hint" style={{ margin: 0 }}>
+                        Applies to newly created BTC &amp; Gold algos only. Existing algos stay unchanged.
+                      </small>
                     </label>}
                     <label>
                       Default expiry mode

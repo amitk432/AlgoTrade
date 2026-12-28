@@ -15,6 +15,7 @@ export async function updateProfile(payload: {
   default_lot_size?: number;
   default_capital_usd?: string;
   default_leverage?: number;
+  max_leverage_cap?: number | null;
   default_expiry_mode?: "daily" | "weekly";
   default_entry_time_ist?: string;
   default_exit_time_ist?: string;

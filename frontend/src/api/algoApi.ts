@@ -15,10 +15,19 @@ export interface AlgoStrategy {
   exit_next_day: boolean;
   active_days: number[];
   lots_per_leg: number;
+  sizing_mode?: "fixed" | "balanced" | "auto_pct";
+  capital_allocation_pct?: number | null;
+  margin_buffer_pct?: number;
+  virtual_capital_usd?: number | null;
+  capital_ceiling_usd?: number | null;
+  max_total_lots?: number | null;
+  max_sl_risk_pct?: number | null;
+  clamp_to_bid_depth?: boolean;
   normalize_lots_enabled?: boolean;
   total_lots?: number | null;
   normalize_price_source?: "mark" | "bid";
   leverage: number;
+  max_leverage_cap?: number | null;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
   prem_diff_filter_enabled?: boolean;
@@ -178,10 +187,19 @@ export interface AlgoPayload {
   exit_next_day: boolean;
   active_days: number[];
   lots_per_leg: number;
+  sizing_mode?: "fixed" | "balanced" | "auto_pct";
+  capital_allocation_pct?: number | null;
+  margin_buffer_pct?: number;
+  virtual_capital_usd?: number | null;
+  capital_ceiling_usd?: number | null;
+  max_total_lots?: number | null;
+  max_sl_risk_pct?: number | null;
+  clamp_to_bid_depth?: boolean;
   normalize_lots_enabled?: boolean;
   total_lots?: number | null;
   normalize_price_source?: "mark" | "bid";
   leverage: number;
+  max_leverage_cap?: number | null;
   sideways_filter_enabled: boolean;
   max_spot_move_pct: number;
   prem_diff_filter_enabled?: boolean;
@@ -309,6 +327,7 @@ export interface OptionPreviewLeg {
   volume: number | null;
   tick_size: number;
   contract_value: number;
+  max_leverage?: number | null;
 }
 
 export interface OptionPreviewChainRow {
@@ -331,6 +350,8 @@ export interface OptionsPreviewResponse {
     combined_bid_usd: number;
     credit_100_lots_usd: number;
     est_fee_100_lots_usd: number;
+    max_leverage_call?: number | null;
+    max_leverage_put?: number | null;
     call: OptionPreviewLeg | null;
     put: OptionPreviewLeg | null;
   } | null;
@@ -343,6 +364,16 @@ export async function getOptionsPreview(
   expiry_mode: "daily" | "next_day" | "weekly" = "daily",
 ): Promise<OptionsPreviewResponse> {
   return (await api.get<OptionsPreviewResponse>("/algos/options-preview", { params: { symbol, expiry_mode } })).data;
+}
+
+export interface AvailableMarginResponse {
+  configured: boolean;
+  available_margin_usd: number | null;
+  max_leverage_cap: number | null;
+}
+
+export async function getAvailableMargin(): Promise<AvailableMarginResponse> {
+  return (await api.get<AvailableMarginResponse>("/algos/available-margin")).data;
 }
 
 /** Pause every algo and cancel resting orders that could open positions; `flatten` also closes all positions. */
