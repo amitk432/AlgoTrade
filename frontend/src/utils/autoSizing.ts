@@ -74,6 +74,10 @@ function allocateTotal(
   return leg < 1 ? [0, 0] : [leg, leg];
 }
 
+function fmtUsd(value: number): string {
+  return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export function previewAutoStraddleLots(input: AutoSizeInput): AutoSizeOutput {
   const cvCe = input.contractValueCe && input.contractValueCe > 0 ? input.contractValueCe : DEFAULT_CONTRACT_VALUE;
   const cvPe = input.contractValuePe && input.contractValuePe > 0 ? input.contractValuePe : cvCe;
@@ -193,7 +197,7 @@ export function previewAutoStraddleLots(input: AutoSizeInput): AutoSizeOutput {
         }
         cappedBy.push("max SL risk");
       } else {
-        warnings.push(`Fixed SL ($${curSl.toFixed(2)}) exceeds max SL risk ${input.maxSlRiskPct}% ($${allowedSl.toFixed(2)}).`);
+        warnings.push(`Fixed SL ($${fmtUsd(curSl)}) exceeds max SL risk ${input.maxSlRiskPct}% ($${fmtUsd(allowedSl)}).`);
       }
     }
   }
@@ -201,7 +205,7 @@ export function previewAutoStraddleLots(input: AutoSizeInput): AutoSizeOutput {
   if (ceLots < 1 || peLots < 1) {
     ceLots = 0;
     peLots = 0;
-    warnings.push(`Insufficient usable budget ($${usableBudget.toFixed(2)}) for 1 CE + 1 PE lot after ${bufPct}% buffer & round-trip fees.`);
+    warnings.push(`Insufficient usable budget ($${fmtUsd(usableBudget)}) for 1 CE + 1 PE lot after ${bufPct}% buffer & round-trip fees.`);
   }
 
   const c = costOf(ceLots, peLots);
@@ -210,7 +214,7 @@ export function previewAutoStraddleLots(input: AutoSizeInput): AutoSizeOutput {
   const slRiskPct = effCap > 0 ? (slLoss / effCap) * 100 : 0;
 
   if (ceLots > 0 && peLots > 0 && slRiskPct > 25 && !cappedBy.includes("max SL risk")) {
-    warnings.push(`Est. SL loss ($${slLoss.toFixed(2)}) is ${slRiskPct.toFixed(1)}% of capital ($${effCap.toFixed(2)}).`);
+    warnings.push(`Est. SL loss ($${fmtUsd(slLoss)}) is ${slRiskPct.toFixed(1)}% of capital ($${fmtUsd(effCap)}).`);
   }
 
   return {
